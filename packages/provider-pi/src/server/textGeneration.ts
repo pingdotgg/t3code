@@ -66,7 +66,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         }
       }
 
-      const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+      const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs, environment);
       if (!resolvedLaunchArgs.ok) {
         return yield* new TextGenerationError({
           operation,
@@ -75,7 +75,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       }
       const launch = buildPiRpcLaunch({
         launchArgs: resolvedLaunchArgs.args,
-        environment,
+        environment: resolvedLaunchArgs.environment,
         mcpSession: undefined,
         extensionPath: undefined,
         ephemeral: true,

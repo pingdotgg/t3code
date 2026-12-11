@@ -21,11 +21,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { checkPiAuth } from "./auth.ts";
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import {
   makePiRpcConnection,
@@ -66,10 +66,6 @@ const PI_PRESENTATION = {
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const PI_RPC_DISCOVERY_TIMEOUT_MS = 30_000;
 const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS = 5_000;
-
-const decodePiAuthCheck = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ reason: Schema.optional(Schema.String) })),
-);
 
 const PI_DEFAULT_MODEL: ServerProviderModel = {
   slug: "default",
@@ -302,13 +298,13 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
 
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
   function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
-    const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+    const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs, environment);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
-      providerProbeEnvironment(environment),
+      providerProbeEnvironment(launchArgs.environment),
       launchArgs.args,
       cwd,
     );
@@ -369,30 +365,18 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
     if (launchArgs.includes("--api-key")) {
       return unavailable;
     }
-    const command = piSettings.binaryPath || "pi";
-    const output = yield* resolveSpawnCommand(
-      command,
-      ["auth", "check", "--provider", model.provider, "--json", "--no-refresh"],
-      { env: environment },
-    ).pipe(
-      Effect.flatMap((spawnCommand) =>
-        spawnAndCollect(
-          command,
-          ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-            env: environment,
-            shell: spawnCommand.shell,
-          }),
-        ),
-      ),
-      Effect.timeout(resolveProviderProbeTimeoutMs("pi", DEFAULT_TIMEOUT_MS, environment)),
-      Effect.option,
+    const check = yield* checkPiAuth(
+      piSettings.binaryPath || "pi",
+      environment,
+      model.provider,
+      resolveProviderProbeTimeoutMs("pi", DEFAULT_TIMEOUT_MS, environment),
     );
     const missingCredentials = Option.exists(
-      Option.flatMap(output, (result) => decodePiAuthCheck(result.stdout)),
+      check,
       (check) => check.reason === "credentials_not_configured",
     );
     return missingCredentials
-      ? `${label} has no credentials configured for ${model.provider}. Choose another model, or run \`pi\` in a terminal and use /login or configure its API key.`
+      ? `${label} has no credentials configured for ${model.provider}. Choose another model, or sign in to ${model.provider} under Settings → Providers, or configure its API key.`
       : unavailable;
   },
 );
@@ -457,7 +441,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
-  const probeEnvironment = providerProbeEnvironment(environment);
+  const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs, environment);
+  const probeEnvironment = providerProbeEnvironment(
+    resolvedLaunchArgs.ok ? resolvedLaunchArgs.environment : environment,
+  );
   const versionResult = yield* runPiVersionCommand(piSettings, probeEnvironment).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("pi", VERSION_PROBE_TIMEOUT_MS, environment),
@@ -479,7 +466,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         status: "error",
         auth: { status: "unknown" },
         message: isCommandMissingCause(error)
-          ? "Pi CLI (`pi`) is not installed or not on PATH. Install with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`."
+          ? "Pi CLI (`pi`) is not installed or not on PATH. Install it with `curl -fsSL https://pi.dev/install.sh | sh` or `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` (both need Node.js 22.19+)."
           : "Failed to execute Pi CLI health check.",
       },
     });
@@ -558,7 +545,6 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
-  const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
   if (!resolvedLaunchArgs.ok) {
     return buildServerProvider({
       presentation: PI_PRESENTATION,
@@ -629,7 +615,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   const discovery = discoveryExit.value.value;
   const models = piModelsFromSettings(piSettings.customModels, discovery.models);
   const message = !discovery.authenticated
-    ? "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
+    ? "Pi has no usable models. Sign in to an account under Settings → Providers, or configure an API key in ~/.pi/agent."
     : discovery.unavailableActiveModel === undefined
       ? undefined
       : yield* describeUnavailablePiModel(

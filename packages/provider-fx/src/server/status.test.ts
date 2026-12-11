@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -15,7 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
-import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import { checkFxProviderStatus, readFxBackendAuth, readFxDefaultChoice } from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -231,7 +232,7 @@ describe("checkFxProviderStatus", () => {
         { name: "Codex subscription" },
         {
           name: "Grok subscription",
-          unavailableReason: "Signed out. Run `fx login grok` on this machine.",
+          unavailableReason: "Signed out. Sign in to Grok subscription under Settings → Providers.",
         },
         { name: "local", unavailableReason: "The configured provider credential is unavailable." },
       ]);
@@ -353,7 +354,7 @@ describe("checkFxProviderStatus", () => {
       });
       assert.equal(signedOut.draft.status, "error");
       assert.equal(signedOut.draft.auth.status, "unauthenticated");
-      assert.equal(signedOut.draft.message, "Run `fx login` to sign in.");
+      assert.equal(signedOut.draft.message, "Sign in to fx to continue.");
 
       // An fx whose status output T3 cannot read is not reported as signed out.
       const unknown = yield* check({ " status --json": "not json" });
@@ -397,5 +398,40 @@ describe("readFxDefaultChoice", () => {
         }),
       { discard: true },
     ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("readFxBackendAuth", () => {
+  // Sign-out trusts `missing` and refuses to guess when fx could not answer.
+  it.effect("reads `missing` for an unknown backend and nothing when fx could not answer", () =>
+    Effect.gen(function* () {
+      const outputs: Record<
+        string,
+        { readonly stdout: string; readonly code: number; readonly stderr?: string }
+      > = {
+        codex: { stdout: status("chatgpt"), code: 0 },
+        grok: { stdout: "", ...UNKNOWN_BACKEND },
+        google: { stdout: "not json", code: 0 },
+        gateway: { stdout: status("vercel"), code: 2 },
+      };
+      const spawner = ChildProcessSpawner.make((command) => {
+        const backend = ChildProcess.isStandardCommand(command)
+          ? command.options.env?.FX_PROVIDER
+          : undefined;
+        const output = outputs[typeof backend === "string" ? backend : ""]!;
+        return Effect.succeed(
+          processHandle(output.stdout, output.code, Effect.void, output.stderr),
+        );
+      });
+      const read = (backend: string) =>
+        readFxBackendAuth(settings, {}, backend).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+      assert.equal(yield* read("codex"), "chatgpt");
+      assert.equal(yield* read("grok"), "missing");
+      assert.isUndefined(yield* read("google"));
+      assert.isUndefined(yield* read("gateway"));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

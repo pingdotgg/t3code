@@ -27,6 +27,10 @@
       "types": "./src/server/auth.ts",
       "import": "./src/server/auth.ts"
     },
+    "./server/cliLogin": {
+      "types": "./src/server/cliLogin.ts",
+      "import": "./src/server/cliLogin.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"

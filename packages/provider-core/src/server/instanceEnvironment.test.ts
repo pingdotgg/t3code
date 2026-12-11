@@ -224,11 +224,13 @@ describe("withVendorCliInstallPath", () => {
           Path: "C:\\Windows;c:\\users\\ada\\.local\\bin",
           USERPROFILE: "C:\\Users\\ada",
           LOCALAPPDATA: "D:\\Local",
+          ProgramFiles: "E:\\Programs",
         }),
       ).toEqual({
-        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin",
+        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin;E:\\Programs\\Kiro-Cli",
         USERPROFILE: "C:\\Users\\ada",
         LOCALAPPDATA: "D:\\Local",
+        ProgramFiles: "E:\\Programs",
       });
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );

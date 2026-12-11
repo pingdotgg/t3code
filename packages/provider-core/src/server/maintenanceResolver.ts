@@ -126,7 +126,7 @@ function quoteShellWord(word: string, platform: NodeJS.Platform): string {
     : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
-export function quoteShellExecutable(executable: string, platform: NodeJS.Platform): string {
+function quoteShellExecutable(executable: string, platform: NodeJS.Platform): string {
   const quoted = quoteShellWord(executable, platform);
   // Windows terminals default to PowerShell, where a quoted executable needs &.
   return platform === "win32" && quoted !== executable ? `& ${quoted}` : quoted;

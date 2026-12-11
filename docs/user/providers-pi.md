@@ -5,8 +5,12 @@ Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) install
 ## Set up Pi
 
 1. Install Pi on the server machine (via Pi's installer or `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`).
-2. Run `pi` and `/login` in a terminal on the server (over SSH for remote hosts, or set your model provider's API key in the Pi instance's environment variables).
-3. Open **Settings → Providers**, enable **Pi**, and refresh. Set **Binary path** if `pi` isn't on `PATH`.
+2. Open **Settings → Providers**, enable **Pi**, and refresh. Set **Binary path** if `pi` isn't on `PATH`.
+3. Pick an account under **Account** (ChatGPT, GitHub Copilot, Google AI Ultra, Kimi Code, Meta Muse, or SuperGrok) and click **Sign in**. For API keys, set your model provider's key in the Pi instance's environment variables, or run `pi` and `/login` on the server.
+
+Before Pi 1.5.1, follow the `/login` and `/quit` instructions in the sign-in terminal.
+
+**Sign out** keeps API keys and environment variables. Before Pi 1.5.1, use `/logout` in Pi. If `--agent-dir` or `PI_CODING_AGENT_DIR` is relative, manage sign-in from that workspace or use an absolute path to enable it in Settings.
 
 - In **Launch arguments**, `--provider` must be paired with `--model`. Flags that alter Pi's execution mode or session selection are rejected because T3 Code manages them.
 - Update installer-managed Pi with `pi update`, or via your package manager (e.g. `nix profile upgrade pi`).

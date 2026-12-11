@@ -37,6 +37,7 @@ const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const FX = ProviderDriverKind.make("fx");
+const KIRO = ProviderDriverKind.make("kiro");
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
@@ -204,7 +205,13 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
-    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE && driver !== FX) {
+    if (
+      driver !== ANTIGRAVITY &&
+      driver !== CODEX &&
+      driver !== CLAUDE &&
+      driver !== FX &&
+      driver !== KIRO
+    ) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
@@ -252,6 +259,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         return yield* customExecutable();
       }
       return { driver, route: vendorRoute("claudeAgent", env) };
+    }
+    if (driver === KIRO) {
+      const config = entry?.config;
+      const binaryPath = hasBinaryPath(config) ? config.binaryPath.trim() : "";
+      if (refuseCustomExecutable && binaryPath && binaryPath !== "kiro-cli") {
+        return yield* customExecutable();
+      }
+      return { driver, route: vendorRoute("kiro", env) };
     }
     if (driver === FX) {
       const config = entry?.config;
@@ -325,6 +340,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   for (const [vendorDriver, driver] of [
     ["claudeAgent", CLAUDE],
     ["codex", CODEX],
+    ["kiro", KIRO],
   ] as const) {
     yield* vendorInstallation.changes(vendorDriver).pipe(
       succeededOnce,

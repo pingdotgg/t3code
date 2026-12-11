@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { MuseSettings } from "../settings.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -9,7 +10,7 @@ import { vi } from "vite-plus/test";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import type { MuseSdkHost } from "./sdk.ts";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
-import { checkMuseProviderStatus } from "./status.ts";
+import { checkMuseProviderStatus, readMuseLogin } from "./status.ts";
 
 const settings = Schema.decodeSync(MuseSettings);
 const makeHost = (catalog: Record<string, unknown>) => {
@@ -74,20 +75,33 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     }),
   );
 
-  it.effect("discovers the Meta catalog without treating it as authentication proof", () =>
+  it.effect("reads sign-in from Muse's saved login, not from the Meta catalog", () =>
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
+      const fs = yield* FileSystem.FileSystem;
+      const authPath = `${yield* fs.makeTempDirectoryScoped({ prefix: "muse-auth-test-" })}/auth.json`;
+      const environment = { ...process.env, META_API_KEY: undefined, MUSE_AUTH_PATH: authPath };
       const host = makeHost(metaCatalog);
-      const snapshot = yield* checkMuseProviderStatus(
+      const check = checkMuseProviderStatus(
         settings({ enabled: true, binaryPath, customModels: ["muse-custom"] }),
-        undefined,
+        environment,
         undefined,
         async () => host,
       );
+      const signedOut = yield* check;
+      // macOS keeps the login in the Keychain, so a missing file proves nothing there.
+      const keychain = (yield* HostProcess.Platform) === "darwin";
+      expect(signedOut.auth.status).toBe(keychain ? "unknown" : "unauthenticated");
+      expect(signedOut.status).toBe(keychain ? "ready" : "warning");
+      yield* fs.writeFileString(
+        authPath,
+        JSON.stringify({ providers: { meta: { access_token: "token", user_email: "a@b.test" } } }),
+      );
+      const snapshot = yield* check;
       expect(snapshot.status).toBe("ready");
       expect(snapshot.message).toBeUndefined();
       expect(snapshot.slashCommands).toEqual([COMPACT_SLASH_COMMAND]);
-      expect(snapshot.auth).toEqual({ status: "unknown" });
+      expect(snapshot.auth).toEqual({ status: "authenticated", email: "a@b.test" });
       expect(snapshot.version).toBe("1.0.3-R2198.1");
       expect(snapshot.models.map((model) => model.slug)).toEqual([
         "muse-wonder-1.0",
@@ -103,7 +117,22 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       ).toEqual(["low", "medium", "high", "xhigh", "max"]);
       expect(host.connection.request).toHaveBeenCalledWith("model/list", {});
       expect(host.connection.command).not.toHaveBeenCalled();
-      expect(host.close).toHaveBeenCalledOnce();
+      expect(host.close).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it.effect("finds the Windows login under USERPROFILE when HOME is unset", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "muse-profile-test-" });
+      yield* fs.makeDirectory(`${profile}/.config/muse`, { recursive: true });
+      yield* fs.writeFileString(
+        `${profile}/.config/muse/auth.json`,
+        JSON.stringify({ providers: { meta: { access_token: "token" } } }),
+      );
+      expect(yield* readMuseLogin({ USERPROFILE: profile }, "win32")).toEqual({
+        status: "authenticated",
+      });
     }),
   );
 });
