@@ -198,14 +198,23 @@ export function ChatCanvas({
   };
   const { layout } = context;
   const toggle = useRightPanelStore((state) => state.threadPanelToggle);
+  const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
   const toggleRevision =
-    threadRef !== null && toggle?.threadKey === scopedThreadKey(threadRef) ? toggle.revision : null;
+    threadKey !== null && toggle?.threadKey === threadKey ? toggle.revision : null;
   // Chat glides only for the user's own toggle of this thread's card; the revision at mount counts as settled.
   const [settledRevision, setSettledRevision] = useState(toggleRevision);
-  const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
   // Opening mounts the card in the same commit, and that frame can run long. The lane waits where
   // it was until the card has painted, so the glide starts on the next frame with none of it lost.
   const [cardPaintedRevision, setCardPaintedRevision] = useState(toggleRevision);
+  // The canvas outlives thread switches, so arriving on a thread counts as a mount: a toggle left
+  // mid-glide on it must not replay when the user comes back.
+  const [glideThreadKey, setGlideThreadKey] = useState(threadKey);
+  if (glideThreadKey !== threadKey) {
+    setGlideThreadKey(threadKey);
+    setSettledRevision(toggleRevision);
+    setCardPaintedRevision(toggleRevision);
+  }
+  const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
   const holdingForCard = gliding && detailsCardInlineOpen && cardPaintedRevision !== toggleRevision;
   const laneLayout = holdingForCard
     ? resolveChatCanvasModel({
