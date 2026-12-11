@@ -20,6 +20,7 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { setThreadDetailsItem } from "./details/items.ts";
 import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
+import { hiddenThreadIds } from "../../domain/thread/subagentsOverview.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 import {
   ThreadDetailsCard,
@@ -518,4 +519,27 @@ it("cuts an untitled workflow's prompt without splitting a flag or joined emoji,
       ).lineage[0]?.workflow?.label,
   );
   assert.deepStrictEqual(labels, [`${"x".repeat(75)}...`, `${"x".repeat(72)}...`]);
+});
+
+const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
+const encodeShell = Schema.encodeSync(OrchestrationV2ThreadShell);
+
+it("leaves out forks the tag filter hides, as apps/web (#29053)", () => {
+  const fork = (id: string, tags: ReadonlyArray<string>) =>
+    decodeShell({
+      ...encodeShell(remoteThreadAtWork),
+      id,
+      title: id,
+      lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+      forkedFrom: { type: "run", threadId: "thread-1", runId: "run-1" },
+      tags,
+    });
+  const shells = [fork("fork-open", []), fork("fork-secret", ["private"])];
+  const parent = Projection.projection("thread-1");
+  const titles = (hidden: ReadonlySet<string> | null) =>
+    deriveThreadRelations(parent, shells, new Map(), hidden).lineage.map((row) => row.title);
+  assert.deepStrictEqual(titles(null), ["fork-open", "fork-secret"]);
+  assert.deepStrictEqual(titles(hiddenThreadIds(memoryEnvironmentId, shells, ["private"])), [
+    "fork-open",
+  ]);
 });

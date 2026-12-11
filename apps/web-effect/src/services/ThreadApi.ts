@@ -714,6 +714,7 @@ const make = Effect.gen(function* () {
   const faviconUrls = yield* ProjectFaviconUrls.ProjectFaviconUrls;
   const minter = yield* AssetUrlMinter.AssetUrlMinter;
   const serverConfig = yield* ServerConfig.ServerConfig;
+  const hiddenTags = serverConfig.config.pipe(ServerConfig.hiddenThreadTagChanges);
   const environmentId = yield* Effect.cached(rpc.environmentId);
   const refOf = (threadId: ThreadId) =>
     Effect.map(environmentId, (environment) => ({ environmentId: environment, threadId }));
@@ -1064,8 +1065,15 @@ const make = Effect.gen(function* () {
         );
         return structure.pipe(
           Stream.switchMap((projection) =>
-            Stream.zipLatest(shellThreads, remoteShellsOf(projection)).pipe(
-              Stream.map(([list, remote]) => deriveThreadRelations(projection, list, remote)),
+            Stream.zipLatestAll(shellThreads, remoteShellsOf(projection), hiddenTags).pipe(
+              Stream.map(([list, remote, tags]) =>
+                deriveThreadRelations(
+                  projection,
+                  list,
+                  remote,
+                  hiddenThreadIds(ref.environmentId, list, tags),
+                ),
+              ),
             ),
           ),
           Stream.switchMap((relations) => {
@@ -1162,8 +1170,6 @@ const make = Effect.gen(function* () {
           ),
         )
       : Stream.succeed({ read: "settled" as const, threads: [], sequence: 0 });
-
-  const hiddenTags = serverConfig.config.pipe(ServerConfig.hiddenThreadTagChanges);
 
   const subagentsPanel = (input: {
     readonly threadId: ThreadId;

@@ -248,10 +248,12 @@ function relationshipShells(
   return threads.filter((thread) => named.has(thread.id) || parentOf(thread) === threadId);
 }
 
+/** `hidden`: the threads the environment's tag filter hides (see `hiddenThreadIds`), null while off. */
 export function deriveThreadRelations(
   projection: OrchestrationV2ThreadProjection,
   shells: ReadonlyArray<OrchestrationV2ThreadShell> = [],
   remoteShells: ReadonlyMap<string, RemoteShell> = new Map(),
+  hidden: ReadonlySet<string> | null = null,
 ): ThreadRelations {
   const links = projection.thread.pullRequests ?? [];
   const current = resolveThreadCurrentPullRequestLink(links);
@@ -278,12 +280,26 @@ export function deriveThreadRelations(
       group,
     ]),
   );
-  const rows = orderWebThreadLineageRows({
+  const ordered = orderWebThreadLineageRows({
     graph,
     rows: immediateThreadRelationships(graph, threadId),
     currentThreadId: threadId,
     mergeTargetThreadId: resolveMergeBackTargetThreadId(projection),
   });
+  // apps/web: the graph rebuilds missing parents from lineage, so its rows are filtered. While
+  // hiding, an unloaded parent, fork or transfer may be hidden; unloaded subagent children
+  // follow this visible thread, so they stay.
+  const rows =
+    hidden === null
+      ? ordered
+      : ordered.filter(
+          (row) =>
+            !hidden.has(row.threadId) &&
+            !(
+              graph.nodes.get(row.threadId)?.missing === true &&
+              (row.edge.kind !== "subagent" || isParentThreadRelationship(row.edge, threadId))
+            ),
+        );
   const lineage = rows.map((row): LineageRow => {
     const isParent = isParentThreadRelationship(row.edge, threadId);
     const agent =
