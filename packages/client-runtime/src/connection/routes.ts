@@ -161,8 +161,8 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
  * Whether uploads reach the server with no relay, tunnel, or forward between. Only then may a
  * file pass the usual size cap, and the server checks the same from its side.
  *
- * `tailscalePeer` is the server's word that this socket's peer has a Tailscale address. A name
- * alone cannot show that: a short MagicDNS name such as `desk` can also resolve on the LAN.
+ * `tailscalePeer` is the server's word that this socket's peer has a Tailscale address, so a
+ * custom domain that resolves over Tailscale still counts as direct.
  */
 export function isDirectUploadConnection(
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
@@ -172,7 +172,7 @@ export function isDirectUploadConnection(
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
   try {
     const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
-    return kind === "loopback" || kind === "tailnet" || kind === "vpn";
+    return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
   }

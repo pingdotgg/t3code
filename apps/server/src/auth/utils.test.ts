@@ -81,7 +81,8 @@ describe("isDirectRouteRequest", () => {
       headers: { "x-forwarded-for": "203.0.113.7" },
       direct: false,
     },
-    { route: "a LAN peer", peer: "192.168.1.20", headers: {}, direct: false },
+    { route: "a LAN peer", peer: "192.168.1.20", headers: {}, direct: true },
+    { route: "a LAN IPv6 peer", peer: "fd12:3456:789a::1", headers: {}, direct: true },
     { route: "a public peer", peer: "203.0.113.7", headers: {}, direct: false },
   ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
     const request = { headers, source: { remoteAddress: peer } } as never;
