@@ -284,14 +284,15 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
           : context.callbackMode === "server"
             ? ("chatgpt" as const)
             : ("chatgptDeviceCode" as const);
-    const startLogin = (type: typeof loginType) =>
+    const startLogin = Effect.fn("CodexCliAuth.startLogin")((type: typeof loginType) =>
       client
         .request("account/login/start", { type })
         .pipe(
           Effect.mapError((cause) =>
             loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
           ),
-        );
+        ),
+    );
     // ChatGPT refuses device codes until the account turns them on. When the person did not pick
     // device code, continue with browser sign-in, whose redirect they paste back from any device.
     const started = yield* startLogin(loginType).pipe(
