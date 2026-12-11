@@ -133,6 +133,7 @@ class T3NativeControlsModule : Module() {
       putExtra(Intent.EXTRA_TEXT, text)
       putExtra(Intent.EXTRA_HTML_TEXT, html)
       putExtra(Intent.EXTRA_TITLE, title)
+      putExtra(Intent.EXTRA_SUBJECT, title)
     }
     activity.startActivity(Intent.createChooser(intent, null))
   }
