@@ -466,138 +466,179 @@ describe("CursorAdapterV2", () => {
         cachedInputTokens: 0,
         cacheCreationTokens: 31_955,
         outputTokens: 181,
+        models: ["claude-fable-5"],
       },
+      expectedModel: "claude-fable-5",
       // The checkpoint holds the context fill; billed input counts every step.
       contextFill: { usedTokens: 8_304, maxTokens: 200_000 },
     },
-  ])("ends the turn with $reason", ({ updates = [], wait, failure, answers, usage, contextFill }) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "cursor-v2-failure-",
-      });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-failure-thread");
-      const modelSelection = { instanceId, model: "claude-fable-5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-failure",
-              listMessages: Effect.succeed([]),
-              readContextUsage: Effect.succeed(contextFill),
-              close: Effect.void,
-              send: (input) =>
-                Effect.gen(function* () {
-                  for (const update of updates) {
-                    yield* input.onDelta!(update).pipe(Effect.orDie);
-                  }
-                  return {
-                    agentId: "native-cursor-failure",
-                    runId: "native-cursor-run",
-                    wait,
-                    cancel: Effect.void,
-                  };
-                }),
-            }),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-failure-session"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-failure-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-failure-attempt"),
-        rootNodeId: NodeId.make("cursor-failure-root"),
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make("cursor-failure-project"),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Cursor failure",
-          providerInstanceId: instanceId,
-          modelSelection,
+    {
+      reason: "partial usage and executed model from a cancelled RunResult",
+      updates: [] satisfies ReadonlyArray<InteractionUpdate>,
+      wait: Effect.succeed({
+        id: "native-cursor-run",
+        requestId: "native-request",
+        status: "cancelled" as const,
+        model: { id: "grok-4.7" },
+        durationMs: 1,
+        usage: {
+          inputTokens: 1_200,
+          outputTokens: 80,
+          cacheReadTokens: 1_000,
+          cacheWriteTokens: 0,
+          totalTokens: 1_280,
+          reasoningTokens: 25,
+        },
+      }),
+      expectedStatus: "cancelled" as const,
+      failure: null,
+      usage: {
+        usageStatus: "partial" as const,
+        inputTokens: 1_200,
+        cachedInputTokens: 1_000,
+        cacheCreationTokens: 0,
+        outputTokens: 80,
+        reasoningTokens: 25,
+        models: ["grok-4.7"],
+      },
+      expectedModel: "grok-4.7",
+    },
+  ])(
+    "ends the turn with $reason",
+    ({ updates = [], wait, failure, answers, usage, contextFill, expectedStatus, expectedModel }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "cursor-v2-failure-",
+        });
+        const instanceId = ProviderInstanceId.make("cursor");
+        const threadId = ThreadId.make("cursor-failure-thread");
+        const modelSelection = { instanceId, model: "claude-fable-5" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        message: {
-          messageId: MessageId.make("cursor-failure-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "hi",
-          attachments: [],
-        },
-      });
-      const events = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      const terminal = events.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, failure === null ? "completed" : "failed");
-      assert.equal(terminal?.failure?.class, failure?.class);
-      assert.equal(terminal?.failure?.message, failure?.message);
-      if (answers !== undefined) {
-        assert.deepEqual(
-          events.flatMap((event) =>
-            event.type === "message.updated" && event.message.role === "assistant"
-              ? [event.message.text]
-              : [],
-          ),
-          answers,
+          cwd: workspace,
+        });
+        const adapter = yield* makeCursorAdapterV2({
+          instanceId,
+          environment: { HOME: workspace },
+        }).pipe(
+          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+            assertComplete: Effect.void,
+            open: () =>
+              Effect.succeed({
+                agentId: "native-cursor-failure",
+                listMessages: Effect.succeed([]),
+                readContextUsage: Effect.succeed(contextFill),
+                close: Effect.void,
+                send: (input) =>
+                  Effect.gen(function* () {
+                    for (const update of updates) {
+                      yield* input.onDelta!(update).pipe(Effect.orDie);
+                    }
+                    return {
+                      agentId: "native-cursor-failure",
+                      runId: "native-cursor-run",
+                      wait,
+                      cancel: Effect.void,
+                    };
+                  }),
+              }),
+          }),
+          Effect.provide(TestProviderHost.layer({ cwd: workspace })),
         );
-      }
-      if (usage !== undefined) {
-        const completedTurn = events.findLast(
-          (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("cursor-failure-session"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("cursor-failure-run"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("cursor-failure-attempt"),
+          rootNodeId: NodeId.make("cursor-failure-root"),
+          appThread: {
+            id: threadId,
+            projectId: ProjectId.make("cursor-failure-project"),
+            createdBy: "user",
+            creationSource: "web",
+            title: "Cursor failure",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          message: {
+            messageId: MessageId.make("cursor-failure-message"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "hi",
+            attachments: [],
+          },
+        });
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
         );
-        assert(completedTurn?.type === "provider_turn.updated");
-        assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
-        assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
-      }
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+        const terminal = events.find((event) => event.type === "turn.terminal");
+        assert.equal(
+          terminal?.status,
+          expectedStatus ?? (failure === null ? "completed" : "failed"),
+        );
+        assert.equal(terminal?.failure?.class, failure?.class);
+        assert.equal(terminal?.failure?.message, failure?.message);
+        if (answers !== undefined) {
+          assert.deepEqual(
+            events.flatMap((event) =>
+              event.type === "message.updated" && event.message.role === "assistant"
+                ? [event.message.text]
+                : [],
+            ),
+            answers,
+          );
+        }
+        if (usage !== undefined) {
+          const completedTurn = events.findLast(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+          );
+          assert(completedTurn?.type === "provider_turn.updated");
+          assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
+          if (contextFill !== undefined) {
+            assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
+          }
+          assert.strictEqual(completedTurn.providerTurn.model, expectedModel);
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+        ),
       ),
-    ),
   );
 
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
