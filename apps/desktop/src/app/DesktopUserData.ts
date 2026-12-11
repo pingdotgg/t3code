@@ -53,7 +53,9 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const homeLabel = path
       .basename(baseDir)
       .replace(/^\.+/, "")
-      .replace(/[^\w.-]+/g, "_");
+      .replace(/[^\w.-]+/g, "_")
+      // Folder names cap at 255 bytes; the hash still separates homes after the cut.
+      .slice(0, 32);
     const homeHash = NodeCrypto.createHash("sha256").update(baseDir).digest("hex").slice(0, 8);
     const profileSuffix =
       input.isDevelopment || baseDir === path.resolve(input.homeDirectory, ".t3")

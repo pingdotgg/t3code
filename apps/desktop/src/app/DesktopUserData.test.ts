@@ -64,6 +64,9 @@ it.effect("gives each packaged T3CODE_HOME its own profile and keeps the default
     assert.notEqual(work, otherWork);
     assert.match(work, /\/t3code-v2-t3-work-[0-9a-f]{8}$/);
     assert.equal(work, yield* resolve("/Users/alice/.t3-work"));
+    const longName = yield* resolve(`/Users/alice/${"a".repeat(240)}`);
+    assert.match(longName, new RegExp(`/t3code-v2-${"a".repeat(32)}-[0-9a-f]{8}$`));
+    assert.notEqual(longName, yield* resolve(`/Users/alice/${"a".repeat(241)}`));
     assert.equal(
       yield* resolveUserDataPath({
         ...input,
