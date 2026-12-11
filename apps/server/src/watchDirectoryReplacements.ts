@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - parent watches need native filename filtering and path resolution.
+// oxlint-disable effecttsgo/node-builtin-import -- parent watches need native filename filtering and path resolution.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
