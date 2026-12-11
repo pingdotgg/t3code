@@ -67,7 +67,10 @@ import {
   structuralProtocolMethod,
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -699,16 +702,7 @@ function openCodeRuntimePermissionRules(
     sandboxType === undefined &&
     rawApprovalPolicy === undefined
   ) {
-    const rules: PermissionRuleset = [];
-    for (const root of runtimePolicy.workspace?.extraRoots ?? []) {
-      if (/[*?]/.test(root)) continue;
-      rules.push({
-        permission: "external_directory",
-        pattern: `${root.replace(/\/$/, "")}/*`,
-        action: "allow",
-      });
-    }
-    return rules;
+    return extraRootRules(runtimePolicy);
   }
 
   // Children initially inherit only denies; seed them before overrides to protect the policy-install gap.
@@ -777,6 +771,13 @@ function openCodeRuntimePermissionRules(
     }
   }
 
+  return [...rules, ...extraRootRules(runtimePolicy)];
+}
+
+function extraRootRules(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+): PermissionRuleset {
+  const rules: PermissionRuleset = [];
   // The thread's other folders count as workspace; `edit` still decides whether writes ask.
   for (const root of runtimePolicy.workspace?.extraRoots ?? []) {
     // A glob character in the path would allow sibling folders, so such a root keeps asking.
@@ -1269,7 +1270,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (settledNativeRequestIds.size >= 2_048) settledNativeRequestIds.clear();
           settledNativeRequestIds.add(nativeRequestId);
         };
-        // @effect-diagnostics-next-line abortControllerInEffect:off - Session closure aborts this stream independently of the creation fiber.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Session closure aborts this stream independently of the creation fiber.
         const abortController = new AbortController();
         let closing = false;
         let hasConnected = false;
@@ -3986,7 +3987,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 admissionSettled: Deferred.makeUnsafe<void>(),
                 admissionAbortController: continuation
                   ? null
-                  : // @effect-diagnostics-next-line abortControllerInEffect:off - Turn interruption owns prompt admission cancellation.
+                  : // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Turn interruption owns prompt admission cancellation.
                     new AbortController(),
               };
               if (turn.admissionMessageId !== null)
@@ -4252,7 +4253,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               turn.admissionMessageObserved = false;
               turn.idleDuringAdmission = false;
               turn.admissionSettled = Deferred.makeUnsafe<void>();
-              // @effect-diagnostics-next-line abortControllerInEffect:off - Steering replaces the admission request independently of this command fiber.
+              // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Steering replaces the admission request independently of this command fiber.
               turn.admissionAbortController = new AbortController();
               if (turn.admissionMessageId !== null)
                 turn.usage.promptMessageIds.add(turn.admissionMessageId);
@@ -4685,7 +4686,9 @@ export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
       return yield* makeOpenCodeAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* withVendorCliInstallPath(
+          yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),

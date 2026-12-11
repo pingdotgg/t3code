@@ -30,6 +30,8 @@ export type VoiceInputSnapshot = {
   readonly focusedOwners: ReadonlySet<string>;
   /** The owner whose send is waiting for this dictation's transcript. */
   readonly pendingSendOwnerKey: string | null;
+  /** The draft already held text when this recording began, so its meter must not cover it. */
+  readonly draftHadText: boolean;
 };
 
 export type VoiceRecordingSample = {
@@ -86,6 +88,7 @@ export class VoiceInputSession {
     elapsedSeconds: 0,
     focusedOwners: new Set(),
     pendingSendOwnerKey: null,
+    draftHadText: false,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
@@ -169,6 +172,7 @@ export class VoiceInputSession {
     this.pendingSend = null;
     this.target = target;
     this.startText = target.readDraft()?.text ?? null;
+    this.publish({ ...this.snapshot, draftHadText: (this.startText?.trim().length ?? 0) > 0 });
     return this.controller.start();
   }
 

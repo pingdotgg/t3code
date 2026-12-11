@@ -322,6 +322,7 @@ export type SettingsRoutes = {
   Chat: undefined;
   Keyboard: undefined;
   Voice: undefined;
+  VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;

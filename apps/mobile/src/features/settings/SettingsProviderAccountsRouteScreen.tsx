@@ -6,12 +6,13 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  createFreeStartCommand,
-  enabledProviderInstance,
-  firstAgentOffer,
-} from "@t3tools/client-runtime/state/first-agent";
+  canManageProvider,
+  isInstallRunning,
+  turnOnProviderInput,
+} from "@t3tools/client-runtime/provider-clients";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { createFreeStartCommand, firstAgentOffer } from "@t3tools/client-runtime/state/first-agent";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -249,14 +250,6 @@ function managedProviders(
   );
 }
 
-function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate ||
-    (provider.setup?.canInstall && !provider.installed) ||
-    (provider.driver === "acpRegistry" && provider.installed),
-  );
-}
-
 function ProviderAccount({
   environment,
   provider,
@@ -310,10 +303,8 @@ function ProviderAccount({
     !signedIn &&
     !auth.error &&
     state?.methods === undefined;
-  const installing =
-    install.data?.phase === "downloading" ||
-    install.data?.phase === "extracting" ||
-    install.data?.phase === "verifying";
+  const installing = isInstallRunning(install.data);
+  const operationId = install.data?.operationId;
   const needsExternalSetup =
     provider.installed &&
     !active &&
@@ -388,28 +379,29 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const installStatus = installing
+    ? gt`Installing…`
+    : install.data?.phase === "failed"
+      ? install.data.message
+      : null;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? gt`Turned off`
-        : installing
-          ? gt`Installing…`
-          : signedIn
-            ? gt`Signed in`
-            : isDiscovering
-              ? gt`Discovering sign-in methods…`
-              : needsExternalSetup
-                ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-                : !provider.installed
-                  ? install.data?.phase === "failed" && install.data.message
-                    ? install.data.message
-                    : gt`Not installed`
-                  : usesCredentials
-                    ? gt`Connect to load models`
-                    : provider.auth.status === "unknown" && provider.auth.label
-                      ? provider.auth.label
-                      : gt`Not signed in`;
+        : signedIn
+          ? gt`Signed in`
+          : isDiscovering
+            ? gt`Discovering sign-in methods…`
+            : needsExternalSetup
+              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+              : !provider.installed
+                ? (installStatus ?? gt`Not installed`)
+                : usesCredentials
+                  ? gt`Connect to load models`
+                  : provider.auth.status === "unknown" && provider.auth.label
+                    ? provider.auth.label
+                    : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -502,29 +494,20 @@ function ProviderAccount({
       label={gt`Turn on`}
       accessibilityLabel={gt`Turn on ${{ provider: name }}`}
       onPress={() => {
-        const existing = environment.serverConfig.settings.providerInstances[instanceId];
         void run(() =>
           mutateProviderInstance({
             environmentId,
-            input: {
-              patch: {},
-              providerInstanceMutation: {
-                operation: "upsert",
-                instanceId,
-                instance: enabledProviderInstance(provider, existing),
-              },
-            },
+            input: turnOnProviderInput(provider, environment.serverConfig.settings),
           }),
         );
       }}
     />
-  ) : installing && install.data?.operationId ? (
+  ) : installing && operationId ? (
     <ControlPill
       variant="pill"
       label={gt`Cancel`}
       accessibilityLabel={gt`Cancel ${{ provider: name }} install`}
       onPress={() => {
-        const operationId = install.data!.operationId!;
         void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
       }}
     />
@@ -661,7 +644,11 @@ function ProviderAccount({
           ) : null}
           {showCallback ? (
             <>
-              {field("callback", gt`Final localhost URL`, false)}
+              {field(
+                "callback",
+                provider.driver === "opencode" ? gt`Paste the code` : gt`Final localhost URL`,
+                provider.driver === "opencode",
+              )}
               <SettingsActionRow
                 icon="arrow.right"
                 label={gt`Continue`}

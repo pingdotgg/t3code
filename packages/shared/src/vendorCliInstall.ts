@@ -23,7 +23,8 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
   opencode: {
     binary: "opencode",
     posix: "curl -fsSL https://opencode.ai/v2/install | bash",
-    windows: "npm install -g @opencode/cli",
+    windows:
+      'npm install -g @opencode/cli --allow-scripts=@opencode/cli --prefix "$env:APPDATA\\npm"',
   },
 } as const;
 

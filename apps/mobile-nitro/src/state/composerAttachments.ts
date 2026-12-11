@@ -171,10 +171,13 @@ async function transfer(
       },
     );
   } catch (cause) {
-    if (!signal.aborted) {
-      onTransportFailure();
-    }
-    throw cause;
+    if (signal.aborted) throw cause;
+    onTransportFailure();
+    // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
+    throw new Error(
+      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+      { cause },
+    );
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);

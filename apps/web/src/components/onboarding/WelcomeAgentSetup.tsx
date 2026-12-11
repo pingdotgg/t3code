@@ -1,3 +1,4 @@
+import { isInstallRunning } from "@t3tools/client-runtime/provider-clients";
 import type {
   EnvironmentId,
   ProviderAuthState,
@@ -29,7 +30,6 @@ import {
   enqueueSetup,
   installOutcome,
   isAuthRunning,
-  isInstallRunning,
   NO_SETUP_MARKS,
   ownInstallState,
   welcomeSetupStep,

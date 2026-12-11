@@ -101,11 +101,12 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId,
             operation,
             detail: "Could not read provider installation settings.",
+            cause,
           }),
       ),
     );
@@ -266,28 +267,30 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       ) {
         return yield* customExecutable();
       }
-      const route = vendorRoute("opencode", env);
-      // The script installs OpenCode 2, which converts an OpenCode 1 database in place.
-      const refuseOpenCode1Data = detectOpenCodeDatabaseGeneration(env, homeDirectory).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.flatMap((generation) =>
-          generation === "v1"
-            ? Effect.fail(
-                new VendorCliInstallation.VendorCliInstallationError({
-                  driver: "opencode",
-                  operation: "install",
-                  detail:
-                    "This computer has OpenCode 1 data, which OpenCode 2 converts for good. Upgrade OpenCode yourself when you are ready.",
-                }),
-              )
-            : Effect.void,
-        ),
-      );
-      return {
-        driver,
-        route: { ...route, start: Effect.andThen(refuseOpenCode1Data, route.start) },
-      };
+      // Installation replaces the shared CLI. Refreshing any instance can migrate its database.
+      if (operation === "install") {
+        for (const candidate of Object.values(entries)) {
+          if (candidate.driver !== OPENCODE) continue;
+          const generation = yield* detectOpenCodeDatabaseGeneration(
+            yield* mergeProviderInstanceEnvironment(candidate.environment),
+            homeDirectory,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          if (generation === "v1" || generation === "unknown") {
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation,
+              detail:
+                generation === "v1"
+                  ? "This computer has OpenCode 1 data, which OpenCode 2 converts for good. Upgrade OpenCode yourself when you are ready."
+                  : "Could not check for OpenCode 1 data. Check database access before installing OpenCode 2.",
+            });
+          }
+        }
+      }
+      return { driver, route: vendorRoute("opencode", env) };
     }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
       Effect.mapError(invalidConfig),

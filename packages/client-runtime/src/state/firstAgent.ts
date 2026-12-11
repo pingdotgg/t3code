@@ -2,7 +2,6 @@ import type {
   EnvironmentId,
   HostPrerequisite,
   HostPrerequisiteKind,
-  ProviderInstanceConfig,
   ServerProvider,
 } from "@t3tools/contracts";
 import { isVendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
@@ -10,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { turnOnProviderInput } from "../providerClients.ts";
 import type { createProjectEnvironmentAtoms } from "./projectCommands.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
@@ -99,13 +99,6 @@ export function firstAgentOffer(
   };
 }
 
-export function enabledProviderInstance(
-  provider: ServerProvider,
-  existing: ProviderInstanceConfig | undefined,
-): ProviderInstanceConfig {
-  return { ...(existing ?? { driver: provider.driver }), enabled: true };
-}
-
 /** Both mobile clients use the same setup and scratch project. Each opens its own draft. */
 export function createFreeStartCommand<E>(
   server: Pick<
@@ -129,19 +122,11 @@ export function createFreeStartCommand<E>(
       const instanceId = provider.instanceId;
       const target = { environmentId, input: { instanceId } };
       if (!provider.enabled) {
-        const existing = registry.get(server.settingsValueAtom(environmentId))?.providerInstances[
-          instanceId
-        ];
+        const settings = registry.get(server.settingsValueAtom(environmentId));
+        if (!settings) return null;
         yield* server.mutateProviderInstance.run(registry, {
           environmentId,
-          input: {
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId,
-              instance: enabledProviderInstance(provider, existing),
-            },
-          },
+          input: turnOnProviderInput(provider, settings),
         });
       }
       if (!provider.installed) {

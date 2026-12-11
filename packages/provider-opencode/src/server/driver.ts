@@ -2,7 +2,6 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 import {
   ProviderDriverKind,
   settingsSecretLiteral,
-  type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
@@ -70,8 +69,7 @@ import {
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
-import { connectedIntegrationNames, makeOpenCode2Auth } from "./v2/auth.ts";
-import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
+import { makeOpenCode2Auth } from "./v2/auth.ts";
 import { replaceOutdatedService } from "./v2/OpenCode2Service.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -317,9 +315,8 @@ export const OpenCodeDriver: ProviderDriver<
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
     // The install script puts `opencode` where the default binary path finds it.
-    const canInstall = {
-      canInstall: ["", "opencode"].includes(config.binaryPath.trim()) && !config.serverUrl.trim(),
-    };
+    const canInstall =
+      ["", "opencode"].includes(config.binaryPath.trim()) && !config.serverUrl.trim();
     const probeRuntime = (probeEnv: NodeJS.ProcessEnv) =>
       probeOpenCodeRuntime(effectiveConfig, probeEnv).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -428,66 +425,22 @@ export const OpenCodeDriver: ProviderDriver<
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
     // Annotated: its onChanged refreshes the snapshot, whose check reads this sign-in.
-    const auth: ProviderAuthController = yield* makeOpenCode2Auth({
+    const onChanged: Effect.Effect<void> = Effect.suspend(() => snapshot.refresh).pipe(
+      Effect.ignore,
+    );
+    const { controller: auth, readSignIn } = yield* makeOpenCode2Auth({
       instanceId,
       // Instances on one OpenCode server, or one OpenCode data folder, share its saved sign-in.
       credentialKey: `opencode:${
         effectiveConfig.serverUrl.trim() ||
         processEnv.XDG_DATA_HOME?.trim() ||
-        processEnv.HOME?.trim() ||
+        ((yield* HostProcess.isWindows) ? processEnv.USERPROFILE : processEnv.HOME)?.trim() ||
         homeDirectory
       }`,
       server: openCode2Server,
-      locationOf: (connection) => {
-        const directory = machineDirectory(connection);
-        return directory === undefined ? undefined : { directory };
-      },
-      onChanged: Effect.suspend(() => snapshot.refresh).pipe(Effect.ignore),
+      locationOf: (connection) => (connection.external ? undefined : { directory: host.paths.cwd }),
+      onChanged,
     });
-    // OpenCode 2's free models need no account, so no saved sign-in still leaves it usable.
-    const withSignIn = <P extends Pick<ServerProvider, "installed" | "status" | "auth">>(
-      provider: P,
-    ) =>
-      runtimeProbe.lastSuccess.pipe(
-        Effect.flatMap((probed) =>
-          !provider.installed ||
-          provider.status === "error" ||
-          Option.isNone(probed) ||
-          probed.value.generation !== "v2"
-            ? Effect.succeed(provider)
-            : openCode2Server
-                .withConnection((connection) =>
-                  connectedIntegrationNames(
-                    connection.client,
-                    connection.external ? undefined : { directory: host.paths.cwd },
-                  ),
-                )
-                .pipe(
-                  Effect.timeout("5 seconds"),
-                  // Sign-in methods read before OpenCode was installed or running are stale.
-                  Effect.tap(() =>
-                    (auth.refreshMethods ?? Effect.void).pipe(Effect.forkIn(driverScope)),
-                  ),
-                  Effect.map((names) => ({
-                    ...provider,
-                    auth:
-                      names.length > 0
-                        ? ({
-                            status: "authenticated",
-                            type: "opencode",
-                            label: names.join(", "),
-                          } as const)
-                        : ({
-                            status: "unknown",
-                            type: "opencode-free",
-                            label: "Free models",
-                          } as const),
-                    setup: { ...canInstall, canAuthenticate: true },
-                  })),
-                  Effect.orElseSucceed(() => provider),
-                ),
-        ),
-      );
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
       catalogWatch.follow(
         connection.url,
@@ -702,6 +655,11 @@ export const OpenCodeDriver: ProviderDriver<
           loadOpenCode2Models,
           processEnv,
           host.compatibility,
+          readSignIn.pipe(
+            Effect.orElseSucceed(() => ({ status: "unknown" as const, canLogout: false })),
+            // Method discovery can take longer than a cold provider check.
+            Effect.tap(() => (auth.refreshMethods ?? Effect.void).pipe(Effect.forkIn(driverScope))),
+          ),
         ).pipe(
           Effect.annotateLogs({ providerInstanceId: instanceId }),
           Effect.annotateSpans({ providerInstanceId: instanceId }),
@@ -710,13 +668,10 @@ export const OpenCodeDriver: ProviderDriver<
       },
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.flatMap(({ provider, usageLimits, installedVersion }) =>
-        withSignIn({ ...provider, setup: { ...canInstall, canAuthenticate: false } }).pipe(
-          Effect.map((signedIn) => ({ ...signedIn, usageLimits, installedVersion })),
-        ),
-      ),
-      Effect.map(({ installedVersion, ...provider }) => ({
+      Effect.map(({ provider, usageLimits, installedVersion }) => ({
         ...provider,
+        setup: { canInstall, canAuthenticate: provider.setup?.canAuthenticate === true },
+        usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),
       Effect.map(stampIdentity),
@@ -834,15 +789,12 @@ export const OpenCodeDriver: ProviderDriver<
       // A failed or still-loading catalog must recover without a manual
       // refresh. Healthy instances need no recurring server starts.
       refreshOnInterval: (snapshot) =>
-        snapshot.enabled &&
-        snapshot.installed &&
-        snapshot.status !== "ready" &&
-        snapshot.auth.status === "unknown",
+        snapshot.enabled && snapshot.installed && snapshot.status !== "ready",
       initialSnapshot: (settings) =>
         makePendingOpenCodeProvider(settings.provider).pipe(
           Effect.map((provider) => ({
             ...provider,
-            setup: { ...canInstall, canAuthenticate: false },
+            setup: { canInstall, canAuthenticate: false },
           })),
           Effect.map(stampIdentity),
         ),
