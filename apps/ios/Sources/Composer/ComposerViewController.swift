@@ -1072,6 +1072,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             width.isActive = true
         }
         actions.insertArrangedSubview(group, at: 0)
+        updateInputLayout()
         return group
     }
 
@@ -1128,11 +1129,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let height = view.window?.bounds.height ?? .infinity
         let width = view.bounds.width - 24
         let room = width - 96 - models.intrinsicContentSize.width - (stop.isHidden || send.isHidden ? 0 : 44)
-        if let messageIndex {
-            let hide = width < 410 || room < 196 || editor.textStorage.length > 0 ||
-                traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            if messageIndex.isHidden != hide { messageIndex.isHidden = hide }
-        }
         let needsRoom: Bool
         if editor.textStorage.length == 0 {
             needsRoom = width > 0 && max(width * 0.35, editor.placeholder.intrinsicContentSize.width + 12) > room
@@ -1147,6 +1143,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
         let open = height >= 520 && (needsRoom || !files.isHidden || !existingFiles.isHidden ||
             traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+        if let messageIndex {
+            // When the editor has its own row, only the two jump buttons need space here.
+            let fits = open ? room >= 88 : width >= 410 && room >= 196 && editor.textStorage.length == 0
+            let hide = !fits || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            if messageIndex.isHidden != hide { messageIndex.isHidden = hide }
+        }
         guard open != expanded else { return }
         expanded = open
         NSLayoutConstraint.deactivate(open ? inlineLayout : expandedLayout)

@@ -172,6 +172,7 @@ final class GitCommitViewController: UITableViewController {
     }
 
     private func confirm() {
+        message.resignFirstResponder()
         let draft = self.draft
         guard !draft.paths.isEmpty else { return }
         let name = visibleApprovalText(branch ?? "HEAD")
