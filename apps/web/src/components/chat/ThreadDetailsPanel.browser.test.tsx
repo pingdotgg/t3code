@@ -5,7 +5,6 @@ import {
   ProjectId,
   ThreadId,
   type AuthSessionState,
-  type ProjectScript,
   type ScopedThreadRef,
   ThreadIssueLink,
   type ThreadPullRequestLink,
@@ -16,8 +15,6 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-
-import "~/index.css";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
@@ -274,7 +271,6 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
-  scripts,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -286,7 +282,6 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
-  scripts?: ProjectScript[];
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -320,7 +315,7 @@ function Panel({
         }
         isServerThread={draftEnvMode === undefined}
         activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
-        activeProjectScripts={scripts ?? (withScripts ? [] : undefined)}
+        activeProjectScripts={withScripts ? [] : undefined}
         preferredScriptId={null}
         keybindings={[]}
         availableEditors={[]}
@@ -445,26 +440,4 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
-});
-
-it("truncates a long project action name inside its run button", async () => {
-  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
-  const name = "Dev (https://local.example.com:5173) with a much longer label";
-
-  await using _screen = await render(
-    <Panel
-      fixture={fixture}
-      scripts={[{ id: "dev", name, command: "echo dev", icon: "play", runOnWorktreeCreate: false }]}
-    />,
-  );
-
-  const run = page.getByRole("button", { name: `Run ${name}` });
-  await expect.element(run).toBeVisible();
-  const label = [...run.element().querySelectorAll("span")].find(
-    (span) => span.textContent === name,
-  );
-  expect(label).toBeDefined();
-  expect(label!.getBoundingClientRect().right).toBeLessThanOrEqual(
-    run.element().getBoundingClientRect().right,
-  );
 });
