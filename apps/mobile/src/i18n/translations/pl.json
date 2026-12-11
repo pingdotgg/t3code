@@ -15216,5 +15216,34 @@
         "other": [["count"], " działa"]
       }
     ]
-  ]
+  ],
+  "8c69f419ff059fe7": "Polecenie zakończone",
+  "40965ed980963a80": "Polecenie nie powiodło się",
+  "865655b5f255f53b": "Polecenie zatrzymane",
+  "230fe4d92067407b": "Polecenie zgłosiło zmiany",
+  "30516258a60a34f6": "Subagent zakończył pracę",
+  "f852c4e299412e40": "Subagent nie powiódł się",
+  "72a8acfb89c2dfbd": "Subagent zatrzymany",
+  "fa0b43fc395bdce8": "Subagent zgłosił zmiany",
+  "5edd8733aed992d3": "Zadanie oddelegowane zakończone",
+  "9db8ec1ad87ac3da": "Zadanie oddelegowane nie powiodło się",
+  "f7a877edf1ebd0f3": "Zadanie oddelegowane zatrzymane",
+  "2f3fe4973eeb2a34": "Zadanie oddelegowane ma pytanie",
+  "e0300aabc59c2d52": "Monitor zakończony",
+  "611e3d1918946fc3": "Monitor nie powiódł się",
+  "966c69237056c9b3": "Monitor zatrzymany",
+  "83a85939b721506b": "Monitor zgłosił zmiany",
+  "3beca2f01c02fa33": "Zadanie w tle zakończone",
+  "ae723392915714b5": "Zadanie w tle nie powiodło się",
+  "a75c86832c0b4e14": "Zadanie w tle zatrzymane",
+  "7b3b3f1955015af3": "Zadanie w tle zgłosiło zmiany",
+  "31267e9436f284dd": "Sprawdzenia nie powiodły się",
+  "f932f388907dace5": "Sprawdzenia zakończone powodzeniem",
+  "ecd3484f610328c4": "Sprawdzenia nadal nie przechodzą",
+  "3dfb72ea911202f4": "Sprawdzenia wymagają zatwierdzenia",
+  "cbba92428e873abf": "Nowe komentarze",
+  "b23f85a777e5e54b": "Konflikt scalania",
+  "d03f0261e0fef489": "Wymaga rebase",
+  "de3f1ddaa50a9b8c": "Usunięto z kolejki merge",
+  "b0246e6a66aa33fa": "Zakończono obserwowanie"
 }
