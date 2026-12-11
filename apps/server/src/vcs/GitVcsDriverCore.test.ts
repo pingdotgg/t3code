@@ -8215,6 +8215,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         const status = yield* git(cwd, ["status", "--porcelain"]);
         assert.include(status, "?? selected1.txt");
+
+        // The untracked file shown to the reviewer has since become a folder.
+        yield* (yield* FileSystem.FileSystem).remove(NodePath.join(cwd, "selected1.txt"));
+        yield* writeTextFile(cwd, "selected1.txt/unreviewed", "later\n");
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const preview = yield* driver
+          .prepareCommitContext(cwd, ["selected1.txt"])
+          .pipe(Effect.flip);
+        assert.match(preview.detail, /folder/);
+        const refused = yield* driver
+          .commit(cwd, "Selected file", "", { stage: { filePaths: ["selected1.txt"] } })
+          .pipe(Effect.flip);
+        assert.match(refused.detail, /folder/);
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "");
       }),
     );
 

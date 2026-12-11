@@ -4456,6 +4456,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // git add takes --pathspec-from-file from Git 2.25; older Git keeps the argument form.
   const supportsPathspecFromFile = (cwd: string) => gitAtLeast(cwd, 25);
 
+  const stagedNames = (cwd: string, env?: NodeJS.ProcessEnv) =>
+    runGitStdoutWithOptions(
+      "GitVcsDriver.commit.stagedNames",
+      cwd,
+      [
+        "-c",
+        "diff.relative=false",
+        "diff",
+        "--cached",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "--name-only",
+        "-z",
+      ],
+      { env, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+    ).pipe(Effect.map((names) => names.split("\0").filter(Boolean)));
+
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
     filePaths?: readonly string[],
@@ -4576,6 +4595,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...config, "add", "-A", ...selection.args],
         { env, stdin: selection.stdin },
       );
+      // A literal Git pathspec still recurses if a reviewed file becomes a directory.
+      // Status names an intentional folder selection with a trailing slash.
+      const selected = new Set(filePaths);
+      for (const file of yield* stagedNames(cwd, env)) {
+        if (
+          !selected.has(file) &&
+          [...gitPathParents(file)].some((parent) => selected.has(parent))
+        ) {
+          return yield* new GitCommandError({
+            operation: "GitVcsDriver.commit",
+            command: "git add",
+            cwd,
+            detail: "A selected file is now a folder. Review the new files before committing.",
+          });
+        }
+      }
       return { ...selection, filePaths, fromStdin };
     }
     return yield* stageAll();
@@ -5086,13 +5121,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Git cannot use --only to finish a merge. Recheck the actual index after add -A.
           if (!selection && options?.stage?.filePaths?.length) {
             const listed = new Set(options.stage.filePaths);
-            const staged = yield* runGitStdout("GitVcsDriver.commit.operationIndex", cwd, [
-              ...diffCached,
-              "--no-renames",
-              "--name-only",
-              "-z",
-            ]);
-            if (staged.split("\0").some((file) => file && !listed.has(file))) {
+            if ((yield* stagedNames(cwd)).some((file) => !listed.has(file))) {
               return yield* new GitCommandError({
                 operation: "GitVcsDriver.commit",
                 command: "git commit",
@@ -5179,7 +5208,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       const selected = new Set(selection.filePaths);
       const isSelected = (file: string) =>
-        selected.has(file) || [...gitPathParents(file)].some((parent) => selected.has(parent));
+        selected.has(file) ||
+        [...gitPathParents(file)].some((parent) => selected.has(`${parent}/`));
       const extraPaths = splitNullSeparatedGitStdoutPaths(committed).filter(
         (file) => !isSelected(file),
       );
