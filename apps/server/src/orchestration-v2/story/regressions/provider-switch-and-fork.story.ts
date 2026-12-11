@@ -138,11 +138,21 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.call(codex.rollbackThread, { threadId: parent }),
         Story.succeed(codex.rollbackThread),
 
-        // Switching the side chat to Claude hands over parent history, side chat turns, and framing.
+        // Switching the side chat to Claude defers side-chat framing across a leading slash command
+        // and hands over parent history, side chat turns, and framing on the first real prompt.
         Story.when(Thread.switchProvider(side, claudeModel)),
-        Story.when(Thread.send(side, "follow up on claude")),
+        Story.when(Thread.send(side, "/status")),
         Story.call(codex.unloadThread, { threadId: side }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(side, "/status", { provider: claude }),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.isDefined(manual);
+          assert.isUndefined(manual!.delivery);
+        }),
+
+        Story.when(Thread.send(side, "follow up on claude")),
         Story.turnStarts(
           side,
           /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*follow up on claude/,

@@ -2748,14 +2748,8 @@ export const layer: Layer.Layer<
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
-          // Like history, the side chat context waits for a turn that sends a prompt.
-          const sideChatContext =
-            activeSideChatHandoff === undefined || compact || slashCommand
-              ? ""
-              : activeSideChatHandoff.summaryText;
-          // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
-          const restoredSideChatHandoff =
-            sideChatContext === "" || activeSideChatHandoff === undefined
+          const pendingSideChatHandoff =
+            activeSideChatHandoff === undefined
               ? undefined
               : (() => {
                   const { delivery: _delivery, ...pending } = activeSideChatHandoff;
@@ -2765,13 +2759,21 @@ export const layer: Layer.Layer<
                     toProviderThreadId: targetThread.id,
                   };
                 })();
+          const deferSideChatContext =
+            activeSideChatHandoff !== undefined && (compact || slashCommand);
+          // Like history, the side chat context waits for a turn that sends a prompt.
+          const sideChatContext =
+            activeSideChatHandoff === undefined || deferSideChatContext
+              ? ""
+              : activeSideChatHandoff.summaryText;
+          // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
               retryHandoffIds.has(handoff.id)
                 ? { ...handoff, status: "superseded" as const }
                 : handoff,
             ),
-            ...(restoredSideChatHandoff === undefined ? [] : [restoredSideChatHandoff]),
+            ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
           const context = [delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
@@ -2822,9 +2824,9 @@ export const layer: Layer.Layer<
                 ? Effect.all(
                     [
                       delivery.unsent,
-                      ...(restoredSideChatHandoff !== undefined &&
+                      ...(pendingSideChatHandoff !== undefined &&
                       activeSideChatHandoff?.delivery !== undefined
-                        ? [persistHandoff(restoredSideChatHandoff)]
+                        ? [persistHandoff(pendingSideChatHandoff)]
                         : []),
                     ],
                     { discard: true },
@@ -2847,22 +2849,26 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
-                  ...(sideChatContext === "" ||
-                  activeSideChatHandoff === undefined ||
-                  nativeThreadId == null
-                    ? []
-                    : [
-                        persistHandoff({
-                          ...activeSideChatHandoff,
-                          toProviderThreadId: targetThread.id,
-                          delivery: {
-                            nativeThreadId,
-                            status: "inline" as const,
-                            runId: run.id,
-                            itemIds: [],
-                          },
-                        }),
-                      ]),
+                  ...(deferSideChatContext &&
+                  pendingSideChatHandoff !== undefined &&
+                  activeSideChatHandoff?.delivery !== undefined
+                    ? [persistHandoff(pendingSideChatHandoff)]
+                    : sideChatContext === "" ||
+                        activeSideChatHandoff === undefined ||
+                        nativeThreadId == null
+                      ? []
+                      : [
+                          persistHandoff({
+                            ...activeSideChatHandoff,
+                            toProviderThreadId: targetThread.id,
+                            delivery: {
+                              nativeThreadId,
+                              status: "inline" as const,
+                              runId: run.id,
+                              itemIds: [],
+                            },
+                          }),
+                        ]),
                 ],
                 (record) =>
                   record.pipe(
