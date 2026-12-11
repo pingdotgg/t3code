@@ -11,6 +11,7 @@ import {
   type ProviderInteractionMode,
   type ProviderUserInputAnswers,
   type RunId,
+  type ScheduledTaskId,
   type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
@@ -97,6 +98,7 @@ interface SendOptions {
   readonly createdBy?: "user" | "agent";
   readonly creationSource?: "web" | "mcp" | "provider";
   readonly freshContext?: boolean;
+  readonly scheduledTaskId?: ScheduledTaskId;
 }
 
 const dispatchMessage = (
@@ -109,7 +111,7 @@ const dispatchMessage = (
     { readonly type: "message.dispatch" }
   >["dispatchMode"],
   options: SendOptions,
-): OrchestrationV2Command => ({
+): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> => ({
   type: "message.dispatch",
   commandId: ctx.nextCommandId(prefix),
   threadId,
@@ -118,6 +120,7 @@ const dispatchMessage = (
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
+  ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -136,6 +139,7 @@ export const Thread = {
       readonly modelSelection?: ModelSelection;
       readonly runtimeMode?: RuntimeMode;
       readonly interactionMode?: ProviderInteractionMode;
+      readonly worktreePath?: string;
     } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -152,7 +156,7 @@ export const Thread = {
         runtimeMode: options.runtimeMode ?? "full-access",
         interactionMode: options.interactionMode ?? "default",
         branch: null,
-        worktreePath: null,
+        worktreePath: options.worktreePath ?? null,
         createdBy: "user",
         creationSource: "web",
       }),
@@ -166,6 +170,23 @@ export const Thread = {
       Effect.succeed(
         dispatchMessage(ctx, tid, "send", text, { type: "start_immediately" }, options),
       ),
+  }),
+
+  continue: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "resume last interrupted run",
+    threadId,
+    build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
+      const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      const source = yield* orFail(
+        runs.findLast((run) => run.status === "interrupted"),
+        `Thread.continue: ${tid} has no interrupted run`,
+      );
+      return {
+        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
+        manualContinuationOfRunId: source.id,
+      };
+    }),
   }),
 
   queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({

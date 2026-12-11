@@ -5,6 +5,7 @@ import type {
   ProviderApprovalDecision,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ProviderUserInputAnswers,
@@ -18,6 +19,19 @@ interface CallViewBase {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly threadId: ThreadId;
+}
+
+interface OpenSessionCallView extends CallViewBase {
+  readonly providerSessionId: ProviderSessionId;
+}
+
+interface ResumeThreadCallView extends CallViewBase {
+  readonly providerThreadId: ProviderThreadId;
+  readonly nativeThreadId: string | undefined;
+}
+
+interface ResumeTurnCallView extends CallViewBase {
+  readonly providerThreadId: ProviderThreadId;
 }
 
 export interface StartTurnCallView extends CallViewBase {
@@ -71,6 +85,8 @@ export interface ApplyThreadTitleCallView extends CallViewBase {
 /** `threadId` is the fork's target thread. */
 export interface ForkThreadCallView extends CallViewBase {
   readonly sourceProviderThreadId: ProviderThreadId;
+  readonly sourceTurnOrdinal: number | undefined;
+  readonly sourceTurnOrdinals: ReadonlyArray<number>;
 }
 
 export interface StopSubagentCallView extends CallViewBase {
@@ -85,6 +101,9 @@ export interface UnloadThreadCallView extends CallViewBase {
 
 /** Per operation: what the story sees of a call, and what it may answer it with (`never` = nothing). */
 export interface ProviderOpSpec {
+  readonly openSession: { readonly view: OpenSessionCallView; readonly reply: never };
+  readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: never };
+  readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
   readonly steerTurn: { readonly view: SteerTurnCallView; readonly reply: never };
   readonly interruptTurn: { readonly view: InterruptTurnCallView; readonly reply: never };
@@ -142,6 +161,9 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     ...(instanceId === undefined ? {} : { instanceId }),
   });
   return {
+    openSession: op("openSession"),
+    resumeThread: op("resumeThread"),
+    resumeTurn: op("resumeTurn"),
     startTurn: op("startTurn"),
     steerTurn: op("steerTurn"),
     interruptTurn: op("interruptTurn"),

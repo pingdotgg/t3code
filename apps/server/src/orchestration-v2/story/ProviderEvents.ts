@@ -44,7 +44,7 @@ const providerTurn = (
   turn: StubTurn,
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
-): ProviderAdapter.ProviderAdapterV2Event => ({
+): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
   providerTurn: {
@@ -211,7 +211,7 @@ export const ProviderEvents = {
       }),
     ),
 
-  turnInterrupted: (threadId: ThreadId) =>
+  turnInterrupted: (threadId: ThreadId, options: { readonly promptDropped?: true } = {}) =>
     builder(
       threadId,
       "turn interrupted",
@@ -219,9 +219,13 @@ export const ProviderEvents = {
         const { runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const run = runs.find((candidate) => candidate.id === turn.runId);
         const now = yield* DateTime.now;
+        const interrupted = providerTurn(turn, "interrupted", now);
         return {
           events: [
-            providerTurn(turn, "interrupted", now),
+            {
+              ...interrupted,
+              providerTurn: { ...interrupted.providerTurn, ...options },
+            },
             {
               type: "turn.terminal",
               driver: turn.driver,
@@ -229,6 +233,7 @@ export const ProviderEvents = {
               providerTurnId: turn.providerTurnId,
               runOrdinal: turn.runOrdinal,
               status: "interrupted",
+              ...options,
               failure: null,
               threadDisposition: "reusable",
             },

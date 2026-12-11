@@ -46,6 +46,7 @@ import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProjectSetupScriptRunner from "../../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "../ProviderContinuationService.ts";
@@ -302,6 +303,10 @@ export function layerWithRegistry<Error>(
       store: ProjectionStore.ProjectionStoreV2Shape,
     ) => ProjectionStore.ProjectionStoreV2Shape;
     readonly managedPolicy?: ManagedPolicyDocument;
+    readonly worktreeSetup?: {
+      readonly pending: ThreadWorktreeRestore["Service"]["pendingSetup"];
+      readonly run: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
+    };
     /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
     readonly providerInstances?: Partial<
       ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
@@ -397,12 +402,13 @@ export function layerWithRegistry<Error>(
   const layerCommandReceiptStoreProvided = CommandReceiptStore.layer.pipe(
     Layer.provide(layerDatabase),
   );
+  const layerProviderInstances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
+    options.providerInstances ?? { getInstance: () => Effect.undefined },
+  );
   const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
-          options.providerInstances ?? { getInstance: () => Effect.undefined },
-        ),
+        layerProviderInstances,
         layerStores,
         layerEventSinkProvided,
         IdAllocator.layer,
@@ -493,16 +499,28 @@ export function layerWithRegistry<Error>(
         IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,
-        Layer.mock(ProviderAuthService.ProviderAuthService)({
-          tryHandlePromptCommand: () => Effect.succeed(false),
+        ProviderAuthService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerProviderInstances,
+              layerStores,
+              layerProviderSessionManagerProvided,
+            ),
+          ),
+        ),
+        Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+          runForThread:
+            options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" })),
         }),
         layerRunExecutionServiceProvided,
         layerRuntime,
         layerServerConfig,
         layerServerSettings,
-        Layer.mock(ThreadWorktreeRestore)({
+        Layer.succeed(ThreadWorktreeRestore, {
+          restore: () => Effect.void,
+          restoreLeased: () => Effect.void,
           markSetupPending: () => Effect.void,
-          pendingSetup: () => Effect.undefined,
+          pendingSetup: options.worktreeSetup?.pending ?? (() => Effect.undefined),
           setupDone: () => Effect.void,
           runSetupOnce: (_worktreePath, setup) => setup,
         }),

@@ -59,6 +59,9 @@ export const describeCall = (call: PendingCall): string =>
 export const make = (quiescence: QuiescenceTracker) => {
   let seq = 0;
   const buckets: Buckets = {
+    openSession: [],
+    resumeThread: [],
+    resumeTurn: [],
     startTurn: [],
     steerTurn: [],
     interruptTurn: [],

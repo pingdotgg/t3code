@@ -28,6 +28,9 @@ export interface StoryProviderConfig {
     readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
+  readonly scriptOpenSession?: boolean;
+  readonly scriptResumeThread?: boolean;
+  readonly supportsResumeTurn?: boolean;
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
 }
 
@@ -77,9 +80,16 @@ export const make = (input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     ...(input.config.needsOwnTurn === undefined ? {} : { needsOwnTurn: input.config.needsOwnTurn }),
     openSession: Effect.fn("Story.StubAdapter.openSession")(function* (session) {
+      const base = { instanceId, driver };
+      if (input.config.scriptOpenSession) {
+        yield* calls.suspend("openSession", {
+          ...base,
+          threadId: session.threadId,
+          providerSessionId: session.providerSessionId,
+        });
+      }
       const now = yield* DateTime.now;
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      const base = { instanceId, driver };
       const threadOf = (providerThread: OrchestrationV2ProviderThread) => ({
         ...base,
         threadId: providerThread.appThreadId ?? session.threadId,
@@ -111,6 +121,29 @@ export const make = (input: {
         updatedAt: at,
       });
 
+      const rememberTurn = (
+        turn:
+          | ProviderAdapter.ProviderAdapterV2TurnInput
+          | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+        startedAt: DateTime.Utc,
+      ) => {
+        turns.set(turn.threadId, {
+          threadId: turn.threadId,
+          instanceId,
+          driver,
+          providerSessionId: session.providerSessionId,
+          providerThreadId: turn.providerThread.id,
+          providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+          runId: turn.runId,
+          attemptId: turn.attemptId,
+          rootNodeId: turn.rootNodeId,
+          ordinal: turn.providerTurnOrdinal,
+          runOrdinal: turn.runOrdinal,
+          startedAt,
+          session: events,
+        });
+      };
+
       return {
         instanceId,
         driver,
@@ -129,7 +162,26 @@ export const make = (input: {
         },
         events: Stream.fromQueue(events),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
-        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+        resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
+          if (input.config.scriptResumeThread) {
+            yield* calls.suspend("resumeThread", {
+              ...threadOf(providerThread),
+              nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? undefined,
+            });
+          }
+          return providerThread;
+        }),
+        ...(input.config.supportsResumeTurn
+          ? {
+              resumeTurn: Effect.fn("Story.StubAdapter.resumeTurn")(function* (
+                turn: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+              ) {
+                const startedAt = yield* DateTime.now;
+                yield* calls.suspend("resumeTurn", threadOf(turn.providerThread));
+                rememberTurn(turn, startedAt);
+              }),
+            }
+          : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
           yield* calls.suspend("startTurn", {
@@ -142,21 +194,7 @@ export const make = (input: {
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
-          turns.set(turn.threadId, {
-            threadId: turn.threadId,
-            instanceId,
-            driver,
-            providerSessionId: session.providerSessionId,
-            providerThreadId: turn.providerThread.id,
-            providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-            runId: turn.runId,
-            attemptId: turn.attemptId,
-            rootNodeId: turn.rootNodeId,
-            ordinal: turn.providerTurnOrdinal,
-            runOrdinal: turn.runOrdinal,
-            startedAt,
-            session: events,
-          });
+          rememberTurn(turn, startedAt);
         }),
         steerTurn: (steer) =>
           calls
@@ -232,6 +270,10 @@ export const make = (input: {
             ...base,
             threadId: fork.targetThreadId,
             sourceProviderThreadId: fork.sourceProviderThread.id,
+            sourceTurnOrdinal: fork.sourceProviderTurns?.find(
+              (turn) => turn.id === fork.providerTurnId,
+            )?.ordinal,
+            sourceTurnOrdinals: (fork.sourceProviderTurns ?? []).map((turn) => turn.ordinal),
           });
           return (
             forked ??

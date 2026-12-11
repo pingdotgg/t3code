@@ -8,6 +8,10 @@ import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
+import type * as Scope from "effect/Scope";
+
+import type * as EventSink from "../EventSink.ts";
+import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type * as Orchestrator from "../Orchestrator.ts";
 import type * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
@@ -30,6 +34,8 @@ export type RejectionTag = Orchestrator.OrchestratorV2Error["_tag"];
 
 export interface ActionContext {
   readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
+  readonly eventSink: EventSink.EventSinkV2["Service"];
+  readonly sessions: ProviderSessionManager.ProviderSessionManagerV2["Service"];
   readonly recovery: ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService["Service"];
 }
 
@@ -65,7 +71,7 @@ export type Step =
       readonly label: string;
       readonly run: (
         ctx: ActionContext,
-      ) => Effect.Effect<unknown, Orchestrator.OrchestratorV2Error>;
+      ) => Effect.Effect<unknown, { readonly message: string }, Scope.Scope>;
     };
 
 /** Story steps may be grouped; the runner flattens groups so reports point at the inner step. */

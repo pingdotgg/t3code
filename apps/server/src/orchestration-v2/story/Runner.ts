@@ -28,6 +28,7 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
@@ -46,7 +47,11 @@ const STEP_TIMEOUT = "5 seconds";
  */
 const QUIET_TURNS = 16;
 
+type ReplayOptions = NonNullable<Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]>;
+
 export interface StoryOptions {
+  readonly providerInstances?: ReplayOptions["providerInstances"];
+  readonly worktreeSetup?: ReplayOptions["worktreeSetup"];
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
   readonly threadGroupsEnabled?: boolean;
@@ -94,6 +99,10 @@ const run = Effect.fn("Story.run")(function* (
         ProviderAdapterRegistry.layerFromAdapters(adapters),
         {
           databaseLayer: layerDatabase,
+          ...(options.providerInstances === undefined
+            ? {}
+            : { providerInstances: options.providerInstances }),
+          ...(options.worktreeSetup === undefined ? {} : { worktreeSetup: options.worktreeSetup }),
           runEffectWorker: false,
           runContinuationWorker: options.runContinuationWorker ?? true,
           ...(options.continueThreadsAfterServerUpdate === undefined
@@ -109,6 +118,7 @@ const run = Effect.fn("Story.run")(function* (
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);
   const worker = Context.get(runtime, EffectWorker.OrchestrationEffectWorkerV2);
+  const sessions = Context.get(runtime, ProviderSessionManager.ProviderSessionManagerV2);
   const recovery = Context.get(
     runtime,
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
@@ -160,6 +170,7 @@ const run = Effect.fn("Story.run")(function* (
     return FiberSet.run(
       workers,
       quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce()))).pipe(
+        Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
         Effect.asVoid,
         Effect.catchCause((cause) =>
           Effect.sync(() => {
@@ -334,7 +345,7 @@ const run = Effect.fn("Story.run")(function* (
       }
       case "Action": {
         yield* step
-          .run({ orchestrator, recovery })
+          .run({ orchestrator, recovery, eventSink, sessions })
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         return yield* settle;
       }
