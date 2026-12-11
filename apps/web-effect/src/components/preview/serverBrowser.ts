@@ -20,6 +20,15 @@ import * as Stream from "effect/Stream";
 import { BrowserAction } from "../../domain/preview.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
 
+/** apps/web's file chooser: the page's `<input type=file>` asked for files, answered by an upload. */
+export const FileChooser = Schema.Struct({
+  multiple: Schema.Boolean,
+  accept: Schema.String,
+  uploadUrl: Schema.String,
+  credentials: Schema.Boolean,
+});
+export type FileChooser = typeof FileChooser.Type;
+
 /** What the stream reports to the preview surface; frames stay on the canvas. */
 export const ServerBrowserEvent = UiSchema.TaggedEnum({
   ChangedConnection: { connected: Schema.Boolean },
@@ -35,6 +44,7 @@ export const ServerBrowserEvent = UiSchema.TaggedEnum({
   OpenedPopup: { tabId: Schema.String },
   CopiedPageText: { text: Schema.String },
   Downloaded: { fileName: Schema.String, url: Schema.String },
+  ChangedFileChooser: { chooser: Schema.NullOr(FileChooser) },
   NeededHostSetup: { need: Schema.Literals(["sandbox", "libraries"]), command: Schema.String },
   /** The server's browser cannot start (not installed, still installing, unsupported). */
   BrowserUnavailable: { reason: Schema.String },
@@ -267,6 +277,20 @@ export const StreamServerBrowser = Mount.makeStream(
                           }),
                         ),
                       onPopup: (tabId) => report(ServerBrowserEvent.OpenedPopup({ tabId })),
+                      onFileChooser: (chooser) =>
+                        report(
+                          ServerBrowserEvent.ChangedFileChooser({
+                            chooser:
+                              chooser === null
+                                ? null
+                                : {
+                                    multiple: chooser.multiple,
+                                    accept: chooser.accept,
+                                    uploadUrl: chooser.uploadUrl,
+                                    credentials: chooser.credentials,
+                                  },
+                          }),
+                        ),
                       onConnectedChange: (connected) => {
                         if (!connected) {
                           controller = "unclaimed";

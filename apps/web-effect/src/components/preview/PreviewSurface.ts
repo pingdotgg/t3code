@@ -1,10 +1,11 @@
 import { Command, Component, Mount, Renderer, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html";
 import {
   previewStreamControlLabel,
   previewStreamDownloadUrl,
   previewStreamHostSetupMessage,
+  uploadPreviewStreamFiles,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   clampFileAttachmentUploadBytes,
@@ -86,7 +87,12 @@ import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "
 import { PanelIcons } from "../panel/panelIcons.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { BrowserAction } from "../../domain/preview.ts";
-import { ServerBrowserCommand, ServerBrowserEvent, StreamServerBrowser } from "./serverBrowser.ts";
+import {
+  FileChooser,
+  ServerBrowserCommand,
+  ServerBrowserEvent,
+  StreamServerBrowser,
+} from "./serverBrowser.ts";
 import {
   BrowserHistoryEntry,
   browserHistoryKey,
@@ -295,6 +301,10 @@ export const PreviewSurfaceModel = Schema.Struct({
   /** Whether the desktop app draws this environment's tabs in its own webviews; null until known. */
   desktopHosted: Schema.NullOr(Schema.Boolean),
   tooltip: OpenTooltip,
+  /** The page's file picker, which this viewer answers while it has control. */
+  fileChooser: Schema.NullOr(FileChooser),
+  /** The chooser whose files are uploading, by its upload URL; the picker stays until it lands. */
+  uploadingChooser: Schema.NullOr(Schema.String),
   /** apps/web's annotation mode, while the page draws its picker. */
   picking: Schema.Boolean,
   /** What the last annotation left to say; it reached the composer otherwise. */
@@ -350,6 +360,10 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PickedMoreItem: { value: Schema.String },
   UpdatedPrompt: { value: Schema.String },
   PressedAnswerDialog: { accept: Schema.Boolean },
+  PressedChooseFiles: {},
+  PickedChooserFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  PressedCancelChooser: {},
+  SettledChooserUpload: { uploadUrl: Schema.String, failure: Schema.NullOr(Schema.String) },
   ReportedBrowser: { event: ServerBrowserEvent },
   PressedTryAgain: {},
   PressedSaveDownload: {},
@@ -512,6 +526,8 @@ export const PreviewSurfaceNoDeps = Html.component({
       desktopHosted: null,
       find: null,
       tooltip: null,
+      fileChooser: null,
+      uploadingChooser: null,
       picking: false,
       pickOutcome: null,
       recording: false,
@@ -803,6 +819,54 @@ export const PreviewSurfaceNoDeps = Html.component({
       $.evolve({
         ...command($.model, BrowserAction.AnswerDialog({ accept, promptText: $.model.promptText })),
       }),
+    PressedChooseFiles: ($) => {
+      const chooser = $.model.fileChooser;
+      if (chooser === null || $.model.uploadingChooser === chooser.uploadUrl) return $;
+      return $.run(
+        HtmlFiles.pick(
+          ({ files }) => PreviewSurfaceMessage.PickedChooserFiles({ files: [...files] }),
+          {
+            multiple: chooser.multiple,
+            accept: chooser.accept
+              .split(",")
+              .map((type) => type.trim())
+              .filter((type) => type.length > 0),
+          },
+        ),
+      );
+    },
+    PickedChooserFiles: ($, { files }) => {
+      const answer = files.length === 0 ? null : chooserAnswer($.model, files);
+      return answer === null
+        ? $
+        : $.evolve({ uploadingChooser: answer.uploadUrl }).run(answer.command);
+    },
+    PressedCancelChooser: ($) => {
+      const answer = chooserAnswer($.model, []);
+      return answer === null
+        ? $
+        : $.evolve({ uploadingChooser: answer.uploadUrl }).run(answer.command);
+    },
+    // A rejected upload leaves the page's chooser open, so it stays offered until one succeeds.
+    SettledChooserUpload: ($, { uploadUrl, failure }) => {
+      const step = $.evolve({
+        uploadingChooser: $.model.uploadingChooser === uploadUrl ? null : $.model.uploadingChooser,
+        ...(failure === null && $.model.fileChooser?.uploadUrl === uploadUrl
+          ? { fileChooser: null }
+          : {}),
+      });
+      if (failure === null) return step;
+      const m = messagesFor($.reads.i18n.locale);
+      return step.send(
+        Toast.Owner,
+        Toast.add({
+          id: "preview-file-chooser",
+          variant: "error",
+          title: m(msg("Could not send the files to the page")),
+          ...(failure.length > 0 ? { description: failure } : {}),
+        }),
+      );
+    },
     ReportedBrowser: ($, { event }) =>
       ServerBrowserEvent.match(event, {
         ChangedConnection: () => $.model,
@@ -821,6 +885,7 @@ export const PreviewSurfaceNoDeps = Html.component({
             CopyText.make({ text }),
           ),
         Downloaded: (download) => $.evolve({ download }),
+        ChangedFileChooser: ({ chooser }) => $.evolve({ fileChooser: chooser }),
         NeededHostSetup: (hostSetup) => $.evolve({ hostSetup }),
         BrowserUnavailable: ({ reason }) => $.evolve({ unavailable: reason }),
         RefusedAccess: () => $.evolve({ refused: true }),
@@ -1313,6 +1378,40 @@ export const PreviewSurfaceNoDeps = Html.component({
               .children(dialog.message, " ", m(msg("Take control to respond.")))
           : null;
 
+    const chooser = model.fileChooser;
+    const chooserBusy = chooser !== null && model.uploadingChooser === chooser.uploadUrl;
+    const chooserCard =
+      chooser !== null && controlling
+        ? h.div
+            .attr("role", "dialog")
+            .attr("aria-label", m(msg("Choose files for the page")))
+            .class(
+              "absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg",
+            )
+            .children(
+              h.p
+                .class("text-sm")
+                .children(
+                  chooser.multiple
+                    ? m(msg("The page asks for files."))
+                    : m(msg("The page asks for a file.")),
+                ),
+              h.div.class("flex justify-end gap-2").children(
+                Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  disabled: chooserBusy,
+                  onPress: PreviewSurfaceMessage.PressedCancelChooser(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  size: "sm",
+                  disabled: chooserBusy,
+                  onPress: PreviewSurfaceMessage.PressedChooseFiles(),
+                }).children(chooser.multiple ? m(msg("Choose files")) : m(msg("Choose file"))),
+              ),
+            )
+        : null;
+
     const unavailablePage =
       model.unavailable === null
         ? null
@@ -1475,6 +1574,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                           Mount.map((event) => PreviewSurfaceMessage.ReportedBrowser({ event })),
                         ),
                       )),
+            chooserCard,
             dialogCard,
             // apps/web's PreviewEmptyState over a blank tab's page, which stays connected under it.
             blank && page === null && !loading
@@ -1503,6 +1603,34 @@ export const PreviewSurfaceNoDeps = Html.component({
     );
   },
 });
+
+export const UploadChooserFiles = Command.make(
+  "t3/preview/UploadChooserFiles",
+  { args: { chooser: FileChooser, files: Schema.Array(Schema.instanceOf(File)) } },
+  ({ chooser, files }) =>
+    Effect.tryPromise({
+      try: () => uploadPreviewStreamFiles(chooser, files),
+      catch: (cause) => (cause instanceof Error ? cause.message : ""),
+    }).pipe(
+      Effect.match({
+        onSuccess: () =>
+          PreviewSurfaceMessage.SettledChooserUpload({
+            uploadUrl: chooser.uploadUrl,
+            failure: null,
+          }),
+        onFailure: (failure) =>
+          PreviewSurfaceMessage.SettledChooserUpload({ uploadUrl: chooser.uploadUrl, failure }),
+      }),
+    ),
+);
+
+/** apps/web's answerFileChooser: the upload of the files, or none to cancel, one at a time. */
+const chooserAnswer = (model: PreviewSurfaceModel, files: ReadonlyArray<File>) => {
+  const chooser = model.fileChooser;
+  return chooser === null || model.uploadingChooser === chooser.uploadUrl
+    ? null
+    : { uploadUrl: chooser.uploadUrl, command: UploadChooserFiles.make({ chooser, files }) };
+};
 
 const resizeCommand = (props: PreviewSurfaceProps, viewport: PreviewViewportSetting) =>
   AdjustPreview.make({
