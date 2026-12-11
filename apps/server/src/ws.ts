@@ -404,6 +404,7 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
+  sharedSessionsStatus?: Effect.Effect<SharedSessionStore.SharedSessionsStatus>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -470,11 +471,26 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  const lateSharedSessions =
+    config.sharedSessions === undefined && sharedSessionsStatus !== undefined
+      ? Stream.fromEffect(sharedSessionsStatus).pipe(
+          Stream.catchCause(() => Stream.empty),
+          Stream.filter((status) => status.enabled),
+          Stream.map((sharedSessions) => ({
+            type: "sharedSessionsResolved" as const,
+            sharedSessions,
+          })),
+        )
+      : Stream.empty;
+
   return Stream.merge(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(
+        lateRemoteOpenTargets,
+        Stream.merge(lateDirectEndpoints, Stream.merge(lateScratchRoot, lateSharedSessions)),
+      ),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -533,6 +549,10 @@ const withLateConfigDiscovery = <E, R>(
           }
           case "scratchRootResolved": {
             const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "sharedSessionsResolved": {
+            const next = { ...current, sharedSessions: event.sharedSessions };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -2474,6 +2494,7 @@ export const layerWsRpc = (
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          sharedSessionsStatus,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2485,6 +2506,12 @@ export const layerWsRpc = (
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            sharedSessionsStatus: Option.isSome(sharedSessions)
+              ? (options.deferOpenDiscovery
+                  ? sharedSessions.value.getCachedStatus().pipe(Effect.map(Option.getOrUndefined))
+                  : sharedSessions.value.getStatus()
+                ).pipe(Effect.orElseSucceed(() => undefined))
+              : Effect.undefined,
           },
           { concurrency: "unbounded" },
         );
@@ -2516,10 +2543,6 @@ export const layerWsRpc = (
               ? directEndpoints.resolveAvailable()
               : directEndpoints.resolve()),
         });
-
-        const sharedSessionsStatus = Option.isSome(sharedSessions)
-          ? yield* sharedSessions.value.getStatus().pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
 
         const newProjectsRoot = resolveServerNewProjectsRoot(currentSettings);
         return {
@@ -4695,6 +4718,7 @@ export const layerWsRpc = (
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
+                Option.isSome(sharedSessions) ? sharedSessions.value.getStatus() : undefined,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const events = Stream.concat(

@@ -148,6 +148,9 @@ describe("control plane sandboxes", () => {
       "sbx: cloning acme/api",
     ]);
     expect(events.slice(-2).map((event) => event.stage)).toEqual(["connecting", "ready"]);
+    expect(
+      plane.asked.filter((one) => one.path === "/v1/call").map((one) => one.body.argv),
+    ).toEqual([["profile", "ls", "--json"]]);
     const up = plane.asked.find((one) => one.path === "/v1/run");
     expect(up?.body).toEqual({
       profile: "team",
@@ -164,6 +167,72 @@ describe("control plane sandboxes", () => {
         "--json",
       ],
     });
+  });
+
+  it("skips preflight status queries when profile is explicit", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([
+            {
+              out: JSON.stringify({
+                sandbox: {
+                  workdir: "/work/api",
+                  s3EnvironmentId: asked.body.argv[1] === "fresh-box" ? "env-new" : "env-old",
+                },
+              }),
+            },
+            { exit: 0 },
+          ])
+        : listing(asked),
+    );
+
+    const created = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "new", name: "fresh-box", profile: "team" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    expect(created.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-new",
+      sandboxWorkdir: "/work/api",
+    });
+
+    const woken = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "existing", name: "api-fix", profile: "team" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    expect(woken.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-old",
+      sandboxWorkdir: "/work/api",
+    });
+    expect(plane.asked.map((one) => [one.path, one.body.profile, one.body.argv[0]])).toEqual([
+      ["/v1/run", "team", "up"],
+      ["/v1/run", "team", "up"],
+    ]);
+  });
+
+  it("falls back to single-profile ls only when waking with explicit profile omits workdir", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([{ out: '{"sandbox":{"s3EnvironmentId":"env-2"}}' }, { exit: 0 }])
+        : listing(asked),
+    );
+    const woken = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "existing", name: "api-fix", profile: "team" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    expect(woken.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-2",
+      sandboxWorkdir: "/work/api",
+    });
+    expect(plane.asked.map((one) => [one.path, one.body.profile, one.body.argv])).toEqual([
+      ["/v1/run", "team", ["up", "api-fix", "--no-open", "--json"]],
+      ["/v1/call", "team", ["ls", "--json"]],
+    ]);
   });
 
   it("wakes an existing sandbox with its own profile", async () => {

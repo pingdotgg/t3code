@@ -601,3 +601,40 @@ it.effect("reads, searches, and shows sessions from sbxctl knowledge-dir (SBX_SE
     }),
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("getCachedStatus returns None until resolveMode warms the cache, then returns Some", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "shared-sessions-cache-" });
+      const knowledgeDir = `${baseDir}/missing-knowledge`;
+      const envId = EnvironmentId.make("env-sandbox-cache");
+      const configProviderLayer = ConfigProvider.layer(
+        ConfigProvider.fromUnknown({ SBX_SESSIONS_DIR: knowledgeDir }),
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* SharedSessionStore;
+        const initialCached = yield* store.getCachedStatus();
+        assert.isTrue(Option.isNone(initialCached));
+
+        const resolved = yield* store.getStatus();
+        const warmedCached = yield* store.getCachedStatus();
+        assert.isTrue(Option.isSome(warmedCached));
+        if (Option.isSome(warmedCached)) {
+          assert.deepEqual(warmedCached.value, resolved);
+        }
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            sharedSessionsDir: "",
+            baseDir,
+            environmentId: envId,
+            label: "Sandbox",
+            threads: [],
+          }).pipe(Layer.provideMerge(configProviderLayer)),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

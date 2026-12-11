@@ -5,7 +5,11 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  runAtomCommand,
+  selectEnvironmentQueryData,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -48,6 +52,7 @@ import {
   type PreparedSandboxWorkspace,
   readSandboxDefaultProfileOverride,
   SandboxCancelledError,
+  sandboxEnvironment,
   streamSandboxEnsure,
   tryReuseConnectedSandboxWorkspace,
   waitForSandboxProvidersSettled,
@@ -371,8 +376,16 @@ async function ensureAndPrepareSandbox(input: {
           resolveSandboxTargetExplicitBranch(sandboxTarget, currentBranch),
         )
       : null;
+  const cachedExistingProfile =
+    sandboxTarget.mode === "existing" && !sandboxTarget.profile && sandboxTarget.sandboxName
+      ? (selectEnvironmentQueryData(
+          appAtomRegistry.get(sandboxEnvironment.status({ environmentId, input: {} })),
+        )?.sandboxes.find((candidate) => candidate.name === sandboxTarget.sandboxName)?.profile ??
+        null)
+      : null;
   const resolvedProfile =
     sandboxTarget.profile ||
+    cachedExistingProfile ||
     (sandboxTarget.mode === "new"
       ? resolvedProjectSettings?.sandboxProfile?.trim() || readSandboxDefaultProfileOverride()
       : null);
@@ -1242,11 +1255,16 @@ async function dispatchWakePromptToExistingThread(input: {
     input;
 
   let providers = readEnvironmentProviders(sandboxEnvironmentId) ?? [];
-  if (providers.length === 0) {
-    providers = await waitForSandboxProvidersSettled(sandboxEnvironmentId, controller.signal, {
-      preferredSelection: payload.selectedModelSelection,
-      preferredDriver: payload.selectedProviderDriverKind,
-    });
+  const preferredProviderQuery = {
+    preferredSelection: payload.selectedModelSelection,
+    preferredDriver: payload.selectedProviderDriverKind,
+  };
+  if (!areSandboxProvidersSettled(providers, preferredProviderQuery)) {
+    providers = await waitForSandboxProvidersSettled(
+      sandboxEnvironmentId,
+      controller.signal,
+      preferredProviderQuery,
+    );
   }
   if (controller.signal.aborted) {
     throw new SandboxCancelledError({});
@@ -1478,6 +1496,7 @@ async function executeWakeExistingSandbox(input: {
       hostEnvironmentId: input.hostEnvironmentId,
       sandboxName: input.sandboxName,
       sandboxEnvironmentId: input.sandboxEnvironmentId,
+      waitForProviders: false,
       signal: controller.signal,
       onEvent: (event) => {
         updateSandboxDispatchState(ownerKey, (previous) => ({
