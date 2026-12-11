@@ -14,7 +14,7 @@ export const extractPng = <Buffer extends ArrayBufferLike>(
   // reach IEND is skipped instead of ending the search.
   for (let start = 0; start < bytes.length; start += 1) {
     if (!startsSignature(start)) continue;
-    for (let chunk = start + PNG_SIGNATURE.length; chunk + 12 <= bytes.length; ) {
+    for (let chunk = start + PNG_SIGNATURE.length; chunk + 12 <= bytes.length;) {
       const end = chunk + 12 + view.getUint32(chunk);
       if (end > bytes.length) break;
       if (String.fromCharCode(...bytes.subarray(chunk + 4, chunk + 8)) === "IEND") {

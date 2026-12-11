@@ -14,7 +14,10 @@ function chunk(type: string, data: ReadonlyArray<number>): number[] {
     ...Array.from(type, (character) => character.charCodeAt(0)),
     ...data,
     // The CRC is not checked, so zeros stand in for it.
-    0, 0, 0, 0,
+    0,
+    0,
+    0,
+    0,
   ];
 }
 
@@ -33,7 +36,9 @@ describe("extractPng", () => {
     const bytes = new Uint8Array([
       ...new TextEncoder().encode("WARNING: multiple displays\n"),
       ...first,
-      0, 1, 2,
+      0,
+      1,
+      2,
     ]);
     expect(extractPng(bytes)).toEqual(first);
   });
@@ -42,8 +47,14 @@ describe("extractPng", () => {
     // The first signature claims a chunk longer than the rest of the buffer.
     const notAnImage = new Uint8Array([
       ...PNG_SIGNATURE,
-      0x7f, 0xff, 0xff, 0xff,
-      0x49, 0x48, 0x44, 0x52,
+      0x7f,
+      0xff,
+      0xff,
+      0xff,
+      0x49,
+      0x48,
+      0x44,
+      0x52,
     ]);
     const bytes = new Uint8Array([...notAnImage, ...first]);
     expect(extractPng(bytes)).toEqual(first);
