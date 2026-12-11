@@ -374,7 +374,7 @@ it.effect("keeps tracked changes when untracked files fail, and a refresh reads 
   }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, TrackedFirstDiffFiles))),
 );
 
-it.effect("opens one tool call's edit as its own diff, named as its provider recorded it", () =>
+it.effect("opens one tool call's edit as its own diff, named relative to the workspace", () =>
   Effect.gen(function* () {
     // Providers record an edit's hunk under the file's absolute path.
     const edit = (id: string, line: string) => ({
@@ -398,10 +398,8 @@ it.effect("opens one tool call's edit as its own diff, named as its provider rec
     });
 
     yield* play.expect(HtmlLocator.role("button", { name: "Diff scope: Tool call" })).toExist();
-    // As apps/web, only that edit shows, under the path its provider recorded.
-    yield* play
-      .expect(HtmlLocator.role("region", { name: "/repo/codething-mvp/src/math.ts" }))
-      .toHaveCount(1);
+    // As apps/web, only that edit shows, its absolute path named relative to the workspace.
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.ts" })).toHaveCount(1);
   }).pipe(Effect.provide(testLayer)),
 );
 
