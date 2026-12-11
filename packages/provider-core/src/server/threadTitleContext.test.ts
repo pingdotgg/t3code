@@ -26,10 +26,13 @@ describe("thread title context", () => {
   });
 
   it("keeps a user's scope change despite long assistant output", () => {
+    const scopeChange = `Focus on pairing expiry instead. Keep remote access working. ${"Spec detail. ".repeat(110)}`;
     const result = formatThreadTitleContext([
       { role: "user", text: "Review QR sharing" },
       { role: "assistant", text: "Old findings. ".repeat(2_000) },
-      { role: "user", text: "Focus on pairing expiry instead. Keep remote access working." },
+      { role: "user", text: scopeChange },
+      { role: "assistant", text: "Plan details. ".repeat(2_000) },
+      { role: "assistant", text: "Review details. ".repeat(2_000) },
       { role: "assistant", text: "Implementation details. ".repeat(2_000) },
       {
         role: "user",
@@ -54,9 +57,7 @@ describe("thread title context", () => {
     ).toBe("USER:\nAudit the reconnect backoff");
     expect(result.message.length).toBeLessThanOrEqual(8_000);
     expect(result.message).toContain("USER:\nReview QR sharing");
-    expect(result.message).toContain(
-      "USER:\nFocus on pairing expiry instead. Keep remote access working.",
-    );
+    expect(result.message).toContain(`USER:\n${scopeChange.trim()}`);
     expect(result.message).toContain("USER:\nMerge it when green.");
     expect(result.message).toContain("ASSISTANT:\nImplementation details.");
   });
