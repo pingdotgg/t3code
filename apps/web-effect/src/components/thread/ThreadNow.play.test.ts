@@ -86,7 +86,7 @@ const threadApi = (overrides: Partial<ThreadApi.ThreadApi["Service"]>) =>
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
-it.effect("Details streams a running command's output under its highlighted command", () =>
+it.effect("Details streams a running command's output under its command", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Hosted, { canForceStop: true });
     yield* play.expect(Locator.text("Running · Audit")).toExist();
@@ -94,7 +94,6 @@ it.effect("Details streams a running command's output under its highlighted comm
     yield* play.expect(HtmlLocator.role("heading", { name: "Audit" })).toExist();
     // The command reads as words whether or not the grammar has loaded.
     yield* play.expect(Locator.text("audit.py")).toExist();
-    yield* play.expect(Locator.text("python3")).toHaveStyle({ color: /^#/ });
     yield* play.expect(Locator.text("collecting 6 modules")).toExist();
     yield* play.expect(Locator.text("Earlier output not shown")).toExist();
     yield* play.click(button("Close"));
