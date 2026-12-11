@@ -3049,14 +3049,6 @@
   "c99e8d1021a90ea8": "Não foi possível cancelar o registro do servidor",
   "6f56ff5d7cff7b06": [["message"], "\n\nID do trace: ", ["traceId"]],
   "69ab232e17f6e4b2": "Cancelar registro",
-  "9c8411f7f834de25": "Cancelar o registro do servidor?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” será removido desta conta. O acesso ao ",
-    ["product"],
-    " será revogado, qualquer túnel gerenciado será removido e um espaço de host ficará disponível. As conexões locais nos seus dispositivos não são alteradas."
-  ],
   "5bd53cc3c8ecec50": "Carregando ambientes",
   "4c233923f48b1abf": "Nenhum servidor registrado",
   "a82f6e5f21e1a8d8": [

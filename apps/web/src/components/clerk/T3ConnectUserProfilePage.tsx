@@ -105,8 +105,8 @@ function T3ConnectEnvironmentRow(props: {
               </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
+                  This removes it from every device on your T3 Connect account. Routes found or
+                  paired through T3 Connect go with it. Other routes on this device stay.
                 </T>
               </p>
               <div className="mt-4 flex justify-end gap-2">

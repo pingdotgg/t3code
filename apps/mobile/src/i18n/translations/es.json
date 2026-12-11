@@ -3056,14 +3056,6 @@
   "c99e8d1021a90ea8": "No se pudo dar de baja el servidor",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de traza: ", ["traceId"]],
   "69ab232e17f6e4b2": "Dar de baja",
-  "9c8411f7f834de25": "¿Dar de baja el servidor?",
-  "b6156f7ff674672f": [
-    "«",
-    ["environment"],
-    "» se quitará de esta cuenta. Se revocará el acceso a ",
-    ["product"],
-    ", se quitará cualquier túnel gestionado y quedará libre un espacio de host. Las conexiones locales de tus dispositivos no cambian."
-  ],
   "5bd53cc3c8ecec50": "Cargando entornos",
   "4c233923f48b1abf": "No hay servidores registrados",
   "a82f6e5f21e1a8d8": [

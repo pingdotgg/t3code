@@ -3010,14 +3010,6 @@
   "c99e8d1021a90ea8": "Could not deregister server",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace ID: ", ["traceId"]],
   "69ab232e17f6e4b2": "Deregister",
-  "9c8411f7f834de25": "Deregister server?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” will be removed from this account. ",
-    ["product"],
-    " access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed."
-  ],
   "5bd53cc3c8ecec50": "Loading environments",
   "4c233923f48b1abf": "No servers registered",
   "a82f6e5f21e1a8d8": [

@@ -3023,14 +3023,6 @@
   "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace-ID: ", ["traceId"]],
   "69ab232e17f6e4b2": "Abmelden",
-  "9c8411f7f834de25": "Server abmelden?",
-  "b6156f7ff674672f": [
-    "„",
-    ["environment"],
-    "“ wird aus diesem Konto entfernt. Der ",
-    ["product"],
-    "-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
-  ],
   "5bd53cc3c8ecec50": "Umgebungen werden geladen",
   "4c233923f48b1abf": "Keine Server registriert",
   "a82f6e5f21e1a8d8": [

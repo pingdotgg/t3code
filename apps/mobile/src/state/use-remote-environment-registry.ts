@@ -13,7 +13,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
-import { deregisterManagedRelayEnvironmentCommand } from "../features/cloud/managedRelayState";
+import {
+  deregisterManagedRelayEnvironmentCommand,
+  refreshManagedRelayEnvironments,
+} from "../features/cloud/managedRelayState";
 import { m } from "../i18n/messages";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
@@ -50,8 +53,9 @@ async function removeFromT3Connect(target: {
     { reportFailure: false },
   );
   if (isAtomCommandInterrupted(result)) return;
-  // A failed request may still have removed it, so the list reloads either way.
+  // A failed request may still have removed it, so both lists reload either way.
   void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+  refreshManagedRelayEnvironments();
   if (AsyncResult.isSuccess(result)) {
     if (!result.value) {
       Dialog.alert(

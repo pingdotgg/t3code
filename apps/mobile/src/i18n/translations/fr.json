@@ -3073,14 +3073,6 @@
   "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de trace : ", ["traceId"]],
   "69ab232e17f6e4b2": "Désinscrire",
-  "9c8411f7f834de25": "Désinscrire le serveur ?",
-  "b6156f7ff674672f": [
-    "« ",
-    ["environment"],
-    " » sera retiré de ce compte. L’accès ",
-    ["product"],
-    " sera révoqué, tout tunnel géré sera supprimé et un emplacement d’hôte sera libéré. Les connexions locales sur vos appareils ne sont pas modifiées."
-  ],
   "5bd53cc3c8ecec50": "Chargement des environnements",
   "4c233923f48b1abf": "Aucun serveur inscrit",
   "a82f6e5f21e1a8d8": [

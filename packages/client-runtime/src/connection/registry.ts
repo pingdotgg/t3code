@@ -960,17 +960,15 @@ export const make = Effect.gen(function* () {
     }
   }, reconcileLock.withPermits(1));
 
-  /** Callers hold its lease lock. `detach` keeps local data, the pin and the on/off choice. */
+  /**
+   * Callers hold its lease lock and pass the entry `userEntry` returned. `detach` keeps local
+   * data, the pin and the on/off choice.
+   */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
-    environmentId: EnvironmentId,
+    entry: ConnectionCatalogEntry,
     options?: { readonly detach?: boolean },
   ) {
-    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
-      return yield* new PlatformEnvironmentRemovalError({
-        environmentId,
-      });
-    }
-    const entry = yield* getEntry(environmentId);
+    const environmentId = entry.target.environmentId;
 
     const detach = options?.detach === true;
     yield* pullRequestRoutingPermissions.forget(environmentId);
@@ -1022,7 +1020,8 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         // Checked under the lock, so a T3 Connect route saved meanwhile is never removed with it.
-        if (hasConnectOwnedRoute(yield* userEntry(environmentId))) {
+        const entry = yield* userEntry(environmentId);
+        if (hasConnectOwnedRoute(entry)) {
           return yield* new ConnectionBlockedError({
             reason: "configuration",
             ...translatableDetail(
@@ -1030,7 +1029,7 @@ export const make = Effect.gen(function* () {
             ),
           });
         }
-        yield* removeLocked(environmentId);
+        yield* removeLocked(entry);
       }),
     );
   });
@@ -1129,7 +1128,7 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* removeLocked(environmentId);
+        if (remaining.length === 0) return yield* removeLocked(entry);
         yield* replaceRoutesLocked(entry, remaining);
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
@@ -1199,7 +1198,7 @@ export const make = Effect.gen(function* () {
       const routes = connectionRoutes(entry);
       const remaining = routesAfterSignOut(routes);
       if (remaining.length === routes.length) return;
-      if (remaining.length === 0) return yield* removeLocked(environmentId, options);
+      if (remaining.length === 0) return yield* removeLocked(entry, options);
       yield* replaceRoutesLocked(entry, remaining);
     },
   );

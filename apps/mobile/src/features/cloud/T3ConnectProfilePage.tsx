@@ -47,9 +47,10 @@ function endpointLabel(
 }
 
 function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
-  const title = m(msg("Deregister server?"));
+  // The same words as the Settings confirmation, so both surfaces say what goes.
+  const title = m(msg`Remove ${{ name: environment.label }} from ${{ connect: "T3 Connect" }}?`);
   const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+    msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Routes found or paired through ${{ connect: "T3 Connect" }} go with it. Other routes on this device stay.`,
   );
   Dialog.confirm({
     title,

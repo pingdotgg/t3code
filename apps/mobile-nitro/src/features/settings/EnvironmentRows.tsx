@@ -40,6 +40,7 @@ import {
   cloudAccountAtom,
   connectRelayEnvironment,
   deregisterRelayEnvironment,
+  managedRelayQueries,
   relayEnvironmentDiscovery,
 } from "../../state/cloud.ts";
 import {
@@ -165,8 +166,9 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
       linkedAt,
     });
     if (isAtomCommandInterrupted(result)) return false;
-    // A failed request may still have removed it, so the list reloads either way.
+    // A failed request may still have removed it, so both lists reload either way.
     void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
     if (result._tag === "Success") {
       if (!result.value) {
         await showAlert(

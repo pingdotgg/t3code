@@ -3030,14 +3030,6 @@
   "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
   "6f56ff5d7cff7b06": [["message"], "\n\nSpårnings-id: ", ["traceId"]],
   "69ab232e17f6e4b2": "Avregistrera",
-  "9c8411f7f834de25": "Avregistrera servern?",
-  "b6156f7ff674672f": [
-    "”",
-    ["environment"],
-    "” tas bort från det här kontot. Åtkomsten till ",
-    ["product"],
-    " återkallas, en eventuell hanterad tunnel tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte."
-  ],
   "5bd53cc3c8ecec50": "Läser in miljöer",
   "4c233923f48b1abf": "Inga servrar registrerade",
   "a82f6e5f21e1a8d8": [
