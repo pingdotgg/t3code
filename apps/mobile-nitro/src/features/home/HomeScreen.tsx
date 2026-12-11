@@ -70,7 +70,6 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { msg } from "gt-i18n";
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -437,7 +436,7 @@ function ChatsStartupTrace() {
   const focused = useIsFocused();
   const threadShellSync = useAtomValue(threadShellSyncAtom);
   // This sibling's effect runs after ChatsContent submits its rows.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focused) return;
     for (const { environmentId, registration } of threadShellSync.live) {
       markEnvironmentShellSubmitted(environmentId, registration);
@@ -1182,8 +1181,10 @@ function ChatsContent() {
   const hiddenSettledCount = layout.hiddenSettledCount;
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
 
-  // Chats stays mounted under a thread. Submit rows only when Chats is visible.
-  useEffect(() => {
+  // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
+  // hands rows known at mount to the list in the commit that mounts it; the list applies them in
+  // a microtask, so they draw in the same frame instead of a scheduler turn later.
+  useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
     // A recalled search has no other visible sign, so its chip shows on Android too.

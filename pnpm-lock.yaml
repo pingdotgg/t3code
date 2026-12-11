@@ -6,6 +6,9 @@ importers:
   .:
     configDependencies: {}
     packageManagerDependencies:
+      '@pnpm/exe':
+        specifier: 12.26.0
+        version: 12.26.0
       pnpm:
         specifier: 12.26.0
         version: 12.26.0
@@ -100,6 +103,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@pnpm/exe@12.26.0':
+    resolution: {integrity: sha512-sDQpHj6oNTPfNOpGiYXmNSrHR8cTxgbe/erQW3DvUkuI0ewEJ6rcV/NHo8npMM6WM00aZl3svSlpSgWRFZGtNw==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   pnpm@12.26.0:
     resolution: {integrity: sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ==}
     engines: {node: '>=18'}
@@ -154,6 +162,25 @@ snapshots:
 
   '@pnpm/exe.win32-x64@12.26.0':
     optional: true
+
+  '@pnpm/exe@12.26.0':
+    optionalDependencies:
+      '@pnpm/exe.android-arm64': 12.26.0
+      '@pnpm/exe.android-x64': 12.26.0
+      '@pnpm/exe.darwin-arm64': 12.26.0
+      '@pnpm/exe.darwin-x64': 12.26.0
+      '@pnpm/exe.freebsd-x64': 12.26.0
+      '@pnpm/exe.linux-arm64': 12.26.0
+      '@pnpm/exe.linux-arm64-musl': 12.26.0
+      '@pnpm/exe.linux-loong64': 12.26.0
+      '@pnpm/exe.linux-ppc64': 12.26.0
+      '@pnpm/exe.linux-riscv64': 12.26.0
+      '@pnpm/exe.linux-s390x': 12.26.0
+      '@pnpm/exe.linux-x64': 12.26.0
+      '@pnpm/exe.linux-x64-musl': 12.26.0
+      '@pnpm/exe.netbsd-x64': 12.26.0
+      '@pnpm/exe.win32-arm64': 12.26.0
+      '@pnpm/exe.win32-x64': 12.26.0
 
   pnpm@12.26.0:
     optionalDependencies:
@@ -417,11 +444,11 @@ patchedDependencies:
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
-  '@legendapp/list@3.9.0': c25646442029896901845e418ade4eaebb33cc101dc3bb4a38201f6923cf5e67
+  '@legendapp/list@3.9.0': 3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
   '@pierre/diffs@1.7.0-beta.4': 4a3b0ade235b33e36d889a3839aa1e844b443e9e3f4b51aa585d4b9824460f30
-  '@react-native-menu/menu@2.0.0': 6872ba71b9847c5a0210b1b896923dadc3860faedfe28d9f062bcedfe786ef1d
+  '@react-native-menu/menu@2.0.0': 931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3
   '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.0': 990d575444c4af2ce8218b3b7a8280fe244c03abbdb32b822a2e862f791dbf42
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
@@ -445,7 +472,7 @@ patchedDependencies:
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   nitro-ui-cli@0.4.0: c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2
   nitro-ui-dev@0.4.0: b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5
-  nitro-ui-navigation@0.4.0: cf8c287e4557257aa6574eff3fe4940deb728d9be3f1b75a6b1850c072a67431
+  nitro-ui-navigation@0.4.0: accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1
   nitro-ui-renderer@0.4.0: f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b
   node-pty@1.2.0-beta.15: ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
@@ -465,8 +492,8 @@ importers:
         specifier: 1.2.0
         version: 1.2.0
       '@effect/tsgo':
-        specifier: 0.67.1
-        version: 0.67.1
+        specifier: 0.76.2
+        version: 0.76.2
       '@shadcn/lint':
         specifier: 0.1.5
         version: 0.1.5
@@ -645,7 +672,7 @@ importers:
         version: 5.4.6
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=c25646442029896901845e418ade4eaebb33cc101dc3bb4a38201f6923cf5e67)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@material/material-color-utilities':
         specifier: 0.3.0
         version: 0.3.0
@@ -657,7 +684,7 @@ importers:
         version: 0.5.0
       '@react-native-menu/menu':
         specifier: 2.0.0
-        version: 2.0.0(patch_hash=6872ba71b9847c5a0210b1b896923dadc3860faedfe28d9f062bcedfe786ef1d)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 2.0.0(patch_hash=931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@react-navigation/elements':
         specifier: 2.9.45
         version: 2.9.45(@react-navigation/native@7.5.1(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -1000,7 +1027,7 @@ importers:
         version: 0.4.0(@types/react@19.3.0)
       nitro-ui-navigation:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=cf8c287e4557257aa6574eff3fe4940deb728d9be3f1b75a6b1850c072a67431)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.4.0
         version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
@@ -1356,7 +1383,7 @@ importers:
         version: 5.3.0
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=c25646442029896901845e418ade4eaebb33cc101dc3bb4a38201f6923cf5e67)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -2900,8 +2927,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/tailscale
       agent-device:
-        specifier: 0.21.41
-        version: 0.21.41(ai@7.0.187(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.0.187(zod@4.6.7))
       e2e:
         specifier: 0.24.0
         version: 0.24.0(ai@7.0.187(zod@4.6.7))
@@ -4305,43 +4332,43 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
-  '@effect/tsgo-darwin-arm64@0.67.1':
-    resolution: {integrity: sha512-q10xwD2s+KvZEwbY5OHGSmfAp9Is4e/a7PS4NiUVnvGnPOCbjOMEbVrYjOImy5uawPAa1CVA+55qxCv4ctaw4g==}
+  '@effect/tsgo-darwin-arm64@0.76.2':
+    resolution: {integrity: sha512-VBuxqd6cdvO5cyvFCom8BXaT2sFzevTndkwVCzthTw3zbEqN9hiZ6cBvARspx8rNbEPuywyogeF1l9T9ihqCXg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@effect/tsgo-darwin-x64@0.67.1':
-    resolution: {integrity: sha512-6vHV1lqPTFT8mUkO6+x5qlKa7Cycs7QVR1JMLTTJdL2GeV2xrIQdj/U+JEmFH/pt0X9BJoFFYsy4tOQocF9HpQ==}
+  '@effect/tsgo-darwin-x64@0.76.2':
+    resolution: {integrity: sha512-XK4J8Tc9CysGC5SA5pNIrz4riPI8FBBY/yONx+9U+Y0xw/eA7Ysc8j9Tg7cVTg1R9Pt9IzAG0V3AQmS4tsM4rQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@effect/tsgo-linux-arm64@0.67.1':
-    resolution: {integrity: sha512-T3Jr6KCgNazyH4D9mv4ppXNKi6omMxLrPd0TjoYpYWcR/22F2rsPNXRDNobtfviEhGXedYoaoV+emQA75mFLGA==}
+  '@effect/tsgo-linux-arm64@0.76.2':
+    resolution: {integrity: sha512-5d4qdTEawQHZWTqVtb2TzzWnAg24HqnAEO4tFmwGthiBXayyeHryQs8DN5KDwjDmiEjdP3G/1uhHBPe1IzVLJA==}
     cpu: [arm64]
     os: [linux]
 
-  '@effect/tsgo-linux-arm@0.67.1':
-    resolution: {integrity: sha512-uAQXWk1j7ablFOIZrgA2zK8FfwGZC4jkDbSqqrWs+zn1XvaKjJ969oemZBm6XrDu/QEVl0+OgRMvNEfJNm5rTg==}
+  '@effect/tsgo-linux-arm@0.76.2':
+    resolution: {integrity: sha512-VPPAUQPM/h9HkUI18WxV81alLXoUPSHfKtd+onWSVU5ZraWrjCUzLoSGLG0O+uUlD7uPlydqpTrUtqSmZVIWFA==}
     cpu: [arm]
     os: [linux]
 
-  '@effect/tsgo-linux-x64@0.67.1':
-    resolution: {integrity: sha512-oH4bOpPE6dFEtSmAHG/vH987Fnd+ToVc4KUFMeIhHQQKU6FPl+88Kb07v1oTAS9Ccrxx54JOQ3weyUK/ItwtdQ==}
+  '@effect/tsgo-linux-x64@0.76.2':
+    resolution: {integrity: sha512-DAdAE4ptbJ183ZJsXdrXdv2K9S8kg5DCn6e9ek48iI6LgpYKI+/VYSFBB5YeamAtl+ObU2EfEgDGonjIDI5KDA==}
     cpu: [x64]
     os: [linux]
 
-  '@effect/tsgo-win32-arm64@0.67.1':
-    resolution: {integrity: sha512-UnCxYSV3lucGadi5lp2L/ToO23UOibL1fus9QAw04EQKGRa6OZh14MwAQZA5QFXbusFqz6KzlRsKVgdHkWMI/w==}
+  '@effect/tsgo-win32-arm64@0.76.2':
+    resolution: {integrity: sha512-4UJSN+1xAIgMFyDACPEyxTJvf7cRm0Rq7Hs+45gOVAFGUNE6MMvNP7Xb4xJcxC1bO97TQkgor4popWFkWGdRUA==}
     cpu: [arm64]
     os: [win32]
 
-  '@effect/tsgo-win32-x64@0.67.1':
-    resolution: {integrity: sha512-tVRKDyrVCVpCARN/6YSBY8QAykU8VArgS854N3O/Y5Ukl9VWnatPH9r8laEHxmgEl+xHcc/tNz8VtaCzolcVJA==}
+  '@effect/tsgo-win32-x64@0.76.2':
+    resolution: {integrity: sha512-hXWzKVJWGQsNwYEaphRvykvf+AiIHqMiI+j+HdII11VOdjtCfxQhH/T6TuFKY8+83PfGPjV+QuQ/T4fOW1NxsQ==}
     cpu: [x64]
     os: [win32]
 
-  '@effect/tsgo@0.67.1':
-    resolution: {integrity: sha512-rQLQ3vAStYEPQX3+gCv4AM9ehhmJjWYwY9itqFKVs9NEtRQg6msKH6qo9VYebikDPUDiKOaJJwQAeRcYeybCug==}
+  '@effect/tsgo@0.76.2':
+    resolution: {integrity: sha512-IzF38vGxb71R1kAHDkYlQKxgVDtA0DbFJQI5sj9DG2tW6KSSy2lCNa8wHojw9NfBGaMCqLT3vIAhkX10kNuHRg==}
     hasBin: true
 
   '@effect/vitest@4.2.0':
@@ -8990,8 +9017,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.21.41:
-    resolution: {integrity: sha512-VQMYEXzcNBwCPLrWHDM0ic1pWD+GroWukj0jHCzS9zob9eeHSVYJTVSgydLaDn2c2aMH3NuCHr1vLvZ2Bgl7Uw==}
+  agent-device@0.22.0:
+    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -16409,36 +16436,36 @@ snapshots:
     dependencies:
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
 
-  '@effect/tsgo-darwin-arm64@0.67.1':
+  '@effect/tsgo-darwin-arm64@0.76.2':
     optional: true
 
-  '@effect/tsgo-darwin-x64@0.67.1':
+  '@effect/tsgo-darwin-x64@0.76.2':
     optional: true
 
-  '@effect/tsgo-linux-arm64@0.67.1':
+  '@effect/tsgo-linux-arm64@0.76.2':
     optional: true
 
-  '@effect/tsgo-linux-arm@0.67.1':
+  '@effect/tsgo-linux-arm@0.76.2':
     optional: true
 
-  '@effect/tsgo-linux-x64@0.67.1':
+  '@effect/tsgo-linux-x64@0.76.2':
     optional: true
 
-  '@effect/tsgo-win32-arm64@0.67.1':
+  '@effect/tsgo-win32-arm64@0.76.2':
     optional: true
 
-  '@effect/tsgo-win32-x64@0.67.1':
+  '@effect/tsgo-win32-x64@0.76.2':
     optional: true
 
-  '@effect/tsgo@0.67.1':
+  '@effect/tsgo@0.76.2':
     optionalDependencies:
-      '@effect/tsgo-darwin-arm64': 0.67.1
-      '@effect/tsgo-darwin-x64': 0.67.1
-      '@effect/tsgo-linux-arm': 0.67.1
-      '@effect/tsgo-linux-arm64': 0.67.1
-      '@effect/tsgo-linux-x64': 0.67.1
-      '@effect/tsgo-win32-arm64': 0.67.1
-      '@effect/tsgo-win32-x64': 0.67.1
+      '@effect/tsgo-darwin-arm64': 0.76.2
+      '@effect/tsgo-darwin-x64': 0.76.2
+      '@effect/tsgo-linux-arm': 0.76.2
+      '@effect/tsgo-linux-arm64': 0.76.2
+      '@effect/tsgo-linux-x64': 0.76.2
+      '@effect/tsgo-win32-arm64': 0.76.2
+      '@effect/tsgo-win32-x64': 0.76.2
 
   '@effect/vitest@4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)':
     dependencies:
@@ -17697,7 +17724,7 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.6':
     optional: true
 
-  '@legendapp/list@3.9.0(patch_hash=c25646442029896901845e418ade4eaebb33cc101dc3bb4a38201f6923cf5e67)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@legendapp/list@3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       use-sync-external-store: 1.7.0(react@19.3.0)
@@ -18713,7 +18740,7 @@ snapshots:
       prompts: 2.4.2
       tinyexec: 1.3.1
 
-  '@react-native-menu/menu@2.0.0(patch_hash=6872ba71b9847c5a0210b1b896923dadc3860faedfe28d9f062bcedfe786ef1d)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@react-native-menu/menu@2.0.0(patch_hash=931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
@@ -20462,7 +20489,7 @@ snapshots:
     optionalDependencies:
       ai: 7.0.187(zod@4.6.7)
 
-  agent-device@0.21.41(ai@7.0.187(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.0.187(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.187(zod@4.6.7)
 
@@ -25257,7 +25284,7 @@ snapshots:
       nitro-ui-harness: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-layout: 0.4.0
       nitro-ui-layout-starlight: 0.4.0
-      nitro-ui-navigation: 0.4.0(patch_hash=cf8c287e4557257aa6574eff3fe4940deb728d9be3f1b75a6b1850c072a67431)(@types/react@19.3.0)
+      nitro-ui-navigation: 0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0)
       nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
       nitro-ui-runtime: 0.4.0
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -25353,7 +25380,7 @@ snapshots:
 
   nitro-ui-layout@0.4.0: {}
 
-  nitro-ui-navigation@0.4.0(patch_hash=cf8c287e4557257aa6574eff3fe4940deb728d9be3f1b75a6b1850c072a67431)(@types/react@19.3.0):
+  nitro-ui-navigation@0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5

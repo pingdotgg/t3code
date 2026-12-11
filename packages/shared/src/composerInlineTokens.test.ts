@@ -4,6 +4,7 @@ import {
   collectComposerInlineTokens as collectWithoutMath,
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
+  composerMathRanges,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -49,6 +50,33 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Budget is $20k tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
+    expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
+      [],
+    );
+    expect(collectComposerInlineTokens("Budget is $50-100k, or $5k-10k now")).toEqual([]);
+    // A stashed or recalled prompt ending in a price range comes back without a stray space.
+    expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
+      "Budget is $50-100k",
+    );
+  });
+
+  it("reads skills after full-width punctuation or spaces as skills, not as a formula", () => {
+    const sources = (text: string) => collectComposerInlineTokens(text).map(({ source }) => source);
+    expect(sources("请用 $review，$council ")).toEqual(["$review", "$council"]);
+    expect(sources("请用（$review）和（$council） ")).toEqual(["$review", "$council"]);
+    expect(sources("预算$100，$review ")).toEqual(["$review"]);
+    expect(sources("请用 $review\u3000$council ")).toEqual(["$review", "$council"]);
+    const formulas = composerMathRanges(
+      "   （$a + b$）和（$c + d$），$x$，$y$，$（¥z）$",
+      markdownMathRanges,
+    );
+    expect(formulas.map(({ source }) => source)).toEqual([
+      "$a + b$",
+      "$c + d$",
+      "$x$",
+      "$y$",
+      "$（¥z）$",
+    ]);
   });
 
   it("does not convert incomplete trailing tokens", () => {

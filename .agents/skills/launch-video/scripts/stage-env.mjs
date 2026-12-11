@@ -103,6 +103,7 @@ function spawn(args, env, log) {
   const handle = {
     kill: (s) => {
       try {
+        // oxlint-disable-next-line typescript/no-unsafe-unary-minus -- a negative pid signals the whole process group; a child that never spawned has no pid, and the catch swallows that kill failing
         process.kill(-child.pid, s);
       } catch {}
     },

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - compares the generated bundle directly with its checked-in bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- compares the generated bundle directly with its checked-in bytes.
 import * as NodeFS from "node:fs";
 
 import { catalog } from "@handy-computer/models";

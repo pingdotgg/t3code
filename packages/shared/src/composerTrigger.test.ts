@@ -117,6 +117,16 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
   });
 
+  it("detects a path right after full-width punctuation", () => {
+    const text = "请看，@src";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "src",
+      rangeStart: "请看，".length,
+      rangeEnd: text.length,
+    });
+  });
+
   it.each([
     "budget $9.99",
     "*about $20/month*",
@@ -130,6 +140,8 @@ describe("detectComposerTrigger", () => {
     "a £1.2bn",
     "about $40mn",
     "worth $3tn.",
+    "only $5+tax",
+    "£20+VAT/month",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );

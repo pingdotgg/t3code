@@ -210,12 +210,11 @@ async function odfHtml(
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
-  if (node.name === "text:s" || node.name === "text:tab")
-    return boundedMarkup(
-      decorate(
-        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
-      ),
-    );
+  if (node.name === "text:s" || node.name === "text:tab") {
+    const space =
+      node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100, 0));
+    return space && boundedMarkup(decorate(`<span data-odf-whitespace>${space}</span>`));
+  }
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
     const value = node.attrs["text:string-value"];
