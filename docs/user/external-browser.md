@@ -30,7 +30,9 @@ Turn on **Prefer your own browser** to have agents use a connected browser whene
 
 ## Approve sites
 
-The first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
+On a supervised thread, the first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
+
+A thread with full access is not asked about: its agent opens public sites in your browser without asking. Your local network still follows the switch below.
 
 To take back an **Always allow** answer, open the extension's popup and choose **Remove** next to the site under **Always allowed**.
 
