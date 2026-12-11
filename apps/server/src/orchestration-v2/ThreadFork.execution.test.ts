@@ -1690,3 +1690,138 @@ it.effect("the first fork of an ungrouped thread puts both in a new group", () =
     ),
   ),
 );
+
+it.effect(
+  "side chat provider switch and fork carry inherited parent history without showing parent rows in the side chat",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("side-chat-switch-parent");
+      const sideChatId = ThreadId.make("side-chat-switch-child");
+      const promotedId = ThreadId.make("side-chat-switch-promoted");
+      const parentRunId = RunId.make("side-chat-switch-parent-run");
+
+      yield* createParent(parentId);
+      yield* writeParentRun({
+        threadId: parentId,
+        runId: parentRunId,
+        ordinal: 1,
+        status: "completed",
+        text: "Parent architecture constraint",
+        stable: true,
+      });
+
+      yield* forkSideChat("side-chat-switch-fork", parentId, sideChatId);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("side-chat-switch-first-turn"),
+        threadId: sideChatId,
+        messageId: MessageId.make("side-chat-switch-first-turn"),
+        text: "Side chat question",
+        attachments: [],
+        modelSelection: forkCases[0]!.modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const afterFirstTurn = yield* orchestrator.getThreadProjection(sideChatId);
+      const firstRun = afterFirstTurn.runs[0]!;
+      const firstProviderThread = afterFirstTurn.providerThreads[0]!;
+      const forkTransfer = afterFirstTurn.contextTransfers[0]!;
+      const nativeRef = {
+        driver: forkCases[0]!.driver,
+        nativeId: "side-chat-native-1",
+        strength: "strong" as const,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("side-chat-switch-first-transfer-consumed"),
+            type: "context-transfer.updated",
+            threadId: sideChatId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: {
+              ...forkTransfer,
+              status: "consumed",
+              resolution: { strategy: "native_fork", providerThreadRef: nativeRef },
+              consumedAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("side-chat-switch-first-provider-thread-idle"),
+            type: "provider-thread.updated",
+            threadId: sideChatId,
+            occurredAt: now,
+            payload: {
+              ...firstProviderThread,
+              nativeThreadRef: nativeRef,
+              status: "idle",
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("side-chat-switch-first-run-completed"),
+            type: "run.updated",
+            threadId: sideChatId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: {
+              ...firstRun,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
+
+      const sideBeforeSwitch = yield* orchestrator.getThreadProjection(sideChatId);
+      assert.isFalse(
+        sideBeforeSwitch.visibleTurnItems.some((row) => row.visibility === "inherited"),
+      );
+
+      yield* askSideChat(
+        sideChatId,
+        "side-chat-switch-provider-turn",
+        forkCases[1]!.modelSelection,
+      );
+      const sideAfterSwitch = yield* orchestrator.getThreadProjection(sideChatId);
+      const switchHandoff = sideAfterSwitch.contextHandoffs.find(
+        (handoff) => handoff.strategy === "full_thread_summary",
+      );
+      assert.isDefined(switchHandoff);
+      assert.include(switchHandoff!.summaryText, "Parent architecture constraint");
+      assert.include(switchHandoff!.summaryText, "Side chat question");
+
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("side-chat-promote-fork"),
+        sourceThreadId: sideChatId,
+        targetThreadId: promotedId,
+        sourcePoint: { type: "run", runId: firstRun.id },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* askSideChat(promotedId, "side-chat-promote-first-turn", forkCases[1]!.modelSelection);
+      const promoted = yield* orchestrator.getThreadProjection(promotedId);
+      const promoteHandoff = promoted.contextHandoffs.find(
+        (handoff) => handoff.strategy === "full_thread_summary",
+      );
+      assert.isDefined(promoteHandoff);
+      assert.include(promoteHandoff!.summaryText, "Parent architecture constraint");
+      assert.include(promoteHandoff!.summaryText, "Side chat question");
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "side-chat-switch-and-promote" },
+          ProviderAdapterRegistry.layerFromAdapters([forkCases[0]!.adapter, forkCases[1]!.adapter]),
+          { runEffectWorker: false },
+        ),
+      ),
+    ),
+);

@@ -586,6 +586,8 @@ function makeLocalCommandHarness(input: {
     readonly sourceBoundary?: "native" | "synthetic";
     readonly sourceRolledBack?: boolean;
     readonly switchedProvider?: boolean;
+    readonly providerSwitchFullSummary?: boolean;
+    readonly freshContext?: boolean;
     readonly threadRuntimeMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   };
 }) {
@@ -607,6 +609,7 @@ function makeLocalCommandHarness(input: {
     id: runId,
     threadId,
     ordinal: 2,
+    ...(input.sideChat?.freshContext ? { freshContext: true } : {}),
     providerInstanceId: newInstanceId,
     modelSelection: { instanceId: newInstanceId, model: "gpt-5.4" },
     providerThreadId,
@@ -936,13 +939,35 @@ function makeLocalCommandHarness(input: {
           ...(input.sideChat.contextRun === "delivered"
             ? {
                 delivery: {
-                  nativeThreadId: "side-chat-native",
+                  nativeThreadId: input.sideChat.switchedProvider
+                    ? "old-side-chat-native"
+                    : "side-chat-native",
                   status: "inline" as const,
                   itemIds: [],
                 },
               }
             : {}),
         },
+        ...(input.sideChat.providerSwitchFullSummary
+          ? [
+              {
+                id: ContextHandoffId.make("side-chat-provider-switch"),
+                transferId: ContextTransferId.make("side-chat-provider-switch-transfer"),
+                threadId,
+                targetRunId: runId,
+                fromProviderThreadIds: [oldProviderThreadId],
+                toProviderThreadId: providerThreadId,
+                coveredRunOrdinals: { from: 1, to: 1 },
+                strategy: "full_thread_summary" as const,
+                status: "ready" as const,
+                summaryMessageId: null,
+                summaryText: "FULL_THREAD_SUMMARY",
+                createdByProviderInstanceId: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ]
+          : []),
       ],
     };
   }
@@ -2409,6 +2434,47 @@ effectIt.effect("refuses unsupported resume instead of manufacturing a user prom
       ]),
     );
   }),
+);
+
+effectIt.effect(
+  "re-delivers side chat context when switching to a fresh provider session with a full summary, and retires it on /clear",
+  () =>
+    Effect.gen(function* () {
+      const switched = makeLocalCommandHarness({
+        text: "Follow up on Claude",
+        sideChat: {
+          contextRun: "delivered",
+          switchedProvider: true,
+          providerSwitchFullSummary: true,
+        },
+      });
+      yield* switched.start;
+      const switchedText = switched.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(switchedText).toContain("FULL_THREAD_SUMMARY");
+      expect(switchedText).toContain("SIDE_CHAT_CONTEXT");
+      expect(switchedText).toContain("Follow up on Claude");
+      expect(
+        switched.projection().contextHandoffs.find((handoff) => handoff.id === "side-chat-context"),
+      ).toMatchObject({
+        toProviderThreadId: "new-provider-thread",
+        delivery: { nativeThreadId: "side-chat-native", status: "inline" },
+      });
+
+      const cleared = makeLocalCommandHarness({
+        text: "Fresh start after clear",
+        sideChat: {
+          contextRun: "delivered",
+          switchedProvider: true,
+          freshContext: true,
+        },
+      });
+      yield* cleared.start;
+      expect(cleared.startTurn.mock.calls[0]?.[0].message.text).toBe("Fresh start after clear");
+      expect(
+        cleared.projection().contextHandoffs.find((handoff) => handoff.id === "side-chat-context")
+          ?.status,
+      ).toBe("superseded");
+    }),
 );
 
 effectIt.effect.each([
