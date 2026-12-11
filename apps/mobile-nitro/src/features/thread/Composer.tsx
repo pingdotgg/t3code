@@ -386,12 +386,25 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
 
 const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_HEIGHT = 36;
+const LEVEL_PILL_GAP = 6;
 const LEVEL_PILL_BAR_HEIGHT = 20;
 
-/** The level for a draft that already had text when dictation began, floated above the composer. */
+/**
+ * The level for a draft that already had text when dictation began. It hangs above the composer
+ * column out of flow, so the column's bounds, which set the conversation's inset, do not change.
+ */
 function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
   return (
-    <View isUserInteractionEnabled={false} layout={{ alignItems: "center" }}>
+    <View
+      isUserInteractionEnabled={false}
+      layout={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: -(LEVEL_PILL_HEIGHT + LEVEL_PILL_GAP),
+        alignItems: "center",
+      }}
+    >
       <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
         <View
           layout={{
@@ -1284,7 +1297,6 @@ export function Composer(props: {
         hasThread={props.run !== undefined}
         onEdit={menuEdit}
       />
-      {/* First in this bottom-anchored column, so it grows upward and nothing below it moves. */}
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {queuedEdit === null ? null : (

@@ -826,7 +826,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             />
           </ComposerPopoverAnchor>
         ) : dictationLevelFloats ? (
-          <ComposerPopoverAnchor>
+          <ComposerPopoverAnchor passthrough>
             <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
           </ComposerPopoverAnchor>
         ) : null}
