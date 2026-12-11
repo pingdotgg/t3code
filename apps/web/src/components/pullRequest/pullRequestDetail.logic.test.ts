@@ -1270,5 +1270,6 @@ describe("pullRequestLinkSubject", () => {
     expect(excerpt("<details><summary>Logs</summary>Build failed</details>")).toMatchObject({
       excerpt: "Logs Build failed",
     });
+    expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
 });
