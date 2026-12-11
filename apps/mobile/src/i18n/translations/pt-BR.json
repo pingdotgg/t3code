@@ -14102,5 +14102,5 @@
   "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
   "488894c9b68517b1": "Atualizações automáticas",
   "da7f101b5fff35ed": "Somente serviços em segundo plano e o app para desktop podem se atualizar sozinhos.",
-  "3b34619a08bb00fa": "Instala atualizações quando nada está em execução e o app não é usado há 10 minutos."
+  "41679e8bd7829b1e": "Instala atualizações quando nada está em execução e o app não é usado há 10 minutos. Após 72 horas de espera, uso recente e comandos de terminal não seguram mais uma atualização."
 }

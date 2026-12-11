@@ -22981,7 +22981,7 @@
   "488894c9b68517b1": "Automatic updates",
   "f15db006554159e9": "Reset automatic updates to default",
   "da7f101b5fff35ed": "Only background services and the desktop app can update themselves.",
-  "87431a7d42c18a70": "Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. Interrupted threads continue afterwards.",
+  "98b69bec6cc4bc3a": "Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back. Interrupted threads continue afterwards.",
   "b70a451d295a71b9": "auto update background install restart idle server desktop app",
   "47aad580579c1d43": ["T3 Code updated from ", ["from"], " to ", ["to"]]
 }

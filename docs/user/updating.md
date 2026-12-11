@@ -10,7 +10,9 @@ T3 Code clients and servers can run on different machines and must share a compa
 - no scheduled task is about to start;
 - nobody has used T3 Code (on any device) or, with the desktop app, the computer for 10 minutes.
 
-If an update has waited 72 hours, it stops waiting for idle time, terminals, and scheduled tasks, but still never interrupts a working thread, a recording, or a question you looked at in the last 10 minutes. Threads interrupted anyway continue after the restart (see below), scheduled runs that came due during the restart run once it is back, and T3 Connect holds webhooks until then. A release that fails to start is rolled back and not tried again automatically.
+If an update has waited 72 hours, it stops waiting for idle time, terminals, and scheduled tasks, but still never interrupts a working thread, a recording, or a question or sign-in you looked at in the last 10 minutes. Leaving the mobile app open does not count as use; opening it does. The desktop app installs on its own only while it runs no other backends (such as WSL); otherwise install it yourself.
+
+Threads interrupted anyway continue after the restart (see below), and scheduled runs that came due during the restart run once it is back. T3 Connect is asked to hold webhooks until then; if it cannot be reached, webhooks sent during the restart fail, so configure senders to retry. A background service rolls back a release that fails to start and does not try it again automatically; if the desktop app fails to start after an update, see **Desktop won't start** below.
 
 `npx` and foreground `t3` runs cannot replace themselves; update them as shown below. A managed policy with `updates.mode: "off"` turns automatic updates off, and its `feedUrl` decides which release is installed.
 

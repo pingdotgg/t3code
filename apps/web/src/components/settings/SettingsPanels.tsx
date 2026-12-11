@@ -2415,7 +2415,7 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["automaticUpdates"]}
           {...setting("automatic-updates")}
-          description={gt`Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. Interrupted threads continue afterwards.`}
+          description={gt`Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back. Interrupted threads continue afterwards.`}
           status={
             !supportsAutomaticUpdates
               ? gt`Only background services and the desktop app can update themselves.`

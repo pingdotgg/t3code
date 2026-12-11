@@ -66,6 +66,7 @@ export class ServerSelfUpdate extends Context.Service<
     readonly commitDesktopUpdate: (
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
+      automatic?: boolean,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
@@ -295,8 +296,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   return ServerSelfUpdate.of({
     update,
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
-      function (requestId, onHandoffAccepted) {
-        return desktopAppUpdate.commit(requestId, onHandoffAccepted);
+      function (requestId, onHandoffAccepted, automatic) {
+        return desktopAppUpdate.commit(requestId, onHandoffAccepted, automatic);
       },
     ),
   });

@@ -462,6 +462,23 @@ export const listen: Effect.Effect<
   yield* Stream.runForEach(publisher.updateCommits, (commit) =>
     Effect.gen(function* () {
       const current = yield* updates.getState;
+      // Installing stops every backend, but an automatic update checked only its own server.
+      if (commit.automatic === true) {
+        const running = yield* Effect.filter(yield* backends.list, (instance) =>
+          instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
+        );
+        if (running.length > 1) {
+          yield* publishReport(
+            current,
+            {
+              outcome: "failed",
+              reason: "Other backends are running, so this update waits to be installed by hand.",
+            },
+            commit.requestId,
+          );
+          return;
+        }
+      }
       const now = yield* Clock.currentTimeMillis;
       const claim = yield* Ref.modify(
         preparedUpdateRef,

@@ -572,7 +572,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           ? gt`Environment-wide setting. Select All projects to change it.`
                           : !supportsAutomaticUpdates
                             ? gt`Only background services and the desktop app can update themselves.`
-                            : gt`Install updates when nothing is running and the app has not been used for 10 minutes.`,
+                            : gt`Install updates when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use and terminal commands no longer hold an update back.`,
                       )}
                       value={uniform("automaticUpdates")}
                       disabled={disabledFor("automaticUpdates") || !supportsAutomaticUpdates}

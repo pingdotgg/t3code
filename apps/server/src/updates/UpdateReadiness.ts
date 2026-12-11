@@ -48,9 +48,15 @@ export interface UpdateReadinessResult {
 export interface UpdateCheckOptions {
   /**
    * The update has waited past its deadline. Idle time, terminals, devices, background work, and
-   * scheduled tasks stop counting; running turns, recordings, and a question the user may be answering still do.
+   * scheduled tasks stop counting; running or starting turns, recordings, and a question or
+   * sign-in the user may be answering still do.
    */
   readonly overdue?: boolean;
+  /**
+   * The check right before the point of no return: signals that are cached for cheap timer passes
+   * (terminal commands) are read fresh.
+   */
+  readonly final?: boolean;
 }
 
 /**
@@ -115,7 +121,8 @@ const make = Effect.gen(function* () {
         });
       }
       const waiting = yield* threadsIn("waiting-work");
-      // Past the deadline, a question nobody has looked at for a while waits through the restart.
+      // Past the deadline, a question or sign-in nobody has looked at for a while waits
+      // through the restart.
       if (waiting > 0 && (!overdue || recentlyUsed)) {
         blockers.push({
           kind: "waiting-work",
@@ -165,20 +172,21 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.catchCause(unknown("scheduled tasks")));
 
   const restartOnlyBlockers = Effect.fn("UpdateReadiness.restartOnlyBlockers")(
-    function* (overdue: boolean) {
+    function* (overdue: boolean, final: boolean) {
       const blockers: Array<UpdateBlocker> = [];
       const recordings = yield* browser.activeRecordings;
       if (recordings > 0) {
         blockers.push({ kind: "recording", detail: "A browser recording is running." });
       }
       if (overdue) return blockers;
-      const busyTerminals = (yield* terminals.listMetadata).filter(
-        (terminal) => terminal.hasRunningSubprocess,
-      );
-      if (busyTerminals.length > 0) {
+      const busyTerminals = final
+        ? yield* terminals.countBusyNow
+        : (yield* terminals.listMetadata).filter((terminal) => terminal.hasRunningSubprocess)
+            .length;
+      if (busyTerminals > 0) {
         blockers.push({
           kind: "terminal",
-          detail: `${plural(busyTerminals.length, "terminal is", "terminals are")} running a command.`,
+          detail: `${plural(busyTerminals, "terminal is", "terminals are")} running a command.`,
         });
       }
       const sessions = (yield* devices.state).sessions.length;
@@ -207,7 +215,9 @@ const make = Effect.gen(function* () {
       // A task that runs more often than the lookahead is always due soon; slots that pass
       // during the restart run after boot, so past the deadline it stops holding the update.
       if (!overdue) blockers.push(...(yield* scheduledBlockers));
-      if (kind === "restart") blockers.push(...(yield* restartOnlyBlockers(overdue)));
+      if (kind === "restart") {
+        blockers.push(...(yield* restartOnlyBlockers(overdue, options?.final === true)));
+      }
       return { ready: blockers.length === 0, blockers };
     },
   );

@@ -220,11 +220,11 @@ export type ProjectionRecoveryKind =
   | "subagent-results"
   | "delegated-completions"
   | "unread-steers"
-  // Runs a restart would cut off: preparing, starting, or running.
+  // Runs a restart would cut off: preparing, starting, running, or a queued run being started.
   | "running-work"
   // Native background work that outlives its run.
   | "background-work"
-  // Runs waiting on an approval, question, or secret.
+  // Runs waiting on an approval, question, or secret, and background work waiting on a sign-in.
   | "waiting-work";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
@@ -6240,8 +6240,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
             case "running-work":
               return sql`
-                SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status IN ('preparing', 'starting', 'running')
+                SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+                WHERE run.status IN ('preparing', 'starting', 'running')
+                  OR (run.status = 'queued'
+                    AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
+                    AND EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                      WHERE thread.thread_id = run.thread_id
+                        AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs AS waiting
+                      WHERE waiting.thread_id = run.thread_id AND waiting.status = 'waiting'
+                    ))
               `;
             case "background-work":
               return sql`
@@ -6253,6 +6264,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "waiting-work":
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_runs WHERE status = 'waiting'
+                UNION
+                SELECT provider.thread_id FROM orchestration_v2_projection_provider_threads AS provider
+                WHERE json_valid(provider.payload_json) AND EXISTS (
+                  SELECT 1 FROM json_each(provider.payload_json, '$.pendingBackgroundTasks') AS task
+                  WHERE json_extract(task.value, '$.needsUserAction') IS 1
+                )
               `;
             case "delegated-completions":
               return sql`

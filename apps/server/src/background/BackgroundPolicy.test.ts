@@ -249,6 +249,36 @@ describe("BackgroundPolicy", () => {
       assert.isTrue(
         Duration.isLessThan(yield* policy.sinceLastClientInteraction, Duration.minutes(2)),
       );
+
+      // Mobile reports foreground, not input: arriving there counts as use, staying there does not.
+      const phone = (foreground: boolean) =>
+        policy.reportClientActivity(
+          sessionId,
+          RpcClientId.make(2),
+          makeReport({
+            clientId: "phone",
+            clientKind: "mobile",
+            recentlyInteracted: foreground,
+            ttlMs: 120_000,
+          }),
+        );
+      yield* TestClock.adjust("20 minutes");
+      yield* phone(true);
+      for (let minute = 0; minute < 11; minute += 1) {
+        yield* TestClock.adjust("1 minute");
+        yield* phone(true);
+      }
+      assert.isTrue(
+        Duration.isGreaterThanOrEqualTo(
+          yield* policy.sinceLastClientInteraction,
+          Duration.minutes(11),
+        ),
+      );
+      yield* phone(false);
+      yield* phone(true);
+      assert.isTrue(
+        Duration.isLessThan(yield* policy.sinceLastClientInteraction, Duration.minutes(1)),
+      );
     }).pipe(Effect.provide(layerFor(nominalHostPower))),
   );
 });

@@ -280,6 +280,12 @@ export class TerminalManager extends Context.Service<
 
     readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
+    /**
+     * Terminals running a command, from a process query made now rather than the last poll. Fails
+     * when the query does, so a caller about to end every terminal can treat that as busy.
+     */
+    readonly countBusyNow: Effect.Effect<number, TerminalSubprocessCheckError>;
+
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
@@ -4970,6 +4976,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
+  const countBusyNow = Effect.gen(function* () {
+    const running = [...(yield* readManagerState).sessions.values()].filter(
+      (session): session is TerminalSessionState & { pid: number } =>
+        session.status === "running" && Number.isInteger(session.pid),
+    );
+    if (running.length === 0) return 0;
+    const { inspector } = yield* acquireSubprocessInspector(
+      platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
+    );
+    const inspect = yield* Effect.fromResult(inspector);
+    const busy = yield* Effect.filter(running, (session) =>
+      inspect(session.pid, session.shell).pipe(Effect.map((result) => result.hasRunningSubprocess)),
+    );
+    return busy.length;
+  }).pipe(Effect.withSpan("terminal.countBusyNow"));
+
   return TerminalManager.of({
     open,
     getShell,
@@ -4987,6 +5009,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     hasActiveSubprocess,
     subscribe,
     listMetadata,
+    countBusyNow,
     subscribeMetadata,
   });
 });

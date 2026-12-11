@@ -153,47 +153,66 @@ export const layer = Layer.effectDiscard(
       staged = { kind: "service", version };
     });
 
-    const check = Effect.gen(function* () {
+    const check = Effect.fn("AutoUpdater.check")(function* (final: boolean) {
       const now = yield* Clock.currentTimeMillis;
       waitingSinceMs ??= now;
       const overdue = now - waitingSinceMs >= Duration.toMillis(timers.deferralDeadline);
-      return yield* readiness.check("restart", { overdue });
+      return yield* readiness.check("restart", { overdue, final });
+    });
+
+    const logWaiting = (target: Target, blockers: string) =>
+      Effect.suspend(() => {
+        if (blockers === lastBlockers) return Effect.void;
+        lastBlockers = blockers;
+        return Effect.logInfo("Automatic update is waiting", {
+          targetVersion: target.version,
+          blockers,
+        });
+      });
+
+    /**
+     * The decision to restart, made after every await that precedes the handoff (the relay hold
+     * included). The caller hands off right after it; a hold left behind only matters if the
+     * server goes offline before it lapses, when holding is what we want anyway.
+     */
+    const decideToRestart = Effect.gen(function* () {
+      yield* holdHooks;
+      if (!(yield* enabled)) return false;
+      return (yield* check(true)).ready;
     });
 
     const apply = Effect.fn("AutoUpdater.apply")(function* (target: Target) {
-      const result = yield* check;
+      const result = yield* check(false);
       if (!result.ready) {
-        const blockers = result.blockers.map((blocker) => blocker.detail).join(" ");
-        if (blockers !== lastBlockers) {
-          lastBlockers = blockers;
-          yield* Effect.logInfo("Automatic update is waiting", {
-            targetVersion: target.version,
-            blockers,
-          });
-        }
-        return;
+        return yield* logWaiting(
+          target,
+          result.blockers.map((blocker) => blocker.detail).join(" "),
+        );
       }
-      yield* Effect.logInfo("Installing an automatic update", { targetVersion: target.version });
       if (target.kind === "desktop") {
         // The token lives a few minutes, so prepare again now; the download is already on disk.
         const prepared = yield* selfUpdate.update({ targetVersion: currentVersion });
-        if (!(yield* check).ready || prepared.desktopUpdateToken === undefined) return;
-        yield* holdHooks;
-        return yield* selfUpdate.commitDesktopUpdate(prepared.desktopUpdateToken);
+        if (prepared.desktopUpdateToken === undefined || !(yield* decideToRestart)) return;
+        yield* Effect.logInfo("Installing an automatic update", { targetVersion: target.version });
+        return yield* selfUpdate
+          .commitDesktopUpdate(prepared.desktopUpdateToken, undefined, true)
+          .pipe(Effect.catch((error) => logWaiting(target, error.reason)));
       }
+      yield* Effect.logInfo("Installing an automatic update", { targetVersion: target.version });
       let closed = false;
       yield* selfUpdate
         .update({ targetVersion: target.version }, (stage) =>
           stage !== "installing"
             ? Effect.void
-            : // The last moment before the launcher stops this server: look once more.
-              check.pipe(
-                Effect.flatMap((recheck) => {
-                  if (recheck.ready) return holdHooks;
+            : // The last moment before the launcher stops this server.
+              decideToRestart.pipe(
+                Effect.flatMap((restart) => {
+                  if (restart) return Effect.void;
                   closed = true;
                   return Effect.fail(
                     new ServerSelfUpdateError({
-                      reason: "Work started before the automatic update could restart the server.",
+                      reason:
+                        "Work started, or automatic updates were turned off, before the server could restart.",
                     }),
                   );
                 }),

@@ -1701,6 +1701,11 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       payload: held,
     });
     assert.isFalse(yield* store.canStartQueuedRun(threadId));
+    // Updates wait for a queued run that is being started, not for a held queue.
+    const updateWaits = Effect.map(store.getRecoveryThreadIds("running-work"), (ids) =>
+      ids.includes(threadId),
+    );
+    assert.isFalse(yield* updateWaits);
 
     const wake = { ...run, id: RunId.make("held-queue:wake"), ordinal: 2 };
     for (const status of ["running", "queued", "completed"] as const) {
@@ -1712,6 +1717,7 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
         payload: { ...wake, status },
       });
       assert.equal(yield* store.canStartQueuedRun(threadId), status === "queued");
+      assert.equal(yield* updateWaits, status !== "completed");
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
   }).pipe(Effect.provide(layerTest)),
@@ -11262,6 +11268,33 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         held && projectThreadAwarenessV2({ environmentId, project, thread: held })?.phase,
         "running",
       );
+      // An overdue update stops waiting for background work, but not for a sign-in in progress.
+      const waitsOnUser = Effect.map(store.getRecoveryThreadIds("waiting-work"), (ids) =>
+        ids.includes(threadId),
+      );
+      assert.include(yield* store.getRecoveryThreadIds("background-work"), threadId);
+      assert.isFalse(yield* waitsOnUser);
+      yield* store.apply({
+        id: EventId.make("event:held-completion:sign-in"),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        providerInstanceId,
+        occurredAt: completedAt,
+        payload: {
+          ...providerThread,
+          pendingBackgroundTasks: [
+            { taskId: "watch", kind: "monitor" as const, awaited: true as const },
+            {
+              taskId: "sign-in",
+              kind: "monitor" as const,
+              awaited: true as const,
+              needsUserAction: true as const,
+            },
+          ],
+        },
+      });
+      assert.isTrue(yield* waitsOnUser);
 
       yield* store.apply({
         id: EventId.make("event:held-completion:monitor-ended"),

@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -389,23 +390,31 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     expect(yield* Ref.get(launches)).toBe(3);
     expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
 
-    // An update restart that spans the next slot and ends 30 minutes past it still runs it.
-    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30, 6)));
-    const [afterUpdate] = yield* withServer(
+    // Updates wait for the earliest due task by instant; as text, a year past 9999 sorts first.
+    yield* withServer(
       Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    ).pipe(
-      Effect.provideService(ScheduledTaskService.UpdateRestartWindow, {
-        fromMs: DateTime.toEpochMillis(at(8, 55, 6)),
-        toMs: DateTime.toEpochMillis(at(9, 30, 6)),
+        yield* service.upsert(
+          yield* decodeUpsertInput({
+            title: "Far future",
+            prompt: "Check in.",
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "10:00" },
+            projectId: "project-missed-slot",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          }),
+        );
       }),
     );
-
-    expect(yield* Ref.get(launches)).toBe(4);
-    expect(afterUpdate?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 7))));
+    yield* sql`UPDATE scheduled_tasks SET next_run_at = '+010000-01-01T00:00:00.000Z'
+      WHERE task_id <> ${taskId}`;
+    const next = yield* ScheduledTaskService.nextDueAt();
+    expect(Option.getOrUndefined(Option.map(next, DateTime.formatIso))).toBe(
+      DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))),
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

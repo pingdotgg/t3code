@@ -23388,7 +23388,7 @@
   "488894c9b68517b1": "Mises à jour automatiques",
   "f15db006554159e9": "Réinitialiser les mises à jour automatiques par défaut",
   "da7f101b5fff35ed": "Seuls les services en arrière-plan et l’app de bureau peuvent se mettre à jour eux-mêmes.",
-  "87431a7d42c18a70": "Télécharge les mises à jour en arrière-plan et les installe lorsque rien n’est en cours et que l’app n’a pas été utilisée depuis 10 minutes. Les fils interrompus reprennent ensuite.",
+  "98b69bec6cc4bc3a": "Télécharge les mises à jour en arrière-plan et les installe lorsque rien n’est en cours et que l’app n’a pas été utilisée depuis 10 minutes. Après 72 heures d’attente, l’utilisation récente, les commandes de terminal et les tâches planifiées ne retardent plus une mise à jour. Les fils interrompus reprennent ensuite.",
   "b70a451d295a71b9": "auto mise à jour automatique arrière-plan installer redémarrer inactif serveur app bureau",
   "47aad580579c1d43": ["T3 Code est passé de ", ["from"], " à ", ["to"]]
 }

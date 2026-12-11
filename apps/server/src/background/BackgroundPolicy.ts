@@ -40,7 +40,10 @@ export class BackgroundPolicy extends Context.Service<
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
-    /** Time since any client last reported recent interaction, on the monotonic clock. */
+    /**
+     * Time since any client last reported input (a mobile one: came to the foreground), on the
+     * monotonic clock.
+     */
     readonly sinceLastClientInteraction: Effect.Effect<Duration.Duration>;
   }
 >()("t3/background/BackgroundPolicy") {}
@@ -240,8 +243,19 @@ export const make = Effect.fn("background.policy.make")(function* () {
       updatedAt: now,
       expiresAt,
     };
-    yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
-    if (input.recentlyInteracted) {
+    const previous = yield* Ref.modify(leasesRef, (leases) => {
+      const current = leases.get(leaseKey(lease));
+      return [
+        current !== undefined && isLeaseActive(current, now) ? current : undefined,
+        upsertClientActivityLease(leases, lease, now),
+      ] as const;
+    });
+    // Mobile clients report being in the foreground, not input, so only coming to the
+    // foreground counts as use; a phone left open on a desk does not hold updates back.
+    if (
+      input.recentlyInteracted &&
+      (input.clientKind !== "mobile" || previous?.recentlyInteracted !== true)
+    ) {
       yield* Ref.set(lastClientInteractionNanosRef, yield* Clock.monotonicTimeNanos);
     }
   });

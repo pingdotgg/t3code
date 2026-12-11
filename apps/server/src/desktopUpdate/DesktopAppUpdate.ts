@@ -50,6 +50,8 @@ export class DesktopAppUpdate extends Context.Service<
     readonly commit: (
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
+      /** An automatic update: the desktop refuses it while other backends run. */
+      automatic?: boolean,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("t3/desktopUpdate/DesktopAppUpdate") {}
@@ -201,7 +203,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
 
   const commit: DesktopAppUpdate["Service"]["commit"] = Effect.fn(
     "desktopUpdate.desktopAppUpdate.commit",
-  )(function* (requestId, onHandoffAccepted = () => Effect.void) {
+  )(function* (requestId, onHandoffAccepted = () => Effect.void, automatic) {
     if (!available) {
       return yield* failWith("This server cannot commit a desktop app update.");
     }
@@ -213,7 +215,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
           onSome: (report) => Stream.concat(Stream.make(report), changes),
         });
         yield* Effect.uninterruptible(
-          receiver.commitDesktopUpdate(requestId).pipe(
+          receiver.commitDesktopUpdate(requestId, automatic).pipe(
             Effect.mapError((error) => failWith("Could not reach the T3 Code desktop app.", error)),
             Effect.tap(() => onHandoffAccepted()),
           ),

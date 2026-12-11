@@ -514,6 +514,8 @@ export const DesktopTelemetryCommitDesktopUpdate = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("commitDesktopUpdate"),
   requestId: TrimmedNonEmptyString,
+  /** Nobody asked for this install, so it must not stop backends the server could not check. */
+  automatic: Schema.optionalKey(Schema.Literal(true)),
 });
 export type DesktopTelemetryCommitDesktopUpdate = typeof DesktopTelemetryCommitDesktopUpdate.Type;
 

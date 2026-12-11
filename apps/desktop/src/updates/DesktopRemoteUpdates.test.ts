@@ -153,6 +153,31 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("refuses an automatic install while another backend runs", () => {
+    const harness = makeHarness({ wslBackend: true });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, request("req-1"));
+        yield* settle;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        const commit = { version: 1, type: "commitDesktopUpdate", requestId: "req-1" } as const;
+
+        yield* Queue.offer(commits, { ...commit, automatic: true });
+        yield* settle;
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.equal(terminalReports(reports).at(-1)?.outcome, "failed");
+
+        yield* Queue.offer(commits, commit);
+        yield* settle;
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

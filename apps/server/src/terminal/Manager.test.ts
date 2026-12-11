@@ -1238,6 +1238,8 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
+      // An update about to end every terminal counts across threads, settle-scoped ones included.
+      expect(yield* manager.countBusyNow).toBe(2);
     }),
   );
 

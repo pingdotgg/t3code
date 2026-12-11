@@ -29,19 +29,6 @@ export const publish = Effect.fn("DesktopUpdateMarker.publish")(function* (marke
   yield* fileSystem.rename(temporary, markerFile);
 });
 
-/** When the update that left this marker handed off and when the marker lapses, if one is there. */
-export const read = Effect.fn("DesktopUpdateMarker.read")(function* (markerFile: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const marker = yield* fileSystem
-    .readFileString(markerFile)
-    .pipe(Effect.flatMap(Schema.decodeUnknownEffect(UpdateMarker)), Effect.option);
-  return Option.filter(
-    marker,
-    ({ startedAt, expiresAt }) =>
-      Number.isFinite(startedAt) && Number.isFinite(expiresAt) && expiresAt > startedAt,
-  );
-});
-
 export class DesktopUpdateMarker extends Context.Service<
   DesktopUpdateMarker,
   {
