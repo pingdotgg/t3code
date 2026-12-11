@@ -1,6 +1,6 @@
 # S3 Code upstream sync
 
-S3 Code (`colechristini/t3code`) is a fork of T3 Code (`pingdotgg/t3code`). Spandrel's sbx control plane keeps it merged with upstream: three times a day the profile `s3code-upstream-sync` makes a new sandbox from its image, Claude Code in it follows this runbook, and the sandbox is removed once the run succeeded. Everyone on the control plane can see the runs.
+S3 Code (`colechristini/t3code`) is a fork of T3 Code (`pingdotgg/t3code`). Spandrel's sbx control plane keeps it merged with upstream: three times a day the profile `s3code-upstream-sync` makes a new sandbox from its image, a thread in the sandbox's T3 server (Claude, Opus 5.5) follows this runbook, and the sandbox is removed once the run succeeded. The sandbox's server is linked to the S3 Connect account of the person the runs are made as, so each run shows in their S3 Code as a thread while it works. Everyone on the control plane can see the runs.
 
 This page is the procedure each run follows. Change the procedure here, not in the profile's start command, which only points at this file.
 
@@ -70,6 +70,8 @@ vp run --filter <package> test   # every package that has tests, one at a time
 vp run --filter t3 build      # the server and web client the release will build
 ```
 
+The `t3` (`apps/server`) tests take the longest, 40 minutes or more: start them first, in the background, and do the rest while they run.
+
 The sandbox has 16 GiB. At the default concurrency, typecheck and a whole-workspace `vp run -r test` get tasks killed for memory, which reads like a failure and is not one. Hence the limit and the one package at a time.
 
 A failure the merge caused is yours to fix, in the merge commit or a commit after it. Two kinds are not yours, and neither holds up a release:
@@ -94,7 +96,7 @@ gh workflow run release-slop3-local.yml -R colechristini/t3code --ref main -f io
 
 ## When to stop
 
-Stop when a conflict would drop a fork feature, when checks still fail after a serious attempt, when two hours have gone into one run, or when anything here does not fit what you find. Then:
+Stop when a conflict would drop a fork feature, when checks still fail after a serious attempt, when two and a half hours have gone into one run (the profile ends the run at three), or when anything here does not fit what you find. Then:
 
 1. Push the work as it is to `sync/upstream` (`git push -f origin sync/upstream` is the one force-push allowed: the branch is this job's own).
 2. Open a draft pull request from it to `main`, or update the open one, titled `sync: upstream main needs a person`. In the body: what upstream range it is, what is resolved, what is not and why, and what you would try next.
@@ -108,9 +110,10 @@ End with a short report as your final message: the upstream range merged (or tha
 
 ## Operating it
 
-- **Where:** the profile `s3code-upstream-sync` on the control plane (`sbx profile settings s3code-upstream-sync`). Its `[schedule]` makes a sandbox named `s3code-upstream-sync-MMDDHHMM` at 06:00, 14:00 and 22:00 UTC, as `alex`; `[start] command` runs Claude Code with this runbook; `[sandbox] image` holds the toolchain (build tools, libsecret, Vite+). It uses the `s3code` profile's GitHub token (`github.secret = "sbx-github-s3code"`) and has no AWS role.
+- **Where:** the profile `s3code-upstream-sync` on the control plane (`sbx profile settings s3code-upstream-sync`). Its `[schedule]` makes a sandbox named `s3code-upstream-sync-MMDDHHMM` at 06:00, 14:00 and 22:00 UTC, as `alex`; `[start] command` starts a thread in the sandbox's T3 server that follows this runbook (`t3 thread start … --wait`), and its final message becomes the run's report; `[sandbox] image` holds the toolchain (build tools, libsecret, Vite+). It uses the `s3code` profile's GitHub token (`github.secret = "sbx-github-s3code"`) and has no AWS role.
 - **See it:** `sbx ls --tag schedule=s3code-upstream-sync` for the runs, `sbx runs ls` and `sbx runs show RUN` for each run's report and log, `sbx wake --due -p s3code-upstream-sync --json` for what the schedule did last.
 - **A failed run:** its sandbox stays asleep until the next failure replaces it. `sbx restore NAME` wakes it to look at what it left; `sbx rm NAME` when done.
 - **Pause it:** `sbx profile set s3code-upstream-sync schedule.cron ""`. Set it back to `"0 6,14,22 * * *"` to resume.
-- **Run it now:** `sbx up s3code-upstream-sync-now -p s3code-upstream-sync` makes a sandbox that runs the start command once; `sbx rm` it afterwards.
+- **Watch it:** the run's thread is in S3 Code under the sandbox's environment, `s3code-upstream-sync-MMDDHHMM`, titled `Upstream sync <date> UTC`.
+- **Run it now:** set `schedule.cron` to a minute a few minutes ahead (`sbx profile set s3code-upstream-sync schedule.cron "25 18 * * *"`), then set it back once the sandbox is made. That runs it exactly as the schedule does. `sbx up s3code-upstream-sync-now -p s3code-upstream-sync` also runs the start command once, but the schedule does not clean it up: `sbx rm` it afterwards.
 - **Change the toolchain:** `sbx profile set s3code-upstream-sync sandbox.image '[...]'` (Dockerfile commands); the next run builds the image anew.
