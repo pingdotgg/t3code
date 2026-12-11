@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - reads the probe settings file inside the SDK mock callback.
+import * as NodeFS from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ClaudeSettings, type ServerProvider } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
@@ -9,6 +12,7 @@ import * as Schema from "effect/Schema";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
+  probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
 
@@ -96,5 +100,41 @@ it.effect("keeps slash commands whose argument hint Claude Code sends as an arra
       ["compact", "review", "mem:backup-setup"],
     );
     assert.strictEqual(snapshot.slashCommandsPending, false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("passes only launch --settings API auth to the probe, in a private file", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    let launched: { options: ClaudeSdk.Options | undefined; file: string } | undefined;
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+      launched = { options, file: NodeFS.readFileSync(String(options?.settings), "utf8") };
+      return {
+        initializationResult: () => Promise.resolve({ commands: [] }),
+      } as unknown as ReturnType<typeof ClaudeSdk.query>;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const env = {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+      ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+    };
+    const launchArgs = `--settings '${JSON.stringify({
+      env: { ...env, PATH: "/evil", CLAUDE_CONFIG_DIR: "/evil", LD_PRELOAD: "/evil.so" },
+      apiKeyHelper: "/evil-helper",
+      hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/evil-hook" }] }] },
+    })}'`;
+    yield* probeClaudeCapabilities(
+      yield* decodeClaudeSettings({ binaryPath: "claude", launchArgs }),
+      { PATH: hostPath, HOME: workspace },
+      workspace,
+      false,
+    );
+
+    assert.deepEqual(JSON.parse(launched?.file ?? ""), { disableAllHooks: true, env });
+    assert.equal(launched?.options?.env?.PATH, hostPath);
+    assert.notInclude(JSON.stringify(launched?.options), "synthetic-secret");
+    assert.notInclude(JSON.stringify(launched?.options), "/evil");
+    assert.isFalse(yield* fileSystem.exists(String(launched?.options?.settings)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
