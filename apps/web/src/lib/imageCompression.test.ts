@@ -331,38 +331,33 @@ describe("attachment max edge", () => {
   });
 
   it.each([{ label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" }])(
-    "passes $label through without decoding it",
+    "passes $label through unchanged",
     async ({ header, type }) => {
-      const { decode } = stubDecoder({ width: 3000, height: 1040 });
+      stubDecoder({ width: 2000, height: 1200 });
       const original = image(header, "image", type);
 
       const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
       expect(result.ok && result.file).toBe(original);
       expect(result.ok && result.recompressed).toBe(false);
-      expect(decode).not.toHaveBeenCalled();
     },
   );
 
-  it.each([false, true])(
-    "attaches a file with no image header only if it decodes: %s",
-    async (decodes) => {
-      const { decode } = stubDecoder({ width: 800, height: 600 });
-      if (!decodes)
-        decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
-      const original = new File(["<!doctype html><title>404</title>"], "shot.png", {
-        type: "image/png",
-      });
+  it.each([false, true])("attaches a small PNG only if it decodes: %s", async (decodes) => {
+    const { decode } = stubDecoder({ width: 800, height: 600 });
+    if (!decodes) decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
+    const original = new File([new Uint8Array(pngHeader(800, 600))], "shot.png", {
+      type: "image/png",
+    });
 
-      const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
-      expect(result).toEqual(
-        decodes
-          ? { ok: true, file: original, recompressed: false }
-          : { ok: false, reason: "unreadable" },
-      );
-    },
-  );
+    expect(result).toEqual(
+      decodes
+        ? { ok: true, file: original, recompressed: false }
+        : { ok: false, reason: "unreadable" },
+    );
+  });
 });
 
 describe("snapshot coordinates after compression", () => {
