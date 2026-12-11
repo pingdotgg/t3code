@@ -1,4 +1,9 @@
-import type { PluginLiveChild, PluginLiveInitiative, ThreadId } from "@t3tools/contracts";
+import type {
+  PluginInitiativeAgents,
+  PluginLiveChild,
+  PluginLiveInitiative,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -130,6 +135,13 @@ export const spendOf = (entry: DispatchLiveInitiative): PluginLiveInitiative["sp
   }
 };
 
+/** The registry's running count; 0 once its `liveUntil` has passed, because a dead dp never rewrites it. */
+export const liveRunningCount = (entry: DispatchLiveInitiative | null, now: number): number => {
+  if (entry === null) return 0;
+  const liveUntil = parseMillis(entry.liveUntil);
+  return liveUntil !== null && liveUntil > now ? entry.totalRunning : 0;
+};
+
 /** Each live repo root and worktree, then the checkout, once each. */
 export const initiativeRepoRoots = (
   entry: DispatchLiveInitiative | null,
@@ -153,6 +165,8 @@ export const summarizeInitiative = (
     readonly children: ReadonlyArray<PluginLiveChild>;
     readonly ledger: LedgerActivity | null;
     readonly checkout: string | null;
+    readonly agents: PluginInitiativeAgents;
+    readonly ceilingUsd: number | null;
   },
 ): PluginLiveInitiative => {
   const parts = state?.parts ?? [];
@@ -160,15 +174,14 @@ export const summarizeInitiative = (
   const current = plan?.current ?? entry?.totalWave ?? 0;
   const total = plan?.total ?? entry?.totalWave ?? 0;
   const currentParts = parts.filter((part) => plan?.displayOf(part.wave) === current);
-  const liveUntil = entry === null ? null : parseMillis(entry.liveUntil);
-  const running =
-    entry !== null && liveUntil !== null && liveUntil > options.now ? entry.totalRunning : 0;
+  const running = liveRunningCount(entry, options.now);
+  const closed = entry?.closed === true || state?.closed === true;
   const settledCount = entry?.totalSettled ?? 0;
   const lastLedgerEventAt = options.ledger?.lastEventAt ?? null;
   return {
     slug,
     title: state?.initiative.title ?? options.ledger?.title ?? null,
-    closed: entry?.closed === true || state?.closed === true,
+    closed,
     wave: {
       current,
       total,
@@ -178,7 +191,11 @@ export const summarizeInitiative = (
     settled: { count: settledCount, total: settledCount + running },
     running,
     openDecisions: options.openDecisions,
-    spend: entry === null ? { usd: null, state: "unknown" } : spendOf(entry),
+    spend: {
+      ...(entry === null ? { usd: null, state: "unknown" as const } : spendOf(entry)),
+      ceilingUsd: options.ceilingUsd,
+    },
+    ...(closed ? {} : { agents: options.agents }),
     orchestratorThreadId: options.orchestratorThreadId,
     asOf:
       (entry === null ? null : toUtcIso(entry.touched)) ??
