@@ -5020,6 +5020,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     "recover",
     "late-interrupt",
+    "stalled-interrupt",
     "repeated-interrupt",
     "completion-only",
     "exhaust",
@@ -5041,6 +5042,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       // Interleave capacity failures so each kind must keep its own count.
       const isInterrupt = (attempt: number) =>
         outcome === "late-interrupt" ||
+        outcome === "stalled-interrupt" ||
         (outcome === "repeated-interrupt" && (attempt === 1 || attempt === 3));
       const turnError = (attempt: number) =>
         isInterrupt(attempt)
@@ -5270,7 +5272,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           });
         }
-        if (outcome === "stop-continued" || outcome === "steer") {
+        if (
+          outcome === "stop-continued" ||
+          outcome === "stalled-interrupt" ||
+          outcome === "steer"
+        ) {
           const steering = outcome === "steer";
           entries.push(
             {
@@ -5402,7 +5408,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* Fiber.join(stopping);
         }
         if (steering !== undefined) yield* Fiber.join(steering);
-        if (outcome === "stop-continued") {
+        if (outcome === "stop-continued" || outcome === "stalled-interrupt") {
           yield* harness.until(() =>
             harness.events.some(
               (event) =>
@@ -5410,10 +5416,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId(1),
             ),
           );
-          yield* harness.runtime.interruptTurn({
-            providerThread: harness.providerThread,
-            providerTurnId,
-          });
+          if (outcome === "stalled-interrupt") {
+            yield* TestClock.adjust(10 * 60_000 - retryDelayMs - 1);
+            assert.isEmpty(harness.terminalEvents());
+            yield* TestClock.adjust(1);
+            assert.equal(harness.terminalEvents()[0]?.status, "failed");
+          } else {
+            yield* harness.runtime.interruptTurn({
+              providerThread: harness.providerThread,
+              providerTurnId,
+            });
+          }
         }
       }
       yield* harness.awaitTerminal(1);
