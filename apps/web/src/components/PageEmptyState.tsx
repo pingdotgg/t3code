@@ -54,22 +54,35 @@ export function PageEmptyTiles({
   );
 }
 
+/** `aside` sits at the tile's top right; children pin to its bottom. */
 export function PageEmptyTile({
   icon,
   title,
   description,
+  aside,
+  children,
 }: {
   icon: ReactNode;
   title: ReactNode;
   description: ReactNode;
+  aside?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border/60 bg-card/40 p-3 shadow-xs/5">
+      {aside ? (
+        <span className="mb-1 flex items-center justify-between gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0">
+          {icon}
+          {aside}
+        </span>
+      ) : null}
       <span className="flex items-center gap-2 text-sm text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
-        {icon}
+        {aside ? null : icon}
         {title}
       </span>
       <span className="text-xs text-muted-foreground">{description}</span>
+      {/* A ghost button inside starts on the text edge. */}
+      {children ? <div className="mt-auto -ml-2 flex pt-2">{children}</div> : null}
     </div>
   );
 }
