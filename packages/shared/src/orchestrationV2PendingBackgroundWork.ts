@@ -159,7 +159,10 @@ type PendingBackgroundWorkPullRequest = Pick<
 type PendingBackgroundWorkProviderThread = Pick<
   OrchestrationV2ProviderThread,
   "id" | "pendingBackgroundTasks"
-> & { readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"] };
+> & {
+  readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
+  readonly appThreadId?: OrchestrationV2ProviderThread["appThreadId"];
+};
 
 type PendingBackgroundWorkTurnItem = {
   readonly id: OrchestrationV2TurnItem["id"] | string;
@@ -287,6 +290,12 @@ export function derivePendingBackgroundWork(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
+  /**
+   * Shell readers pass the latest user action in epoch ms, or null before any. A wait the user
+   * must finish, marked since then on another provider thread of this thread, still shows: a
+   * later scheduled run can open a fresh session while the earlier one waits on a sign-in.
+   */
+  readonly otherProviderMarksSince?: number | null;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
     input.hasActiveRun ??
@@ -307,14 +316,30 @@ export function derivePendingBackgroundWork(input: {
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
 
-  const providerThreads =
-    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
-      ? input.providerThreads
-      : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
+  const allProviders =
+    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null;
+  const isActive = (thread: PendingBackgroundWorkProviderThread) =>
+    allProviders || thread.id === input.activeProviderThreadId;
+  const since = input.otherProviderMarksSince;
+  const providerThreads = [
+    ...input.providerThreads.filter(isActive),
+    ...(since === undefined
+      ? []
+      : input.providerThreads.filter((thread) => !isActive(thread) && thread.appThreadId !== null)),
+  ];
 
   for (const providerThread of providerThreads) {
+    const active = isActive(providerThread);
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
       if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
+        continue;
+      }
+      if (
+        !active &&
+        (task.needsUserAction !== true ||
+          task.needsUserActionAt === undefined ||
+          (since != null && Date.parse(task.needsUserActionAt) < since))
+      ) {
         continue;
       }
       const { description: rawDescription, ...named } = task;

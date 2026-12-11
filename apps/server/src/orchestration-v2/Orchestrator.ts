@@ -18925,94 +18925,95 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     "Orchestrator.wakeSettledThread",
   )(
     function* ({ threadId, runId: endedRunId }) {
+      // Provider ingestion skips the dispatch lock, so decide on what the write transaction reads:
+      // a sign-in cleared or a question answered just before it no longer reopens the thread.
+      const reopens = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+        const settledAt = thread.settledOverride === "settled" ? thread.settledAt : null;
+        if (settledAt === null || thread.deletedAt !== null) return false;
+        const since = (at: DateTime.Utc | null | undefined) =>
+          at != null && !DateTime.isLessThan(at, settledAt);
+        if (endedRunId !== undefined) {
+          const records = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "messages", "turnItems"],
+            {
+              runIds: [endedRunId],
+              messageRunIds: [endedRunId],
+              turnItemRunIds: [endedRunId],
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["failed"],
+            },
+          );
+          const run = records.runs.find((candidate) => candidate.id === endedRunId);
+          return (
+            run !== undefined &&
+            (run.status === "completed" || run.status === "failed") &&
+            since(run.requestedAt) &&
+            !isSilentRunForShell(run, records)
+          );
+        }
+        // A move request waits on the user without a runtime request, so the shell leaves it out.
+        const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["handoff_request"],
+          turnItemStatuses: ["waiting"],
+          messageRoles: [],
+        });
+        if (
+          turnItems.some(
+            (item) =>
+              item.type === "handoff_request" &&
+              item.handoffStatus === "pending" &&
+              since(item.startedAt),
+          )
+        ) {
+          return true;
+        }
+        // The shell hides background work while a run is active, so read the rosters. A later
+        // check can open a fresh session while an earlier one still waits on the user.
+        const { providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+          "providerThreads",
+        ]);
+        if (
+          providerThreads.some(
+            (providerThread) =>
+              providerThread.appThreadId === threadId &&
+              (providerThread.pendingBackgroundTasks ?? []).some(
+                (task) =>
+                  task.needsUserAction === true &&
+                  task.needsUserActionAt !== undefined &&
+                  since(DateTime.makeUnsafe(task.needsUserActionAt)),
+              ),
+          )
+        ) {
+          return true;
+        }
+        const shell = yield* projectionStore.getThreadShell(threadId);
+        return since(shell?.pendingRuntimeRequest?.createdAt);
+      });
       yield* threadDispatch.withLock(
         threadId,
-        Effect.gen(function* () {
-          const thread = yield* projectionStore.getThread(threadId);
-          const settledAt = thread.settledOverride === "settled" ? thread.settledAt : null;
-          if (settledAt === null || thread.deletedAt !== null) return;
-          const since = (at: DateTime.Utc | null | undefined) =>
-            at != null && !DateTime.isLessThan(at, settledAt);
-          if (endedRunId === undefined) {
-            const shell = yield* projectionStore.getThreadShell(threadId);
-            // A move request waits on the user without a runtime request, so the shell leaves it out.
-            const asksToMove = Effect.map(
-              projectionStore.getThreadRecords(threadId, ["turnItems"], {
-                turnItemTypes: ["handoff_request"],
-                turnItemStatuses: ["waiting"],
-                messageRoles: [],
+        eventSink.writeFromCurrentThread({
+          threadId,
+          events: Effect.fnUntraced(function* (thread) {
+            if (!(yield* reopens(thread))) return [];
+            const now = yield* DateTime.now;
+            return [
+              yield* makeSystemEvent({
+                type: "thread.unsettled",
+                threadId,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...thread,
+                  settledOverride: null,
+                  settledAt: null,
+                  unsettledAt: now,
+                  updatedAt: now,
+                },
               }),
-              ({ turnItems }) =>
-                turnItems.some(
-                  (item) =>
-                    item.type === "handoff_request" &&
-                    item.handoffStatus === "pending" &&
-                    since(item.startedAt),
-                ),
-            );
-            // The shell hides background work while a run is active, so read the roster itself.
-            const { activeProviderThreadId } = thread;
-            const waitsOnUser =
-              activeProviderThreadId === null
-                ? Effect.succeed(false)
-                : Effect.map(
-                    projectionStore.getThreadRecords(threadId, ["providerThreads"], {
-                      providerThreadIds: [activeProviderThreadId],
-                    }),
-                    ({ providerThreads }) =>
-                      providerThreads.some((providerThread) =>
-                        (providerThread.pendingBackgroundTasks ?? []).some(
-                          (task) =>
-                            task.needsUserAction === true &&
-                            task.needsUserActionAt !== undefined &&
-                            since(DateTime.makeUnsafe(task.needsUserActionAt)),
-                        ),
-                      ),
-                  );
-            if (
-              !since(shell?.pendingRuntimeRequest?.createdAt) &&
-              !(yield* asksToMove) &&
-              !(yield* waitsOnUser)
-            ) {
-              return;
-            }
-          } else {
-            const records = yield* projectionStore.getThreadRecords(
-              threadId,
-              ["runs", "messages", "turnItems"],
-              {
-                runIds: [endedRunId],
-                messageRunIds: [endedRunId],
-                turnItemRunIds: [endedRunId],
-                turnItemTypes: ["compaction"],
-                turnItemStatuses: ["failed"],
-              },
-            );
-            const run = records.runs.find((candidate) => candidate.id === endedRunId);
-            const reported =
-              run !== undefined &&
-              (run.status === "completed" || run.status === "failed") &&
-              since(run.requestedAt) &&
-              !isSilentRunForShell(run, records);
-            if (!reported) return;
-          }
-          const now = yield* DateTime.now;
-          yield* writeSystemEvents([
-            {
-              type: "thread.unsettled",
-              threadId,
-              providerInstanceId: thread.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                ...thread,
-                settledOverride: null,
-                settledAt: null,
-                unsettledAt: now,
-                updatedAt: now,
-              },
-            },
-          ]);
-        }).pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.void })),
+            ];
+          }),
+        }),
       );
     },
     // Failures reach the thread.wake effect so the worker retries them.

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -125,6 +126,13 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       : [event.threadId],
   );
 
+interface CurrentThreadWrite<E> {
+  readonly threadId: ThreadId;
+  readonly events: (
+    thread: OrchestrationV2AppThread,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, E>;
+}
+
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
@@ -221,6 +229,14 @@ export interface EventSinkV2Shape {
     },
     EventSinkV2Error
   >;
+  /**
+   * Builds the thread's events inside the write transaction, from its row and any reads `events`
+   * makes there, so nothing another writer commits first is missed or overwritten. A missing
+   * thread or no events commits nothing.
+   */
+  readonly writeFromCurrentThread: <E>(
+    input: CurrentThreadWrite<E>,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   /** Commits only if the stored turn item still equals expected. */
   readonly writeIfTurnItemUnchanged: (input: {
     readonly expected: OrchestrationV2TurnItem;
@@ -809,6 +825,31 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const writeFromCurrentThreadEffect = Effect.fn(
+      "orchestrationV2.EventSink.writeFromCurrentThread",
+    )(function* <E>(input: CurrentThreadWrite<E>) {
+      yield* Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId });
+      const { committed } = yield* commitThenPublish(
+        [input.threadId],
+        Effect.gen(function* () {
+          const thread = yield* projectionStore.findThread(input.threadId);
+          const events = thread === null ? [] : yield* input.events(thread);
+          if (events.length === 0) {
+            return {
+              committed: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              applied: nothingApplied,
+            };
+          }
+          const committed = yield* eventStore.append({ events: yield* normalizeEvents(events) });
+          const applied = yield* applyStoredEvents(committed);
+          return { committed, applied };
+        }),
+        ({ committed, applied }) =>
+          committed.length === 0 ? Effect.void : publishStoredEvents(committed, applied),
+      );
+      return committed;
+    });
+
     const writeIfTurnItemUnchangedEffect = Effect.fn(
       "orchestrationV2.EventSink.writeIfTurnItemUnchanged",
     )(function* (input: Parameters<EventSinkV2Shape["writeIfTurnItemUnchanged"]>[0]) {
@@ -1348,6 +1389,10 @@ const layerBase: Layer.Layer<
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
+        ),
+      writeFromCurrentThread: (input) =>
+        writeFromCurrentThreadEffect(input).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
         ),
       writeIfTurnItemUnchanged: (input) =>
         writeIfTurnItemUnchangedEffect(input).pipe(

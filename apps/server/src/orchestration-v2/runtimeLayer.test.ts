@@ -3822,6 +3822,88 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "a sign-in an earlier session waits on reopens a settled thread after a fresh one",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("runtime-layer-retained-sign-in");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Scheduled monitor",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: `/tmp/${threadId}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`${threadId}:settle`),
+          threadId,
+        });
+        const thread = Effect.map(orchestrator.getThreadProjection(threadId), (p) => p.thread);
+        const { settledAt } = yield* thread;
+        if (settledAt === null) return yield* Effect.die(new Error("Thread did not settle."));
+        const afterSettle = DateTime.add(settledAt, { seconds: 1 });
+        let eventCount = 0;
+        // A later check opens the fresh session while the earlier one holds `marks`.
+        const earlierWaitsThenFresh = (marks: ReadonlyArray<[string, DateTime.Utc]>) =>
+          eventSink.write({
+            events: [["earlier", marks] as const, ["fresh", []] as const].map(([key, tasks]) => ({
+              id: EventId.make(`${threadId}:${(eventCount += 1)}`),
+              type: "provider-thread.updated" as const,
+              threadId,
+              occurredAt: afterSettle,
+              payload: {
+                id: ProviderThreadId.make(`${threadId}:${key}`),
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                providerSessionId: null,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "active" as const,
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: tasks.map(([taskId, markedAt]) => ({
+                  taskId,
+                  kind: "command" as const,
+                  awaited: true as const,
+                  needsUserAction: true as const,
+                  needsUserActionAt: DateTime.formatIso(markedAt),
+                })),
+                createdAt: afterSettle,
+                updatedAt: afterSettle,
+              },
+            })),
+          });
+
+        // A wait asked for before the settle, which the user saw, stays quiet.
+        yield* earlierWaitsThenFresh([["seen", DateTime.subtract(settledAt, { seconds: 1 })]]);
+        yield* worker.drain();
+        assert.equal((yield* thread).settledOverride, "settled");
+
+        yield* earlierWaitsThenFresh([["sign-in", afterSettle]]);
+        assert.equal(
+          (yield* thread).activeProviderThreadId,
+          ProviderThreadId.make(`${threadId}:fresh`),
+        );
+        yield* worker.drain();
+        assert.isNull((yield* thread).settledOverride);
+      }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect("cancels preparing work on archive and keeps it cancelled through replay", () =>
     Effect.gen(function* () {
