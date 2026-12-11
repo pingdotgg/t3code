@@ -14124,5 +14124,8 @@
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "9f5e0b2f6320d0e4": ["Na fila (#", ["position"], ")"],
+  "c868b348e6b2f4b0": "Remover da fila",
+  "a8edc9a3b31cf829": "Remover da fila?"
 }
