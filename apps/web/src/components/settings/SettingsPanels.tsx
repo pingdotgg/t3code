@@ -605,6 +605,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled
       ? [gt`Open subagents, pull requests, and changes panels proactively`]
       : []),
+    ...(settings.autoOpenPullRequestsInBrowser !==
+    DEFAULT_UNIFIED_SETTINGS.autoOpenPullRequestsInBrowser
+      ? [gt`Automatically open pull requests in the browser`]
+      : []),
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
       : []),
@@ -808,6 +812,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       browserCustomSearchUrl: DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl,
       browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
+      autoOpenPullRequestsInBrowser: DEFAULT_UNIFIED_SETTINGS.autoOpenPullRequestsInBrowser,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
     setHiddenNavigationEntries([]);
@@ -1872,6 +1877,28 @@ export function DiffsSettingsPanel() {
           }
         />
         <PullRequestLinksOpenInAppSetting />
+        <SettingsRow
+          {...setting("auto-open-pull-requests-in-browser")}
+          devicePreference
+          description={gt`When an agent finishes, open linked pull requests from its final reply on their website in T3's browser. Keep your current panel in front.`}
+          resetAction={
+            settings.autoOpenPullRequestsInBrowser ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset automatic pull request opening to default`}
+                onClick={() => updateSettings({ autoOpenPullRequestsInBrowser: false })}
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.autoOpenPullRequestsInBrowser}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoOpenPullRequestsInBrowser: Boolean(checked) })
+              }
+              aria-label={gt`Automatically open pull requests in the browser`}
+            />
+          }
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );

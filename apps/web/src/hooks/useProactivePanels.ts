@@ -32,6 +32,7 @@ export function useProactivePanels(input: {
   // Null for drafts and while the thread is unavailable.
   readonly threadRef: ScopedThreadRef | null;
   readonly enabled: boolean;
+  readonly openLinkedPullRequests: boolean;
   readonly settingsHydrated: boolean;
   readonly threadDetailLoading: boolean;
   readonly runningTurnId: RunId | null;
@@ -54,6 +55,7 @@ export function useProactivePanels(input: {
   const {
     threadRef,
     enabled: proactivePanelsEnabledSetting,
+    openLinkedPullRequests,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -126,6 +128,7 @@ export function useProactivePanels(input: {
       (!pullRequestsCapabilityKnown || supportsPullRequests || pullRequestsSurfaceAvailable);
     const eligibleLink =
       proactivePanelsEnabled &&
+      openLinkedPullRequests &&
       shouldOpenProactivePullRequest(previousTargetKey, proactivePullRequestsKey);
     const shouldDeferLink = eligibleLink && (!pullRequestsCapabilityKnown || hasActiveSubagents);
     const eligibleSubagents =
@@ -256,6 +259,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     linkedThreadPullRequest,
     onDiffPanelOpen,
+    openLinkedPullRequests,
     proactivePanelsEnabledSetting,
     proactivePullRequestsKey,
     proactiveActiveSubagentsKey,
