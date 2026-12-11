@@ -13,6 +13,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import {
+  isPlacementSession,
   placementAcceptsNewWork,
   placementEntryKey,
   placementMoveTarget,
@@ -721,7 +722,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     const spent = new Map<string, number>();
     for (const [key, selection] of entries) {
       const windows = placementWindows(selection, providers, book.sources, nowMs);
-      const session = windows?.find((window) => window.kind === "session");
+      const session = windows?.find(isPlacementSession);
       if (session !== undefined) {
         recordSessionSample(book, key, {
           at: nowMs,
