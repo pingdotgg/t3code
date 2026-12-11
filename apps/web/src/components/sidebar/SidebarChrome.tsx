@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   ChartNoAxesColumnIcon,
+  EllipsisIcon,
   LayoutDashboardIcon,
   NotebookTextIcon,
   SettingsIcon,
@@ -41,6 +42,7 @@ import {
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -364,6 +366,55 @@ const SidebarJarvisItem = memo(function SidebarJarvisItem({
   );
 });
 
+const SidebarMoreMenu = memo(function SidebarMoreMenu({
+  pullRequestsSupported,
+  issuesSupported,
+  onPullRequests,
+  onIssues,
+  onUsage,
+}: {
+  pullRequestsSupported: boolean;
+  issuesSupported: boolean;
+  onPullRequests: () => void;
+  onIssues: () => void;
+  onUsage: () => void;
+}) {
+  const gt = useGT();
+  const moreLabel = gt("More", {
+    $context: "sidebar footer button that opens a menu of more pages",
+  });
+  return (
+    <SidebarMenuItem className="-me-0.5 shrink-0">
+      <Menu>
+        <SharedTooltipTrigger
+          label={moreLabel}
+          render={<MenuTrigger render={<SidebarMenuButton size="icon" aria-label={moreLabel} />} />}
+        >
+          <EllipsisIcon />
+        </SharedTooltipTrigger>
+        <MenuPopup side="top" align="end">
+          {pullRequestsSupported ? (
+            <MenuItem onClick={onPullRequests}>
+              <PullRequestGlyph.pullRequest />
+              {gt("Pull requests")}
+            </MenuItem>
+          ) : null}
+          {issuesSupported ? (
+            <MenuItem onClick={onIssues}>
+              <IssueGlyph.issue />
+              {gt("Issues", { $context: "sidebar link to the list of issues" })}
+            </MenuItem>
+          ) : null}
+          <MenuItem onClick={onUsage}>
+            <ChartNoAxesColumnIcon />
+            {gt("Usage")}
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </SidebarMenuItem>
+  );
+});
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   hiddenDecisionCount,
 }: {
@@ -404,9 +455,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   };
 
   const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to: "/usage" });
   };
 
@@ -433,26 +482,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             label={gt("Settings")}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt("Pull requests")}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
           {issuesSupported ? (
-            <>
-              <SidebarUtilityItem
-                icon={<IssueGlyph.issue />}
-                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-                onClick={handleIssuesClick}
-              />
-              <SidebarUtilityItem
-                icon={<NotebookTextIcon />}
-                label={gt("Notes", { $context: "sidebar link to the notes page" })}
-                onClick={handleNotesClick}
-              />
-            </>
+            <SidebarUtilityItem
+              icon={<NotebookTextIcon />}
+              label={gt("Notes", { $context: "sidebar link to the notes page" })}
+              onClick={handleNotesClick}
+            />
           ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarJarvisItem closeMobileSidebar={closeMobileSidebar} />
@@ -460,10 +495,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             closeMobileSidebar={closeMobileSidebar}
             hiddenDecisionCount={hiddenDecisionCount}
           />
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
+          <SidebarMoreMenu
+            pullRequestsSupported={pullRequestsSupported}
+            issuesSupported={issuesSupported}
+            onPullRequests={handlePullRequestsClick}
+            onIssues={handleIssuesClick}
+            onUsage={handleUsageClick}
           />
         </>
       )}

@@ -64,7 +64,7 @@ function DefaultWidthFooter({ width = 256 }: { width?: number }) {
 
 const lineHeight = (element: Element) => Number.parseFloat(getComputedStyle(element).lineHeight);
 
-const UTILITY_LABELS = ["Settings", "Pull requests", "Issues", "Notes", "Slack", "Board", "Usage"];
+const UTILITY_LABELS = ["Settings", "Notes", "Slack", "Board", "More"];
 
 const utilityButtons = () => [
   ...document.querySelectorAll<HTMLElement>('[data-slot="sidebar-footer"] ul > li > button'),
@@ -74,10 +74,10 @@ const overlaps = (a: DOMRect, b: DOMRect) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 it.each([256, 320, 400])(
-  "keeps all seven utility items on one evenly spaced row at %s px",
+  "keeps all five utility items on one evenly spaced row at %s px",
   async (width) => {
     await using _screen = await render(<DefaultWidthFooter width={width} />);
-    await expect.element(page.getByRole("button", { name: "Usage" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "More" })).toBeVisible();
 
     const footerRect = document
       .querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!
@@ -100,8 +100,8 @@ it.each([256, 320, 400])(
 );
 
 it("wraps the utility items onto more rows on a narrow sidebar without clipping or overlap", async () => {
-  await using _screen = await render(<DefaultWidthFooter width={160} />);
-  await expect.element(page.getByRole("button", { name: "Usage" })).toBeVisible();
+  await using _screen = await render(<DefaultWidthFooter width={100} />);
+  await expect.element(page.getByRole("button", { name: "More" })).toBeVisible();
 
   const footerRect = document
     .querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!

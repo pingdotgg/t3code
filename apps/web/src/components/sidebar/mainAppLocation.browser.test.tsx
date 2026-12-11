@@ -11,7 +11,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
@@ -422,7 +422,7 @@ describe("sidebar Notes entry", () => {
     );
   }
 
-  it("sits directly after Issues while issues are supported", async () => {
+  it("sits directly after Settings, with Issues in the More menu, while issues are supported", async () => {
     await using screen = await showFooter(true);
 
     await expect.element(screen.getByRole("button", { name: "Notes", exact: true })).toBeVisible();
@@ -430,8 +430,12 @@ describe("sidebar Notes entry", () => {
       .getByRole("button")
       .elements()
       .map((button) => button.getAttribute("aria-label"));
-    expect(names.indexOf("Notes")).toBe(names.indexOf("Issues") + 1);
-    expect(names.indexOf("Issues")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("Settings")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("Notes")).toBe(names.indexOf("Settings") + 1);
+    expect(names).not.toContain("Issues");
+
+    await screen.getByRole("button", { name: "More", exact: true }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Issues", exact: true })).toBeVisible();
   });
 
   it("uses the notebook glyph without a pen, which is reserved for writing a new note", async () => {
