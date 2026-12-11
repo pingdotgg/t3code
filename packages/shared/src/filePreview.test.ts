@@ -135,6 +135,7 @@ describe("attachment preview classification", () => {
     ["build.bat", "application/x-bat", "text"],
     ["episode.srt", "application/x-subrip", "text"],
     ["episode.sami", "application/x-sami", "text"],
+    ["app.coffee", "application/vnd.coffeescript", "text"],
     ["install.cmd", "", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
