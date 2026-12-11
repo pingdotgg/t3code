@@ -70,6 +70,11 @@ describe("countProjectMonogramGraphemes", () => {
     expect(countProjectMonogramGraphemes("ကားခါ", segmenter)).toBe(2);
   });
 
+  it("counts Thai and Lao sara am after NFKC with its letter", () => {
+    expect(countProjectMonogramGraphemes("ทำง".normalize("NFKC"), segmenter)).toBe(2);
+    expect(countProjectMonogramGraphemes("ຄຳນ".normalize("NFKC"), segmenter)).toBe(2);
+  });
+
   it("still counts separate letters", () => {
     expect(countProjectMonogramGraphemes("\u0C95\u0C95\u0C95", segmenter)).toBe(3);
     expect(countProjectMonogramGraphemes("ABC", segmenter)).toBe(3);
