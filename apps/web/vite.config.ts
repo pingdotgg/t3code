@@ -404,13 +404,7 @@ export default defineConfig(({ command, mode }) => {
       : pkg.version);
   return {
     run: {
-      tasks: {
-        // A local tsbuildinfo is leftover build state, not a typecheck input.
-        typecheck: {
-          command: "effect-tsgo tsrs --noEmit",
-          cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
-        },
-      },
+      tasks: {},
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [

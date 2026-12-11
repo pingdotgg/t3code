@@ -1319,10 +1319,7 @@ describe("AcpRegistryAdapterV2", () => {
         undefined,
         false,
       );
-      assert.isUndefined(
-        fallback.runtime.hasPendingBackgroundWork,
-        "an adapter without a continuation dispatcher must use ordinary prompt completion",
-      );
+      assert.isFalse(yield* fallback.runtime.hasPendingBackgroundWork!);
       yield* fallback.runtime.startTurn(fallback.turnInput(1));
       const completed = yield* fallback.until((event) => event.type === "turn.terminal");
       assert.isTrue(
@@ -1461,12 +1458,15 @@ describe("AcpRegistryAdapterV2", () => {
         };
         return { new: sent("session/new"), load: sent("session/load") };
       });
-      const plainHttp = (authorization: string) => [
+      const proxyHttp = (authorization: string) => [
         {
           type: "http",
           name: "t3-code",
           url: endpoint,
-          headers: [{ name: "Authorization", value: authorization }],
+          headers: [
+            { name: "Authorization", value: authorization },
+            { name: "t3-tool-exposure", value: "deferred-proxy" },
+          ],
         },
       ];
       const http = (authorization: string) => [
@@ -1492,6 +1492,15 @@ describe("AcpRegistryAdapterV2", () => {
           ],
         },
       ];
+      const proxyStdio = (authorization: string) => [
+        {
+          ...stdio(authorization)[0]!,
+          env: [
+            ...stdio(authorization)[0]!.env,
+            { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
+          ],
+        },
+      ];
 
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { T3_ACP_MCP_HTTP: "1" }),
@@ -1510,17 +1519,11 @@ describe("AcpRegistryAdapterV2", () => {
         load: stdio("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { T3_ACP_MCP_HTTP: "1" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: proxyStdio("Bearer opened-token"),
+        load: proxyStdio("Bearer rotated-token"),
       });
       // Local agy / antigravity commands defer optional tools through tool_call, as the Antigravity provider does.
-      const agyStdio = stdio("Bearer opened-token");
-      const expectedAgyStdio = [
-        {
-          ...agyStdio[0],
-          env: [...agyStdio[0]!.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }],
-        },
-      ];
+      const expectedAgyStdio = proxyStdio("Bearer opened-token");
       assert.deepEqual(
         (yield* sessionMcpServers({ source: "local", commandPath: "agy", commandArgs: ["acp"] }))
           .new,
@@ -1541,22 +1544,22 @@ describe("AcpRegistryAdapterV2", () => {
         commandPath: "C:\\tools\\cmdc.exe",
         commandArgs: ["acp"],
       };
-      // Command Code is not Copilot: no deferred tool-exposure header.
+      // Non-Claude ACP Registry agents defer optional tools via deferred-proxy.
       assert.deepEqual(yield* sessionMcpServers(commandCode, { T3_ACP_MCP_HTTP: "1" }), {
-        new: plainHttp("Bearer opened-token"),
-        load: plainHttp("Bearer rotated-token"),
+        new: proxyHttp("Bearer opened-token"),
+        load: proxyHttp("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers(commandCode), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: proxyStdio("Bearer opened-token"),
+        load: proxyStdio("Bearer rotated-token"),
       });
-      // Any other local agent keeps the stdio bridge.
+      // Any other local agent keeps the stdio bridge with deferred-proxy.
       assert.deepEqual(
         yield* sessionMcpServers(
           { source: "local", commandPath: "C:\\tools\\node.exe", commandArgs: ["agent.mjs"] },
           { T3_ACP_MCP_HTTP: "1" },
         ),
-        { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
+        { new: proxyStdio("Bearer opened-token"), load: proxyStdio("Bearer rotated-token") },
       );
     }).pipe(Effect.provide(layerTest)),
   );
@@ -2249,6 +2252,255 @@ describe("AcpRegistryAdapterV2", () => {
         });
         assert.equal(replacement.nativeThreadRef?.nativeId, replacementSessionId);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #52414 standard v2 subagent sessions render whatever the executable is named
+  it.effect.each([
+    { frames: "Claude's Agent tool plus v2 subagent frames", withAgentTool: true },
+    { frames: "only v2 subagent frames", withAgentTool: false },
+  ])("shows a subagent a local v2 agent announces with $frames", ({ withAgentTool }) =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          ...(withAgentTool ? [claudeChild[0]!] : []),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: "Review",
+            description: "general-purpose",
+            state: { state: "running" },
+          }),
+          update("child-1", {
+            sessionUpdate: "session_message",
+            messageId: "agent-1",
+            senderSessionId: CLAUDE_ROOT_SESSION,
+            recipientSessionId: "child-1",
+            content: [{ type: "text", text: "Review the code" }],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            state: { state: "idle", stopReason: "end_turn" },
+          }),
+          ...(withAgentTool
+            ? [
+                update(CLAUDE_ROOT_SESSION, {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "agent-1",
+                  status: "completed",
+                }),
+              ]
+            : []),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const child = events.findLast((event) => event.type === "subagent.updated");
+      if (child?.type !== "subagent.updated") throw new Error("Missing subagent card");
+      assert.equal(child.subagent.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a v2 child announced without a state in one subagent with its tools", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: "Review",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-2",
+            title: "Never starts",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "session_message",
+            messageId: "outgoing-1",
+            senderSessionId: CLAUDE_ROOT_SESSION,
+            recipientSessionId: "child-1",
+            content: [{ type: "text", text: "Review the code" }],
+          }),
+          update("child-1", {
+            sessionUpdate: "session_message",
+            messageId: "delegate-1",
+            senderSessionId: CLAUDE_ROOT_SESSION,
+            recipientSessionId: "child-1",
+            content: [{ type: "text", text: "Review the code" }],
+          }),
+          update("child-1", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "read-1",
+            name: "Read",
+            title: "Read package.json",
+            kind: "read",
+            status: "in_progress",
+            rawInput: { file_path: "package.json" },
+          }),
+          update("child-1", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "read-1",
+            status: "completed",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            state: { state: "idle", stopReason: "end_turn" },
+          }),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const child = events.findLast((event) => event.type === "subagent.updated");
+      if (child?.type !== "subagent.updated") throw new Error("Missing subagent card");
+      assert.equal(child.subagent.status, "completed");
+      assert.equal(child.subagent.title, "Review");
+      const cards = new Set(
+        events.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent.id] : [])),
+      );
+      assert.equal(cards.size, 1);
+      const tool = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.nativeItemRef?.nativeId?.endsWith("read-1") === true,
+      );
+      if (tool?.type !== "turn_item.updated") throw new Error("Missing child tool");
+      assert.equal(tool.turnItem.threadId, child.subagent.childThreadId);
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #52414 claude-agent-acp 0.116 publishes each session_message on both sessions
+  it.effect("completes a v2 subagent whose reply is also published on the parent session", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const message = (sessionId: string, messageId: string, from: string, to: string) =>
+        update(sessionId, {
+          sessionUpdate: "session_message",
+          messageId,
+          senderSessionId: from,
+          recipientSessionId: to,
+          content: [{ type: "text", text: messageId }],
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: "Read package name",
+            description: "general-purpose",
+            state: { state: "running" },
+          }),
+          update("child-1", { sessionUpdate: "state_update", state: "running" }),
+          message(CLAUDE_ROOT_SESSION, "delegate", CLAUDE_ROOT_SESSION, "child-1"),
+          message("child-1", "delegate", CLAUDE_ROOT_SESSION, "child-1"),
+          update("child-1", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "read-1",
+            name: "Read",
+            title: "Read package.json",
+            kind: "read",
+            status: "pending",
+            rawInput: { file_path: "package.json" },
+          }),
+          update("child-1", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "read-1",
+            status: "completed",
+          }),
+          message("child-1", "reply", "child-1", CLAUDE_ROOT_SESSION),
+          message(CLAUDE_ROOT_SESSION, "reply", "child-1", CLAUDE_ROOT_SESSION),
+          claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
+          update("child-1", {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "root-reply",
+            content: { type: "text", text: "Done." },
+          }),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+      const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
+      assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
+      assert.equal(cards.at(-1)?.subagent.status, "completed");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not take a nested child's reply on its parent as new work for the parent", () =>
+    Effect.gen(function* () {
+      const { update, childState } = claudeFrames;
+      const message = (sessionId: string, messageId: string, from: string, to: string) =>
+        update(sessionId, {
+          sessionUpdate: "session_message",
+          messageId,
+          senderSessionId: from,
+          recipientSessionId: to,
+          content: [{ type: "text", text: messageId }],
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "parent",
+            title: "Plan",
+            state: { state: "running" },
+          }),
+          message("parent", "plan-work", CLAUDE_ROOT_SESSION, "parent"),
+          childState("parent", "nested", "running"),
+          message("nested", "nested-work", "parent", "nested"),
+          message("parent", "nested-reply", "nested", "parent"),
+          childState("parent", "nested", "idle"),
+          childState(CLAUDE_ROOT_SESSION, "parent", "idle"),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const card = events.findLast((event) => event.type === "subagent.updated");
+      if (card?.type !== "subagent.updated") throw new Error("Missing subagent card");
+      assert.equal(card.subagent.status, "completed");
+      assert.isFalse(
+        events.some(
+          (event) => event.type === "message.updated" && event.message.text === "nested-reply",
+        ),
+        "a reply to the parent is not a prompt for it",
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   // regression: #38599 Hermes replies on its own when a background process it started exits

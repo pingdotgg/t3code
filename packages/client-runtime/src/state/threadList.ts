@@ -15,7 +15,7 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "./threadSearch.ts";
-import { adjacentGroupMembers, placeInboxGroups } from "./threadGroups.ts";
+import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -257,26 +257,36 @@ export function partitionThreadList<T extends PartitionableThread>(
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned,
-      working: !isSnoozed && !isSettled && !isPinned && workingShelfEnabled && checkWorking(thread),
+      // A group stays in place while its members work, so its threads never wait in Working.
+      working:
+        !isSnoozed &&
+        !isSettled &&
+        !isPinned &&
+        workingShelfEnabled &&
+        !thread.group &&
+        checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placeInboxGroups(pinned, active, working);
+  placePinnedGroups(pinned, active);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
   const activeThreads = adjacentGroupMembers(
     input.sortActiveBySend
       ? sortWorkingThreadsBySend(active)
       : workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-        : sortActiveThreadsByOrderKey(active),
+        ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+        : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+    true,
   );
-  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
-  const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
+  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
+  const snoozedByWake = sortSnoozedThreads(snoozed);
+  const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
+  // Read before grouping: listing groups first can put a later wake on the first row.
   const nextSnoozeWakeAt =
-    snoozedThreads.find((thread) => thread.snoozedUntil != null)?.snoozedUntil ?? null;
+    snoozedByWake.find((thread) => thread.snoozedUntil != null)?.snoozedUntil ?? null;
 
   return {
     visibleThreads,
@@ -438,7 +448,7 @@ export function searchThreadList<
   threads: readonly T[],
   query: string,
   contentMatchKeys: ReadonlySet<string> = EMPTY_KEYS,
-  // @effect-diagnostics-next-line globalDate:off -- Search recency uses wall-clock time outside an Effect runtime.
+  // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
   searchOptions?: ThreadListSearchOptions<T>,
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {

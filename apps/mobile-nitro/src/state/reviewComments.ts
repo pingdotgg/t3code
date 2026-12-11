@@ -1,7 +1,7 @@
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type OrchestrationMessageContext,
-  type ReviewCommentContextRecord,
+  ReviewCommentContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
@@ -16,6 +16,7 @@ import {
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 
 import { randomUUID } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -38,6 +39,8 @@ export function pendingReviewCommentsAtom(ref: ScopedThreadRef) {
   return pendingFamily(JSON.stringify([ref.environmentId, ref.threadId]));
 }
 
+const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
+
 /** Adds a comment on `target`; false when the draft already holds as many records as a message can. */
 export function addReviewComment(
   ref: ScopedThreadRef,
@@ -47,14 +50,12 @@ export function addReviewComment(
   const atom = pendingReviewCommentsAtom(ref);
   const current = appAtomRegistry.get(atom);
   if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
-  const upgraded = upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
-  const { text, context } = reidentifyComposerContext(upgraded.text, upgraded.records, randomUUID);
-  const record = context.records[0];
-  if (record?.kind !== "review-comment") return false;
-  appAtomRegistry.set(atom, [
-    ...current,
-    { reference: text.trim(), record: record as ReviewCommentContextRecord },
-  ]);
+  // Parses only the generated block, so markup in the note cannot end it or open its fence.
+  const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
+  const { text, context } = reidentifyComposerContext(draft.text, draft.records, randomUUID);
+  const record = { ...context.records[0], text: comment.trim() };
+  if (!isReviewCommentContextRecord(record)) return false;
+  appAtomRegistry.set(atom, [...current, { reference: text.trim(), record }]);
   return true;
 }
 
