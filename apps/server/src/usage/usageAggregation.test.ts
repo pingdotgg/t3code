@@ -289,6 +289,45 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
   });
+
+  it("reports each counted record's price once, after its copies merge, with its first origin", () => {
+    const priced: Array<{ origin: string | undefined; costUsd: number; outputTokens: number }> = [];
+    const aggregator = new UsageAggregator<string>({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      onPriced: (item, costUsd, origin) =>
+        priced.push({ origin, costUsd, outputTokens: item.totals.outputTokens }),
+    });
+    const keyed = (outputTokens: number) =>
+      record({ dedupeKey: "msg_1:req_1", totals: { ...record().totals, outputTokens } });
+    const late = { timestampMs: Date.parse("2026-09-15T00:00:00Z") };
+    aggregator.add(keyed(3), "dir", "first.jsonl");
+    aggregator.add(keyed(50), "dir", "second.jsonl");
+    aggregator.add(
+      record({ totals: { ...record().totals, outputTokens: 10 } }),
+      "dir",
+      "plain.jsonl",
+    );
+    aggregator.add(record({ ...late, dedupeKey: "msg_2:req_2" }), "dir", "late-keyed.jsonl");
+    aggregator.add(record(late), "dir", "late.jsonl");
+    aggregator.finish();
+
+    // 100 input, 1000 cache-read, 10 cache-write tokens cost $0.002125; output is $5e-5 each.
+    expect(priced.toSorted((a, b) => (a.origin ?? "").localeCompare(b.origin ?? ""))).toEqual([
+      {
+        origin: "first.jsonl",
+        costUsd: expect.closeTo(0.002125 + 50 * 5e-5, 12),
+        outputTokens: 50,
+      },
+      {
+        origin: "plain.jsonl",
+        costUsd: expect.closeTo(0.002125 + 10 * 5e-5, 12),
+        outputTokens: 10,
+      },
+    ]);
+  });
 });
 
 describe("resolveModelAliases", () => {
