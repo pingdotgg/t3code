@@ -143,8 +143,11 @@ export function IssueTrackerScopePicker({
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             // Enter ticks the highlighted match. With none it would close the list, so it adds
-            // the typed key instead.
-            if (event.key !== "Enter" || matches.length > 0 || manualKey === null) return;
+            // the typed key instead, unless that Enter is confirming an input method's text.
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) {
+              return;
+            }
+            if (matches.length > 0 || manualKey === null) return;
             event.preventBaseUIHandler();
             addManualKey();
           }}
