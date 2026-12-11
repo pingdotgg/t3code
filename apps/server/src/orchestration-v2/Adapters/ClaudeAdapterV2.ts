@@ -13107,12 +13107,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 activeContext: null,
               });
               // The start below then finds a task that ended, and starts it again under its policy.
-              const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
-              if (
-                message.type === "system" &&
-                message.subtype === "task_started" &&
-                settled !== undefined
-              ) {
+              // A turn that failed leaves no settled turn, and the tasks of earlier turns run on.
+              // The end only needs a turn of this query to report under, so the last one serves.
+              const settled =
+                settledTurnByNativeThread.get(liveQuery.nativeThreadId) ?? liveQuery.lastTurn;
+              if (message.type === "system" && message.subtype === "task_started" && settled) {
                 yield* applyHeldSubagentEnd(settled, liveQuery.nativeThreadId, message.task_id);
               }
               yield* bufferWakeMessage({
