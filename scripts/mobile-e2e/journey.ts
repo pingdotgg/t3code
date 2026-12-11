@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Host-side device automation.
+// oxlint-disable effecttsgo/node-builtin-import -- Host-side device automation.
 
 import * as NodePath from "node:path";
 
