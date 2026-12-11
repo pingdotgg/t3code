@@ -51,8 +51,8 @@ const FILE_PATH_PATTERN = new RegExp(
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
-// Its first segment keeps ’ between letters or digits, as a bare path does.
-const QUOTED_CHAR = /(?:[\p{L}\p{M}\p{N}._ -]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
+// Its first segment keeps ' or ’ between letters or digits, as a bare path does.
+const QUOTED_CHAR = /(?:[\p{L}\p{M}\p{N}._ -]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}]))/u.source;
 const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
   String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+[\\/])[^\r\n]*|${QUOTED_CHAR}+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
   "u",
