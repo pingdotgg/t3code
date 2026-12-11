@@ -216,10 +216,10 @@ it.live("Escape closes the command palette and refocuses the composer, as apps/w
   Effect.gen(function* () {
     yield* mountApp(newThread);
     yield* step(async () => {
-      await expect.element(composer()).toBeVisible();
+      await expect.element(composer(), SETUP).toBeVisible();
       focusOn(composer());
       await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
-      await expect.element(palette()).toBeVisible();
+      await expect.element(palette(), SETUP).toBeVisible();
       await userEvent.keyboard("{ArrowDown}");
       await userEvent.keyboard("{Escape}");
       await expect.element(palette()).not.toBeInTheDocument();
@@ -232,13 +232,13 @@ it.live("Escape in a submenu closes the command palette, not just the submenu, a
   Effect.gen(function* () {
     yield* mountApp(newThread);
     yield* step(async () => {
-      await expect.element(composer()).toBeVisible();
+      await expect.element(composer(), SETUP).toBeVisible();
       focusOn(composer());
       await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
-      await expect.element(palette()).toBeVisible();
+      await expect.element(palette(), SETUP).toBeVisible();
       await userEvent.keyboard("Add project");
       await userEvent.keyboard("{Enter}");
-      await expect.element(page.getByRole("option", { name: "Build box" })).toBeVisible();
+      await expect.element(page.getByRole("option", { name: "Build box" }), SETUP).toBeVisible();
       await userEvent.keyboard("{ArrowDown}");
       await userEvent.keyboard("{Escape}");
       await expect.element(palette()).not.toBeInTheDocument();
@@ -251,15 +251,15 @@ it.live("Escape after pressing a pin in a submenu closes the command palette, as
   Effect.gen(function* () {
     yield* mountApp(newThread);
     yield* step(async () => {
-      await expect.element(composer()).toBeVisible();
+      await expect.element(composer(), SETUP).toBeVisible();
       focusOn(composer());
       await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
-      await expect.element(palette()).toBeVisible();
+      await expect.element(palette(), SETUP).toBeVisible();
       // With two machines, Add project first asks which one, each row with its pin.
       await page.getByRole("option", { name: "Add project" }).click();
       await page.getByRole("button", { name: "Pin Build box" }).click();
       await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
-      await expect.element(palette()).toBeVisible();
+      await expect.element(palette(), SETUP).toBeVisible();
       await userEvent.keyboard("{Escape}");
       await expect.element(palette()).not.toBeInTheDocument();
       expect(focusIsIn(composer())).toBe(true);
