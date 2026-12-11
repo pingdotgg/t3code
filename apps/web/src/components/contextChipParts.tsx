@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon } from "lucide-react";
+import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon, RefreshCwIcon } from "lucide-react";
 import { type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
@@ -199,7 +199,15 @@ export function FileChip(props: {
       : null;
   const content = (
     <>
-      {props.unresolved ? <CircleDashedIcon /> : props.isVideo ? <FilmIcon /> : <PaperclipIcon />}
+      {props.unresolved ? (
+        <CircleDashedIcon />
+      ) : props.error ? (
+        <RefreshCwIcon />
+      ) : props.isVideo ? (
+        <FilmIcon />
+      ) : (
+        <PaperclipIcon />
+      )}
       <AttachmentReferenceLabel name={props.name} suffix={props.suffix} />
     </>
   );

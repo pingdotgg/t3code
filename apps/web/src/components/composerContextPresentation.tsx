@@ -285,6 +285,9 @@ function FileContextChip(props: {
   const suffix = needsReattach ? gt`attach again` : uploadSuffix;
   const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;
+  // A failed file has no row in the composer, so its name carries the retry.
+  const retry =
+    !needsReattach && props.upload?.status === "failed" ? actions.retryFileUpload : undefined;
   return (
     <FileChip
       name={props.record.name}
@@ -293,15 +296,19 @@ function FileContextChip(props: {
       unresolved={needsReattach}
       suffix={suffix}
       accessibleLabel={
-        isVideo && !needsReattach
-          ? gt`Preview video attachment, ${{ name: props.record.name }}, ${{ size }}`
-          : gt`File attachment, ${{ name: props.record.name }}, ${{ size }}`
+        retry
+          ? gt`Retry upload for ${{ name: props.record.name }}`
+          : isVideo && !needsReattach
+            ? gt`Preview video attachment, ${{ name: props.record.name }}, ${{ size }}`
+            : gt`File attachment, ${{ name: props.record.name }}, ${{ size }}`
       }
       onOpen={
-        !needsReattach
-          ? () =>
-              isVideo ? actions.expandVideo(props.record.id) : actions.openFile(props.record.id)
-          : undefined
+        retry
+          ? () => retry(props.record.id)
+          : !needsReattach
+            ? () =>
+                isVideo ? actions.expandVideo(props.record.id) : actions.openFile(props.record.id)
+            : undefined
       }
       tooltip={
         needsReattach

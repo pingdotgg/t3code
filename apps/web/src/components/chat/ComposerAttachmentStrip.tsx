@@ -488,9 +488,8 @@ export function ComposerAttachmentFileList({
   const messages = useMessages();
   const locale = useFormattingLocale();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
-  // About four rows show; more scroll inside the list so the composer keeps its height.
   return (
-    <div className="mb-2 flex max-h-37 flex-col gap-1 overflow-y-auto overscroll-y-contain">
+    <div className="mb-2 flex flex-col gap-1">
       {files.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
@@ -502,7 +501,7 @@ export function ComposerAttachmentFileList({
           <div
             key={file.id}
             data-chat-composer-file-row="true"
-            className="flex h-8.5 min-w-0 shrink-0 items-center gap-2 rounded-control bg-foreground/[0.03] ps-2.5 pe-1 text-body text-foreground"
+            className="flex h-8.5 min-w-0 items-center gap-2 rounded-control bg-foreground/[0.03] ps-2.5 pe-1 text-body text-foreground"
           >
             <PierreEntryIcon pathValue={file.name} kind="file" theme={resolvedTheme} />
             <InlineButton
