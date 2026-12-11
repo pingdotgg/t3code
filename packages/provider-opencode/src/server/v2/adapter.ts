@@ -5836,6 +5836,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               })
               .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
           }
+          const hasFormAnswer =
+            answers !== undefined && decision !== "decline" && decision !== "cancel";
           const delivered = yield* native.type === "permission"
             ? deliver(
                 client.permission
@@ -5848,7 +5850,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   .pipe(Effect.catchTags(permissionGone)),
               )
             : deliver(
-                (answers === undefined || decision === "decline" || decision === "cancel"
+                (!hasFormAnswer
                   ? client.session.form.cancel({
                       sessionID: entry.sessionId,
                       formID: Form.ID.make(native.id),
@@ -5863,7 +5865,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 ).pipe(Effect.catchTags(formGone)),
               );
           yield* forgetRequest(entry);
-          if (!delivered) yield* abandonRequest(asker, "answer not delivered");
+          if (!delivered) {
+            yield* abandonRequest(asker, "answer not delivered");
+            if (native.type === "form" && hasFormAnswer) {
+              return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                driver,
+                requestId: requestInput.requestId,
+              });
+            }
+          }
         },
         (effect, requestInput) =>
           effect.pipe(

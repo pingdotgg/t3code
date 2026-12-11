@@ -6,6 +6,9 @@ importers:
   .:
     configDependencies: {}
     packageManagerDependencies:
+      '@pnpm/exe':
+        specifier: 12.26.0
+        version: 12.26.0
       pnpm:
         specifier: 12.26.0
         version: 12.26.0
@@ -100,6 +103,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@pnpm/exe@12.26.0':
+    resolution: {integrity: sha512-sDQpHj6oNTPfNOpGiYXmNSrHR8cTxgbe/erQW3DvUkuI0ewEJ6rcV/NHo8npMM6WM00aZl3svSlpSgWRFZGtNw==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   pnpm@12.26.0:
     resolution: {integrity: sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ==}
     engines: {node: '>=18'}
@@ -154,6 +162,25 @@ snapshots:
 
   '@pnpm/exe.win32-x64@12.26.0':
     optional: true
+
+  '@pnpm/exe@12.26.0':
+    optionalDependencies:
+      '@pnpm/exe.android-arm64': 12.26.0
+      '@pnpm/exe.android-x64': 12.26.0
+      '@pnpm/exe.darwin-arm64': 12.26.0
+      '@pnpm/exe.darwin-x64': 12.26.0
+      '@pnpm/exe.freebsd-x64': 12.26.0
+      '@pnpm/exe.linux-arm64': 12.26.0
+      '@pnpm/exe.linux-arm64-musl': 12.26.0
+      '@pnpm/exe.linux-loong64': 12.26.0
+      '@pnpm/exe.linux-ppc64': 12.26.0
+      '@pnpm/exe.linux-riscv64': 12.26.0
+      '@pnpm/exe.linux-s390x': 12.26.0
+      '@pnpm/exe.linux-x64': 12.26.0
+      '@pnpm/exe.linux-x64-musl': 12.26.0
+      '@pnpm/exe.netbsd-x64': 12.26.0
+      '@pnpm/exe.win32-arm64': 12.26.0
+      '@pnpm/exe.win32-x64': 12.26.0
 
   pnpm@12.26.0:
     optionalDependencies:
@@ -418,7 +445,7 @@ patchedDependencies:
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
   '@legendapp/list@3.9.0': c25646442029896901845e418ade4eaebb33cc101dc3bb4a38201f6923cf5e67
-  '@muse-code/sdk@1.4.6': 7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101
+  '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
   '@pierre/diffs@1.7.0-beta.4': 4a3b0ade235b33e36d889a3839aa1e844b443e9e3f4b51aa585d4b9824460f30
   '@react-native-menu/menu@2.0.0': 6872ba71b9847c5a0210b1b896923dadc3860faedfe28d9f062bcedfe786ef1d
@@ -441,7 +468,7 @@ patchedDependencies:
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.1: 57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1
   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
-  micromark-extension-llm-math@3.1.0: bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b
+  micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   modal@0.11.0: a2d55a893ecd458a25ec5f84e78a654cf65ff0eff150c022f507a48bd0f243b2
   nitro-ui-cli@0.4.0: c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2
@@ -1119,7 +1146,7 @@ importers:
         version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
       '@muse-code/sdk':
         specifier: 1.4.6
-        version: 1.4.6(patch_hash=7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101)(@types/node@24.12.4)
+        version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
       '@namespacelabs/sdk':
         specifier: 1.0.0
         version: 1.0.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect-node@2.2.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.16.0)))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.16.0))
@@ -2211,7 +2238,7 @@ importers:
     dependencies:
       '@muse-code/sdk':
         specifier: 1.4.6
-        version: 1.4.6(patch_hash=7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101)(@types/node@24.12.4)
+        version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -18032,7 +18059,7 @@ snapshots:
       '@modelcontextprotocol/core': 2.4.0
       zod: 4.6.7
 
-  '@muse-code/sdk@1.4.6(patch_hash=7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101)(@types/node@24.12.4)':
+  '@muse-code/sdk@1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)':
     optionalDependencies:
       '@types/node': 24.12.4
 
@@ -25204,7 +25231,7 @@ snapshots:
       micromark-util-combine-extensions: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b):
+  micromark-extension-llm-math@3.1.0(patch_hash=0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25):
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
@@ -27038,7 +27065,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-math: 3.0.0(patch_hash=afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c)(supports-color@8.1.1)
-      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b)
+      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25)
       unified: 11.0.5
     transitivePeerDependencies:
       - supports-color

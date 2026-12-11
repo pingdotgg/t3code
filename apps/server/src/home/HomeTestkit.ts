@@ -21,8 +21,8 @@ export const notHomeLayer = Layer.mergeAll(
   Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null }),
 );
 
-/** A server with Linked environments off, for building the real FleetBroker. */
+/** A server whose policy turns linked environments off, for building the real FleetBroker. */
 export const noPeerLinksLayer = Layer.mergeAll(
-  Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(false) }),
+  Layer.mock(PeerLinks.PeerLinks)({ disabled: "Linked environments are off." }),
   Layer.mock(PeerMcpClient.PeerMcpClient)({}),
 );

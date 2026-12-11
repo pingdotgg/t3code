@@ -106,6 +106,7 @@
   "00c6864b8b2efc98": "Add project starts in",
   "00d2c8feec6306fc": ["Toggle ", ["label"], " details"],
   "00d8e3b4b0df9b81": "Enter a value, or remove it.",
+  "00db45070352eb0e": "Copy issue link",
   "00db4a9a7aee6adb": "Choose a destination path and press Enter to clone.",
   "00e01016036ec853": "Notes on this stop",
   "00ead26b6ddcf38c": "Resolve the conflicts in this thread",
@@ -274,6 +275,7 @@
   "029dbda77aea8039": "Publish result unavailable.",
   "02a653303ed085cc": "about to wake",
   "02a9a9ff42e37247": "a linked environment",
+  "02b46c0369b573ca": "Sign in with a passkey",
   "02c2801b9dccd002": "any local files uncommitted changes edited tracked files ignored env build output cleanup",
   "02c340f8d0bb7649": "Current",
   "02c77a172072fe25": "Public",
@@ -459,6 +461,7 @@
   "04d5b11def8ab0fe": "Rebase and merge",
   "04d7c7702163bd03": "Enter a pairing token to start a session with this environment.",
   "04dbd50dba035a4c": "USD / million tokens",
+  "04e228d8ab05eeb2": "Failed to copy commit SHA",
   "04ea50285b00dcdd": "Overview",
   "04f0afcb696860e0": "Reset proactive panels to default",
   "04f54f84318fea01": "or, update manually using",
@@ -472,6 +475,7 @@
     " is not authenticated. Open Source Control settings for setup guidance."
   ],
   "0515115a707117e7": "Clone into host folders",
+  "05194d9cc16021dc": "Clipboard API is unavailable while copying folder path.",
   "051ac11e2729216e": [
     [
       "count",
@@ -923,6 +927,7 @@
   "0a6804469217ea0e": "Close the theme editor",
   "0a698dff05246810": "This table is empty.",
   "0a75e07822f0a9dc": "Could not change the model. Try again.",
+  "0a764ad416af5d9f": "Folder path copied",
   "0a85b907cb9dc873": "Done",
   "0a8819ea096ec814": ["Searched ", ["query"], " in ", ["target"]],
   "0a88f7770070aeed": ["Terminal ", ["number"]],
@@ -1035,6 +1040,7 @@
   "0be86227fb4a7c00": [["model"], " (Unavailable)"],
   "0beaafddbbdc15ea": "The provider failed its startup checks.",
   "0bf5a9ecf8fdf3c0": ["Could not turn on ", ["name"]],
+  "0bf62ec4a057e34d": "Could not sign in",
   "0bf893cf81f4d690": "Start a T3 thread",
   "0bfd940ca0057c26": "scroll",
   "0bfeccb3889fefd7": "Comment",
@@ -1295,6 +1301,7 @@
   "0f2d3267c005ee86": "reason",
   "0f2f621b14cb9594": "Expanded",
   "0f31682a17c49180": [["used"], "% used"],
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
   "0f3a7823d6ec8641": [["provider"], " on ", ["environment"]],
   "0f3ce8b38a3b806f": "Troubleshooting",
   "0f484a0f0e6fd385": ["Loading scheduled tasks on ", ["environments"]],
@@ -1368,6 +1375,7 @@
   "10380e725279d57a": "Verifying download",
   "1045cbe6ba1ca0f2": "Link opening is unavailable.",
   "1049e069e412a33c": "Could not reach T3 Connect.",
+  "105692901fd804b5": "Clipboard API is unavailable while copying commit SHA.",
   "105b517d6f26eedd": ["Use ", ["label"], " light mode"],
   "105c3b2b04dec440": ["Could not take ", ["names"], " off"],
   "105ecbbcd01f2146": "API keys, base URLs, and other per-instance CLI settings.",
@@ -1417,6 +1425,7 @@
   "10da7d087cc8511f": "Close",
   "10daa080e8af2b4c": "Could not approve the worktree layout command.",
   "10f12314e3757c24": "Close video preview",
+  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
   "10f20fe7ed18a8e2": "Cancel reply",
   "1101a5eddb2993e3": "machine glyph sidebar mac mini studio laptop desktop server cloud vm",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
@@ -1484,6 +1493,7 @@
   "11cedd35683a1ec6": "Delegate a child task",
   "11d55d2e33a6a8b3": "long lines code blocks diffs file previews",
   "11dd359b78813cb2": "Workflows breadcrumb",
+  "11e0375b8134ab22": "File path copied",
   "11effed73c753917": "Next Tuesday",
   "11fc20f20336b19a": "Reply to this response",
   "12036a935185b94f": "Connect an environment to save this setting.",
@@ -1931,7 +1941,6 @@
     "”?"
   ],
   "171d2bd28d10fcc1": "A view with this name already exists.",
-  "1729510a38d64340": "Live transcription",
   "172bd168010e1783": "No speech model matches.",
   "172d26ad9ab3c6e3": ["Could not remove ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Sign in to ", ["agent"]],
@@ -2527,6 +2536,7 @@
   ],
   "1e881dda0ba6c531": "Clipboard API is unavailable while copying URL.",
   "1e8868890c6605c5": "Archive",
+  "1ea98fb1513b6a6b": "Failed to copy browser URL to the clipboard.",
   "1eaee247ae41504e": [["host"], "'s tunnel address did not resolve"],
   "1ebdd631272d5865": ["Could not load vcs refs: ", ["cause"]],
   "1ec7e7bb272d81c4": "Higher values make menus, dialogs, and the composer more solid.",
@@ -2768,6 +2778,7 @@
   "21f01eabc7b5096e": "Review tour",
   "21f3082feec7a4a3": "Updates unavailable",
   "21fbd82ecb2862c7": "Plan",
+  "22061727f95c9104": "Gate script",
   "220872060b083701": "No device has connected through T3 Connect yet.",
   "2209c5cc5fccb393": ["Video attachment, ", ["label"], ", ", ["size"]],
   "2221248c726b52db": "Select at least one model.",
@@ -2900,6 +2911,7 @@
   ],
   "23461ee9ffbb6b52": "Failed to dismiss the question.",
   "234faf7d865dd9e7": "Couldn't search thread messages",
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "23556f5bd5185c9e": "Take a screenshot of the device",
   "2356c8d5dd6540f1": [
     [
@@ -3674,6 +3686,7 @@
   "2c283e575bd29741": "Media",
   "2c2a108aee32383b": ["Downloading ", ["name"]],
   "2c2b437431e4cd1d": "No providers available",
+  "2c3e0ec0fbb00819": "Copy commit SHA",
   "2c451ef753d87b29": "Check access before saving",
   "2c50aed59a4f08c7": [["value"], "m"],
   "2c55e87df6e25a97": ["Chapter ", ["page"], " of ", ["count"]],
@@ -3894,6 +3907,7 @@
   "2eb4c76e69d55afd": "This chat's cloud machine is waking up",
   "2eb4c8fb1748b5c1": ["Could not save thread: ", ["cause"]],
   "2eb5dc55455e0d27": "(empty response)",
+  "2eb72a7acdbc040b": "Clipboard API is unavailable while copying browser URL.",
   "2eb756ce7da7d95d": "Ready",
   "2ec0d5108fd6cebe": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
   "2ec3448d40aa5a90": "Cannot add project",
@@ -4124,6 +4138,7 @@
   "3077560fdab78024": "Manage scheduled tasks",
   "3086508951da85a5": "Check out files",
   "3086b6040d9dca6a": "What can the app do?",
+  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
   "308e55392bd026ba": [
     "Open attachment on",
     " ",
@@ -4277,6 +4292,7 @@
   "324e032b346e5dd0": "DPoP URL is invalid.",
   "3251afd79525a3fd": "Require signature",
   "32579446d2d58b56": "Show on map",
+  "32597d36fc24d5f2": "Try again, or skip for now.",
   "325de97987514769": "Scroll tabs right",
   "3260726e13a6882b": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "32659cddbd37d220": "These permissions apply to your active route. Other routes may have different permissions.",
@@ -4503,6 +4519,7 @@
   "3483526c02430954": "Skip silence and background noise before transcribing.",
   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
   "3485db010ff57d6d": "Clipboard copy unavailable",
+  "34866ffe6c166212": "Turn off",
   "348af08b0abfeedd": "Add a project",
   "34a2795b2ed886eb": "Could not prepare the environment.",
   "34a2e814d1437969": "Mic blocked",
@@ -4749,6 +4766,7 @@
   "36e77667a9ed5c1a": "Purple",
   "36e79f10e316305e": "Preview limited to 1,000 pages.",
   "36ece9a6a959f73c": "Could not start the clone.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
   "36fe056f9e13d36f": ["Unpin ", ["label"]],
   "3701c1824a7a9640": "Device stream stalled. Reconnecting…",
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
@@ -4780,6 +4798,7 @@
   "3751256d2cd6d469": "Copy full path",
   "3757a7e7e6614061": "Relay T3 Chat unlinking timed out.",
   "37594e7aadec2c39": "Phone",
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
   "375a956a303bff4e": [
     [
       "count",
@@ -4974,7 +4993,6 @@
   "3923e90b159dc12f": "This image took too long to decode.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "392f151cfaf9c7cc": "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
-  "39314babd17a059d": "Copy PR link",
   "3938ffd87b2fa1a5": "Hide whitespace changes by default",
   "393dd3ea657c1ffd": [
     "Relay refused the link: this account already has its maximum of ",
@@ -5130,7 +5148,6 @@
   "3a703b6967707a9a": "Unknown IndexedDB write error",
   "3a736de489f995bd": "Cost by type",
   "3a7cb50c01031bdc": "Defines no workflows",
-  "3a81dfd73de98e14": "Cancel voice input",
   "3a851981dc1fdfc4": "Every interval",
   "3a8efe91af5691da": "Includes ignored files, except node_modules.",
   "3a962d28552f422c": "Browser page",
@@ -5745,6 +5762,7 @@
   "3fd00c81db91d7e3": ["Remove filter ", ["number"]],
   "3fe420ed9b5bdb75": "Run now",
   "3fe7f357b504912f": "Voice consent was revoked.",
+  "3fe91fa543770231": "Configure…",
   "3fee85a44fb6e14e": "Could not load machine requests.",
   "3fefb8cc98706b0e": [
     "Its CPU is overloaded (load ",
@@ -6181,6 +6199,7 @@
   "44e71e90eca5da2f": "Could not access the microphone.",
   "44ef16f15cee8fc2": "Project folder",
   "44ef83b3044fe629": "Failed to update the thread group",
+  "44efb3045fac788d": "Cancel download",
   "44f0287ad13c4ac1": "Never",
   "44f66a3d0b227aa6": "Assigned",
   "44f7c61f6dae5296": "Search commands, projects, and threads...",
@@ -7001,6 +7020,7 @@
   "4cd9e3c9e76dcc21": "Failed to import action.",
   "4cdbd7e464b7ab7b": "Clipboard API is unavailable while copying sign-in code.",
   "4ce02140c8e4c830": "Cleanup instructions",
+  "4ce0ed431793c08c": "Sign in with Google",
   "4ce53b9fc5d1a8ac": [
     "Clone ",
     {
@@ -7372,7 +7392,6 @@
     ]
   ],
   "50fbd8d1734a2f2a": "Transcribing…",
-  "5100b41c18d510a4": "beta link another machine vps peer agents work there delegate",
   "51010804cdb18f40": "Open browser previews and host browser automation.",
   "5103edea2c6ef17d": "Refreshing ACP Registry results.",
   "5104a3fd52b9baa2": ["Set up ", ["agent"]],
@@ -8153,6 +8172,7 @@
   "59b2ca74daa522a1": "Expo host not removed everywhere",
   "59bb4331e9a8536d": "Publish",
   "59be9c259fa76f57": ["Cloning ", ["repository"]],
+  "59cd571af059f811": "Copy browser URL",
   "59d37f458cb2ba37": "none",
   "59dec694d3e79544": "1password vault credentials api key",
   "59e0c9a6a91c48b9": ["Close ", ["title"]],
@@ -8474,6 +8494,7 @@
   "5d8d278ff828102d": "All workflows",
   "5d8d78631b06ce9e": ["Snapshot sound: ", ["sound"]],
   "5d909061745095f6": "nobody answered",
+  "5d91deb6e6c5cb88": "Ready",
   "5d9225bd1bc83965": "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
   "5d9415f814e7cbc1": ["Reset price for ", ["model"], " to automatic"],
   "5d941e754e3b1b2f": "Snoozed",
@@ -8682,6 +8703,7 @@
   "605d6aca9ffe186e": ["Set up ", ["desktop"], " capture"],
   "60669bf712200346": "webhook automations offline queue mailbox t3 connect",
   "606a5e428d8689d7": "Follow-up behavior",
+  "6073fdce618424d0": "Failed to copy commit SHA to the clipboard.",
   "6078e9c80c32167c": "Sync ref",
   "60886391b6fa0380": "This request's key does not match. Reject it.",
   "6088a58ddd9117da": "Dismiss warning",
@@ -9295,6 +9317,7 @@
   "67470327cb21eb7f": "new worktrees start remote origin latest fetched branch local",
   "6753deea17e91bf5": "ChatGPT shared usage",
   "675567eb861d9bf5": "The media action failed.",
+  "6756ae8537340415": "Esc discards the recording",
   "67571d84e5950239": "Restoring...",
   "67684646fd3d0740": "Also include skills in the / command menu. Skills always appear when you type $.",
   "6769d95831ddd2d2": "Base",
@@ -9453,6 +9476,7 @@
       }
     ]
   ],
+  "6926af8ef81aa40a": "Desktop",
   "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
   "693b52d94887fcc3": "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
   "693e114c9f789723": "Could not create the theme.",
@@ -9650,6 +9674,7 @@
   "6a7f69bef2f46ade": ["in ", ["hours"], "h"],
   "6a89b55580e58502": "Search environments",
   "6a8b89b94e69fc3b": "Copy",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
   "6a8d63ab52d247dd": "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.",
   "6a8e01b8ad05ad37": "speech voice cleanup sorry scratch that fix mistake",
   "6a8eb002d70c2a5f": "Default model",
@@ -10029,6 +10054,7 @@
   "6dfc513ab89edf28": "Add color",
   "6e01051c277edcf0": "Response streaming",
   "6e01e12de3f3f856": "This machine cannot start threads without a project.",
+  "6e033e6754f40bdd": "Turn on",
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "6e111c855d823bcf": [
     [
@@ -10057,6 +10083,7 @@
   "6e389393e0a32fda": "Your next message starts a fresh session",
   "6e3c8364346c2462": ["Almost out of disk space · ", ["free"], " free"],
   "6e3ed65e6d847101": "No available machine, or another action change is saving.",
+  "6e4585dde54a2de5": "Failed to copy issue link",
   "6e47058eabb1f3f2": ["File attachment, ", ["name"], ", ", ["size"]],
   "6e494a3d9c29d14a": "Smallest shown",
   "6e4a986b9b073dd8": ["Unmute ", ["title"]],
@@ -11301,7 +11328,6 @@
   "7a5b4572ef7aeae7": "Rename environment",
   "7a5d1c9379d91c1d": "Latest turn",
   "7a679c7892b828b7": "Failed to copy error-report to the clipboard.",
-  "7a69052b947a709b": "Finish voice input",
   "7a7799c708bace36": "Pop preview into separate window",
   "7a790e431eace2aa": "Add T3 Connect",
   "7a7a8dede71dc0db": "Find in PDF",
@@ -11677,7 +11703,6 @@
   "7e4276732f4e9547": "Remove git worktrees no thread uses, such as ones agents made, once unchanged for this many days. Worktrees with local changes or a running process are kept; other folders are only listed.",
   "7e478f4c3717ea92": ["Too many copies of \"", ["label"], "\"."],
   "7e4d1ce9725c2327": "Track a repository or folder anywhere on this project's machine.",
-  "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
   "7e59fcb08a09e02e": ["Linked environments is off on ", ["via"]],
   "7e6fa96ef6753f03": "Scheduled tasks and the chats that run them.",
   "7e735a3b67b2254b": "No model matches your language. Choose a model or change the language in Voice settings.",
@@ -12201,7 +12226,6 @@
   "84f1752d64c3152e": "Add actions declared by this checkout without editing them first.",
   "84f1da06fe6a969e": "Open VSX returned an unreadable search response.",
   "84f3d2cefc8d2a74": "Ask before deleting a thread and its chat history.",
-  "84f46bbfb6d142e3": "Input",
   "84f4cf2931251360": "Send feedback to decline this request",
   "84f8299ec3ca6406": "Update available: install the latest provider version.",
   "84fa7d3765db7e84": "No threads yet",
@@ -12740,6 +12764,7 @@
   "8af3d20d36190e87": "Could not start voice input",
   "8af62738f800a882": "Changes can be cleanly merged.",
   "8b025c5face1b204": "Could not link the issue",
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
   "8b0f4fd2fc72dc41": [["start"], " to ", ["end"]],
   "8b12cec191057d09": "The selected text is still saved in your citation.",
   "8b13cec7d974839e": [["label"], ", selected"],
@@ -12767,12 +12792,14 @@
   "8b4eec0d51aba17c": "Allow edits from maintainers",
   "8b56e0605e19e3dc": "Scheduled run",
   "8b66f7a0e87bdd36": "Fit width",
+  "8b6b2e00da0850df": "Failed to copy issue link to the clipboard.",
   "8b6b79702f5776bd": "Rename thread",
   "8b6f92ce738f689c": "Connecting environment",
   "8b792eeab644546b": "Dialog response",
   "8b79c8446371a64c": "This rich text document is damaged.",
   "8b7c490563b1d818": ["Remove environment variable ", ["name"]],
   "8b7fa7359bc5eed1": "Starting sign-in…",
+  "8b7fe7c0b46f87af": "Failed to copy folder path",
   "8b85290a208e569e": "Add Expo host",
   "8b883c038d6b98a6": "Could not reject machine",
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
@@ -12967,7 +12994,6 @@
   "8d8ea0e6429a03f8": ["Merge #", ["number"]],
   "8d9150851ebc6c50": "Other paired clients will need a new pairing link before reconnecting.",
   "8d962e28492f3fd6": [["minutes"], "m"],
-  "8da0cf9e4d783da6": "Copy code only",
   "8da8a448c6efc2b2": "Mentioning me",
   "8dabcdb67e306bd5": "Nobody can be assigned here.",
   "8daf99417e8bf8ee": "Sensitive values are stored separately and never returned to the app.",
@@ -13188,6 +13214,7 @@
   "9061c9db0c7c9863": "Rename group",
   "9064800223f7e641": "Text generators",
   "90678cefd1e1704a": "Continue to sign-in",
+  "906ff163a619191c": "Use a pairing code instead",
   "9079cb6102d596dd": "That browser profile no longer exists.",
   "907b5ce7da231235": "Invalid rich text binary data.",
   "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
@@ -14012,12 +14039,14 @@
   "99bf362c59c64097": [["status"], ", view details"],
   "99c183d2407cd36d": "Add a project to start",
   "99c5bc662e896a52": "Quicker than Recommended on this reference tier, with useful accuracy.",
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
   "99ceba64591c9257": "View diagnostics",
   "99d8416db9c14812": "Show Borders",
   "99e00c68ff416064": "Installing...",
   "99f48303d4628b18": "You left the chat before it reconnected. The message is still in its composer.",
   "99fa02dff9a66a37": "Executable on this environment. For registry agents, this overrides the distribution executable while keeping its arguments and environment.",
   "99fd654017953d07": "Kept · work could not be backed up",
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "9a12ec418f919ea5": "Binary path",
   "9a17753b519411c1": "You confirm the link on t3.chat.",
   "9a2449c6baaee57c": "Enable all",
@@ -14519,6 +14548,7 @@
   "a00650204a67f954": "Only an address T3 Connect found can be paired directly.",
   "a00d971844a867cc": "Amber",
   "a00e74aaa421c524": "left",
+  "a00f790f49e96b07": "Not downloaded",
   "a0115a6c72e4a254": "Sessions bill the project's Expo account. \"From the thread's project\" reads extra.eas.projectId from the project's app config.",
   "a0264063c718257f": "Pin",
   "a03251d945b936ec": "Enable line wrapping",
@@ -14526,6 +14556,8 @@
   "a034c6eed75c3256": "No installed editors found",
   "a035e3be3b5b4445": "Switch cloud chats to another account at a usage limit",
   "a03f1edc7c67a30c": "Update confirmation failed.",
+  "a045b52b2f442f74": "Commit SHA copied",
+  "a04b8b310b86dada": "Copy code only",
   "a060187e70ab99ff": "New model",
   "a0617ef433010e57": "PR",
   "a0670e2dc3d3c7af": ["Open on ", ["label"]],
@@ -14701,6 +14733,7 @@
   "a20baba0c6f9c47f": "Connect an environment",
   "a21b972592cbd8b3": "typography text grayscale anti aliasing macos thin",
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
   "a2351e890e06560d": "The file is binary and cannot be displayed as text.",
   "a2387337845d97a8": "Editor opening is unavailable.",
@@ -14835,6 +14868,7 @@
   "a33947f17a81a235": "Approve",
   "a34017c7bb90d72b": "Use Take snapshot from the command palette to choose a window.",
   "a341e665c0919cf8": [["step"], " is working"],
+  "a348c948219c6dbf": "Restore bundled frontend",
   "a34a786b38317a5a": "Enter an http or https URL containing %s. Searches use DuckDuckGo until then.",
   "a34c210fdd0ac8e8": [
     [
@@ -15636,6 +15670,7 @@
   "ab83e8515a739c23": "Drag a plus onto a machine to link them.",
   "ab87d14b862648c5": "This text generator no longer exists.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
+  "ab997b43212e2afa": "This device host no longer exists.",
   "ab9e1df2e5b6ad0b": "T3 Connect is on, but other devices cannot reach this environment.",
   "aba29d437ae25c42": "Preferences",
   "aba29e77e52bca46": "Delete",
@@ -15698,6 +15733,7 @@
     " to use OpenRouter dictation."
   ],
   "ac1779e153e2402e": "Not in use",
+  "ac1c9d60f51adb0b": "Sign in with email",
   "ac242b57dbfa5259": "Manage scheduled tasks",
   "ac28bbb4be426483": [["item"], " is back in its place."],
   "ac298836b1483a1a": [
@@ -15858,6 +15894,19 @@
   "addc78bb457301d6": "Storage bytes",
   "adde00a9aed5e0c0": ["“", ["label"], "” already has a dark palette."],
   "addfde53e4c79d62": "Open an app first.",
+  "ade31d8f3cd4a6ba": [
+    "Copy ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link"
+  ],
   "ade891d044b9530c": "Until tomorrow",
   "ade9e61c4ba82bd0": "Project",
   "ade9e9a774a9731d": [
@@ -15988,6 +16037,7 @@
   "af28cc71f5d384a9": "Nothing detected yet",
   "af31ac2ec89b2b15": "The title could not be saved",
   "af3cbefebb560df6": [["host"], ": connection checks passed"],
+  "af3f008d527296eb": "Stop voice input",
   "af431acfc9a22dfc": [
     [
       "term",
@@ -16095,6 +16145,7 @@
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
   "b0526919863fa87e": "Could not update scheduled task",
   "b05986334730cc93": [["provider"], " ", ["version"], " update failed"],
+  "b05ae817465ddd3d": "Clipboard API is unavailable while copying issue link.",
   "b05ec52a0eda3bc3": "vs",
   "b061a90a3f11d877": "Code blocks, diffs, and file previews.",
   "b0627a486502b587": "Cannot link to this",
@@ -16566,6 +16617,7 @@
   ],
   "b49050ab2461b353": "Ask agent",
   "b493dfbf4be54572": "Unable to reveal file",
+  "b496347fa0c25ab7": "Tablet",
   "b4a42c255cfd77b7": "Alert text",
   "b4ae29a86f8a6ade": "Tokens",
   "b4bd920198f2446f": [
@@ -16762,6 +16814,7 @@
   ],
   "b745d481a18e6108": "Off",
   "b75105bef8f564a4": "Showing the first 1,024 columns. Source and Save retain every column.",
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b752d257b98e76e8": "Git repository",
   "b764659e41b91f22": "Unable to read the dropped thread",
   "b7670144df114730": [
@@ -16802,6 +16855,7 @@
   "b7b65f4451c1812c": "Preview: Toggle",
   "b7d2b3e87fd73e81": [["remaining"], "% left"],
   "b7d70c86cfb1f2b3": ["Use ", ["label"], " dark mode"],
+  "b7d923328bbaa631": ["Add panel surface (", ["shortcut"], ")"],
   "b7dfcbdfda54b4e4": "Click to reveal email",
   "b7ea7dfbb8ca647c": "Su",
   "b7fc3c8b11777d62": ["Open ", ["name"]],
@@ -16894,6 +16948,7 @@
   ],
   "b8c60be2df7aa20e": "This inline media could not be decoded.",
   "b8cdfff5c128f754": "Reject",
+  "b8cf40695721fb68": "Failed to copy file path",
   "b8d3d9ed62bb71cf": "Leave empty to auto-generate",
   "b8d46922f95dcbbf": ["Expand ", ["title"], " phase, ", ["status"]],
   "b8d9c5212b4e3869": [
@@ -17491,21 +17546,12 @@
   "bfe64d19a9ab2aa8": "Merge readiness",
   "bfea440b9c1f4c9d": "Save changes",
   "bfec903268f98568": "failed",
-  "bff0033ea41eb38e": [
-    "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Connections"
-    },
-    ". While off, nothing new starts over a link; running tasks finish."
-  ],
   "bff148052d4f9ff3": ["On ", ["label"], " via ", ["via"]],
   "bff2cac3aec08574": "Downloading…",
   "bff56e91e88129a9": "Inspect pairing links and authorized clients.",
   "bff944189ba9c100": "Download",
   "bffbde386696893e": "Could not save the description",
+  "bffc0568e5a8a02f": "Copy folder path",
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],
   "c0018424e1f46ddb": [
     "Delete action \"",
@@ -17584,15 +17630,29 @@
   "c0e81fa527a62d47": ["Stacked on ", ["baseBranch"]],
   "c0e943a50a58a9bf": "This provider is installed but disabled for new sessions in T3 Code.",
   "c0eb1c4b52f1ef0f": "preview color scheme light dark system os",
+  "c0f31b9d40b4aa85": "Browser URL copied",
   "c0f95819f7b40c4a": "Relay rejected the authenticated request.",
   "c0fc97d53012261d": "Paste a code",
   "c10045b02d70533f": "Remove all entries",
   "c105a867ee9685ca": "The thread remains, but its cloud workspace has been released.",
   "c1063e828b48acfd": "Could not force stop the agent",
   "c11edf3b18611877": "Hourly cost by provider",
+  "c1239f4991e5cfc4": "Issue link copied",
   "c12888742e7bd0ce": "This file has been pushed to since you marked it viewed.",
   "c12d7e8b5a746d3f": "Package name to launch",
   "c1301f048c3acc87": "The environment it was for isn't available on this device.",
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link copied"
+  ],
   "c1352e0a5ec0144f": [
     [
       "count",
@@ -17939,6 +17999,7 @@
   "c576ae38108ad78e": [["names"], " reacted with laugh emoji"],
   "c57cf74f4032f4ac": "Set on the environment",
   "c586847a4804bd0e": ["Fold command failed (", ["status"], ")."],
+  "c58b93a7d1fc5b54": "Issue",
   "c58ba8b3cb30b7ea": "Import projects and their threads",
   "c5a7e552ba583177": [
     [
@@ -18071,6 +18132,7 @@
   "c6cf90f7bf8cd51f": "Worktree submodules",
   "c6f1cf8fa65bd731": "Ask the agent about these lines…",
   "c6f9bb1c747cc0f0": "Wrap lines",
+  "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
   "c6fd2848c9e031cd": ["License entry ", ["number"], " is not an object."],
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
   "c70da95957fbc4d7": "API token",
@@ -18945,6 +19007,7 @@
   "cf24fc99165c6b36": "Enter an HTTP or HTTPS endpoint, or leave empty to disable export.",
   "cf29d70fe35f9529": "Revert repositories too",
   "cf2d0f7908e7e145": "Relay rejected the DPoP proof.",
+  "cf351d5d12aa11e4": "Bot",
   "cf35ea137abe2ac4": "Resize browser viewport from bottom-left corner",
   "cf362bc1264f9954": "Codex home path",
   "cf44cf4e3479ea7a": "All commits",
@@ -19059,6 +19122,7 @@
     ". T3 Code passes your response to the local SSH process and keeps it in memory to reuse for this host. T3 Code does not write it to disk."
   ],
   "cfbbe439fd61d6dd": "ChatGPT account to connect",
+  "cfbdf75fdb0c8102": "Custom frontend",
   "cfc0a563a750ab00": "Invalid run time",
   "cfc3f175863ddf0f": "Stopped",
   "cfce15ec99663778": [
@@ -19296,6 +19360,7 @@
   "d2e25f6c4e18e214": "Modified",
   "d2e48075c05360e5": "Remember my choice",
   "d2ec244eb75fd586": "Browser artifacts",
+  "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
   "d2f875f16df37c07": [
     "That file is ",
     ["size"],
@@ -19539,6 +19604,7 @@
   "d5ae1220fef464ca": "Use lowercase letters, digits, - and _, starting with a letter.",
   "d5ae5c08f9db2c83": ["Open from a computer to edit on ", ["environment"]],
   "d5b3aa8dfac0544b": "Add a letter, number, or function key to your shortcut.",
+  "d5b4e63a37c269b0": "Failed to copy browser URL",
   "d5bb0dc2473a1317": "Already recording",
   "d5bd9f385954e282": [
     [
@@ -19566,6 +19632,7 @@
   "d5d3f2346f187a20": "Manage read-aloud key",
   "d5dfb268e502f3b3": "Theme colors must be objects.",
   "d5e292bd317ce0f5": ["T3 Code on ", ["host"], " sent an unexpected answer"],
+  "d5e3da8fe4351191": "Failed to copy folder path to the clipboard.",
   "d5e49858274cf431": ["Searching for ", ["label"]],
   "d5e5bfb6d22434ec": "Device host not saved everywhere",
   "d5f1d840bc1cacf6": "More labels exist than are listed here.",
@@ -19618,6 +19685,11 @@
   "d64269d2c1506700": "Hide this server's threads. Switch it on again in Environments.",
   "d65253205c9f4a93": "Could not confirm relay client installation.",
   "d654e5ddaaf7538b": "Copy address",
+  "d659486fcc3a2f0b": [
+    "Your first dictation uses ",
+    ["label"],
+    ", so audio stays on this computer."
+  ],
   "d65b72af52d06bad": "Goal blocked",
   "d65c42826207b5ea": ", done",
   "d6680863aecd5aad": "Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.",
@@ -19736,6 +19808,7 @@
   ],
   "d71dae2d1974f886": ["Press ", ["shortcut"], " again to quit"],
   "d71f604a01deec35": "Bug",
+  "d72471303c3d1414": "Recognition",
   "d724ac4919368a30": "Update background",
   "d72c13c30407b66f": "Managed tunnel",
   "d732f806391636c1": "Import",
@@ -20522,7 +20595,6 @@
   "e0cbb5c79ac6b295": "Failed to delete worktree",
   "e0d076c5eb27f9e9": "Could not open the setup terminal.",
   "e0d104c2adfd66b8": "Custom",
-  "e0d3d1518b158237": "Pull Request: Copy Link or Thread",
   "e0dba26c06830eb7": "Choose files",
   "e0e454ea066773e1": "An unexpected error occurred.",
   "e0f1789c4964d62c": "Address or command",
@@ -20691,6 +20763,7 @@
     ]
   ],
   "e2899c8054fbb173": "Could not configure environment relay access.",
+  "e29138233134f2b1": "Mobile",
   "e2927f34730718d0": "Interrupt requested",
   "e294915783acc627": "Tool call failed",
   "e2963dc9e5aa5b5d": [
@@ -21771,6 +21844,7 @@
   "edde0b7e8a04b15b": "Loading commits...",
   "ede60430012b40b4": ["CPU peak ", ["percent"], "%"],
   "edf15df3ca3a5494": ["Delete instance ", ["instanceId"]],
+  "edf393ff951b533a": "Welcome to T3 Code",
   "edf6969e56e3b571": "Failed to disconnect.",
   "edfb4e1dda239c75": [
     "This session can view ",
@@ -22010,6 +22084,7 @@
   "f0974c4ebb196184": "Type your answer",
   "f09f5d0ff34c855e": ["Also on ", ["labels"]],
   "f0a212aadfe1257b": "Loading the editor…",
+  "f0b5887a12663c84": "Press the microphone to start dictating.",
   "f0ca7f4a753eb8c2": "Review verdict",
   "f0d1a3ad1f6a872f": [
     "That address reaches ",
@@ -22333,6 +22408,7 @@
   "f438670e424867a6": "Failed to copy path",
   "f43cde9caafdd870": ["Give this URL to an agent running on this machine: ", ["url"]],
   "f43cf926f684788a": "Peak",
+  "f43fa890850a3e27": "Turned off",
   "f4488cf0f532e8d7": [
     [
       "status",
@@ -22690,6 +22766,7 @@
   "f91a794e86e68a9f": ["and ", ["count"], " more"],
   "f923e3ed6cf7fd31": "Snooze thread",
   "f92d9132f7b85d1a": "Loading steps…",
+  "f932a5c20cca3fa7": "Sign in below for the best experience",
   "f9365a94ba556723": [
     [
       "count",
@@ -22808,6 +22885,14 @@
   "fa82bf44ddb6ac2b": ["Checks: ", ["summary"]],
   "fa837fdbe5649031": "tracked folders multi repo workspace code-workspace rescan add folder",
   "fa8574804caba656": ["Sleeping at ", ["step"]],
+  "fa895ba7c209a3e5": [
+    "Your session on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cannot create pairing codes."
+  ],
   "fa8a5a7ee922e4dc": "Portrait",
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "fa8fc2599c4baea4": ["Declined ", ["program"]],
@@ -23033,6 +23118,7 @@
       }
     ]
   ],
+  "fd57ce952a2aa416": "optional",
   "fd6067f47eb07046": "Action",
   "fd70fd2901ce4695": "Attach to chat",
   "fd84b9005becf313": "This ZIP64 directory is too large or damaged.",

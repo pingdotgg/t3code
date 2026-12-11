@@ -767,6 +767,7 @@
   "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
   "0f1e41a02b11074e": "Usuń współdzielony klucz API",
   "0f31682a17c49180": ["wykorzystano ", ["used"], "%"],
+  "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],
   "0f3a7823d6ec8641": [["provider"], " na ", ["environment"]],
   "0f504cbe523e5f00": "Do ustąpienia problemu",
   "0f51af35ebc9e0b0": [
@@ -1198,6 +1199,7 @@
   "191adbb054026bc0": "Głos do czytania na głos",
   "191fbce0f977ee6b": "Aplikacja",
   "1923e86125bf5ba8": [["model"], " · Dotknij, aby zmienić model"],
+  "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
   "192c9355c404e1c1": "Skonfiguruj dostawcę z logowaniem w aplikacji w Ustawieniach webowych lub desktopowych.",
   "192eaedcd8d0b221": [
     [
@@ -1388,7 +1390,6 @@
   "1c0a01f61338cfd9": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "1c0b60942485e277": [["organization"], " zarządza aktualizacjami T3 Code."],
   "1c0d160bbc862bbb": "about 10 seconds",
-  "1c1929d5704758d3": "Powiązane środowiska",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
   "1c4e9b198e796a3b": "List",
   "1c536540feb64924": "Zaktualizuj wiadomość w kolejce",
@@ -1552,6 +1553,7 @@
   "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał.",
   "1e849a5eb5bbdb8f": "Zaktualizuj gałąź",
   "1e9683e8ced34c3f": "Przejdź w górę",
+  "1ea17acfdb86b419": "Użyj zamiast tego kodu parowania",
   "1eaee247ae41504e": ["Adres tunelu ", ["host"], " nie został rozstrzygnięty"],
   "1eda8f0046341481": ["Przeczytano ", ["path"]],
   "1edfa13e6f50fd78": "Refresh cloud machines",
@@ -1908,6 +1910,7 @@
   "241b98c26ee091c8": "Pytania do rozważenia",
   "24356fad345e8d70": "Zliczanie obiektów",
   "2451a27fb2dd15e8": "Nie ma jeszcze wątków",
+  "245c4473a9c5c88f": "Modele",
   "245ec097b84c62eb": "Wybierz opcję",
   "246548713fddbef9": "Edytowanie preferencji środowiska i skrótów klawiszowych.",
   "246f4ced8ab2303e": "Pobierz gałąź bazową",
@@ -2551,6 +2554,7 @@
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "2f3938b87c64406c": "Niewycenione",
   "2f50aa20dc2b1bf0": "Grupy wątków",
+  "2f534072153fe558": "Wyłączony",
   "2f5a7fc2b59e90be": "Ładowanie uruchomienia…",
   "2f6451d740159f3f": "Dodaj zdalne „origin” przed pushem.",
   "2f6c81d757321d23": "teraz",
@@ -2626,6 +2630,7 @@
       }
     ]
   ],
+  "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
   "3099420f88f4a7bf": "Pull najnowszych zmian",
   "309c0d506880df5e": [
     [
@@ -3003,6 +3008,7 @@
   "36dae310b3c1b364": "Dostępne po pierwszej wiadomości",
   "36e611becc48c0fc": "Brak skryptów projektu",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
+  "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
   "3701c1824a7a9640": "Strumień urządzenia się zatrzymał. Łączenie ponownie…",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
   "370aa14a5261f671": "The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.",
@@ -3021,6 +3027,7 @@
   ],
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "3757a7e7e6614061": "Przekroczono limit czasu odłączania T3 Chat od relaya.",
+  "375a5129f8602c27": [["target"], " jest wyłączone w tej aplikacji."],
   "375a956a303bff4e": [
     [
       "count",
@@ -3804,6 +3811,7 @@
   "4414a8cc89aee2a4": "Filtruj według stanu",
   "4429ccae147b2b2f": "Wklej raport do zgłoszenia na GitHubie. Zawiera wersję aplikacji, komunikat błędu JavaScript i stos komponentów. Komunikaty błędów mogą cytować wartości z aplikacji, więc przeczytaj go przed udostępnieniem.",
   "4430660a0919afca": "Umiejętność",
+  "44393bcb4395f090": ["Zalecany dla języka ", ["language"], " · ", ["size"]],
   "4453bd64f3953ed4": ["Folder konfiguracji, np. ", ["path"]],
   "4456903b0fe7a3e5": "kontrole nie przechodzą",
   "4484635e6409b504": "Nie udało się zarejestrować urządzenia mobilnego w relayu:",
@@ -4049,6 +4057,7 @@
     ["platform"],
     " lub nowszym."
   ],
+  "488fc9e2bd5323f0": ["Pobierz ", ["model"]],
   "48914c27b7c236c1": [["host"], " uruchamia starszy T3 Code"],
   "48a25443db00cfd3": [
     [
@@ -4225,7 +4234,6 @@
       }
     ]
   ],
-  "4c038f36c3acf7ca": ["Metoda na ", ["environment"]],
   "4c0ada2e443d6ec8": "Zcommituj lub stashuj lokalne zmiany przed pushem.",
   "4c0c891c91aca1dd": "Nie udało się oznaczyć wątku jako nieprzeczytanego",
   "4c20bbeb65e064d1": "Piątek",
@@ -4476,6 +4484,7 @@
   "5124470f73c12ee5": "Końcowy adres URL localhost",
   "513d89bb3dc1272b": ["Uzyskaj pomoc od ", ["organization"]],
   "513d92d3dc60aff7": "Kontekst niedostępny",
+  "514df1d43762b1f4": "Wybierz środowisko w sekcji Transkrybuj na, aby zarządzać jego modelami i dostawcą chmury.",
   "51501c6c2d5a471e": "Zadanie w tle",
   "515074fe681f38bb": "Wróć na stronę główną",
   "5154426f23880dcf": "Prompt otworzy się w nowym zadaniu, gdy rozpocznie się klonowanie.",
@@ -5120,6 +5129,7 @@
   "5d89f2d97c963ea7": "Wymaga Ciebie",
   "5d8e9eaa0b66771c": "Ten tekst pojawia się więcej niż raz. Wybierz zaznaczony fragment.",
   "5d909061745095f6": "nikt nie odpowiedział",
+  "5d91deb6e6c5cb88": "Gotowe",
   "5d9ec13a4496fad2": "Nie udało się zapisać obrazu",
   "5da082b32876f6ff": "Przeciągnij w przeglądarce podglądu",
   "5da8957fc626070a": ["vendored in ", ["module"]],
@@ -5142,6 +5152,7 @@
   "5e206ced69aaa900": "pozostało",
   "5e234c337a1af33b": "Jednorazowo nie jest tu dostępne",
   "5e23ec9df03ed48a": "Brak zmian",
+  "5e35e364facce359": "Mikrofony",
   "5e392fe6184a9cfd": [["percent"], "% used"],
   "5e3c7c602e902d63": "Przeczytaj wiadomość w kolejce",
   "5e40373706a2f8cd": "Uruchomienia współdzielą jeden wątek, każde w świeżej sesji bez kontekstu wcześniejszych uruchomień. Usunięcie go usuwa też to zadanie.",
@@ -5688,6 +5699,7 @@
   "685d0fc8abc6fe08": "Prompt z linku",
   "686852c3d9caee81": "Czas używa strefy czasowej środowiska, która może różnić się od strefy Twojego telefonu.",
   "686ff5c5493e3e5b": "Filtry modeli",
+  "688280f8a1e75025": "Wyłącz",
   "688481c7d3782a33": "Nowy worktree",
   "688fefe633059e3b": "Approvals",
   "689e6589f69aad05": "Źródło",
@@ -5811,6 +5823,7 @@
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "6a83bbe00d8ace94": ["Pominięto '", ["name"], "', ponieważ ten serwer nie obsługuje plików."],
   "6a8a218eb3d45efb": "Lokalny plik jest niedostępny. Załącz go ponownie.",
+  "6a8ce5846e51d3bd": ["Wyłącz ", ["server"], " dla agentów w T3 Code"],
   "6aa38c9ff03e2b8f": [
     [
       "count",
@@ -6698,6 +6711,7 @@
   "77072a4b6cb262b4": "terminal size",
   "770878424f70f1ce": "Przeczytaj konfigurację wątku",
   "771498d98b72af60": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
+  "771962ef67527f6f": "Spacja, by użyć",
   "772245fdd12318ab": "paski użycia",
   "7727e51950850a6e": "Uruchomienia kontynuują jedną rozmowę. Usunięcie go usuwa też to zadanie.",
   "7737084b366844d3": [
@@ -7708,6 +7722,11 @@
   ],
   "874f580f14f98712": "Brak lokalnych commitów do wypchnięcia.",
   "875071cd22e01c61": "Nie udało się wkleić obrazu",
+  "875130258f1dc96e": [
+    "Nie udało się przesłać „",
+    ["name"],
+    "”. Sprawdź połączenie i spróbuj ponownie."
+  ],
   "8752362ce9807391": "Ten przewodnik został przepisany. Wróć, aby rozpocząć nowe oprowadzanie.",
   "875b2caa1031dd9a": "Zapisz plik",
   "8766d8fd086c8040": "Szczegóły zgłoszenia",
@@ -7766,7 +7785,6 @@
       }
     ]
   ],
-  "8826d571202a4a94": "Preferowana kolejność",
   "88371b74f569f3ce": ["Czas, ", ["time"], " ", ["zone"]],
   "883cb1fd1467ce6f": "Użycie",
   "883d489d2c10e9c0": ["Zaakceptowano dla ", ["machine"]],
@@ -7811,6 +7829,7 @@
       }
     ]
   ],
+  "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "88e62b27bfc8fb32": "szkic",
   "88e63f144acff25e": "Zatrzymaj czytanie",
   "88f29e56d5447e8d": "Zatrzymywanie...",
@@ -7920,6 +7939,7 @@
   "8ae575d7f807cd1d": "It reconnects on its own.",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "8b02c56cb2c0466e": "Zatwierdzone",
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "8b04579c5177e4c7": "Wyczyść wyszukiwanie plików",
   "8b0e2886155800bd": [
     "Pozwolić, aby workflowy tego ",
@@ -9128,6 +9148,7 @@
   "990c7ea1bba8f8d5": "Pisanie przewodnika…",
   "990fbcf67ee6866e": ["Wyczyść ", ["size"], " danych w pamięci podręcznej"],
   "99143ca58211f28b": "Ukryj udane",
+  "9915f362476c5c3d": ["Gotowy w ", ["environment"]],
   "991645bf3b64de7e": "Wyświetl listę wątków T3",
   "99176868269d7231": "Więcej",
   "991b6ef93df44316": "Historia sesji",
@@ -9193,6 +9214,7 @@
   ],
   "99bb2928628f0d6e": "prefiks gałęzi",
   "99cbd8bf436ad5dd": "Pokazuj w aktywności",
+  "99cddd640ca89e9f": "Włącz je, aby połączyć bez kodu parowania.",
   "99cecd2c46bc6ed7": "Utworzono forka",
   "99d14fc7983cfb3c": "Najpierw połącz środowisko.",
   "99d18c196f32dd0e": ["Ukryj ", ["tab"]],
@@ -9204,6 +9226,7 @@
   ],
   "99f461386ef60b26": "Preparing report…",
   "99fd654017953d07": "Kept · work could not be backed up",
+  "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "9a26c77caf8469e4": "Brak aktywnych agentów",
   "9a2772060dcbd67b": [
     [
@@ -9642,6 +9665,7 @@
   "a0f6a0dbc5d114e1": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "a0fc44bac27fef26": "Szukaj",
   "a10ccb794f8ad2a5": "Zainstaluj model transkrypcji dla tego środowiska w Ustawienia → Głos, a następnie spróbuj ponownie.",
+  "a10f79215faceff5": [["preview"], ", wyłączony"],
   "a115c2a37255cde3": "Dół",
   "a1269ee753f73272": [
     [
@@ -9700,6 +9724,7 @@
   "a2195e7a986c1341": "Oczekujące",
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez zainstalowania przygotowanej aktualizacji.",
   "a222b0b0b48afd65": "szybki prompt",
+  "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "a23040dd4c83ab42": [
     [
       "count",
@@ -10535,6 +10560,7 @@
   "aef62d5995a9efb9": "Nie udało się połączyć środowiska relaya.",
   "af202eef507795c9": "Niepowodzenie",
   "af303641e397a79c": "Wyłącz powiadomienia",
+  "af3f008d527296eb": "Zatrzymaj wejście głosowe",
   "af5b12bdf2165f3d": [
     ["environment"],
     " uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
@@ -10794,6 +10820,7 @@
   "b41dac24853bef0c": "Udział",
   "b41df0905d0e909e": "Brak zgłoszonego limitu sesji",
   "b41f90384de12038": ["Chmura przez ", ["environment"]],
+  "b4239818d2052662": "Niedostępne na tym urządzeniu",
   "b42f1e77c4462130": "Wszyscy, którzy używają go do dyktowania, stracą dostęp.",
   "b43af2c4f52aa102": "Zapisz zadanie, aby otrzymać jego adres URL webhooka.",
   "b44898ac71701021": "Działa",
@@ -10987,6 +11014,7 @@
   "b743103d5dc5c071": "Couldn't refresh",
   "b745d481a18e6108": "Wyłączone",
   "b7508c3a0ad5f520": "język",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b752d257b98e76e8": "Repozytorium Git",
   "b7593803ebac3aeb": "Filtruj według autora",
   "b75ae5933cbf7748": "Style",
@@ -11196,6 +11224,7 @@
   "bc35c6ff2b81f3f4": "Sortuj",
   "bc5b3e98befaf0e5": ["Środowisko ", ["environmentId"], " jest offline."],
   "bc7359ebbe28ba03": "Dostawca ma więcej recenzentów, niż zwrócił. Znajdź dodatkowych recenzentów u dostawcy.",
+  "bc80ec6e30170e5f": "Transkrypcja na urządzeniu",
   "bc8eac5a8919c85d": "Konserwacja",
   "bc98e8d56c68de29": "Commit i push na domyślną gałąź?",
   "bcac0eb9a240997a": "Ładowanie projektów z zapisanego środowiska.",
@@ -11732,6 +11761,8 @@
   "c54c7eb95758d793": "This takes about 2 minutes. It reconnects on its own.",
   "c574c9ec59fa6145": "limity użycia",
   "c576ae38108ad78e": [["names"], " zareagował emoji śmiechu"],
+  "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
+  "c58b93a7d1fc5b54": "Zgłoszenie",
   "c5b11890aa7f406f": "Nad czym mamy pracować?",
   "c5b5baa12282ba8b": "Nie może kontynuować, dopóki jego wersja workflow nie zostanie ponownie zarejestrowana.",
   "c5d0d5f1f2266b17": "Znajdź model",
@@ -11838,7 +11869,6 @@
   "c799e4f42463451c": "Usuń środowisko",
   "c79c264491fe6fdf": "Nazwa użytkownika",
   "c7b50f76847131da": "hide tab",
-  "c7bf5f50c9f01bd4": "Pozwól agentom na maszynie pracować na Twoich innych maszynach, a ich agentom na niej. Włącz to dla każdej maszyny. Gdy wyłączone, nic nowego nie startuje przez łącze; działające zadania się kończą.",
   "c7d81854deaeea8d": "Brak zaznaczenia",
   "c7e754bdace59255": ["Mógł zostać usunięty albo nie ma go na ", ["environment"], "."],
   "c7f781342da64658": ["Równe tempo: do tej pory wykorzystano ", ["elapsed"], "%"],
@@ -11987,6 +12017,7 @@
   "ca91bde751481f6e": "Nie znaleziono trasy",
   "caa740edef55246a": "Sprawdzanie aktualizacji przekroczyło czas. Spróbuj ponownie.",
   "caa7d94f4b91f896": "Nie udało się zaktualizować logowania dostawcy.",
+  "caba0d2991f8a230": "Zaawansowane",
   "caca33642c7a381d": "kolejność kart",
   "cacc8dd12438a3e0": "Użyj transferów wątku",
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
@@ -14003,6 +14034,7 @@
     },
     "% wykorzystano"
   ],
+  "e88db7d860006478": "Modele, dostawcy chmury i mikrofony",
   "e893a8622cbc024f": "przegląd",
   "e89422a28c0fd585": "Udostępniona treść nie znajduje się już w skrzynce odbiorczej.",
   "e899c19bd86a5f78": "Nie udało się utworzyć folderu dla wątków bez projektu.",
@@ -14304,6 +14336,7 @@
   ],
   "ed297ef8e7dfae31": ["zmienił nazwę na „", ["title"], "”"],
   "ed2b58aa84b4ca1c": "Nie usypiaj, gdy pracują agenci",
+  "ed38905fcb789a13": ["Twoja sesja na ", ["targetName"], " nie może tworzyć kodów parowania."],
   "ed3ad83cd5f9a146": "Nie udało się przeszukać użytkowników na hoście",
   "ed41217140d59b44": "Uśpij do resetu",
   "ed4beb80ceac5518": "Waking",

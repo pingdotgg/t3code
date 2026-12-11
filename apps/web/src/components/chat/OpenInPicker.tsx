@@ -286,9 +286,12 @@ export const OpenInPicker = memo(function OpenInPicker({
             getOpenInIconClass(primaryOption.kind),
           )}
         />
-      ) : isPanel ? (
-        <SquareArrowOutUpRightIcon aria-hidden="true" className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-      ) : null}
+      ) : (
+        <SquareArrowOutUpRightIcon
+          aria-hidden="true"
+          className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5"}
+        />
+      )}
       <span
         className={cn(
           compact

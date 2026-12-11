@@ -758,6 +758,7 @@
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
   "0f1e41a02b11074e": "Supprimer la clé d’API partagée",
   "0f31682a17c49180": [["used"], " % utilisé"],
+  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
   "0f3a7823d6ec8641": [["provider"], " sur ", ["environment"]],
   "0f504cbe523e5f00": "Jusqu’à résolution",
   "0f51af35ebc9e0b0": [
@@ -1191,6 +1192,7 @@
   "191adbb054026bc0": "Voix de lecture à voix haute",
   "191fbce0f977ee6b": "App",
   "1923e86125bf5ba8": [["model"], " · Touchez pour changer de modèle"],
+  "19263db00cd9f2e1": "Modèles, fournisseurs cloud, micros et lecture à voix haute",
   "192c9355c404e1c1": "Configurez un fournisseur avec connexion dans l’app dans les Paramètres web ou bureau.",
   "192eaedcd8d0b221": [
     [
@@ -1377,7 +1379,6 @@
   "1c0a01f61338cfd9": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
   "1c0b60942485e277": [["organization"], " gère les mises à jour de T3 Code."],
   "1c0d160bbc862bbb": "about 10 seconds",
-  "1c1929d5704758d3": "Environnements associés",
   "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
   "1c4e9b198e796a3b": "Liste",
   "1c536540feb64924": "Mettre à jour le message en file d’attente",
@@ -1527,6 +1528,7 @@
   "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
   "1e849a5eb5bbdb8f": "Mettre à jour la branche",
   "1e9683e8ced34c3f": "Remonter",
+  "1ea17acfdb86b419": "Utiliser plutôt un code d’appairage",
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
   "1eda8f0046341481": ["Lecture de ", ["path"]],
   "1edfa13e6f50fd78": "Refresh cloud machines",
@@ -1865,6 +1867,7 @@
   "241b98c26ee091c8": "Questions à se poser",
   "24356fad345e8d70": "Décompte des objets",
   "2451a27fb2dd15e8": "Aucun fil pour l’instant",
+  "245c4473a9c5c88f": "Modèles",
   "245ec097b84c62eb": "Choisir une option",
   "246548713fddbef9": "Modifier les préférences et les raccourcis clavier de l’environnement.",
   "246f4ced8ab2303e": "Récupérer la branche de base",
@@ -2481,6 +2484,7 @@
   "2f27f3ecb9bf8c15": ["L’environnement n’a pas pu émettre de code d’association : ", ["cause"]],
   "2f3938b87c64406c": "Sans prix",
   "2f50aa20dc2b1bf0": "Groupes de fils",
+  "2f534072153fe558": "Désactivé",
   "2f5a7fc2b59e90be": "Chargement de l’exécution…",
   "2f6451d740159f3f": "Ajoutez un remote « origin » avant de pousser.",
   "2f6c81d757321d23": "maintenant",
@@ -2550,6 +2554,7 @@
       }
     ]
   ],
+  "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
   "3099420f88f4a7bf": "Récupérer les dernières modifications",
   "309c0d506880df5e": [
     [
@@ -2902,6 +2907,7 @@
   "36dae310b3c1b364": "Disponible après le premier message",
   "36e611becc48c0fc": "Aucun script de projet",
   "36ece9a6a959f73c": "Impossible de lancer le clonage.",
+  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
   "3701c1824a7a9640": "Le flux de l’appareil est bloqué. Reconnexion…",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
   "370aa14a5261f671": "Le worktree de la PR contient des modifications locales et n’a pas pu être mis à jour vers la tête de la PR. Résolvez-les avant de réessayer.",
@@ -2920,6 +2926,7 @@
   ],
   "3751256d2cd6d469": "Copier le chemin complet",
   "3757a7e7e6614061": "Délai dépassé pour la dissociation de T3 Chat du relais.",
+  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
   "375a956a303bff4e": [
     [
       "count",
@@ -3653,6 +3660,7 @@
   "4414a8cc89aee2a4": "Filtrer par état",
   "4429ccae147b2b2f": "Collez le rapport dans une issue GitHub. Il contient la version de l’app, le message d’erreur JavaScript et la pile des composants. Les messages d’erreur peuvent citer des valeurs de l’app, relisez-le donc avant de le partager.",
   "4430660a0919afca": "Skill",
+  "44393bcb4395f090": ["Recommandé pour ", ["language"], " · ", ["size"]],
   "4453bd64f3953ed4": ["Dossier de configuration, ex. ", ["path"]],
   "4456903b0fe7a3e5": "vérifications en échec",
   "4484635e6409b504": "Impossible d’inscrire l’appareil mobile auprès du relais :",
@@ -3885,6 +3893,7 @@
     ["platform"],
     " ou une version ultérieure."
   ],
+  "488fc9e2bd5323f0": ["Télécharger ", ["model"]],
   "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
   "48a25443db00cfd3": [
     [
@@ -4061,7 +4070,6 @@
       }
     ]
   ],
-  "4c038f36c3acf7ca": ["Méthode sur ", ["environment"]],
   "4c0ada2e443d6ec8": "Commitez ou mettez de côté les modifications locales avant de pousser.",
   "4c0c891c91aca1dd": "Impossible de marquer le fil comme non lu",
   "4c20bbeb65e064d1": "Vendredi",
@@ -4304,6 +4312,7 @@
   "5124470f73c12ee5": "URL localhost finale",
   "513d89bb3dc1272b": ["Obtenir de l’aide de ", ["organization"]],
   "513d92d3dc60aff7": "Contexte indisponible",
+  "514df1d43762b1f4": "Choisissez un environnement sous Transcrire sur pour gérer ses modèles et son fournisseur cloud.",
   "51501c6c2d5a471e": "Tâche en arrière-plan",
   "515074fe681f38bb": "Retour à l’accueil",
   "5154426f23880dcf": "Le prompt s’ouvre dans une nouvelle tâche dès que le clonage démarre.",
@@ -4922,6 +4931,7 @@
   "5d89f2d97c963ea7": "Vous attendent",
   "5d8e9eaa0b66771c": "Ce texte apparaît plusieurs fois. Choisissez le passage que vous avez sélectionné.",
   "5d909061745095f6": "personne n’a répondu",
+  "5d91deb6e6c5cb88": "Prêt",
   "5d9ec13a4496fad2": "Impossible d’enregistrer l’image",
   "5da082b32876f6ff": "Faire glisser dans le navigateur d’aperçu",
   "5da8957fc626070a": ["intégré dans ", ["module"]],
@@ -4944,6 +4954,7 @@
   "5e206ced69aaa900": "restant",
   "5e234c337a1af33b": "Une fois n’est pas disponible ici",
   "5e23ec9df03ed48a": "Aucune modification",
+  "5e35e364facce359": "Micros",
   "5e392fe6184a9cfd": [["percent"], "% used"],
   "5e3c7c602e902d63": "Lire un message en file d’attente",
   "5e40373706a2f8cd": "Les exécutions partagent un même fil, chacune dans une nouvelle session sans le contexte des exécutions précédentes. Supprimer le fil supprime aussi cette tâche.",
@@ -5459,6 +5470,7 @@
   "685d0fc8abc6fe08": "Prompt issu d’un lien",
   "686852c3d9caee81": "L’heure suit le fuseau horaire de l’environnement, qui peut différer de celui de votre téléphone.",
   "686ff5c5493e3e5b": "Filtres de modèles",
+  "688280f8a1e75025": "Désactiver",
   "688481c7d3782a33": "Nouveau worktree",
   "688fefe633059e3b": "Approvals",
   "689e6589f69aad05": "Source",
@@ -5583,6 +5595,7 @@
     " » a été ignoré car ce serveur ne prend pas en charge les fichiers."
   ],
   "6a8a218eb3d45efb": "Le fichier local n’est pas disponible. Joignez-le à nouveau.",
+  "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
   "6aa38c9ff03e2b8f": [
     [
       "count",
@@ -6364,6 +6377,7 @@
   "77072a4b6cb262b4": "terminal size",
   "770878424f70f1ce": "Lire la configuration du fil",
   "771498d98b72af60": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
+  "771962ef67527f6f": "Espace pour utiliser",
   "772245fdd12318ab": "barres d’utilisation",
   "7727e51950850a6e": "Les exécutions poursuivent une même conversation. Supprimer le fil supprime aussi cette tâche.",
   "7737084b366844d3": [
@@ -7296,6 +7310,11 @@
   ],
   "874f580f14f98712": "Aucun commit local à pousser.",
   "875071cd22e01c61": "Impossible de coller l’image",
+  "875130258f1dc96e": [
+    "Impossible d’envoyer « ",
+    ["name"],
+    " ». Vérifiez la connexion et réessayez."
+  ],
   "8752362ce9807391": "Ce guide a été réécrit. Revenez en arrière pour commencer la nouvelle visite.",
   "875b2caa1031dd9a": "Enregistrer le fichier",
   "8766d8fd086c8040": "Détails du ticket",
@@ -7348,7 +7367,6 @@
       }
     ]
   ],
-  "8826d571202a4a94": "Ordre de préférence",
   "88371b74f569f3ce": ["Heure, ", ["time"], " ", ["zone"]],
   "883cb1fd1467ce6f": "Utilisation",
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
@@ -7391,6 +7409,7 @@
       }
     ]
   ],
+  "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "88e62b27bfc8fb32": "brouillon",
   "88e63f144acff25e": "Arrêter la lecture",
   "88f29e56d5447e8d": "Arrêt...",
@@ -7492,6 +7511,7 @@
   "8ae575d7f807cd1d": "It reconnects on its own.",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "8b02c56cb2c0466e": "Approuvée",
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "8b04579c5177e4c7": "Effacer la recherche de fichiers",
   "8b0e2886155800bd": [
     "Autoriser l’exécution des workflows de cette ",
@@ -8547,6 +8567,7 @@
   "990c7ea1bba8f8d5": "Rédaction du guide…",
   "990fbcf67ee6866e": ["Libérer ", ["size"], " de données en cache"],
   "99143ca58211f28b": "Masquer les réussis",
+  "9915f362476c5c3d": ["Prêt sur ", ["environment"]],
   "991645bf3b64de7e": "Lister les fils T3",
   "99176868269d7231": "Plus",
   "991b6ef93df44316": "Historique de sessions",
@@ -8610,6 +8631,7 @@
   ],
   "99bb2928628f0d6e": "préfixe de branche",
   "99cbd8bf436ad5dd": "Afficher dans l’activité",
+  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
   "99cecd2c46bc6ed7": "Fil dupliqué",
   "99d14fc7983cfb3c": "Connectez d’abord un environnement.",
   "99d18c196f32dd0e": ["Masquer ", ["tab"]],
@@ -8621,6 +8643,7 @@
   ],
   "99f461386ef60b26": "Preparing report…",
   "99fd654017953d07": "Kept · work could not be backed up",
+  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "9a26c77caf8469e4": "Aucun agent actif",
   "9a2772060dcbd67b": [
     [
@@ -9041,6 +9064,7 @@
   "a0f6a0dbc5d114e1": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
   "a0fc44bac27fef26": "Rechercher",
   "a10ccb794f8ad2a5": "Installez un modèle de transcription pour cet environnement dans Paramètres → Voix, puis réessayez.",
+  "a10f79215faceff5": [["preview"], ", désactivé"],
   "a115c2a37255cde3": "Bas",
   "a1269ee753f73272": [
     [
@@ -9095,6 +9119,7 @@
   "a2195e7a986c1341": "En attente",
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
   "a222b0b0b48afd65": "prompt rapide",
+  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "a23040dd4c83ab42": [
     [
       "count",
@@ -9838,6 +9863,7 @@
   "aef62d5995a9efb9": "Impossible d’associer l’environnement au relais.",
   "af202eef507795c9": "Échec",
   "af303641e397a79c": "Désactiver les notifications",
+  "af3f008d527296eb": "Arrêter la saisie vocale",
   "af5b12bdf2165f3d": [
     ["environment"],
     " exécute une version de T3 Code qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
@@ -10090,6 +10116,7 @@
   "b41dac24853bef0c": "Participation",
   "b41df0905d0e909e": "Aucune limite de session signalée",
   "b41f90384de12038": ["Cloud via ", ["environment"]],
+  "b4239818d2052662": "Non disponible sur cet appareil",
   "b42f1e77c4462130": "Toutes les personnes qui l’utilisent pour la dictée perdront l’accès.",
   "b43af2c4f52aa102": "Enregistrez la tâche pour obtenir son URL de webhook.",
   "b44898ac71701021": "En cours",
@@ -10280,6 +10307,7 @@
   "b743103d5dc5c071": "Impossible d’actualiser",
   "b745d481a18e6108": "Désactivé",
   "b7508c3a0ad5f520": "langue",
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b752d257b98e76e8": "Dépôt Git",
   "b7593803ebac3aeb": "Filtrer par auteur",
   "b75ae5933cbf7748": "Styles",
@@ -10481,6 +10509,7 @@
   "bc35c6ff2b81f3f4": "Tri",
   "bc5b3e98befaf0e5": ["L’environnement ", ["environmentId"], " est hors ligne."],
   "bc7359ebbe28ba03": "Le fournisseur a plus de relecteurs que ceux renvoyés. Trouvez les autres relecteurs chez le fournisseur.",
+  "bc80ec6e30170e5f": "Transcription sur l’appareil",
   "bc8eac5a8919c85d": "Maintenance",
   "bc98e8d56c68de29": "Commiter et pousser sur la branche par défaut ?",
   "bcac0eb9a240997a": "Chargement des projets depuis l’environnement enregistré.",
@@ -10948,6 +10977,8 @@
   "c54c7eb95758d793": "This takes about 2 minutes. It reconnects on its own.",
   "c574c9ec59fa6145": "limites d’utilisation",
   "c576ae38108ad78e": [["names"], " a réagi avec l’emoji rire"],
+  "c582e63ceef6b938": "Script de contrôle (facultatif)",
+  "c58b93a7d1fc5b54": "Ticket",
   "c5b11890aa7f406f": "Sur quoi travaille-t-on ?",
   "c5b5baa12282ba8b": "Elle ne peut pas continuer tant que sa version du workflow n’est pas de nouveau enregistrée.",
   "c5d0d5f1f2266b17": "Trouver un modèle",
@@ -11054,7 +11085,6 @@
   "c799e4f42463451c": "Supprimer l’environnement",
   "c79c264491fe6fdf": "Nom d’utilisateur",
   "c7b50f76847131da": "hide tab",
-  "c7bf5f50c9f01bd4": "Permet aux agents d’une machine de travailler sur vos autres machines, et aux leurs de travailler sur celle-ci. Activez l’option sur chaque machine. Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent.",
   "c7d81854deaeea8d": "Aucune sélection",
   "c7e754bdace59255": ["Il a peut-être été supprimé ou n’est pas sur ", ["environment"], "."],
   "c7f781342da64658": ["Rythme régulier : ", ["elapsed"], " % utilisés à ce stade"],
@@ -11195,6 +11225,7 @@
   "ca91bde751481f6e": "Route introuvable",
   "caa740edef55246a": "La recherche de mises à jour a expiré. Réessayez.",
   "caa7d94f4b91f896": "Impossible de mettre à jour la connexion au fournisseur.",
+  "caba0d2991f8a230": "Avancé",
   "caca33642c7a381d": "ordre des onglets",
   "cacc8dd12438a3e0": "Utiliser les transferts de fil",
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
@@ -13009,6 +13040,7 @@
     },
     "% utilisés"
   ],
+  "e88db7d860006478": "Modèles, fournisseurs cloud et micros",
   "e893a8622cbc024f": "vue d’ensemble",
   "e89422a28c0fd585": "Le contenu partagé n’est plus dans la boîte de réception.",
   "e899c19bd86a5f78": "Le dossier des fils sans projet n’a pas pu être créé.",
@@ -13299,6 +13331,11 @@
   ],
   "ed297ef8e7dfae31": ["a renommé ce ticket en « ", ["title"], " »"],
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",
+  "ed38905fcb789a13": [
+    "Votre session sur ",
+    ["targetName"],
+    " ne peut pas créer de codes d’appairage."
+  ],
   "ed3ad83cd5f9a146": "Impossible de rechercher des utilisateurs sur l’hôte",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
   "ed4beb80ceac5518": "Waking",

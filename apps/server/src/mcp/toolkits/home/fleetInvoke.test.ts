@@ -68,7 +68,7 @@ const executed: Array<FleetInvokeInput> = [];
 const serverLayer = McpHttpServer.layerMcpTransport(
   McpHttpServer.toolkitRegistration(HomeToolkit, HomeHandlers.layer),
 ).pipe(
-  Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provide(Layer.mock(ServerEnvironment.ServerEnvironment)({})),
   Layer.provide(Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null })),

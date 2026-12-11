@@ -140,7 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
-    readonly accountEmail?: Effect.Effect<string | undefined>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -159,7 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
-      ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -936,7 +936,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       } satisfies ServerProviderUsageLimits;
       const harness = yield* makeHarness({
         probeUsage: Effect.succeed(limits),
-        accountEmail: Effect.succeed("first@example.com"),
+        readAccountEmail: Effect.succeed("first@example.com"),
       });
       const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
       yield* harness.initialize;
@@ -949,7 +949,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   it.effect("never shows the previous account's email after sign-out or a new sign-in", () =>
     Effect.gen(function* () {
       const email = yield* Ref.make<string | undefined>("first@example.com");
-      const harness = yield* makeHarness({ accountEmail: Ref.get(email) });
+      const harness = yield* makeHarness({ readAccountEmail: Ref.get(email) });
       yield* harness.initialize;
       const auth = harness.provider.snapshot.getSnapshot.pipe(
         Effect.map((snapshot) => snapshot.auth),
@@ -958,8 +958,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* auth).email).toBe("first@example.com");
 
       yield* Ref.set(email, "second@example.com");
+      // The health check a sign-in republishes reads the new account's address.
       yield* harness.provider.onSignedIn;
-      expect((yield* auth).email).toBeUndefined();
+      expect((yield* auth).email).toBe("second@example.com");
       yield* harness.provider.onSessionStarted(started);
       expect((yield* auth).email).toBe("second@example.com");
 

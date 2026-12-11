@@ -108,7 +108,7 @@ const linkedLayer = (
       Layer.mergeAll(
         NodeCrypto.layer,
         Layer.mock(PeerLinks.PeerLinks)({
-          enabled: Effect.succeed(options.enabled !== false),
+          disabled: options.enabled === false ? "Linked environments are off." : undefined,
           names: Effect.succeed(names),
         }),
         Layer.mock(PeerMcpClient.PeerMcpClient)({

@@ -124,8 +124,7 @@ const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const state = yield* SynchronizedRef.make<State>({ host: null, pending: new Map() });
 
-  const linkedEnvironments = links.enabled.pipe(
-    Effect.flatMap((enabled) => (enabled ? links.names : Effect.succeed([]))),
+  const linkedEnvironments = (links.disabled === undefined ? links.names : Effect.succeed([])).pipe(
     Effect.orElseSucceed((): ReadonlyArray<PeerLinkName> => []),
   );
 

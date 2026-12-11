@@ -238,7 +238,7 @@ const make = Effect.gen(function* () {
 
   const decide = Effect.fn("HostPlacement.decide")(
     function* (input: PlacementRequest) {
-      if (!(yield* links.enabled)) return Option.none<HostOffer>();
+      if (links.disabled !== undefined) return Option.none<HostOffer>();
       const usable = (yield* listLinks(input.reuseProbesFor)).filter(
         (link) =>
           link.status === "reachable" &&

@@ -78,7 +78,7 @@ export const hostMocks = (input: {
   const byId = new Map(input.peers.map((peer) => [peer.environmentId, peer]));
   return Layer.mergeAll(
     Layer.mock(PeerLinks.PeerLinks)({
-      enabled: Effect.succeed(input.enabled ?? true),
+      disabled: input.enabled === false ? "Linked environments are off." : undefined,
       list: Effect.suspend(() =>
         (input.listings === undefined
           ? Effect.void

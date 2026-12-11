@@ -134,7 +134,8 @@ export function useCommandPaletteStatusBoardItem(
             value: `status:${thread.environmentId}:${thread.id}`,
             threadRef: scopeThreadRef(thread.environmentId, thread.id),
             title: thread.title,
-            ...(summary.length === 0 ? {} : { description: summary }),
+            // A status wraps and clamps on its own line; beside the title it would be cut to one.
+            ...(summary.length === 0 ? {} : { description: summary, descriptionBelow: true }),
             searchTerms: [thread.title, summary],
             icon: stateIcon(digest.state),
             run: async () => {
