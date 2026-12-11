@@ -132,7 +132,10 @@ const EMPTY_CHILD_APPROVALS_BY_THREAD_KEY: ReadonlyMap<
 > = new Map();
 const EMPTY_CHILD_APPROVAL_THREAD_IDS: ReadonlySet<ThreadId> = new Set();
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
+import { describeWake, wakeText } from "@t3tools/client-runtime/work-log/wake";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  BellIcon,
   BotIcon,
   Minimize2Icon,
   CircleAlertIcon,
@@ -2782,6 +2785,8 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
       ? row.failureMessage
       : row.noticeMessage;
   const limit = row.ending === "limited" && usageLimit?.runId === row.runId ? usageLimit : null;
+  const messages = useMessages();
+  const wake = row.wake ? wakeText(describeWake(row.wake.item, messages), messages) : null;
 
   return (
     <div>
@@ -2798,7 +2803,17 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           {row.ending === "failed" ? (
             <CircleAlertIcon aria-hidden className="size-3 shrink-0" />
           ) : null}
+          {wake !== null ? (
+            // Not started by a person: the wake that started it waits inside, first line.
+            <SharedTooltipTrigger
+              label={wake}
+              render={<span data-turn-wake-mark className="inline-flex shrink-0 text-icon-muted" />}
+            >
+              <BellIcon aria-hidden className="size-3" />
+            </SharedTooltipTrigger>
+          ) : null}
           <span>
+            {wake !== null ? <span className="sr-only">{`${wake}. `}</span> : null}
             {row.label}
             {error ? <span className="block text-error-foreground">{error}</span> : null}
           </span>

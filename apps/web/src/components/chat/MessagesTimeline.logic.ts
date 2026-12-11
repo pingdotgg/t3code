@@ -737,6 +737,8 @@ type MessagesTimelineRowContent =
       failureMessage: string | null;
       noticeMessage: string | null;
       resetAt: string | null;
+      /** The wake that started the turn: its row is the fold's first line. */
+      wake?: { entryId: string; item: TimelineWakeItem };
     }
   | {
       kind: "attempt-fold";
@@ -917,6 +919,39 @@ interface TurnFold {
   failureMessage: string | null;
   noticeMessage: string | null;
   resetAt: string | null;
+  /** The notification that started the turn, held as the fold's first line. */
+  wake?: { entryId: string; item: TimelineWakeItem };
+}
+
+type TimelineWakeItem = Extract<OrchestrationV2TurnItem, { type: "notification" }>;
+
+/**
+ * The wake that started a settled turn, when it can live inside the turn's fold: not when
+ * the turn failed or waits on the person, whose wakes stay on the face, and not when other
+ * rows sit between the wake and its fold, which would move it and change what wake-ups fold.
+ */
+function turnFoldWake(
+  turn: TimelineTurns["turns"][number],
+  failed: boolean,
+  entryAfter: (id: string) => string | undefined,
+) {
+  const prompt = turn.prompt;
+  if (failed || prompt?.kind !== "work" || entryAfter(prompt.id) !== turn.anchorEntryId) {
+    return undefined;
+  }
+  const item = prompt.entry.projectedItem?.item;
+  if (item?.type !== "notification") return undefined;
+  if (item.source.kind === "delegated_task" && item.outcome === "updated") return undefined;
+  const waits = turn.entries.some((entry) => {
+    const turnItem = timelineEntryTurnItem(entry);
+    return (
+      (turnItem?.type === "approval_request" || turnItem?.type === "user_input_request") &&
+      (turnItem.status === "pending" ||
+        turnItem.status === "running" ||
+        turnItem.status === "waiting")
+    );
+  });
+  return waits ? undefined : { entryId: prompt.id, item };
 }
 
 interface SupersededAttemptFold {
@@ -1740,6 +1775,12 @@ function deriveTurnFolds(input: {
   const stoppedRunIds = stoppedTimelineRunIds(input.timelineEntries, input.latestRun);
   const foldsByAnchorEntryId = new Map<string, TurnFold>();
   const replyIds = input.timeline.steerReplyIds;
+  let indexById: Map<string, number> | undefined;
+  const entryAfter = (id: string) => {
+    indexById ??= firstIndexById(input.timelineEntries);
+    const index = indexById.get(id);
+    return index === undefined ? undefined : input.timelineEntries[index + 1]?.id;
+  };
   for (const turn of input.timeline.turns) {
     const runId = turn.id;
     if (
@@ -1882,14 +1923,20 @@ function deriveTurnFolds(input: {
       (checkpoint ? sumCheckpointLineStat(checkpoint) : null) ??
       sumTimelineFileChangeLineStat(turn.entries);
 
+    const wake = turnFoldWake(turn, failed, entryAfter);
+    const entryIds = new Set(
+      turn.entries.flatMap((entry) => (replyIds.has(entry.id) ? [] : [entry.id])),
+    );
+    if (wake) {
+      hiddenEntryIds.add(wake.entryId);
+      entryIds.add(wake.entryId);
+    }
     foldsByAnchorEntryId.set(turn.anchorEntryId, {
       runId,
       anchorEntryId: turn.anchorEntryId,
       createdAt: turn.startedAt,
       hiddenEntryIds,
-      entryIds: new Set(
-        turn.entries.flatMap((entry) => (replyIds.has(entry.id) ? [] : [entry.id])),
-      ),
+      entryIds,
       label,
       ending,
       diff,
@@ -1897,6 +1944,7 @@ function deriveTurnFolds(input: {
       failureMessage,
       noticeMessage,
       resetAt,
+      ...(wake ? { wake } : {}),
     });
   }
   return foldsByAnchorEntryId;
@@ -3019,6 +3067,7 @@ export function deriveMessagesTimelineRows(
         failureMessage: turnFold.failureMessage,
         noticeMessage: turnFold.noticeMessage,
         resetAt: turnFold.resetAt,
+        ...(turnFold.wake ? { wake: turnFold.wake } : {}),
       });
     }
 
@@ -4382,12 +4431,15 @@ export function applyBackgroundActivityGroups(
     }
     settledEnd -= 1;
   }
+  // A wake inside its turn's fold is delivered by that fold's row.
+  const deliveryId = (row: MessagesTimelineRow) =>
+    row.kind === "turn-fold" && row.wake ? row.wake.entryId : row.id;
   const result: MessagesTimelineRow[] = [];
   for (let index = 0; index < rows.length;) {
     const first = rows[index]!;
     const runId = rowRunId(first);
     // Start at the delivery itself, never at unrelated rows belonging to its run.
-    if (runId === null || !notifications.get(runId)?.has(first.id)) {
+    if (runId === null || !notifications.get(runId)?.has(deliveryId(first))) {
       result.push(first);
       index += 1;
       continue;
@@ -4402,9 +4454,9 @@ export function applyBackgroundActivityGroups(
       const nextRunId = rowRunId(nextRow);
       if (nextRunId === null || !notifications.has(nextRunId)) break;
       runIds.add(nextRunId);
-      const update = notifications.get(nextRunId)?.get(nextRow.id);
+      const update = notifications.get(nextRunId)?.get(deliveryId(nextRow));
       if (update) {
-        updateIds.add(nextRow.id);
+        updateIds.add(deliveryId(nextRow));
         if (typeof update === "string") automations.push(update);
         else updates.push(update);
       }
@@ -4422,7 +4474,7 @@ export function applyBackgroundActivityGroups(
     const previousId = [...runIds]
       .map((id) => previousGroupIds.get(id))
       .find((id) => id !== undefined && updateIds.has(id.slice("background-activity:".length)));
-    const id = expandedId ?? previousId ?? `background-activity:${first.id}`;
+    const id = expandedId ?? previousId ?? `background-activity:${deliveryId(first)}`;
     const expanded = input.expandedWorkGroupIds?.has(id) ?? false;
     const groupRows = rows.slice(start, index);
     const finalAnswer = groupRows.findLast(
@@ -4878,6 +4930,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.failureMessage === bf.failureMessage &&
         a.noticeMessage === bf.noticeMessage &&
         a.resetAt === bf.resetAt &&
+        a.wake?.entryId === bf.wake?.entryId &&
+        a.wake?.item.summary === bf.wake?.item.summary &&
         (a.deferredWorkItemIds ?? []).length === (bf.deferredWorkItemIds ?? []).length &&
         (a.deferredWorkItemIds ?? []).every((id, index) => id === bf.deferredWorkItemIds?.[index])
       );

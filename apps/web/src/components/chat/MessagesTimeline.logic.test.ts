@@ -5245,6 +5245,31 @@ describe("wake-ups that fold", () => {
     ).toEqual(collapsed);
   });
 
+  it("holds a settled wake inside its turn's fold, unless the turn failed", () => {
+    const { fixture, input, original } = build("none");
+    const wakeId = input.timelineEntries.find(
+      (entry) =>
+        entry.kind === "work" &&
+        entry.entry.itemType === "notification" &&
+        entry.entry.runId === fixture.runId,
+    )!.id;
+    const fold = original.find((row) => row.kind === "turn-fold" && row.runId === fixture.runId);
+    expect(fold).toMatchObject({ wake: { entryId: wakeId } });
+    expect(original.map((row) => row.id)).not.toContain(wakeId);
+
+    const opened = { ...input, expandedRunIds: new Set([fixture.runId]) };
+    const openRows = applyWorkingWindow(deriveMessagesTimelineRows(opened), opened);
+    const foldIndex = openRows.findIndex((row) => row.id === fold!.id);
+    expect(openRows[foldIndex + 1]?.id).toBe(wakeId);
+
+    const failed = { ...input, latestRun: { ...input.latestRun, status: "failed" as const } };
+    const failedRows = applyWorkingWindow(deriveMessagesTimelineRows(failed), failed);
+    expect(failedRows.map((row) => row.id)).toContain(wakeId);
+    expect(
+      failedRows.find((row) => row.kind === "turn-fold" && row.runId === fixture.runId),
+    ).not.toHaveProperty("wake");
+  });
+
   it("draws one wake-up, or one with a reply to read, as a reply in full", () => {
     const reply = [
       "Nothing in the thread is fixed yet: 0 of 44 asks have a merged PR.",
