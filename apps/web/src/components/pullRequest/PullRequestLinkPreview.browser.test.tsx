@@ -2,6 +2,8 @@ import { EnvironmentId, ProjectId, type PullRequestSummary } from "@t3tools/cont
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 const known = vi.hoisted(
   () =>
     ({
@@ -89,4 +91,34 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   await expect.element(page.getByText("Renamed title")).toBeVisible();
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(page.getByText("Known title").query()).toBeNull();
+});
+
+it("lays a right-to-left pull request title out right to left, first word on the right", async () => {
+  const title = "إصلاح خطأ API في لوحة التحكم";
+  setup({
+    restoredPreview: {
+      projectId: "project",
+      repository: "owner/repo",
+      number: 1,
+      title,
+      url: known.url,
+      author: { login: "octocat" },
+      state: "open",
+      isDraft: false,
+      createdAt: "2026-08-01T00:00:00Z",
+    },
+  });
+  await using screen = await renderPreview();
+
+  await userEvent.hover(screen.getByRole("link"));
+
+  const label = page.getByText(title, { exact: true });
+  await expect.element(label).toBeVisible();
+  const element = label.element() as HTMLElement;
+  const range = document.createRange();
+  range.setStart(element.firstChild!, 0);
+  range.setEnd(element.firstChild!, "إصلاح".length);
+  const word = range.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  expect(box.right - word.right).toBeLessThan(word.width);
 });
