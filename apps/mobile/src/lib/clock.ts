@@ -1,10 +1,26 @@
-import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
+import {
+  deadlineStore,
+  minuteTick,
+  subscribeServerClock,
+  toClientClock,
+} from "@t3tools/client-runtime/clock";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useState, useSyncExternalStore } from "react";
 
 /** Re-renders once when `deadlineMs` (epoch ms) is reached; `null` never passes. */
 export function useDeadlinePassed(deadlineMs: number | null): boolean {
   const store = deadlineStore(deadlineMs);
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+/** `useDeadlinePassed` for a deadline the environment's host set, read on this device's clock. */
+export function useHostDeadlinePassed(
+  environmentId: EnvironmentId | null,
+  hostMs: number | null,
+): boolean {
+  const read = () =>
+    environmentId === null || hostMs === null ? null : toClientClock(environmentId, hostMs);
+  return useDeadlinePassed(useSyncExternalStore(subscribeServerClock, read, read));
 }
 
 /**

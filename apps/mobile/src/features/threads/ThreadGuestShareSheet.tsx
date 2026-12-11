@@ -19,7 +19,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useHostDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { serverEnvironment } from "../../state/server";
@@ -52,7 +52,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     [environmentId, threadId],
   );
   const guestShare = useThreadGuestShare(threadRef);
-  const shareExpired = useDeadlinePassed(
+  const shareExpired = useHostDeadlinePassed(
+    environmentId,
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
@@ -128,7 +129,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     });
   };
 
-  const createdShareExpired = useDeadlinePassed(
+  const createdShareExpired = useHostDeadlinePassed(
+    environmentId,
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
   const createdLink =

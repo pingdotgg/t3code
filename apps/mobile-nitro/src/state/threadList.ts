@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
+import {
+  deadlineStore,
+  minuteTick,
+  subscribeServerClock,
+  toClientClock,
+} from "@t3tools/client-runtime/clock";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { createEnvironmentSummaryAtoms } from "@t3tools/client-runtime/state/presentation";
@@ -227,6 +232,15 @@ export function useThreadSearch(
 export function useDeadlinePassed(deadlineMs: number | null): boolean {
   const store = deadlineStore(deadlineMs);
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+/** `useDeadlinePassed` for a deadline the environment's host set, read on this device's clock. */
+export function useHostDeadlinePassed(
+  environmentId: EnvironmentId,
+  hostMs: number | null,
+): boolean {
+  const read = () => (hostMs === null ? null : toClientClock(environmentId, hostMs));
+  return useDeadlinePassed(useSyncExternalStore(subscribeServerClock, read, read));
 }
 
 /** `Date.now()` captured at mount and re-read once `deadlineMs` passes. */

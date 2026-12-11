@@ -7,6 +7,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type EnvironmentId,
   type GuestMessageId,
   type ScopedThreadRef,
   type ThreadGuestShare,
@@ -18,7 +19,7 @@ import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useHostDeadlinePassed } from "~/hooks/useDeadline";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useQuietThreadProjection,
@@ -139,7 +140,8 @@ function GuestShareDialog({
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [stopping, setStopping] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const createdExpired = useDeadlinePassed(
+  const createdExpired = useHostDeadlinePassed(
+    threadRef.environmentId,
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
   const createdLink =
@@ -202,7 +204,7 @@ function GuestShareDialog({
             <div className="flex items-center justify-between gap-2 text-sm">
               <span className="flex min-w-0 items-center gap-1.5">
                 <UserIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <GuestShareStatus share={activeShare} />
+                <GuestShareStatus environmentId={threadRef.environmentId} share={activeShare} />
               </span>
               <StopSharingButton
                 threadRef={threadRef}
@@ -320,15 +322,21 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
   return (
     <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
       <UserIcon aria-hidden className="size-3.5" />
-      <GuestShareStatus share={share} />
+      <GuestShareStatus environmentId={threadRef.environmentId} share={share} />
       <StopSharingButton threadRef={threadRef} />
     </div>
   );
 }
 
-export function GuestShareStatus({ share }: { readonly share: ThreadGuestShareSummary }) {
+export function GuestShareStatus({
+  environmentId,
+  share,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly share: ThreadGuestShareSummary;
+}) {
   const gt = useGT();
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  const expired = useHostDeadlinePassed(environmentId, Date.parse(share.expiresAt));
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (

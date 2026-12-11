@@ -75,6 +75,26 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
+const serverClockListeners = new Set<() => void>();
+
+function setServerClockOffset(environmentId: EnvironmentId, offset: number | undefined): void {
+  if (serverClockOffsets.get(environmentId) === offset) return;
+  if (offset === undefined) serverClockOffsets.delete(environmentId);
+  else serverClockOffsets.set(environmentId, offset);
+  // A notified reader may subscribe again, and a set visits entries added while it iterates.
+  for (const listener of Array.from(serverClockListeners)) listener();
+}
+
+/**
+ * Notifies when any environment's clock offset changes. For `toClientClock`
+ * readers, whose deadline has no tick to pick up a reconnect's new reading.
+ */
+export function subscribeServerClock(listener: () => void): () => void {
+  serverClockListeners.add(listener);
+  return () => {
+    serverClockListeners.delete(listener);
+  };
+}
 
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the
@@ -91,10 +111,10 @@ export function recordServerClock(
 ): void {
   const { serverTimeMs, requestedAtMs, receivedAtMs } = sample;
   if (serverTimeMs === undefined || !Number.isFinite(serverTimeMs)) {
-    serverClockOffsets.delete(environmentId);
+    setServerClockOffset(environmentId, undefined);
     return;
   }
-  serverClockOffsets.set(
+  setServerClockOffset(
     environmentId,
     serverTimeMs > receivedAtMs
       ? serverTimeMs - receivedAtMs
@@ -124,12 +144,20 @@ export function observeServerTime(
     return;
   }
   if (receivedAtMs + currentOffset >= serverTimeMs) return;
-  serverClockOffsets.set(environmentId, serverTimeMs - receivedAtMs);
+  setServerClockOffset(environmentId, serverTimeMs - receivedAtMs);
 }
 
 /** Converts client epoch milliseconds to the environment's clock. */
 export function toServerClock(environmentId: EnvironmentId, clientMs: number): number {
   return clientMs + (serverClockOffsets.get(environmentId) ?? 0);
+}
+
+/**
+ * Converts epoch milliseconds on the environment's clock to this client's
+ * clock, so a deadline the host set works with `deadlineStore`.
+ */
+export function toClientClock(environmentId: EnvironmentId, serverMs: number): number {
+  return serverMs - (serverClockOffsets.get(environmentId) ?? 0);
 }
 
 export interface DeadlineStore extends ClockStore<boolean> {

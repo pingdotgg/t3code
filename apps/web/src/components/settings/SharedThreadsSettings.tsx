@@ -41,7 +41,9 @@ export function SharedThreadsSettings({
                   {thread.title}
                 </Link>
               }
-              description={<GuestShareStatus share={thread.guestLink} />}
+              description={
+                <GuestShareStatus environmentId={environmentId} share={thread.guestLink} />
+              }
               control={
                 <StopSharingButton
                   threadRef={scopeThreadRef(environmentId, thread.id)}

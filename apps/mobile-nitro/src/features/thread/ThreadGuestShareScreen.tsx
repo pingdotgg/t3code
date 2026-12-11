@@ -16,7 +16,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { environmentServerConfigsAtom, useHostDeadlinePassed } from "../../state/threadList.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -73,7 +73,8 @@ export function ThreadGuestShareScreen() {
   );
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const guestShare = thread?.projection.thread.guestShare ?? null;
-  const shareExpired = useDeadlinePassed(
+  const shareExpired = useHostDeadlinePassed(
+    environmentId,
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
@@ -122,7 +123,8 @@ export function ThreadGuestShareScreen() {
     });
   };
 
-  const createdExpired = useDeadlinePassed(
+  const createdExpired = useHostDeadlinePassed(
+    environmentId,
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
   // A link stays shown until the thread moves on past it, or a guest redeems it.
