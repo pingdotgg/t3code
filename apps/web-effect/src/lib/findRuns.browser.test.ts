@@ -29,7 +29,7 @@ it("finds a search snippet's phrase across a message's repeated spaces, as apps/
 
 it("counts an off-screen piece's phrase across repeated spaces, but not across two blocks, as apps/web (#51477)", () => {
   const count = (markdown: string, query: string) =>
-    countThreadSearchOccurrences(markdownFindText(markdown), query);
+    countThreadSearchOccurrences(markdownFindText(markdown, undefined), query);
   expect(count("Please deploy  Café today", "deploy Café")).toBe(1);
   expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
 });
