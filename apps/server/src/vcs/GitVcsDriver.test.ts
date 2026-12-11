@@ -1954,6 +1954,86 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// A root path spanning lines makes capture list submodules without consulting .gitmodules.
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "restores a populated submodule whose .gitmodules is gone from the worktree",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test", cwd, args });
+      const makeRepository = Effect.fn("makeRepository")(function* (cwd: string) {
+        yield* fileSystem.makeDirectory(cwd);
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["config", "user.email", "test@test.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "original\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+      });
+      const sandbox = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-submodule-manifest-",
+      });
+      const library = path.join(sandbox, "library");
+      const root = path.join(sandbox, "line\nbreak");
+      yield* makeRepository(library);
+      yield* makeRepository(root);
+      yield* git(root, [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        library,
+        "library",
+      ]);
+      yield* git(root, ["commit", "-m", "add library"]);
+      yield* fileSystem.remove(path.join(root, ".gitmodules"));
+      const file = path.join(root, "library", "file.txt");
+      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/manifest");
+      yield* fileSystem.writeFileString(file, "captured\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
+      yield* fileSystem.writeFileString(file, "later\n");
+
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd: root,
+          checkpointRef,
+          fallbackToHead: false,
+        }),
+      );
+      assert.isFalse(yield* fileSystem.exists(path.join(root, ".gitmodules")));
+      assert.strictEqual(yield* fileSystem.readFileString(file), "captured\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("restores a repository without submodules without listing them", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const commands: string[] = [];
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          commands.push(...input.args);
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-restore-no-submodules-" });
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    commands.length = 0;
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
+    );
+    assert.notInclude(commands, "submodule");
+    assert.include(commands, "restore");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("copies a checkpoint under another name without making a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
