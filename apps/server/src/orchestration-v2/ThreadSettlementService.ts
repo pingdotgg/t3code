@@ -919,8 +919,10 @@ export const make = Effect.gen(function* () {
       // The settlement's write persisted the queue entry; marking it here keeps storage cleanup
       // off the worktree while its terminals close.
       if (settledAt !== null) yield* pendingSettleScripts.enqueue(threadId, settledAt);
-      yield* terminals.closeOnSettle({ threadId });
+      // Terminal cleanup can wait long enough for the thread to be re-engaged, so previews
+      // close first, while the settlement check above still holds.
       yield* previews.close({ threadId });
+      yield* terminals.closeOnSettle({ threadId });
       if (settledAt === null) return;
       yield* runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns));
     },
