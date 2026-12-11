@@ -46,6 +46,7 @@ const provider = (input: {
   readonly driver?: string;
   readonly enabled?: boolean;
   readonly email?: string;
+  readonly workspaceId?: string;
   readonly windows?: ReadonlyArray<ServerProviderUsageWindow>;
   readonly unavailable?: true;
 }): ServerProvider => ({
@@ -55,7 +56,11 @@ const provider = (input: {
   installed: true,
   version: "test",
   status: "ready",
-  auth: { status: "authenticated", ...(input.email === undefined ? {} : { email: input.email }) },
+  auth: {
+    status: "authenticated",
+    ...(input.email === undefined ? {} : { email: input.email }),
+    ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
+  },
   checkedAt: iso(NOW),
   models: [],
   slashCommands: [],
@@ -110,9 +115,6 @@ const start = Effect.fn("start")(function* (initial: ReadonlyArray<ServerProvide
   const providers = yield* Ref.make(initial);
   const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
   const consumed = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
-  const attempts: ProviderInstanceId[] = [];
-  const refreshed: ProviderInstanceId[] = [];
-  const failing = new Set<ProviderInstanceId>();
   const registry = Layer.effect(
     ProviderRegistry.ProviderRegistry,
     Effect.gen(function* () {
@@ -120,14 +122,6 @@ const start = Effect.fn("start")(function* (initial: ReadonlyArray<ServerProvide
       return {
         ...base,
         getProviders: Ref.get(providers),
-        refreshUsageLimits: (instanceId) =>
-          Effect.suspend(() => {
-            if (instanceId === undefined) return Effect.void;
-            attempts.push(instanceId);
-            if (failing.has(instanceId)) return Effect.die("probe failed");
-            refreshed.push(instanceId);
-            return Effect.void;
-          }),
         streamChanges: Stream.fromQueue(changes).pipe(
           Stream.tap((batch) => Queue.offer(consumed, batch)),
         ),
@@ -140,9 +134,6 @@ const start = Effect.fn("start")(function* (initial: ReadonlyArray<ServerProvide
   const history = Context.get(context, UsageLimitHistory.UsageLimitHistory);
   return {
     history,
-    attempts,
-    refreshed,
-    failing,
     /** Publishes one registry change and returns once the recorder has handled it. */
     publish: Effect.fn("publish")(function* (batch: ReadonlyArray<ServerProvider>) {
       yield* Queue.offer(changes, batch);
@@ -175,7 +166,7 @@ it.effect("records a Claude snapshot with a 5-hour or weekly window as one line"
         v: 1,
         at: "2026-12-11T12:00:00.000Z",
         instanceId: "claude-a",
-        account: "me@example.com",
+        account: "\0me@example.com",
         windows: [
           { id: "five_hour", usedPercent: 12.5, resetsAt: FIVE_HOUR_RESET },
           { id: "seven_day", usedPercent: 40, resetsAt: WEEK_RESET },
@@ -264,40 +255,34 @@ it.effect("skips an identical reading younger than five minutes and writes it at
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("refreshes every enabled Claude instance each five minutes, and not before", () =>
+it.effect("keeps one account per workspace and lowercased email", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
-    const { attempts } = yield* start([
-      provider({ instanceId: claudeA }),
-      provider({ instanceId: claudeB }),
-      provider({ instanceId: claudeOff, enabled: false }),
-      provider({ instanceId: codexX, driver: "codex" }),
+    const file = yield* files;
+    const { publish } = yield* start();
+    yield* publish([
+      provider({
+        instanceId: claudeA,
+        email: "Me@Example.com",
+        workspaceId: "personal",
+        windows: bothWindows(10, 40),
+      }),
+      provider({
+        instanceId: claudeB,
+        email: "me@example.com",
+        workspaceId: "team",
+        windows: bothWindows(20, 50),
+      }),
+      provider({
+        instanceId: claudeOff,
+        email: "ME@example.com",
+        workspaceId: "team",
+        windows: bothWindows(20, 50),
+      }),
     ]);
-    yield* TestClock.adjust(5 * MINUTE - 1_000);
-    expect(attempts).toEqual([]);
-
-    yield* TestClock.adjust(1_000);
-    expect([...attempts].toSorted()).toEqual([claudeA, claudeB]);
-
-    yield* TestClock.adjust(5 * MINUTE);
-    expect([...attempts].toSorted()).toEqual([claudeA, claudeA, claudeB, claudeB]);
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("keeps refreshing after a probe fails", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(NOW);
-    const { attempts, refreshed, failing } = yield* start([
-      provider({ instanceId: claudeA }),
-      provider({ instanceId: claudeB }),
-    ]);
-    failing.add(claudeA);
-    yield* TestClock.adjust(5 * MINUTE);
-    expect(refreshed).toEqual([claudeB]);
-
-    yield* TestClock.adjust(5 * MINUTE);
-    expect(attempts).toEqual([claudeA, claudeB, claudeA, claudeB]);
-    expect(refreshed).toEqual([claudeB, claudeB]);
+    const accounts = parsed(yield* file.readLines).map((line) => line.account);
+    expect(accounts[0]).not.toBe(accounts[1]);
+    expect(accounts[1]).toBe(accounts[2]);
   }).pipe(Effect.provide(layer)),
 );
 

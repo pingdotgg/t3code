@@ -79,6 +79,7 @@ import {
 } from "./usageScanCache.ts";
 import {
   attributeSessionsToInitiatives,
+  type TranscriptCwdCache,
   sessionIdFromTranscriptPath,
 } from "./usageInitiativeAttribution.ts";
 import { readUsageLimitSamples } from "./UsageLimitHistory.ts";
@@ -918,6 +919,8 @@ export const make = Effect.gen(function* () {
     return scanned;
   });
 
+  const transcriptCwds: TranscriptCwdCache = new Map();
+
   const estimateLimitUsage = Effect.fn("UsageService.estimateLimitUsage")(
     function* (slots: ReadonlyArray<PricedSlot>, transcripts: ReadonlyMap<string, string>) {
       const nowMs = yield* Clock.currentTimeMillis;
@@ -933,6 +936,7 @@ export const make = Effect.gen(function* () {
       const attributions = yield* attributeSessionsToInitiatives(
         yield* dispatchInitiativesRoot,
         sessions,
+        transcriptCwds,
       );
       return estimateLimitWindows({
         nowMs,

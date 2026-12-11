@@ -22,8 +22,7 @@ export const USAGE_LIMIT_SAMPLES_FILE = "usage-limit-samples.ndjson";
 
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const WINDOW_IDS: ReadonlySet<string> = new Set(["five_hour", "seven_day"]);
-const REFRESH_INTERVAL = Duration.minutes(5);
-const SAME_READING_MAX_AGE_MS = Duration.toMillis(REFRESH_INTERVAL);
+const SAME_READING_MAX_AGE_MS = Duration.toMillis(Duration.minutes(5));
 // A week of readings for the weekly window, plus a day of slack.
 const RETENTION_MS = Duration.toMillis(Duration.days(8));
 const PRUNE_INTERVAL = Duration.hours(24);
@@ -56,6 +55,10 @@ const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(SampleLine))
 
 const windowsKey = (windows: UsageLimitSample["windows"]) =>
   windows.map((window) => `${window.id}|${window.usedPercent}|${window.resetsAt ?? ""}`).join(";");
+
+// The same email in two workspaces is two accounts with separate limits.
+const accountKey = ({ auth, instanceId }: ServerProvider) =>
+  auth.email === undefined ? instanceId : `${auth.workspaceId ?? ""}\0${auth.email.toLowerCase()}`;
 
 const parseLines = (text: string) => {
   const entries: Array<{ readonly raw: string; readonly sample: UsageLimitSample }> = [];
@@ -142,7 +145,7 @@ const make = Effect.gen(function* () {
             sample: {
               at,
               instanceId: provider.instanceId,
-              account: provider.auth.email ?? provider.instanceId,
+              account: accountKey(provider),
               windows,
             },
             key,
@@ -191,31 +194,8 @@ const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Could not prune usage limit readings", { cause })),
   );
 
-  const refreshClaudeInstances = Effect.fn("UsageLimitHistory.refreshClaudeInstances")(
-    function* () {
-      const providers = yield* registry.getProviders;
-      yield* Effect.forEach(
-        providers.filter((provider) => provider.driver === CLAUDE_DRIVER && provider.enabled),
-        (provider) =>
-          registry.refreshUsageLimits(provider.instanceId).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logDebug("Claude usage refresh failed", {
-                instanceId: provider.instanceId,
-                cause,
-              }),
-            ),
-          ),
-        { discard: true },
-      );
-    },
-  );
-
   yield* prune();
   yield* registry.streamChanges.pipe(Stream.runForEach(record), forkParked);
-  yield* refreshClaudeInstances().pipe(
-    Effect.schedule(Schedule.spaced(REFRESH_INTERVAL)),
-    forkParked,
-  );
   yield* prune().pipe(Effect.schedule(Schedule.spaced(PRUNE_INTERVAL)), forkParked);
 
   return UsageLimitHistory.of({ record });

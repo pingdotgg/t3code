@@ -97,18 +97,19 @@ const cases: ReadonlyArray<Case> = [
     },
   },
   {
-    // Start 16:00 − 5 h = 11:00, so the 10:30 reading is out. The 11:40 reset period rises
-    // 20 → 50 (its second reading names the reset with sub-second precision), then the 16:00
-    // period rises 2 → 10: 30 + 8 = 38. The drop from 50 to 2 is not counted.
-    name: "sums the rise within each reset period and skips the drop at a reset",
+    // Only the 16:00 reset period counts: it rises 2 → 10 = 8 points. The earlier 11:40 period
+    // (20 → 50, and 90 before it) is a different window, and the drop to 2 is not a change.
+    // The 11:45 reading names the reset with sub-second precision, which is still the same period.
+    // The 11:10 slot predates the first 16:00 reading, so only the 11:50 slot is priced.
+    name: "counts the rise of the latest reset period only",
     samples: [
       sample("10:30", [fiveHour(90, at("11:40"))]),
       sample("11:10", [fiveHour(20, at("11:40"))]),
       sample("11:30", [fiveHour(50, "2026-12-10T11:40:00.412Z")]),
-      sample("11:45", [fiveHour(2, at("16:00"))]),
+      sample("11:45", [fiveHour(2, "2026-12-10T16:00:00.412Z")]),
       sample("11:55", [fiveHour(10, at("16:00"))]),
     ],
-    slots: [slot("11:10", "sess-none", 4)],
+    slots: [slot("11:10", "sess-none", 7), slot("11:50", "sess-none", 4)],
     expected: {
       accounts: [
         {
@@ -119,14 +120,41 @@ const cases: ReadonlyArray<Case> = [
               windowId: "five_hour",
               since: at("11:00"),
               until: NOW,
-              changePercent: 38,
+              changePercent: 8,
               pricedUsd: 4,
-              buckets: [{ initiative: null, usd: 4, percent: 38 }],
+              buckets: [{ initiative: null, usd: 4, percent: 8 }],
             },
           ],
         },
       ],
     },
+  },
+  {
+    // The 5-hour window is idle: its latest reading has no reset time, so the 10 → 60 rise
+    // belongs to a window that has already reset.
+    name: "leaves out a window whose latest reading has no reset time",
+    samples: [
+      sample("10:00", [fiveHour(10, at("11:30"))]),
+      sample("11:00", [fiveHour(60, at("11:30"))]),
+      sample("11:50", [{ id: "five_hour", usedPercent: 0 }]),
+    ],
+    slots: [slot("10:30", "sess-alpha", 5)],
+    expected: { accounts: [] },
+  },
+  {
+    name: "leaves out a window whose latest reading has already reset",
+    samples: [
+      sample("10:00", [fiveHour(10, at("11:30"))]),
+      sample("11:00", [fiveHour(60, at("11:30"))]),
+    ],
+    slots: [slot("10:30", "sess-alpha", 5), slot("11:40", "sess-alpha", 5)],
+    expected: { accounts: [] },
+  },
+  {
+    name: "leaves out a window that resets at this very moment",
+    samples: [sample("10:00", [fiveHour(10, NOW)]), sample("11:00", [fiveHour(60, NOW)])],
+    slots: [slot("10:30", "sess-alpha", 5)],
+    expected: { accounts: [] },
   },
   {
     // The first in-window reading is 11:00: the 10:50 slot is before it, the 11:00 slot starts

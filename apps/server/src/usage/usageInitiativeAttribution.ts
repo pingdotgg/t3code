@@ -70,11 +70,26 @@ function relativeWithin(path: Path.Path, directory: string, target: string): str
     : relative;
 }
 
+/** Resolved cwd of each transcript, valid while the file's mtime and size are unchanged. */
+export type TranscriptCwdCache = Map<
+  string,
+  { readonly mtimeMs: number; readonly size: bigint; readonly cwd: string | undefined }
+>;
+
 const readTranscriptCwd = Effect.fn("UsageInitiativeAttribution.readTranscriptCwd")(
-  function* (transcriptPath: string) {
+  function* (
+    transcriptPath: string,
+    normalize: (location: string) => Effect.Effect<string>,
+    cache: TranscriptCwdCache | undefined,
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const info = yield* fs.stat(transcriptPath);
     if (info.type !== "File" || info.size === 0n) return undefined;
+    const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+    const cached = cache?.get(transcriptPath);
+    if (cached !== undefined && cached.mtimeMs === mtimeMs && cached.size === info.size) {
+      return cached.cwd;
+    }
     const file = yield* fs.open(transcriptPath, { flag: "r" });
     const bytes = new Uint8Array(Math.min(CWD_SCAN_BYTES, Number(info.size)));
     let offset = 0;
@@ -98,9 +113,12 @@ const readTranscriptCwd = Effect.fn("UsageInitiativeAttribution.readTranscriptCw
         },
       );
       reader.write(line);
-      if (cwd !== undefined) return cwd;
+      if (cwd !== undefined) break;
     }
-    return undefined;
+    const resolved = cwd ? yield* normalize(cwd) : undefined;
+    if (mtimeMs !== undefined)
+      cache?.set(transcriptPath, { mtimeMs, size: info.size, cwd: resolved });
+    return resolved;
   },
   Effect.scoped,
   Effect.orElseSucceed(() => undefined),
@@ -111,6 +129,7 @@ export const attributeSessionsToInitiatives = Effect.fn(
 )(function* (
   initiativesRoot: string,
   sessions: ReadonlyArray<SessionTranscript>,
+  cwdCache?: TranscriptCwdCache,
 ): Effect.fn.Return<
   ReadonlyMap<string, InitiativeAttribution>,
   never,
@@ -221,9 +240,8 @@ export const attributeSessionsToInitiatives = Effect.fn(
           return { slug: orchestrator, rule: "registry-orchestrator" };
         if (transcriptPath === undefined) return undefined;
 
-        const rawCwd = yield* readTranscriptCwd(transcriptPath);
-        if (!rawCwd) return undefined;
-        const cwd = yield* normalize(rawCwd);
+        const cwd = yield* readTranscriptCwd(transcriptPath, normalize, cwdCache);
+        if (cwd === undefined) return undefined;
         const containsCwd = ({ directory }: { directory: string }) =>
           relativeWithin(path, directory, cwd) !== undefined;
         const worktree = worktrees.find(containsCwd);

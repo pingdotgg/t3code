@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -7,6 +8,7 @@ import * as Path from "effect/Path";
 import {
   attributeSessionsToInitiatives,
   sessionIdFromTranscriptPath,
+  type TranscriptCwdCache,
 } from "./usageInitiativeAttribution.ts";
 
 const cwdLine = (cwd: string) => `${JSON.stringify({ cwd })}\n`;
@@ -433,6 +435,35 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
           new Map([["session", { slug: "changed", rule: "initiative-dir" }]]),
           new Map([["session", { slug: "second", rule: "initiative-dir" }]]),
         ]);
+      }),
+  );
+
+  it.effect(
+    "reads an unchanged transcript once across scans and again after its mtime changes",
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, root, transcript } = yield* setup;
+        const session = yield* transcript("session", cwdLine(path.join(root, "alpha")));
+        const opened: string[] = [];
+        const recording = FileSystem.make({
+          ...fs,
+          open: (file, options) =>
+            Effect.sync(() => opened.push(file)).pipe(Effect.andThen(fs.open(file, options))),
+        });
+        const cache: TranscriptCwdCache = new Map();
+        const scan = attributeSessionsToInitiatives(root, [session], cache).pipe(
+          Effect.provideService(FileSystem.FileSystem, recording),
+        );
+        const expected = new Map([["session", { slug: "alpha", rule: "initiative-dir" }]]);
+
+        expect(yield* scan).toEqual(expected);
+        expect(yield* scan).toEqual(expected);
+        expect(opened).toHaveLength(1);
+
+        const instant = (ms: number) => DateTime.toDateUtc(DateTime.makeUnsafe(ms));
+        yield* fs.utimes(session.transcriptPath, instant(1_000), instant(2_000));
+        expect(yield* scan).toEqual(expected);
+        expect(opened).toHaveLength(2);
       }),
   );
 

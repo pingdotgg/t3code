@@ -45,19 +45,6 @@ const resetPeriod = (resetsAt: string | undefined) => {
   return Number.isFinite(ms) ? Math.round(ms / MINUTE_MS) : null;
 };
 
-/** Sums the rise within each reset period, so the drop at a reset is never counted. */
-const changeAcrossResets = (points: ReadonlyArray<{ period: number | null; used: number }>) => {
-  let change = 0;
-  let first = points[0];
-  for (const [index, point] of points.entries()) {
-    const next = points[index + 1];
-    if (next !== undefined && next.period === point.period) continue;
-    change += point.used - first!.used;
-    first = next;
-  }
-  return change;
-};
-
 const lastIndexAtOrBefore = (times: ReadonlyArray<number>, limit: number) => {
   let low = 0;
   let high = times.length;
@@ -83,16 +70,13 @@ function estimateWindow(
   if (latest === undefined) return undefined;
   const latestResetMs =
     latest.reading.resetsAt === undefined ? Number.NaN : Date.parse(latest.reading.resetsAt);
-  const startMs = (Number.isFinite(latestResetMs) ? latestResetMs : nowMs) - window.lengthMs;
-  const inWindow = points.filter((point) => point.atMs >= startMs);
-  if (inWindow.length === 0) return undefined;
+  // Without a live reset time there is no way to tell which window the readings belong to.
+  if (!(latestResetMs > nowMs)) return undefined;
+  const period = resetPeriod(latest.reading.resetsAt);
+  const inWindow = points.filter((point) => resetPeriod(point.reading.resetsAt) === period);
+  const startMs = latestResetMs - window.lengthMs;
 
-  const changePercent = changeAcrossResets(
-    inWindow.map(({ reading }) => ({
-      period: resetPeriod(reading.resetsAt),
-      used: reading.usedPercent,
-    })),
-  );
+  const changePercent = latest.reading.usedPercent - inWindow[0]!.reading.usedPercent;
   if (!(changePercent > 0)) return undefined;
 
   // Spend before the first reading in the window has no reading to measure it against.
