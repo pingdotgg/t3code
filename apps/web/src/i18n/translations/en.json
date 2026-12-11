@@ -22913,5 +22913,64 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "d0f1c09ce8cffc05": [
+    "Archived ",
+    {
+      "i": 1,
+      "v": "rt"
+    },
+    " · Created ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
+  "328ba6ffd1395d70": "Merging branches",
+  "dbd1df6ba1f7b7fa": "Building",
+  "f64c42520b0fc628": "Preparing app",
+  "6b3b232d665775c4": "Packaging",
+  "fabd1e9c76a3b35a": "Installing",
+  "b63288ab5105c71a": "Relaunching",
+  "cd529c36dca10ee8": [["stage"], ", step ", ["index"], " of ", ["count"]],
+  "4e8d4667a190171b": "Fork update failed",
+  "7289d048b7794cb3": "T3 Code",
+  "6b1da89bf7daab6e": "Update",
+  "bae262395c093f19": "Rebuilding fork...",
+  "c7a5ce82a5328a00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit"],
+        "other": [["count"], " commits"]
+      }
+    ]
+  ],
+  "2f026aca89581b1c": "Full rebuild",
+  "bb2310e9969864b8": "Fetch upstream",
+  "d2a9dc01265db59d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " provider"],
+        "other": [["count"], " providers"]
+      }
+    ]
+  ],
+  "413cf42eeb810444": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " server"],
+        "other": [["count"], " servers"]
+      }
+    ]
+  ],
+  "0cecd4872e219528": [["servers"], " and ", ["providers"]],
+  "2fa6489e474198b4": ["Update available: ", ["commits"]],
+  "2c53c27f1d98b4e3": [["fork"], ", ", ["others"]]
 }

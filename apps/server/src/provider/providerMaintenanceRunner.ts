@@ -9,8 +9,10 @@ import {
 } from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,6 +25,7 @@ import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeUtil from "node:util";
 
+import { providerUpdateMenu } from "../forkUpdater/providerUpdateMenu.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -38,7 +41,6 @@ import {
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 
 const UPDATE_OUTPUT_MAX_BYTES = 10_000;
 // Sample installer output because every progress update resends the provider list to all clients.
@@ -62,6 +64,7 @@ export interface ProviderMaintenanceRunnerShape {
       | {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
+          readonly cancel?: true | undefined;
           readonly targetVersion?: string | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
@@ -319,7 +322,9 @@ function makeUpdateState(input: {
 }
 
 /** @public */
-export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
+export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
+  menu?: typeof providerUpdateMenu,
+) {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const manifestService = yield* ModelManifest.ModelManifest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -374,13 +379,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       provider,
       (capabilities) => capabilities.update?.lockKey === lockKey,
     );
-  const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
-    makeAlreadyRunningError: () =>
-      new ServerProviderUpdateError({
-        provider: ProviderDriverKind.make("unknown"),
-        reason: "An update is already running for this provider.",
-      }),
-  });
+  const withCommandLock = yield* makeProviderMaintenanceCommandCoordinator();
+  const installations = new Set<string>();
+  interface UpdateJob {
+    recipients: ProviderInstanceId[];
+    installation: string | undefined;
+    clear: Effect.Effect<ReadonlyArray<ServerProvider>>;
+    admitInstaller: Effect.Effect<void>;
+    isCancelled: () => boolean;
+    matches: (driver: ProviderDriverKind, id: ProviderInstanceId) => boolean;
+    cancel: Effect.Effect<void>;
+  }
+  const jobs = new Set<UpdateJob>();
 
   const verifyFromRefresh = (
     refresh: Effect.Effect<ReadonlyArray<ServerProvider>>,
@@ -439,15 +449,17 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       }),
     );
 
-  const updateProvider: ProviderMaintenanceRunnerShape["updateProvider"] = Effect.fn(
-    "ProviderMaintenanceRunner.updateProvider",
-  )(function* (target) {
-    const provider = typeof target === "string" ? target : target.provider;
-    const instanceId =
-      typeof target === "string"
-        ? defaultInstanceIdForDriver(provider)
-        : (target.instanceId ?? defaultInstanceIdForDriver(provider));
-    const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+  const duplicate = (provider: ProviderDriverKind) =>
+    new ServerProviderUpdateError({
+      provider,
+      reason: "An update is already running for this provider.",
+    });
+  const runJob = Effect.fn("ProviderMaintenanceRunner.runJob")(function* (
+    provider: ProviderDriverKind,
+    instanceId: ProviderInstanceId,
+    targetVersion: string | undefined,
+    job: UpdateJob,
+  ) {
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -469,21 +481,27 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         (sibling) => installationTargetKey(provider, sibling) === key,
         { enabledOnly: true },
       );
-    const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
+    const siblings = yield* siblingsOnInstallation(targetKey);
+    if (installations.has(targetKey)) return yield* duplicate(provider);
+    installations.add(targetKey);
+    job.installation = targetKey;
+    job.recipients = siblings;
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
+    const report = menu?.(provider, instanceId, (yield* Clock.currentTimeMillis) / 1000);
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
-      Ref.get(stateRecipientsRef).pipe(
-        Effect.flatMap((instanceIds) =>
-          providerRegistry.setProviderMaintenanceActionState({
-            instanceIds,
-            action: "update",
-            state,
-            targetVersion,
-          }),
-        ),
-      );
+      providerRegistry
+        .setProviderMaintenanceActionState({
+          instanceIds: job.recipients,
+          action: "update",
+          state,
+          targetVersion,
+        })
+        .pipe(
+          Effect.tap(() => report?.(state) ?? Effect.void),
+          Effect.uninterruptible,
+        );
     const setQueuedState = setUpdateState(
       makeUpdateState({
         status: "queued",
@@ -539,14 +557,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             // progress follows the installation the command will actually update.
             const freshTargetKey = installationTargetKey(provider, fresh);
             if (freshTargetKey !== null && freshTargetKey !== targetKey) {
-              const previous = yield* Ref.get(stateRecipientsRef);
+              const previous = job.recipients;
               const next = yield* siblingsOnInstallation(freshTargetKey);
               yield* providerRegistry.setProviderMaintenanceActionState({
                 instanceIds: previous.filter((id) => !next.includes(id)),
                 action: "update",
                 state: null,
               });
-              yield* Ref.set(stateRecipientsRef, next);
+              job.recipients = next;
               yield* setRunningMessage("Checking for the latest version");
             }
 
@@ -685,6 +703,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }
+                        yield* job.admitInstaller;
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
                         return yield* runMaintenanceCommand(command, setRunningMessage);
@@ -693,7 +712,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   ),
                 )
               : // A managed install lands beside the runtime that open sessions hold, so nothing drains.
-                setRunningMessage("Installing the latest version").pipe(
+                job.admitInstaller.pipe(
+                  Effect.andThen(setRunningMessage("Installing the latest version")),
                   Effect.andThen(managedUpdate!.run(setRunningMessage)),
                   Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );
@@ -788,6 +808,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
         const recordFailedUpdate = Effect.fn("ProviderMaintenanceRunner.recordFailedUpdate")(
           function* (cause: Cause.Cause<unknown>) {
+            if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt;
             const failure = Cause.squash(cause);
             const startedAt = yield* Ref.get(startedAtRef);
             return yield* finish(
@@ -806,42 +827,83 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       },
     );
 
-    // Installers cannot be safely killed mid-install, so the update outlives a disconnecting caller.
-    const updateFiber = yield* commandCoordinator
-      .withCommandLock({
-        targetKey,
-        lockKey,
-        onQueued: setQueuedState,
-        run: runProviderUpdate(),
-      })
-      .pipe(
-        // Server shutdown interrupts the update; a "running" state would spin until restart.
-        Effect.onInterrupt(() =>
-          Effect.gen(function* () {
-            // A finished state stays, even if shutdown lands while it is being written.
-            if (yield* Ref.get(settled)) return;
-            yield* setUpdateState(
-              makeUpdateState({
-                status: "failed",
-                startedAt: yield* Ref.get(startedAtRef),
-                finishedAt: yield* nowIso,
-                message: "Update stopped before it finished.",
-              }),
-            );
-          }).pipe(Effect.ignore),
-        ),
-        Effect.forkIn(serviceScope),
-      );
-    return yield* Fiber.join(updateFiber).pipe(
-      Effect.mapError((error) =>
-        isServerProviderUpdateError(error)
-          ? new ServerProviderUpdateError({
-              provider,
-              reason: error.reason,
-            })
-          : error,
+    job.clear = Effect.suspend(() => setUpdateState(null));
+    return yield* setQueuedState.pipe(
+      Effect.andThen(withCommandLock(lockKey, runProviderUpdate())),
+      Effect.onInterrupt(() =>
+        Effect.gen(function* () {
+          if (job.isCancelled() || (yield* Ref.get(settled))) return;
+          yield* setUpdateState(
+            makeUpdateState({
+              status: "failed",
+              startedAt: yield* Ref.get(startedAtRef),
+              finishedAt: yield* nowIso,
+              message: "Update stopped before it finished.",
+            }),
+          );
+        }),
       ),
     );
+  });
+
+  const updateProvider: ProviderMaintenanceRunnerShape["updateProvider"] = Effect.fn(
+    "ProviderMaintenanceRunner.updateProvider",
+  )(function* (target) {
+    const provider = typeof target === "string" ? target : target.provider;
+    const instanceId =
+      typeof target === "string"
+        ? defaultInstanceIdForDriver(provider)
+        : (target.instanceId ?? defaultInstanceIdForDriver(provider));
+    if (typeof target !== "string" && target.cancel) {
+      const job = Array.from(jobs.values()).find((entry) => entry.matches(provider, instanceId));
+      if (job) yield* job.cancel;
+      return { providers: yield* providerRegistry.getProviders };
+    }
+    const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const matches = (driver: ProviderDriverKind, id: ProviderInstanceId) =>
+      driver === provider && job.recipients.includes(id);
+    const stop = Deferred.makeUnsafe<void>();
+    const done = Deferred.makeUnsafe<void>();
+    let phase: "waiting" | "cancelled" | "admitted" = "waiting";
+    const cancel = Effect.suspend(() => {
+      if (phase === "admitted") return Effect.void;
+      phase = "cancelled";
+      return Deferred.succeed(stop, undefined).pipe(Effect.andThen(Deferred.await(done)));
+    });
+    const admitInstaller = Effect.suspend(() => {
+      if (phase === "cancelled") return Effect.never;
+      phase = "admitted";
+      return Effect.void;
+    });
+    const job: UpdateJob = {
+      matches,
+      cancel,
+      admitInstaller,
+      isCancelled: () => phase === "cancelled",
+      recipients: [instanceId],
+      installation: undefined,
+      clear: providerRegistry.getProviders,
+    };
+    if (Array.from(jobs).some((entry) => entry.matches(provider, instanceId)))
+      return yield* duplicate(provider);
+    jobs.add(job);
+    const updateFiber = yield* Effect.raceFirst(
+      runJob(provider, instanceId, targetVersion, job),
+      Deferred.await(stop).pipe(Effect.as(null)),
+    ).pipe(
+      Effect.filterOrElse(
+        (result) => result !== null,
+        () => Effect.map(job.clear, (providers) => ({ providers })),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          jobs.delete(job);
+          if (job.installation !== undefined) installations.delete(job.installation);
+        }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+      ),
+      Effect.forkIn(serviceScope),
+    );
+    return yield* Fiber.join(updateFiber);
   });
 
   return ProviderMaintenanceRunner.of({
@@ -849,4 +911,4 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(ProviderMaintenanceRunner, make());
+export const layer = Layer.effect(ProviderMaintenanceRunner, make(providerUpdateMenu));

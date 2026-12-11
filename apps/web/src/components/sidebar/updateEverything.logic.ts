@@ -6,6 +6,7 @@ import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
@@ -20,6 +21,11 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
+
+export interface UpdateEverythingInclude {
+  readonly provider: (environmentId: EnvironmentId, instanceId: ProviderInstanceId) => boolean;
+  readonly server: (environmentId: EnvironmentId) => boolean;
+}
 
 export interface UpdateEverythingMachine {
   readonly environmentId: EnvironmentId;

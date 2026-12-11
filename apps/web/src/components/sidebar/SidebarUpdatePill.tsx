@@ -50,6 +50,7 @@ import {
   useUpdateEverythingRun,
 } from "./updateEverythingRun";
 import { type ReportLocalUpdateError, useUpdateEverything } from "./useUpdateEverything";
+import { ForkUpdatePill, useForkUpdaterState } from "./ForkUpdatePill";
 
 type SidebarUpdatePopoverChangeDetails = Parameters<
   NonNullable<ComponentProps<typeof Popover>["onOpenChange"]>
@@ -198,6 +199,10 @@ export async function installLocalUpdate(
 }
 
 export function SidebarUpdatePill() {
+  const forkState = useForkUpdaterState();
+  if (forkState?.enabled) {
+    return <ForkUpdatePill state={forkState} />;
+  }
   return <SidebarUpdateControl />;
 }
 
