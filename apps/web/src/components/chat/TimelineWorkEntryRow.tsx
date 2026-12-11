@@ -731,7 +731,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onClick={
                 wrapLabel
                   ? (event) => {
-                      const selection = window.getSelection();
+                      const selection =
+                        event.currentTarget.ownerDocument.defaultView?.getSelection();
                       if (
                         selection &&
                         !selection.isCollapsed &&
