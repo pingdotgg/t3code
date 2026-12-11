@@ -1130,6 +1130,16 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+/**
+ * An app-owned task whose launch in a linked environment has no answer yet, so it has no
+ * `remoteChild`; the answer replaces this with it. A task that ends before then keeps this,
+ * as what says where it was meant to run.
+ */
+const OrchestrationV2RemoteTaskLaunch = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+});
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1142,6 +1152,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+  remoteLaunch: Schema.optional(OrchestrationV2RemoteTaskLaunch),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -2342,6 +2353,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     providerInstanceId: ProviderInstanceId,
     childThreadId: Schema.NullOr(ThreadId),
     remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+    remoteLaunch: Schema.optional(OrchestrationV2RemoteTaskLaunch),
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
@@ -3398,6 +3410,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     providerInstanceId: ProviderInstanceId,
     childThreadId: Schema.NullOr(ThreadId),
     remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+    remoteLaunch: Schema.optional(OrchestrationV2RemoteTaskLaunch),
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
@@ -4371,10 +4384,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     acceptRequestId: Schema.optional(TurnItemId),
   }),
   /**
-   * Records a delegated task that runs in a linked environment: the task, its
-   * node and its turn item on the parent, as `delegated_task.request` does,
-   * without a child thread here. `remoteChild` is the thread already launched
-   * there. The ids derive from `commandId`, so a retry records nothing new.
+   * Records a delegated task that runs in a linked environment, as `delegated_task.request`
+   * does without a child thread here; ids derive from `commandId`, so a retry records nothing
+   * new. `remoteChild` is the thread launched there. With `remoteLaunch` instead the launch has
+   * no answer yet: the task is pending, and the parent's run may have ended, short of a Stop.
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.request"),
@@ -4386,10 +4399,23 @@ const OrchestrationV2InternalCommand = Schema.Union([
     title: Schema.optional(TrimmedNonEmptyString),
     driver: ProviderDriverKind,
     modelSelection: ModelSelection,
-    remoteChild: OrchestrationV2RemoteTaskChild,
+    remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+    remoteLaunch: Schema.optional(OrchestrationV2RemoteTaskLaunch),
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),
+  }),
+  /**
+   * The launch of a remote task recorded with `remoteLaunch` was answered: the task runs as
+   * `remoteChild`. One that ended here meanwhile keeps its result and now owes that thread a stop.
+   */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.attach"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    modelSelection: ModelSelection,
+    remoteChild: OrchestrationV2RemoteTaskChild,
   }),
   /** The queued run there of a pending remote task started: the task runs. */
   Schema.Struct({

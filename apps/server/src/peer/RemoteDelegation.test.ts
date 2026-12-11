@@ -37,6 +37,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -106,6 +107,8 @@ interface BoxThread {
   readonly holdRefill: Ref.Ref<boolean>;
   readonly beforeTail: Ref.Ref<Effect.Effect<void>>;
   readonly launched: Ref.Ref<ThreadId | null>;
+  /** The thread of every launch request the box ran, a repeated request included. */
+  readonly launches: Ref.Ref<ReadonlyArray<ThreadId>>;
   /** The link session that launched it, as the box stamps it. */
   readonly linkOrigin: Ref.Ref<{ readonly sessionId: string; readonly label: string } | null>;
   /** The parent the launch names, so the thread there can link back to it. */
@@ -172,6 +175,7 @@ const makeBoxThread = Effect.gen(function* () {
     holdRefill: yield* Ref.make(false),
     beforeTail: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     launched: yield* Ref.make<ThreadId | null>(null),
+    launches: yield* Ref.make<ReadonlyArray<ThreadId>>([]),
     linkOrigin: yield* Ref.make<{ readonly sessionId: string; readonly label: string } | null>(
       null,
     ),
@@ -628,6 +632,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
           Ref.set(thread.launched, input.threadId!).pipe(
+            Effect.andThen(Ref.update(thread.launches, (seen) => [...seen, input.threadId!])),
             Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
             Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
             Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
@@ -877,6 +882,10 @@ const makeLaptop = (
     const server = Context.get(here, McpServer.McpServer);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
+      /** How many launches are kept here: unanswered ones, and answered late ones whose key still names an open task. */
+      unsettledLaunches: Context.get(linking, SqlClient.SqlClient)`
+        SELECT task_id FROM peer_delegation_launches
+      `.pipe(Effect.map((rows) => rows.length)),
       settings: Context.get(linking, ServerSettings.ServerSettingsService),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
       remote: Context.get(here, RemoteDelegation.RemoteDelegation),
@@ -1091,6 +1100,623 @@ const captureThreadReads = (
   };
   return { reads, fetch };
 };
+
+/**
+ * The laptop's launch requests to the box. While `losing`, the box runs each one and its reply
+ * becomes a gateway error, or is cut short when `truncated`. While `arriving` is off the box
+ * never sees them, until `late` delivers one. `hang` leaves the first reply pending, as a
+ * laptop that goes down mid-request sees it. A session's handshake waits for `setup`.
+ */
+const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => {
+  const state = {
+    losing: !hang,
+    truncated: false,
+    arriving: true,
+    keys: [] as Array<string>,
+    late: [] as Array<() => Promise<unknown>>,
+    setup: undefined as Promise<void> | undefined,
+  };
+  const reached = Promise.withResolvers<void>();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
+    const rpc: {
+      method?: string;
+      params?: { name?: string; arguments?: { clientRequestId: string } };
+    } = body?.startsWith("{") ? JSON.parse(body) : {};
+    if (rpc.method === "initialize" && state.setup !== undefined) {
+      reached.resolve();
+      await state.setup;
+    }
+    if (rpc.method !== "tools/call" || rpc.params?.name !== "t3_thread_launch") {
+      return nativeFetch(input, init);
+    }
+    const first = state.keys.length === 0;
+    state.keys.push(rpc.params.arguments?.clientRequestId ?? "");
+    if (!state.arriving) {
+      state.late.push(() =>
+        nativeFetch(input, { ...init, signal: null }).then((response) => response.text()),
+      );
+      return new Response(null, { status: 503 });
+    }
+    const response = await nativeFetch(input, init);
+    if (hang && first) {
+      await response.text();
+      reached.resolve();
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+      );
+    }
+    if (!state.losing) return response;
+    await response.text();
+    return state.truncated
+      ? new Response("{", { status: 200, headers: { "content-type": "application/json" } })
+      : new Response(null, { status: 503 });
+  };
+  return { state, fetch, reached: reached.promise };
+};
+
+/** Waits until the task here, or the parent's first one, has the thread its launch started there. */
+const attachedTask = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, taskId?: NodeId) =>
+  laptopEnv.orchestrator
+    .streamStoredEventsFrom({
+      threadId: parentThreadId,
+      afterSequence: 0,
+      eventType: "subagent.updated",
+    })
+    .pipe(
+      Stream.filter(
+        (stored) =>
+          stored.event.type === "subagent.updated" &&
+          (taskId === undefined || stored.event.payload.id === taskId) &&
+          stored.event.payload.remoteChild !== undefined,
+      ),
+      Stream.runHead,
+      Effect.map((stored) =>
+        Option.isSome(stored) && stored.value.event.type === "subagent.updated"
+          ? stored.value.event.payload
+          : undefined,
+      ),
+    );
+
+it.effect.each(["supplied", "generated", "another session"] as const)(
+  "a launch whose reply is lost attaches its task to the thread it started (key %s)",
+  (key) =>
+    Effect.gen(function* () {
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      // A reply cut short on the way back says as little as one that never came.
+      launches.state.truncated = key === "generated";
+      const anotherSession = {
+        ...parentScope,
+        requestNamespace: "provider-session:laptop-parent-2",
+      };
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const retries = yield* steppedRetries;
+          const a = yield* makeLaptop(database, offers).pipe(
+            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          );
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const input = {
+            task: "Run the full suite on the box.",
+            target: { environmentId: box.environmentId },
+            ...(key === "generated" ? {} : { clientRequestId: "suite-on-box" }),
+          };
+
+          // The box starts the thread and its reply is lost. The caller still gets a task it
+          // can check and cancel, not an error that invites a second launch. Asked at the same
+          // time from another session, one of the two sends the launch and the other joins it.
+          const [first, beside] = yield* Effect.all(
+            [
+              a.call("delegate_task", input),
+              key === "another session"
+                ? a.call("delegate_task", input, {
+                    ...parentScope,
+                    requestNamespace: "provider-session:laptop-parent-3",
+                  })
+                : Effect.void,
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(first.isError, JSON.stringify(first.content)).toBe(false);
+          const task = first.structuredContent as { taskId: NodeId; remoteChild?: unknown };
+          expect(task).toMatchObject({ status: "starting", childThreadId: null });
+          if (beside !== undefined) {
+            expect(beside.structuredContent).toMatchObject({ taskId: task.taskId });
+          }
+          expect(task.remoteChild).toBeUndefined();
+          const started = yield* Ref.get(thread.launched);
+          expect(started).not.toBeNull();
+
+          // The follower asks again by itself; that reply is lost too.
+          yield* Queue.take(retries.failed);
+          if (key !== "generated") {
+            // A caller that retries meanwhile joins the same launch, from a new session too.
+            const retried = yield* a.call(
+              "delegate_task",
+              input,
+              key === "supplied" ? parentScope : anotherSession,
+            );
+            expect(retried.structuredContent).toMatchObject({
+              taskId: task.taskId,
+              status: "starting",
+            });
+          }
+
+          launches.state.losing = false;
+          yield* Queue.offer(retries.retry, undefined);
+          const attached = yield* attachedTask(a, task.taskId);
+          expect(attached?.remoteChild?.threadId).toBe(started);
+          expect(attached).toMatchObject({ status: "running", result: null });
+          expect(attached?.remoteLaunch).toBeUndefined();
+          // Every send named the launch the same way, so the box started one thread.
+          expect(launches.state.keys.length).toBeGreaterThan(1);
+          expect(new Set(launches.state.keys).size).toBe(1);
+          expect(new Set(yield* Ref.get(thread.launches))).toEqual(new Set([started]));
+          if (key !== "generated") {
+            // A retry that comes only now, with the task already running, still joins it.
+            const sent = launches.state.keys.length;
+            const late = yield* a.call(
+              "delegate_task",
+              input,
+              key === "supplied" ? parentScope : anotherSession,
+            );
+            expect(late.structuredContent).toMatchObject({
+              taskId: task.taskId,
+              status: "running",
+            });
+            expect(launches.state.keys).toHaveLength(sent);
+          }
+
+          // From here it is followed like any task there.
+          yield* Ref.set(thread.reply, "All green.");
+          yield* Ref.set(thread.status, "completed");
+          yield* Deferred.succeed(thread.finished, undefined);
+          expect(yield* taskResult(a, task.taskId)).toMatchObject({
+            status: "completed",
+            result: "All green.",
+          });
+          expect(
+            (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents,
+          ).toHaveLength(1);
+          expect(yield* a.unsettledLaunches).toBe(0);
+
+          // Once the task ended, the same request is a launch of its own again.
+          const again = yield* a.call(
+            "delegate_task",
+            key === "supplied" ? { ...input, clientRequestId: "suite-on-box-2" } : input,
+            key === "another session" ? anotherSession : parentScope,
+          );
+          expect(again.isError, JSON.stringify(again.content)).toBe(false);
+          expect(again.structuredContent).toMatchObject({
+            remoteChild: { environmentId: box.environmentId },
+          });
+          expect((again.structuredContent as { taskId: NodeId }).taskId).not.toBe(task.taskId);
+          expect(new Set(yield* Ref.get(thread.launches)).size).toBe(2);
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
+);
+
+it.effect("a launch the box accepted before a restart is attached and followed once", () =>
+  Effect.gen(function* () {
+    const launches = captureLaunches(yield* FetchHttpClient.Fetch, true);
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+        // The laptop goes down with the request in flight: the box has the thread, and the
+        // laptop has only the launch it kept before sending.
+        const before = yield* makeLaptop(database, offers, linking);
+        yield* linkTo(before.links, b, "full-access");
+        yield* seedParent(before);
+        yield* before
+          .call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: { environmentId: box.environmentId },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Effect.promise(() => launches.reached);
+        const started = yield* Ref.get(thread.launched);
+        expect(started).not.toBeNull();
+        expect((yield* before.orchestrator.getThreadProjection(parentThreadId)).subagents).toEqual(
+          [],
+        );
+        expect(yield* before.unsettledLaunches).toBe(1);
+
+        // It comes back with the parent's run over, as a restart leaves it.
+        const after = yield* makeLaptop(database, offers, linking);
+        const parentRun = (yield* after.orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) => run.id === parentRunId,
+        );
+        if (parentRun === undefined) return yield* Effect.die("The parent run was not seeded.");
+        const now = yield* DateTime.now;
+        yield* after.sink.write({
+          commandId: CommandId.make("command:end-parent-run-over-restart"),
+          events: [
+            {
+              id: EventId.make("event:end-parent-run-over-restart"),
+              type: "run.updated",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: { ...parentRun, status: "interrupted", completedAt: now },
+            },
+          ],
+        });
+        yield* after.remote.start();
+
+        const attached = yield* attachedTask(after);
+        if (attached === undefined) return yield* Effect.die("The launch was not recovered.");
+        const task = attached.id;
+        expect(attached.remoteChild?.threadId).toBe(started);
+        expect(new Set(launches.state.keys).size).toBe(1);
+        expect(new Set(yield* Ref.get(thread.launches))).toEqual(new Set([started]));
+        expect(yield* after.unsettledLaunches).toBe(0);
+
+        yield* Ref.set(thread.reply, "Finished across the restart.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(after, task)).toMatchObject({
+          status: "completed",
+          result: "Finished across the restart.",
+        });
+        expect(
+          (yield* after.orchestrator.getThreadProjection(parentThreadId)).subagents,
+        ).toHaveLength(1);
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+    );
+  }),
+);
+
+it.effect.each(["task_cancel", "the parent's Stop"] as const)(
+  "%s on a task whose launch reply was lost stops its thread there after a restart",
+  (ending) =>
+    Effect.gen(function* () {
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+          // The task ends here while nothing says what its launch started there.
+          const taskId = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const retries = yield* steppedRetries;
+              const before = yield* makeLaptop(database, offers, linking).pipe(
+                Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+              );
+              yield* linkTo(before.links, b, "full-access");
+              yield* seedParent(before);
+              const delegated = yield* before.call("delegate_task", {
+                task: "Run the full suite on the box.",
+                target: { environmentId: box.environmentId },
+              });
+              const task = delegated.structuredContent as { taskId: NodeId };
+              yield* Queue.take(retries.failed);
+              if (ending === "task_cancel") {
+                const cancelled = yield* before.call("task_cancel", { taskId: task.taskId });
+                expect(cancelled.structuredContent).toMatchObject({ status: "cancel_requested" });
+              } else {
+                yield* before.threads.stopDelegatedTasks({
+                  threadId: parentThreadId,
+                  commandId: CommandId.make("command:stop:laptop-parent-launching"),
+                });
+              }
+              expect(yield* taskResult(before, task.taskId)).toMatchObject({
+                status: ending === "task_cancel" ? "cancelled" : "interrupted",
+              });
+              return task.taskId;
+            }),
+          );
+          expect(yield* Ref.get(thread.launched)).not.toBeNull();
+          expect(yield* Ref.get(thread.interrupted)).toBe(0);
+
+          launches.state.losing = false;
+          const sent = launches.state.keys.length;
+          const after = yield* makeLaptop(database, offers, linking);
+          yield* after.remote.start();
+          // Its thread there is found by the id its launch names, then stopped once. An ended
+          // task is never launched again, which could start it there only to stop it.
+          const stopped = yield* stoppedThere(after, taskId, null);
+          expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
+          expect(stopped?.status).toBe(ending === "task_cancel" ? "cancelled" : "interrupted");
+          expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+          expect(launches.state.keys).toHaveLength(sent);
+          expect(yield* after.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+          expect(yield* after.unsettledLaunches).toBe(0);
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
+);
+
+it.effect(
+  "a task cancelled before its launch arrived starts nothing there, and stops what arrives late",
+  () =>
+    Effect.gen(function* () {
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      launches.state.arriving = false;
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const retries = yield* steppedRetries;
+          const a = yield* makeLaptop(database, offers).pipe(
+            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          );
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const delegated = yield* a.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: { environmentId: box.environmentId },
+          });
+          const { taskId } = delegated.structuredContent as { taskId: NodeId };
+          yield* Queue.take(retries.failed);
+          const cancelled = yield* a.call("task_cancel", { taskId });
+          expect(cancelled.structuredContent).toMatchObject({ status: "cancel_requested" });
+          const sent = launches.state.keys.length;
+          launches.state.arriving = true;
+
+          // The follower only looks for the thread the launch names there. Asking for the
+          // launch again would start the task on the box after it was cancelled.
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Queue.take(retries.failed);
+          expect(yield* Ref.get(thread.launched)).toBeNull();
+          expect(launches.state.keys).toHaveLength(sent);
+          expect(yield* a.unsettledLaunches).toBe(1);
+
+          // The first send gets through only now. Not there yet was not never: the next
+          // look finds the thread and stops it.
+          yield* Effect.promise(() => launches.state.late[0]!());
+          yield* Queue.offer(retries.retry, undefined);
+          const stopped = yield* stoppedThere(a, taskId, null);
+          expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
+          expect(stopped?.status).toBe("cancelled");
+          expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+          expect(launches.state.keys).toHaveLength(sent);
+          expect(yield* a.unsettledLaunches).toBe(0);
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
+);
+
+it.effect.each(["over a link made since", "above modes lowered since"] as const)(
+  "a launch left without an answer is not launched again %s",
+  (change) =>
+    Effect.gen(function* () {
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const retries = yield* steppedRetries;
+          const a = yield* makeLaptop(database, offers).pipe(
+            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          );
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const delegated = yield* a.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: { environmentId: box.environmentId },
+            runtimeMode: "full-access",
+          });
+          const { taskId } = delegated.structuredContent as { taskId: NodeId };
+          yield* Queue.take(retries.failed);
+          const sent = launches.state.keys.length;
+          const started = yield* Ref.get(thread.launched);
+
+          if (change === "over a link made since") {
+            // Linking again is another session on the box, where the same key is a new launch:
+            // sending it would start a second thread beside the one the first send started.
+            yield* linkTo(a.links, b, "full-access");
+          } else {
+            // The box now refuses the launch's mode before it looks for the first send.
+            yield* a.orchestrator.dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make("command:lower-laptop-parent"),
+              threadId: parentThreadId,
+              runtimeMode: "approval-required",
+            });
+          }
+          launches.state.losing = false;
+          yield* Queue.offer(retries.retry, undefined);
+          const ended = yield* Effect.raceFirst(taskResult(a, taskId), attachedTask(a, taskId));
+          expect(new Set(yield* Ref.get(thread.launches))).toEqual(new Set([started]));
+
+          if (change === "above modes lowered since") {
+            // Refused, the thread the first send started is found by its id and followed.
+            expect(ended).toMatchObject({ status: "running", remoteChild: { threadId: started } });
+            return;
+          }
+          expect(ended).toMatchObject({ status: "failed" });
+          expect(ended?.result).toContain("may still be running");
+          expect(launches.state.keys).toHaveLength(sent);
+          expect(yield* a.unsettledLaunches).toBe(0);
+          // It never had a thread there, and still reads as the task that failed.
+          const status = yield* a.call("task_status", { taskId });
+          expect(status.structuredContent).toMatchObject({ taskId, status: "failed" });
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
+);
+
+it.effect.each(["arrives late", "never arrives"] as const)(
+  "a launch refused when asked again is only looked for after that, and its first send %s",
+  (ending) =>
+    Effect.gen(function* () {
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      launches.state.arriving = false;
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+          const retries = yield* steppedRetries;
+          const a = yield* makeLaptop(database, offers, linking).pipe(
+            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          );
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const setParentMode = (runtimeMode: "approval-required" | "full-access") =>
+            a.orchestrator.dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make(`command:parent-${runtimeMode}`),
+              threadId: parentThreadId,
+              runtimeMode,
+            });
+          const delegated = yield* a.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: { environmentId: box.environmentId },
+            runtimeMode: "full-access",
+          });
+          const { taskId } = delegated.structuredContent as { taskId: NodeId };
+          yield* Queue.take(retries.failed);
+
+          // The box refuses the launch's mode now, while its first send is still on the way,
+          // so the task stays open and its follower looks again later.
+          yield* setParentMode("approval-required");
+          launches.state.arriving = true;
+          launches.state.losing = false;
+          yield* Queue.offer(retries.retry, undefined);
+          expect(
+            yield* Effect.raceFirst(Queue.take(retries.failed), taskResult(a, taskId)),
+          ).toBeUndefined();
+          const sent = launches.state.keys.length;
+          // Raised again, it is still not sent: that could start a second thread there.
+          yield* setParentMode("full-access");
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Queue.take(retries.failed);
+          expect(yield* Ref.get(thread.launched)).toBeNull();
+          expect(yield* a.unsettledLaunches).toBe(1);
+
+          if (ending === "arrives late") {
+            yield* Effect.promise(() => launches.state.late[0]!());
+            // A restart keeps the refusal, so the thread is found and nothing is sent.
+            const after = yield* makeLaptop(database, offers, linking);
+            yield* after.remote.start();
+            expect(yield* attachedTask(after, taskId)).toMatchObject({
+              status: "running",
+              remoteChild: { threadId: yield* Ref.get(thread.launched) },
+            });
+          } else {
+            yield* TestClock.adjust("5 minutes");
+            yield* Queue.offer(retries.retry, undefined);
+            const failed = yield* taskResult(a, taskId);
+            expect(failed).toMatchObject({ status: "failed" });
+            expect(failed?.result).toContain("may still be running");
+            expect(yield* a.unsettledLaunches).toBe(0);
+          }
+          expect(launches.state.keys).toHaveLength(sent);
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
+);
+
+it.effect("a launch whose caller was lowered as it left is not sent again under more", () =>
+  Effect.gen(function* () {
+    const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+    launches.state.arriving = false;
+    const setup = Promise.withResolvers<void>();
+    launches.state.setup = setup.promise;
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const a = yield* makeLaptop(database, offers).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const setParentMode = (runtimeMode: "auto-accept-edits" | "full-access") =>
+          a.orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`command:parent-${runtimeMode}`),
+            threadId: parentThreadId,
+            runtimeMode,
+          });
+
+        // The caller is lowered while the launch's session is set up, after its grant was read.
+        const [delegated] = yield* Effect.all(
+          [
+            a.call("delegate_task", {
+              task: "Run the full suite on the box.",
+              target: { environmentId: box.environmentId, projectId: boxProject },
+            }),
+            Effect.promise(() => launches.reached).pipe(
+              Effect.andThen(setParentMode("auto-accept-edits")),
+              Effect.andThen(Effect.sync(() => setup.resolve())),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const { taskId } = delegated.structuredContent as { taskId: NodeId };
+        yield* Queue.take(retries.failed);
+
+        // Raised again, the launch still leaves as its first send did.
+        yield* setParentMode("full-access");
+        launches.state.arriving = true;
+        launches.state.losing = false;
+        yield* Queue.offer(retries.retry, undefined);
+        yield* attachedTask(a, taskId);
+        expect((yield* Ref.get(thread.launchedWith))?.runtimeMode).toBe("auto-accept-edits");
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+    );
+  }),
+);
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
@@ -1381,6 +2007,9 @@ it.effect("a task named only by environment inherits the parent's model, within 
         clientRequestId: "broader",
       });
       expect(broader.isError).toBe(true);
+      // A refusal started nothing there, so no task and no launch is kept for it.
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+      expect(yield* a.unsettledLaunches).toBe(0);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

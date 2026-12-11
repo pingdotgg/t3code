@@ -791,6 +791,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
       return command.threadId;
     case "delegated_task.request":
     case "delegated_task.remote.request":
+    case "delegated_task.remote.attach":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
@@ -877,6 +878,14 @@ const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
   "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
+
+/** `record` once its launch in a linked environment ended, with a thread there or with none. */
+function withoutRemoteLaunch<T extends { readonly remoteLaunch?: unknown }>(
+  record: T,
+): Omit<T, "remoteLaunch"> {
+  const { remoteLaunch: _launch, ...rest } = record;
+  return rest;
+}
 
 function withoutPreparationResult(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
@@ -11591,18 +11600,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const parentRun = parentProjection.runs.find(
       (candidate) => candidate.id === command.parentRunId,
     );
+    const { remoteChild, remoteLaunch } = command;
+    if ((remoteChild === undefined) === (remoteLaunch === undefined)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A remote task is recorded with its thread there or with its launch, not both.",
+      });
+    }
     // A follow-up to a finished task there binds as one to a child here does.
-    const followsUp = parentProjection.subagents.some(
-      (task) =>
-        task.result !== null &&
-        task.remoteChild?.environmentId === command.remoteChild.environmentId &&
-        task.remoteChild.threadId === command.remoteChild.threadId,
-    );
+    const followsUp =
+      remoteChild !== undefined &&
+      parentProjection.subagents.some(
+        (task) =>
+          task.result !== null &&
+          task.remoteChild?.environmentId === remoteChild.environmentId &&
+          task.remoteChild.threadId === remoteChild.threadId,
+      );
     if (
       parentRun === undefined ||
-      (followsUp
-        ? parentRun.id !== followUpOwnerRun(parentProjection.runs)?.id
-        : !isActiveRun(parentRun)) ||
+      // A launch still unanswered was accepted while this run was active.
+      (remoteLaunch === undefined &&
+        (followsUp
+          ? parentRun.id !== followUpOwnerRun(parentProjection.runs)?.id
+          : !isActiveRun(parentRun))) ||
       parentRun.rootNodeId === null
     ) {
       return yield* new OrchestratorDispatchError({
@@ -11637,7 +11658,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: command.modelSelection.instanceId,
       occurredAt: now,
     };
-    const status = command.queued === true ? "pending" : "running";
+    const status = command.queued === true || remoteLaunch !== undefined ? "pending" : "running";
+    const there = remoteChild === undefined ? { remoteLaunch } : { remoteChild };
     const emitEvent = emit(events, command);
     yield* emitEvent({
       ...common,
@@ -11674,7 +11696,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: command.modelSelection.instanceId,
         providerThreadId: null,
         childThreadId: null,
-        remoteChild: command.remoteChild,
+        ...there,
         nativeTaskRef: null,
         prompt: command.task,
         title: command.title ?? null,
@@ -11712,11 +11734,104 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: command.driver,
         providerInstanceId: command.modelSelection.instanceId,
         childThreadId: null,
-        remoteChild: command.remoteChild,
+        ...there,
         prompt: command.task,
         result: null,
       },
     });
+  });
+
+  /**
+   * Attaches a remote task to the thread its launch started there. One still open runs; one
+   * that ended here meanwhile keeps its result, and its follower stops that thread.
+   */
+  const dispatchRemoteDelegatedTaskAttach = Effect.fn(
+    "orchestrationV2.dispatch.remoteDelegatedTaskAttach",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "delegated_task.remote.attach" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const parentProjection = yield* projectionStore
+      .getThreadRecords(command.parentThreadId, ["subagents", "nodes", "turnItems"], {
+        subagentIds: [command.taskId],
+        nodeIds: [command.taskId],
+        turnItemNodeIds: [command.taskId],
+        turnItemTypes: ["subagent"],
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+        ),
+      );
+    const task = parentProjection.subagents.find(
+      (candidate) =>
+        candidate.id === command.taskId &&
+        candidate.origin === "app_owned" &&
+        candidate.remoteLaunch !== undefined &&
+        candidate.remoteChild === undefined,
+    );
+    if (task === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Delegated task ${command.taskId} is not launching in a linked environment for thread ${command.parentThreadId}.`,
+      });
+    }
+    const now = yield* DateTime.now;
+    const open = task.result === null;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "subagent.updated",
+      threadId: command.parentThreadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver: task.driver,
+      occurredAt: now,
+      payload: {
+        ...withoutRemoteLaunch(task),
+        remoteChild: command.remoteChild,
+        providerInstanceId: command.modelSelection.instanceId,
+        model: command.modelSelection.model,
+        modelSelection: command.modelSelection,
+        ...(open ? { status: "running" as const } : {}),
+        updatedAt: now,
+      },
+    });
+    const node = parentProjection.nodes.find((candidate) => candidate.id === task.id);
+    if (open && node !== undefined) {
+      yield* emitEvent({
+        type: "node.updated",
+        threadId: command.parentThreadId,
+        ...(node.runId === null ? {} : { runId: node.runId }),
+        nodeId: node.id,
+        driver: task.driver,
+        occurredAt: now,
+        payload: { ...node, status: "running" },
+      });
+    }
+    const item = parentProjection.turnItems.find(
+      (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
+    );
+    if (item?.type === "subagent") {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.parentThreadId,
+        ...(item.runId === null ? {} : { runId: item.runId }),
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        driver: task.driver,
+        occurredAt: now,
+        payload: {
+          ...withoutRemoteLaunch(item),
+          remoteChild: command.remoteChild,
+          providerInstanceId: command.modelSelection.instanceId,
+          ...(open ? { status: "running" as const } : {}),
+          updatedAt: now,
+        },
+      });
+    }
   });
 
   /**
@@ -11757,7 +11872,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) =>
         candidate.id === command.taskId &&
         candidate.origin === "app_owned" &&
-        candidate.remoteChild !== undefined,
+        (candidate.remoteChild !== undefined || candidate.remoteLaunch !== undefined),
     );
     if (task === undefined) {
       return yield* new OrchestratorDispatchError({
@@ -11771,14 +11886,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.stopCount ?? 0) !== (task.remoteChild?.stopCount ?? 0)
     )
       return;
+    // A task still launching has no thread there to mark stopped: it only takes its result.
     const remoteChild =
-      command.stoppedThere === undefined
+      task.remoteChild === undefined || command.stoppedThere === undefined
         ? task.remoteChild
-        : { ...task.remoteChild!, stoppedThere: true };
+        : { ...task.remoteChild, stoppedThere: true };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
+      if (task.remoteChild === undefined) return;
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
         return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
@@ -11810,7 +11927,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      remoteChild,
+      ...(remoteChild === undefined ? {} : { remoteChild }),
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
@@ -16210,7 +16327,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !projection.subagents.some(
         (task) =>
           task.origin === "app_owned" &&
-          (task.childThreadId !== null || task.remoteChild !== undefined),
+          (task.childThreadId !== null ||
+            task.remoteChild !== undefined ||
+            task.remoteLaunch !== undefined),
       )
         ? Effect.void
         : Ref.update(effects, (existing) => [...existing, delegatedTasksStopEffect(command)]);
@@ -18304,6 +18423,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
+        break;
+      case "delegated_task.remote.attach":
+        yield* dispatchRemoteDelegatedTaskAttach(command, events);
         break;
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
