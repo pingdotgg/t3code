@@ -32,14 +32,31 @@ Turn on **Prefer your own browser** to have agents use a connected browser whene
 
 The first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
 
-An agent can never open T3 Code itself in your browser. A browser on a different machine than the environment also does not open pages on its own local network, such as `localhost`, for an agent, and pages in an agent tab cannot reach that network either.
+To take back an **Always allow** answer, open the extension's popup and choose **Remove** next to the site under **Always allowed**.
 
-Safari cannot enforce that second part, so it works only with T3 Code running on the same computer, paired through its `localhost` address. For any other environment the popup shows **Not available**, and agents are told why.
+An agent can never open T3 Code itself in your browser.
+
+## Your local network
+
+Each environment in the popup has a switch, **Agents can reach this computer's local network**. It decides whether that environment's agents may open pages on the browser's own machine and network: `localhost`, private addresses, names such as `printer.local`, and your tailnet.
+
+- It starts **on** when you paired through a `localhost` address, where T3 Code runs on the same computer as the browser.
+- It starts **off** for everything else. Turn it on only for an environment you trust with that network.
+- If you reach a remote environment through a forwarded port (`ssh -L`), it looks local and the switch starts on. Turn it off: the agent's `localhost` is not this computer's.
+
+Changing the switch closes that environment's agent tabs.
+
+While it is off, an agent tab cannot load those addresses, and neither can the pages in it. An address can also look public and still lead to your network. The browser cannot refuse that request before it is sent, so the extension checks where each answer came from and, if it came from your network, stops the tab: it goes blank, and the agent is told to close it and open another. The request itself was already made.
+
+If a Chromium browser sends its traffic through a proxy on this computer or network, every answer appears to come from the proxy, and agent tabs are stopped until you turn the switch on.
+
+Safari has neither protection, so it serves an environment only while the switch is on. Otherwise the popup shows **Not available**, and agents are told why.
 
 ## Good to know
 
 - Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
-- In Firefox and Safari a snapshot includes a picture only while the agent's tab is the one in front. Otherwise the agent still gets the page's text and structure.
+- In Safari a snapshot has no picture: Safari can capture only whatever tab is in front, which may be one of yours. The agent still gets the page's text and structure.
+- Pairing an environment again from a different address is refused while the old pairing exists. Remove the environment in the popup first.
 
 ## Disconnect
 
