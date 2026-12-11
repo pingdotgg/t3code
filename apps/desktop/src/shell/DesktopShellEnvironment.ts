@@ -141,7 +141,7 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "T3CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
 ] as const;
-// The empty agent launchd hands every Mac app, which a profile's own agent should replace.
+// launchd's default agent, inherited by every Mac app; an agent the profile starts (1Password, gpg) should win.
 const LAUNCHD_SSH_AUTH_SOCK = /\/com\.apple\.launchd\.[^/]+\/Listeners$/u;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
