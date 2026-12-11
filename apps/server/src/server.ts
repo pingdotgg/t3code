@@ -866,14 +866,22 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         FxManagedInstallation,
         Effect.gen(function* () {
           const fx = yield* FxInstallation.FxInstallation;
-          const managedOnly = Effect.map(
-            Option.filter((exec: FxInstallation.FxExecutable) => exec.source === "managed"),
-          );
+          const isManaged = (exec: FxInstallation.FxExecutable) => exec.source === "managed";
           return FxManagedInstallation.of({
             fxHome: fx.fxHome,
             supported: fx.supported,
-            resolve: () => fx.resolve().pipe(Effect.option, managedOnly),
-            acquire: () => fx.acquire().pipe(Effect.option, managedOnly),
+            resolve: Effect.fn("FxManagedInstallation.resolve")(() =>
+              fx.resolve().pipe(
+                Effect.option,
+                Effect.map((exec) => Option.filter(exec, isManaged)),
+              ),
+            ),
+            acquire: Effect.fn("FxManagedInstallation.acquire")(() =>
+              fx.acquire().pipe(
+                Effect.option,
+                Effect.map((exec) => Option.filter(exec, isManaged)),
+              ),
+            ),
           });
         }),
       ).pipe(Layer.provideMerge(FxInstallation.FxInstallation.layer)),

@@ -145,6 +145,8 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         }),
     }),
     Layer.mock(FxInstallation.FxInstallation)({
+      fxHome: "/unused-fx-home",
+      supported: true,
       state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("fx") }),
       changes: Stream.succeed({ ...state, driver: ProviderDriverKind.make("fx") }),
     }),
