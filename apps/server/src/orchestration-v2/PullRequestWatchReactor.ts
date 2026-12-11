@@ -992,7 +992,8 @@ export const make = Effect.gen(function* () {
           item.status === "completed" &&
             !(item.type === "command_execution"
               ? commandIndicatesFailure(item)
-              : compactDynamicToolOutput(item.output, item.toolName)?.isError === true)
+              : item.type === "dynamic_tool" &&
+                compactDynamicToolOutput(item.output, item.toolName)?.isError === true)
             ? Effect.void
             : done,
           FiberMap.run(
