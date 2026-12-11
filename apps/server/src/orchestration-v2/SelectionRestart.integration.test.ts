@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CommandId,
+  EventId,
   MessageId,
   type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
@@ -763,6 +765,7 @@ const accountSwitchModes = [
   "pooled",
   "separate-home",
   "active-separate-home",
+  "active-separate-home-image",
 ] as const;
 
 it.live.each(accountSwitchModes)(
@@ -770,8 +773,10 @@ it.live.each(accountSwitchModes)(
   (mode) =>
     Effect.gen(function* () {
       const name = `shared-home-${mode}`;
-      const active = mode === "active" || mode === "active-separate-home";
-      const separateHome = mode === "separate-home" || mode === "active-separate-home";
+      const heldImage = mode === "active-separate-home-image";
+      const holdsSteer = mode === "active-separate-home" || heldImage;
+      const active = mode === "active" || holdsSteer;
+      const separateHome = mode === "separate-home" || holdsSteer;
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
       const targetId = ProviderInstanceId.make("codex-shadow-account");
@@ -892,6 +897,48 @@ it.live.each(accountSwitchModes)(
           });
           yield* worker.drain();
         }
+        const heldMessageId = MessageId.make(`${name}:held`);
+        if (holdsSteer) {
+          // A steer the provider still holds when the switch hands its context away.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${name}:held`),
+            threadId,
+            messageId: heldMessageId,
+            text: "held steer",
+            attachments: heldImage
+              ? [
+                  {
+                    type: "image",
+                    id: ChatAttachmentId.make("held-image"),
+                    name: "held.png",
+                    mimeType: "image/png",
+                    sizeBytes: 4,
+                  },
+                ]
+              : [],
+            modelSelection: selection,
+            dispatchMode: { type: "steer_active", targetRunId: first.runs[0]!.id },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const steered = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === heldMessageId,
+          )!;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${name}:held-pending`),
+                type: "turn-item.updated",
+                threadId,
+                runId: first.runs[0]!.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...steered, status: "pending", completedAt: null },
+              },
+            ],
+          });
+        }
         const second = yield* dispatch(
           "second",
           targetSelection,
@@ -900,6 +947,44 @@ it.live.each(accountSwitchModes)(
         const targetThread = second.providerThreads.find(
           (thread) => thread.id === second.thread.activeProviderThreadId,
         )!;
+        if (holdsSteer) {
+          assert.include(messages[1], "held steer");
+          // The next send places the ended run's unread steers first.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${name}:after`),
+            threadId,
+            messageId: MessageId.make(`${name}:after`),
+            text: "after",
+            attachments: [],
+            modelSelection: targetSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          if (heldImage) {
+            // The handoff carried only the steer's text, so the steer still requeues with its image.
+            assert.lengthOf(
+              after.runs.filter((run) => run.userMessageId === heldMessageId),
+              1,
+            );
+            return;
+          }
+          // The handoff carried the held steer, so the run's end must not send it again.
+          assert.deepEqual(
+            after.runs.filter((run) => run.userMessageId === heldMessageId),
+            [],
+          );
+          assert.equal(after.thread.providerInstanceId, targetId);
+          assert.equal(
+            after.turnItems.find(
+              (item) => item.type === "user_message" && item.messageId === heldMessageId,
+            )?.status,
+            "completed",
+          );
+        }
         if (separateHome) {
           assert.notEqual(targetThread.id, originalThread.id);
           assert.lengthOf(second.contextHandoffs, 1);
