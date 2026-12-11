@@ -74,6 +74,13 @@ const FACT_ICON: Record<WakeFact["kind"], LucideIcon> = {
   other: CircleDotIcon,
 };
 
+// Past the first fact, words give way to their icons when the pane is too narrow; the row's name keeps them.
+const FACT_WORDS_FIT: Record<number, string> = {
+  2: "@max-[16rem]/wake-facts:hidden",
+  3: "@max-[24rem]/wake-facts:hidden",
+  4: "@max-[32rem]/wake-facts:hidden",
+};
+
 const stopRowToggle = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
 /**
@@ -229,7 +236,7 @@ function WakePullRequestLine({
         ? "draft"
         : snapshot.state;
   return (
-    <span className="flex min-w-0 items-baseline gap-2">
+    <span className="flex min-w-0 flex-1 items-baseline gap-2">
       {link !== null && snapshot !== null ? (
         <span className="shrink-0 text-label" onClick={stopRowToggle} onKeyDown={stopRowToggle}>
           <PullRequestChip
@@ -253,8 +260,8 @@ function WakePullRequestLine({
       ) : (
         <WorkLogVerb>{label}</WorkLogVerb>
       )}
-      <span className="flex min-w-0 items-baseline gap-2">
-        {pullRequest.facts.map((fact) => {
+      <span className="@container/wake-facts flex min-w-0 flex-1 items-baseline gap-2">
+        {pullRequest.facts.map((fact, index) => {
           const Icon = FACT_ICON[fact.kind];
           return (
             <span
@@ -262,7 +269,14 @@ function WakePullRequestLine({
               className={cn("flex min-w-0 items-baseline gap-1 text-body", TONE_TEXT[fact.tone])}
             >
               <Icon aria-hidden className="size-3.5 shrink-0 self-center" />
-              <span className="min-w-0 truncate">{fact.label}</span>
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  index > 0 && FACT_WORDS_FIT[Math.min(pullRequest.facts.length, 4)],
+                )}
+              >
+                {fact.label}
+              </span>
             </span>
           );
         })}
