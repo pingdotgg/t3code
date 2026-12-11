@@ -502,6 +502,17 @@ export const ThreadViewModel = Schema.Struct({
       activeId: Schema.NullOr(Schema.String),
     }),
   ),
+  /**
+   * apps/web's observed userActionRevision for the subagents offer: the panel as it was when the
+   * thread was first observed or a turn started, so an offer leaves a panel the user changed alone.
+   */
+  proactivePanelSeen: Schema.optional(
+    Schema.Struct({
+      panelOpen: Schema.Boolean,
+      activeId: Schema.NullOr(Schema.String),
+      tabIds: Schema.Array(Schema.String),
+    }),
+  ),
   /** apps/web hasActiveSubagents, and the pull requests or turn diff it holds back meanwhile. */
   proactiveSubagents: Schema.optional(
     Schema.Struct({
@@ -3121,6 +3132,9 @@ const ThreadViewBase = Html.component({
                 panelOpen: $.props.diffPanelOpen,
                 activeId: savedPanelActiveId($.props.threadId),
               },
+              ...($.model.proactiveRun?.runId === runId
+                ? {}
+                : { proactivePanelSeen: panelNow($.props) }),
             })
           : offerTurnDiff($.evolve({}), $.props, runId),
       OfferedProactivePullRequests: ($, { key, links }) =>
@@ -5203,6 +5217,13 @@ function offerPullRequests<R, L>(
   );
 }
 
+/** The thread's right panel now, as the proactive offers compare it. */
+const panelNow = (props: ThreadViewProps) => ({
+  panelOpen: props.diffPanelOpen,
+  activeId: savedPanelActiveId(props.threadId),
+  tabIds: savedPanelTabIds(props.threadId),
+});
+
 /**
  * apps/web useProactivePanels' subagents offer: a child not offered before opens the Subagents
  * tab, ahead of settled pull requests while one runs (a follow-up to an offered child is
@@ -5217,6 +5238,7 @@ function offerSubagents<R, L>(
   const active = activeKey !== null;
   const previous = step.model.proactiveSubagents ?? NO_PROACTIVE_SUBAGENTS;
   const observed = step.evolve({
+    ...(step.model.proactivePanelSeen === undefined ? { proactivePanelSeen: panelNow(props) } : {}),
     proactiveSubagents: active
       ? { ...previous, active }
       : { active, deferredRunId: null, deferredPullRequests: null },
@@ -5242,8 +5264,22 @@ function offerSubagents<R, L>(
             ),
           ),
         );
+  const panel = panelNow(props);
+  const panelSeen = step.model.proactivePanelSeen ?? panel;
+  const userChanged =
+    panelSeen.panelOpen !== panel.panelOpen ||
+    panelSeen.activeId !== panel.activeId ||
+    panelSeen.tabIds.join("\n") !== panel.tabIds.join("\n");
+  // apps/web resolveProactiveSubagentsOfferRevision: a new child at work reopens a closed panel
+  // mid-turn, whatever the user did with it before.
+  const newActiveWhileClosed =
+    !panel.panelOpen &&
+    seen !== null &&
+    activeKey !== null &&
+    !subagentsKeyAlreadySeen(seen, activeKey);
+  const shown = panel.panelOpen && panel.tabIds.includes("subagents");
   const next =
-    alreadySeen || offered === observed || savedPanelTabIds(props.threadId).includes("subagents")
+    alreadySeen || offered === observed || shown || (userChanged && !newActiveWhileClosed)
       ? offered
       : askPanel(offered, PanelAsk.OpenSurface({ kind: "subagents" }), props.diffPanelOpen);
   if (active) return next;

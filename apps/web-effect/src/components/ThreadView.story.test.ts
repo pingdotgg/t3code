@@ -623,6 +623,54 @@ describe("ThreadView", () => {
       }),
   );
 
+  it.effect(
+    "a new subagent leaves a panel the user changed since the offer was observed, as apps/web (#49751)",
+    () =>
+      Effect.gen(function* () {
+        const threadKey = scopedThreadKey({
+          environmentId: props.environmentId,
+          threadId: props.threadId,
+        });
+        const store = panelStoresNow().rightPanel;
+        const s = yield* Story.make(ThreadView, props);
+        s.loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .keepPending("settings")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          .send(ThreadViewMessage.ObservedProactiveSubagents({ key: null, activeKey: null }))
+          // The user opens the panel after the offer was observed.
+          .props((current) => ({ ...current, diffPanelOpen: true }))
+          .send(ThreadViewMessage.ObservedProactiveSubagents({ key: "task-1", activeKey: null }))
+          .resolve(
+            RightPanelStore.set(
+              withProactiveOffer(store, threadKey, "proactiveSubagentsKey", "task-1"),
+            ),
+            Component.noop,
+          );
+        assert.strictEqual(s.model.panelRequest, null);
+        // Closed again, the panel is as it was observed, so a new child opens it.
+        s.props((current) => ({ ...current, diffPanelOpen: false }))
+          .send(
+            ThreadViewMessage.ObservedProactiveSubagents({
+              key: "task-1,task-2",
+              activeKey: "task-2",
+            }),
+          )
+          .emitted(ThreadViewEvents.RequestedToggleDiffPanel())
+          .resolve(
+            RightPanelStore.set(
+              withProactiveOffer(store, threadKey, "proactiveSubagentsKey", "task-1,task-2"),
+            ),
+            Component.noop,
+          );
+        assert.deepStrictEqual(
+          s.model.panelRequest?.ask,
+          PanelAsk.OpenSurface({ kind: "subagents" }),
+        );
+      }),
+  );
+
   it.effect("a side chat the composer started opens as a right panel tab, as apps/web", () =>
     Effect.gen(function* () {
       const sideChat = ThreadId.make("thread-side-1");
