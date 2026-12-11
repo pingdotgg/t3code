@@ -334,18 +334,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         guard let content = layout.textContentManager as? NSTextContentStorage,
               let text = content.textStorage?.mutableString else { return true }
         let end = content.offset(from: content.documentRange.location, to: location)
-        guard end >= 0, end <= text.length else { return true }
-        // A break after the indent leaves an empty first row. Let TextKit split
-        // the first word instead. Keep normal wrapping for long runs of spaces.
-        let start = max(0, end - 64)
-        for i in (start..<end).reversed() {
-            switch text.character(at: i) {
-            case 9, 32: continue
-            case 10, 13, 0x2028, 0x2029: return false
-            default: return true
-            }
-        }
-        return start > 0
+        return ChatCode.canBreakLine(before: end, in: text)
     }
 
     private nonisolated static func scanLines(_ value: NSString, collect: Bool, visit: (Int, Int) -> Void) -> [Int] {

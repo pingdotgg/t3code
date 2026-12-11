@@ -714,6 +714,7 @@ final class GitLineCell: UITableViewCell {
     private let gutter = UILabel()
     private let code = UILabel()
     private var revision = 0
+    private var indent = 0
     private(set) var needsHighlight = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -761,9 +762,11 @@ final class GitLineCell: UITableViewCell {
         let preview = line.text.prefix(Self.previewLimit)
         let tail = preview.endIndex == line.text.endIndex ? "" : " …"
         let source = preview.isEmpty ? " " : preview.replacingOccurrences(of: "\t", with: "    ") + tail
-        let paragraph = Self.paragraph(source, font: fonts.code)
+        indent = source.prefix { $0 == " " }.count
+        let paragraph = Self.paragraph(indent, font: fonts.code)
         code.lineBreakMode = paragraph.lineBreakMode
-        code.attributedText = NSAttributedString(string: source, attributes: [
+        let displayed = indent == source.count ? " " : String(source.dropFirst(indent))
+        code.attributedText = NSAttributedString(string: displayed, attributes: [
             .font: fonts.code, .foregroundColor: textColor, .paragraphStyle: paragraph,
         ])
         accessibilityLabel = "\(spoken) \(number) \(source)"
@@ -773,24 +776,25 @@ final class GitLineCell: UITableViewCell {
         guard let source = code.text else { return }
         // The same text can be paired with a different edit after reuse.
         let request = revision
-        let text = await Self.color(source, language: language, font: code.font, comparison: comparison)
+        let text = await Self.color(source, indent: indent, language: language, font: code.font, comparison: comparison)
         guard !Task.isCancelled, needsHighlight, request == revision else { return }
         code.attributedText = text
         needsHighlight = false
     }
 
-    private nonisolated static func paragraph(_ source: String, font: UIFont) -> NSParagraphStyle {
+    private nonisolated static func paragraph(_ indent: Int, font: UIFont) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        let spaces = source.prefix(8).prefix { $0 == " " }.count
-        if spaces > 0 { style.lineBreakMode = .byCharWrapping }
-        style.headIndent = CGFloat(spaces + 2) * font.pointSize * 0.6
+        // Give the indentation its own margin so a long first token cannot wrap to an empty row.
+        let column = font.pointSize * 0.6
+        style.firstLineHeadIndent = min(88, CGFloat(indent) * column)
+        style.headIndent = min(88, CGFloat(indent + 2) * column)
         return style
     }
 
     @concurrent private static func color(
-        _ source: String, language: String, font: UIFont, comparison: GitPatch.WordComparison?
+        _ source: String, indent: Int, language: String, font: UIFont, comparison: GitPatch.WordComparison?
     ) async -> sending NSAttributedString {
-        let text = ChatCode.highlight(source, language: language, font: font, paragraph: paragraph(source, font: font))
+        let text = ChatCode.highlight(source, language: language, font: font, paragraph: paragraph(indent, font: font))
         if let comparison, !Task.isCancelled {
             let tint = comparison.isAddition ? UIColor.systemGreen : .systemRed
             for range in comparison.ranges(in: source) {

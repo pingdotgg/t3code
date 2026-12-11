@@ -303,7 +303,19 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     }
 }
 
-private final class MarkdownLayoutManager: NSLayoutManager {
+private final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
+    override init() {
+        super.init()
+        delegate = self
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt index: Int) -> Bool {
+        guard let text = textStorage?.mutableString else { return true }
+        return ChatCode.canBreakLine(before: index, in: text)
+    }
+
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         if glyphsToShow.length > 0, let storage = textStorage, let container = textContainers.first {
             // Include one character on each neighboring line. Its line rect keeps

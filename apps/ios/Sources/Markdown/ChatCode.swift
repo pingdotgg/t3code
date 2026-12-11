@@ -29,8 +29,20 @@ enum ChatCode {
     private static let slashComment = #"//[^\n]*|"# + blockComment
     private static let hashComment = #"#[^\n]*"#
     private static let diffLines = try! NSRegularExpression(pattern: #"(?m)^(?:[+-]|@@).*"#)
-    // Group adjacent indented lines into one paragraph style run.
-    private static let indentedLines = try! NSRegularExpression(pattern: #"(?ms)^[ \t].*?(?=^[^ \t]|\z)"#)
+    static func canBreakLine(before end: Int, in text: NSString) -> Bool {
+        guard end >= 0, end <= text.length else { return true }
+        // A break after the indent leaves an empty first row. Let TextKit split
+        // the first word instead. Keep normal wrapping for long runs of spaces.
+        let start = max(0, end - 64)
+        for i in (start..<end).reversed() {
+            switch text.character(at: i) {
+            case 9, 32: continue
+            case 10, 13, 0x2028, 0x2029: return false
+            default: return true
+            }
+        }
+        return start > 0
+    }
 
     private static let swiftTokens = tokens(keywords: """
         actor|any|as|associatedtype|async|await|break|case|catch|class|continue|default|defer|deinit|do|else|\
@@ -145,17 +157,6 @@ enum ChatCode {
         let range = NSRange(location: start, length: max(0, end - start))
         var stable = key == nil ? 0 : text.lineRange(for: NSRange(location: text.length, length: 0)).location
         result.beginEditing()
-        // Word wrapping can leave the indentation alone on the first row.
-        // A cached multiline token can end the prefix partway through a paragraph.
-        if let paragraph, paragraph.lineBreakMode == .byWordWrapping {
-            let indented = NSMutableParagraphStyle()
-            indented.setParagraphStyle(paragraph)
-            indented.lineBreakMode = .byCharWrapping
-            let first = text.paragraphRange(for: NSRange(location: start, length: 0)).location
-            indentedLines.enumerateMatches(in: source, range: NSRange(first..<text.length)) { match, _, _ in
-                if let match { result.addAttribute(.paragraphStyle, value: indented, range: match.range) }
-            }
-        }
         if language == "diff" || language == "patch" {
             diffLines.enumerateMatches(in: source, range: range) { match, _, _ in
                 guard let range = match?.range else { return }
