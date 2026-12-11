@@ -1,6 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { ProviderLatestVersions } from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+import { fetchLatestFxVersion } from "@t3tools/provider-fx/server";
+import { compareSemverVersions } from "@t3tools/shared/semver";
+import { providerBinaryPaths } from "./providerBinaryPaths.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -16,7 +21,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -35,11 +39,7 @@ import {
 
 const DRIVER = ProviderDriverKind.make("fx");
 const FX_RELEASES_BASE_URL = "https://releases.fx.sh";
-const FX_LATEST_URL = `${FX_RELEASES_BASE_URL}/latest.txt`;
-const UPDATE_CHECK_INTERVAL_MS = 60 * 60_000;
-const UPDATE_CHECK_FAILURE_BACKOFF_MS = 60_000;
 const STAGING_STALE_AFTER_MS = 24 * 60 * 60_000;
-const UPDATE_CHECK_TIMEOUT = "15 seconds";
 const DOWNLOAD_HEADER_TIMEOUT = "30 seconds";
 const VERIFY_TIMEOUT = "15 seconds";
 const DEFAULT_COMMAND_MAX_OUTPUT_BYTES = 64 * 1024;
@@ -57,6 +57,7 @@ const InstalledRelease = Schema.Struct({
   binarySha256: Schema.optional(Schema.String),
 });
 
+const isVersion = Schema.is(Version);
 const decodeVersion = Schema.decodeUnknownEffect(Version);
 const encodeActive = Schema.encodeEffect(Schema.fromJsonString(ActiveRelease));
 const encodeInstalled = Schema.encodeEffect(Schema.fromJsonString(InstalledRelease));
@@ -80,22 +81,12 @@ const installationError = (operation: string, detail: string, cause?: unknown) =
 const wrapFailure = (operation: string, detail: string) => (cause: unknown) =>
   isInstallationError(cause) ? cause : installationError(operation, detail, cause);
 
-export interface FxExecutable {
-  readonly executablePath: string;
-  readonly fxHome: string;
-  readonly source: "managed" | "local";
-  readonly version: string;
-  readonly managedVersionDirectory: string | null;
-}
-
 export interface FxInstallationService {
-  readonly fxHome: string;
   readonly supported: boolean;
   readonly state: Effect.Effect<ProviderInstallState>;
   readonly changes: Stream.Stream<ProviderInstallState>;
   readonly checkForUpdate: Effect.Effect<void>;
-  readonly resolve: () => Effect.Effect<FxExecutable, FxInstallationError>;
-  readonly acquire: () => Effect.Effect<FxExecutable, FxInstallationError, Scope.Scope>;
+  readonly acquire: Effect.Effect<string | null, never, Scope.Scope>;
   readonly start: Effect.Effect<ProviderInstallState, FxInstallationError>;
   readonly cancel: (
     operationId: string,
@@ -110,31 +101,8 @@ export class FxInstallation extends Context.Service<FxInstallation, FxInstallati
 ) {
   static readonly layer = Layer.effect(
     FxInstallation,
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      return yield* makeFxInstallation({ baseDir: config.baseDir });
-    }),
+    Effect.suspend(() => makeFxInstallation()),
   );
-}
-
-export interface FxInstallationOptions {
-  readonly baseDir: string;
-}
-
-function fxPlatformTarget(platform: NodeJS.Platform, arch: string): string | null {
-  const key = `${platform}-${arch}`;
-  switch (key) {
-    case "darwin-arm64":
-      return "darwin-arm64";
-    case "darwin-x64":
-      return "darwin-x64";
-    case "linux-arm64":
-      return "linux-arm64";
-    case "linux-x64":
-      return "linux-x64";
-    default:
-      return null;
-  }
 }
 
 function isRunning(state: ProviderInstallState): boolean {
@@ -143,9 +111,9 @@ function isRunning(state: ProviderInstallState): boolean {
   );
 }
 
-const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
-  options: FxInstallationOptions,
-) {
+const makeFxInstallation = Effect.fn("makeFxInstallation")(function* () {
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -156,20 +124,18 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
 
-  const target = fxPlatformTarget(platform, arch);
-  const managedDirectory = path.join(options.baseDir, "tools", "fx");
-  // Keep fx user state outside managedDirectory so removing the runtime never deletes auth/settings.
-  const fxHome = path.join(options.baseDir, "tools", "fx-home");
+  const os = platform === "darwin" ? "macos" : platform === "linux" ? "linux" : null;
+  const cpu = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : null;
+  const target = os && cpu ? `${os}-${cpu}` : null;
+  const managedDirectory = path.join(baseDir, "tools", "fx");
   const activePath = path.join(managedDirectory, "active.json");
-  const localProbePath = path.join(options.baseDir, "caches", "fx-local-probe.json");
+  const localProbePath = path.join(baseDir, "caches", "fx-local-probe.json");
   const executableName = "fx";
   const gate = yield* Semaphore.make(1);
-  const updateCheckGate = yield* Semaphore.make(1);
+  const versions = yield* ProviderLatestVersions;
   const leases = new Map<string, number>();
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   let latestVersion: string | null = null;
-  let lastUpdateCheckAt: number | null = null;
-  let lastUpdateAttemptFailedAt: number | null = null;
   const localProbeCache = makeLocalBinaryProbeCache({
     probePath: localProbePath,
     fs,
@@ -177,7 +143,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     shouldRetry: (version) => version === null,
   });
 
-  const state = yield* SubscriptionRef.make<ProviderInstallState>({
+  const idle: ProviderInstallState = {
     driver: DRIVER,
     operationId: null,
     phase: "idle",
@@ -189,7 +155,8 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     source: null,
     canRemove: false,
     message: null,
-  });
+  };
+  const state = yield* SubscriptionRef.make(idle);
 
   const readRecord = Effect.fn("FxInstallation.readRecord")(function* <A>(
     filePath: string,
@@ -211,47 +178,32 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     command: string,
     args: ReadonlyArray<string>,
     options?: {
-      readonly extraEnv?: NodeJS.ProcessEnv;
       readonly timeout?: Duration.Input;
       readonly maxOutputBytes?: number;
     },
   ) {
-    const env = options?.extraEnv ? { ...environment, ...options.extraEnv } : environment;
-    const resolved = yield* resolveSpawnCommand(command, args, { env }).pipe(
+    const resolved = yield* resolveSpawnCommand(command, args, { env: environment }).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
-    const child = yield* spawner.spawn(
+    const result = yield* spawnAndCollect(
+      command,
       ChildProcess.make(resolved.command, resolved.args, {
-        env,
+        env: environment,
         shell: resolved.shell,
-        forceKillAfter: "2 seconds",
       }),
-    );
-    const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_COMMAND_MAX_OUTPUT_BYTES;
-    const [stdout, , exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: maxOutputBytes }),
-        child.stderr.pipe(Stream.runDrain),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
+      { maxStdoutBytes: options?.maxOutputBytes ?? DEFAULT_COMMAND_MAX_OUTPUT_BYTES },
     ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.timeoutOrElse({
         duration: options?.timeout ?? VERIFY_TIMEOUT,
         orElse: () => Effect.fail(installationError("verify", "fx verification timed out.")),
       }),
     );
-    if (exitCode !== 0) {
+    if (result.code !== 0) {
       return yield* installationError("verify", "Could not run the downloaded fx binary.");
     }
-    if (stdout.truncated) {
-      return yield* installationError(
-        "verify",
-        "fx command output exceeded the maximum allowed size.",
-      );
-    }
-    return stdout.text;
-  }, Effect.scoped);
+    return result.stdout;
+  });
 
   const sha256File = Effect.fn("FxInstallation.sha256File")(function* (filePath: string) {
     const hash = NodeCrypto.createHash("sha256");
@@ -265,21 +217,11 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     return hash.digest("hex");
   });
 
-  const renameWithRetry = (from: string, to: string) => {
-    const rename = fs.rename(from, to);
-    return platform === "win32"
-      ? rename.pipe(Effect.retry({ times: 10, schedule: Schedule.spaced("100 millis") }))
-      : rename;
-  };
-
   const verifyBinaryVersion = Effect.fn("FxInstallation.verifyBinaryVersion")(function* (
     binaryPath: string,
     expectedVersion: string,
   ) {
-    const versionOutput = yield* runCommand(binaryPath, ["--version"], {
-      extraEnv: { FX_HOME: fxHome },
-      timeout: VERIFY_TIMEOUT,
-    });
+    const versionOutput = yield* runCommand(binaryPath, ["--version"]);
     const reportedVersion = versionOutput.trim().match(/(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)/u)?.[1];
     if (!reportedVersion || reportedVersion !== expectedVersion) {
       return yield* installationError(
@@ -318,56 +260,25 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         "The managed fx binary is missing or not executable. Reinstall fx.",
       );
     }
-    return {
-      executablePath,
-      fxHome,
-      source: "managed",
-      version,
-      managedVersionDirectory: directory,
-    } satisfies FxExecutable;
+    return { executablePath, version, directory, record };
   });
 
-  const lookupLatestVersion = Effect.gen(function* () {
-    const response = yield* http
-      .execute(HttpClientRequest.get(FX_LATEST_URL))
-      .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-    const body = yield* response.text;
-    const match = body.trim().match(/^v?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)$/u);
-    return match?.[1] ?? null;
-  });
+  const lookupLatestVersion = versions.cached(
+    "managed:fx",
+    fetchLatestFxVersion().pipe(Effect.provideService(HttpClient.HttpClient, http)),
+    { fallbackToStale: true },
+  );
+  const offer = (installed: string | null) =>
+    latestVersion && (!installed || compareSemverVersions(latestVersion, installed) > 0)
+      ? latestVersion
+      : installed;
 
-  const checkForUpdate = updateCheckGate
-    .withPermitsIfAvailable(1)(
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const cacheValid =
-          (lastUpdateCheckAt !== null && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) ||
-          (lastUpdateAttemptFailedAt !== null &&
-            now - lastUpdateAttemptFailedAt < UPDATE_CHECK_FAILURE_BACKOFF_MS);
-        if (!cacheValid) {
-          const fetched = yield* lookupLatestVersion.pipe(
-            Effect.timeout(UPDATE_CHECK_TIMEOUT),
-            Effect.orElseSucceed(() => null),
-          );
-          if (fetched !== null) {
-            latestVersion = fetched;
-            lastUpdateCheckAt = now;
-            lastUpdateAttemptFailedAt = null;
-          } else {
-            lastUpdateAttemptFailedAt = now;
-          }
-        }
-        yield* SubscriptionRef.update(state, (current) =>
-          isRunning(current)
-            ? current
-            : {
-                ...current,
-                version: latestVersion ?? current.installedVersion,
-              },
-        );
-      }),
-    )
-    .pipe(Effect.ignore);
+  const checkForUpdate = Effect.gen(function* () {
+    latestVersion = yield* lookupLatestVersion;
+    yield* SubscriptionRef.update(state, (current) =>
+      isRunning(current) ? current : { ...current, version: offer(current.installedVersion) },
+    );
+  });
 
   const resolveLocal = Effect.fn("FxInstallation.resolveLocal")(
     function* () {
@@ -406,99 +317,85 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         ),
       });
       if (!version) return null;
-      return {
-        executablePath,
-        fxHome,
-        source: "local",
-        version,
-        managedVersionDirectory: null,
-      } satisfies FxExecutable;
+      return { executablePath, version };
     },
     Effect.orElseSucceed(() => null),
   );
 
-  const resolveManaged = Effect.fn("FxInstallation.resolveManaged")(
-    function* () {
-      const active = yield* readRecord(activePath, ActiveRelease);
-      return yield* completedRelease(active.version);
-    },
-    Effect.mapError(
-      wrapFailure("resolve", "fx is not installed in T3 Code. Install it to continue."),
+  const probeLocal = resolveLocal().pipe(
+    Effect.flatMap((local) =>
+      local === null
+        ? Effect.void
+        : SubscriptionRef.update(state, (current): ProviderInstallState =>
+            isRunning(current) || current.source === "managed"
+              ? current
+              : {
+                  ...current,
+                  installedVersion: local.version,
+                  version: offer(local.version),
+                  executablePath: local.executablePath,
+                  source: "local",
+                },
+          ),
     ),
   );
 
-  const resolve = Effect.fn("FxInstallation.resolve")(function* () {
-    const managed = yield* resolveManaged().pipe(Effect.option);
-    if (Option.isSome(managed)) return managed.value;
-    const local = yield* resolveLocal();
-    if (local !== null) return local;
-    return yield* resolveManaged();
-  });
+  const resolveManaged = Effect.gen(function* () {
+    const active = yield* readRecord(activePath, ActiveRelease);
+    return yield* completedRelease(active.version);
+  }).pipe(Effect.orElseSucceed(() => null));
 
-  const acquire = Effect.fn("FxInstallation.acquire")(function* () {
-    return yield* Effect.acquireRelease(
-      gate.withPermit(
-        resolve().pipe(
-          Effect.tap((executable) =>
-            Effect.sync(() => {
-              const key = executable.managedVersionDirectory;
-              if (executable.source === "managed" && key !== null) {
-                leases.set(key, (leases.get(key) ?? 0) + 1);
-              }
-            }),
-          ),
+  const acquire = Effect.acquireRelease(
+    gate.withPermit(
+      resolveManaged.pipe(
+        Effect.tap((release) =>
+          Effect.sync(() => {
+            if (release) leases.set(release.directory, (leases.get(release.directory) ?? 0) + 1);
+          }),
         ),
       ),
-      (executable) =>
-        Effect.sync(() => {
-          const key = executable.managedVersionDirectory;
-          if (executable.source !== "managed" || key === null) return;
-          const remaining = (leases.get(key) ?? 1) - 1;
-          if (remaining > 0) leases.set(key, remaining);
-          else leases.delete(key);
-        }),
-    );
+    ),
+    (release) =>
+      Effect.sync(() => {
+        if (!release) return;
+        const remaining = (leases.get(release.directory) ?? 1) - 1;
+        if (remaining > 0) leases.set(release.directory, remaining);
+        else leases.delete(release.directory);
+      }),
+  ).pipe(Effect.map((release) => release?.executablePath ?? null));
+
+  const protectedPaths = Effect.fn("FxInstallation.protectedPaths")(function* (
+    paths: readonly string[],
+  ) {
+    const resolved: string[] = [];
+    for (const binary of paths) {
+      resolved.push(
+        path.resolve(binary),
+        yield* fs.realPath(binary).pipe(Effect.orElseSucceed(() => path.resolve(binary))),
+      );
+    }
+    return resolved;
   });
 
-  const pruneInactiveReleasesUnlocked = Effect.gen(function* () {
-    const active = yield* readRecord(activePath, ActiveRelease);
-    for (const entry of yield* fs.readDirectory(managedDirectory)) {
+  const prune = Effect.fn("FxInstallation.prune")(function* (active: string) {
+    const entries = (yield* settings.getSettings).providerInstances;
+    const paths = yield* providerBinaryPaths(entries).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.flatMap(protectedPaths),
+    );
+    const root = yield* fs.realPath(managedDirectory);
+    for (const version of yield* fs.readDirectory(managedDirectory)) {
+      if (version === active || !isVersion(version)) continue;
+      const directory = path.join(managedDirectory, version);
       if (
-        entry === active.version ||
-        entry === "home" ||
-        Option.isNone(yield* decodeVersion(entry).pipe(Effect.option))
-      ) {
+        leases.has(directory) ||
+        paths.some((binary) => binary.startsWith(path.join(root, version) + path.sep))
+      )
         continue;
-      }
-      const directory = path.join(managedDirectory, entry);
-      if (leases.has(directory)) continue;
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
-  });
-
-  const pruneInactiveReleases = pruneInactiveReleasesUnlocked.pipe(
-    gate.withPermitsIfAvailable(1),
-    Effect.ignore,
-  );
-
-  const fetchChecksums = Effect.fn("FxInstallation.fetchChecksums")(function* (version: string) {
-    for (const checksumUrl of [
-      `${FX_RELEASES_BASE_URL}/v${version}/checksums.txt`,
-      `${FX_RELEASES_BASE_URL}/v${version}/SHA256SUMS`,
-    ]) {
-      const text = yield* http.execute(HttpClientRequest.get(checksumUrl)).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.text),
-        Effect.timeout("10 seconds"),
-        Effect.orElseSucceed(() => null),
-      );
-      if (text !== null) {
-        const parsed = parseChecksums(text);
-        if (parsed.size > 0) return parsed;
-      }
-    }
-    return null;
-  });
+  }, Effect.ignore());
 
   const installVersion = Effect.fn("FxInstallation.installVersion")(
     function* (version: string) {
@@ -510,7 +407,6 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       }
       yield* decodeVersion(version);
       yield* fs.makeDirectory(managedDirectory, { recursive: true });
-      yield* fs.makeDirectory(fxHome, { recursive: true });
       yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
 
       const destination = path.join(managedDirectory, version);
@@ -526,14 +422,14 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
             mode: 0o600,
             flag: "wx",
           });
-          yield* renameWithRetry(pointer, activePath);
-          yield* pruneInactiveReleasesUnlocked.pipe(Effect.ignore);
+          yield* fs.rename(pointer, activePath);
+          yield* prune(version);
           yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
             ...current,
             phase: "succeeded",
             source: "managed",
             installedVersion: version,
-            version: latestVersion ?? version,
+            version: offer(version),
             executablePath: executable.executablePath,
             message: null,
           }));
@@ -544,13 +440,10 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
 
       if (yield* fs.exists(destination)) {
         const existingOk = yield* Effect.gen(function* () {
-          const record = yield* readRecord(
-            path.join(destination, ".install-complete.json"),
-            InstalledRelease,
-          );
-          const expectedBinHash = (record.binarySha256 ?? record.sha256).trim().toLowerCase();
-          if (record.version !== version || !SHA256_PATTERN.test(expectedBinHash)) return false;
           const existing = yield* completedRelease(version);
+          const { record } = existing;
+          const expectedBinHash = (record.binarySha256 ?? record.sha256).trim().toLowerCase();
+          if (!SHA256_PATTERN.test(expectedBinHash)) return false;
           const actualDigest = yield* sha256File(existing.executablePath);
           if (actualDigest !== expectedBinHash) return false;
           yield* verifyBinaryVersion(existing.executablePath, version);
@@ -562,11 +455,19 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         }
       }
 
-      const checksums = yield* fetchChecksums(version);
-      if (checksums === null) {
+      const fileName = `fx-${target}.tar.gz`;
+      const url = `${FX_RELEASES_BASE_URL}/v${version}/${fileName}`;
+      const expectedChecksum = yield* http.execute(HttpClientRequest.get(`${url}.sha256`)).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.text),
+        Effect.map((text) => parseChecksums(text).get(fileName)),
+        Effect.timeout("10 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (!expectedChecksum) {
         return yield* installationError(
           "download",
-          `Could not fetch SHA-256 checksums for fx v${version}. Nothing was installed.`,
+          `Could not fetch the SHA-256 checksum for fx v${version}. Nothing was installed.`,
         );
       }
 
@@ -577,55 +478,16 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       const runtime = path.join(staging, "runtime");
       yield* fs.makeDirectory(runtime);
 
-      const candidates = [
-        {
-          fileName: `fx-${target}.tar.gz`,
-          url: `${FX_RELEASES_BASE_URL}/v${version}/fx-${target}.tar.gz`,
-          isTarGz: true,
-        },
-        {
-          fileName: `fx-${target}`,
-          url: `${FX_RELEASES_BASE_URL}/v${version}/fx-${target}`,
-          isTarGz: false,
-        },
-      ] as const;
-
-      let selectedCandidate: (typeof candidates)[number] | null = null;
-      let expectedChecksum: string | null = null;
-      let response: HttpClientResponse.HttpClientResponse | null = null;
-      let timedOut = false;
-      for (const candidate of candidates) {
-        const candidateChecksum = checksums.get(candidate.fileName)?.trim().toLowerCase() ?? "";
-        if (!SHA256_PATTERN.test(candidateChecksum)) continue;
-        const fetched = yield* http.execute(HttpClientRequest.get(candidate.url)).pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.timeoutOrElse({
-            duration: DOWNLOAD_HEADER_TIMEOUT,
-            orElse: () =>
-              Effect.sync(() => {
-                timedOut = true;
-                return null;
-              }),
-          }),
-          Effect.orElseSucceed(() => null),
-        );
-        if (fetched !== null) {
-          selectedCandidate = candidate;
-          expectedChecksum = candidateChecksum;
-          response = fetched;
-          break;
-        }
-      }
-
-      if (selectedCandidate === null || expectedChecksum === null || response === null) {
-        return yield* installationError(
-          "download",
-          timedOut
-            ? `Timed out starting the fx v${version} download.`
-            : `Could not find a SHA-256 verified fx v${version} release for ${target} on releases.fx.sh.`,
-        );
-      }
-
+      const response = yield* http.execute(HttpClientRequest.get(url)).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.timeoutOrElse({
+          duration: DOWNLOAD_HEADER_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              installationError("download", `Timed out starting the fx v${version} download.`),
+            ),
+        }),
+      );
       const contentLengthHeader = response.headers["content-length"];
       const parsedTotal = contentLengthHeader
         ? Number.parseInt(contentLengthHeader, 10)
@@ -633,7 +495,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : null;
       yield* SubscriptionRef.update(state, (current) => ({ ...current, totalBytes }));
 
-      const downloadPath = path.join(staging, selectedCandidate.fileName);
+      const downloadPath = path.join(staging, fileName);
       const hash = NodeCrypto.createHash("sha256");
       let downloadedBytes = 0;
       let lastProgressAt = yield* Clock.currentTimeMillis;
@@ -669,48 +531,44 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       }
 
       const binaryPath = path.join(runtime, executableName);
-      if (selectedCandidate.isTarGz) {
-        yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
-          ...current,
-          phase: "extracting",
-          message: "Extracting fx.",
-        }));
-        const tarCommand = cliArchiveTarCommand(platform, environment);
-        const rawEntries = (yield* runCommand(tarCommand, ["-tzf", downloadPath], {
-          timeout: "30 seconds",
-          maxOutputBytes: TAR_LISTING_MAX_OUTPUT_BYTES,
-        })).trim();
-        const rawTypes = (yield* runCommand(tarCommand, ["-tvzf", downloadPath], {
-          timeout: "30 seconds",
-          maxOutputBytes: TAR_LISTING_MAX_OUTPUT_BYTES,
-        })).trim();
-        const entries = rawEntries ? rawEntries.split(/\r?\n/u) : [];
-        const types = rawTypes ? rawTypes.split(/\r?\n/u) : [];
-        if (
-          entries.length === 0 ||
-          entries.length > 1000 ||
-          entries.length !== types.length ||
-          types.some((line) => !["-", "d"].includes(line[0] ?? "")) ||
-          entries.some((entry, index) => {
-            if (!entry || entry.includes("\\") || entry.startsWith("/")) return true;
-            const normalized = entry.replace(/^(?:\.\/)+/u, "").replace(/\/$/u, "");
-            if (normalized === "" || normalized === ".") {
-              return (types[index]?.[0] ?? "") !== "d";
-            }
-            const parts = normalized.split("/");
-            return parts.some(
-              (part) => part === ".." || part === "." || part === "" || part.includes(":"),
-            );
-          })
-        ) {
-          return yield* installationError("extract", "The fx archive contains unsafe entries.");
-        }
-        yield* runCommand(tarCommand, ["-xzf", downloadPath, "-C", runtime], {
-          timeout: "2 minutes",
-        });
-      } else {
-        yield* fs.rename(downloadPath, binaryPath);
+      yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
+        ...current,
+        phase: "extracting",
+        message: "Extracting fx.",
+      }));
+      const tarCommand = cliArchiveTarCommand(platform, environment);
+      const rawEntries = (yield* runCommand(tarCommand, ["-tzf", downloadPath], {
+        timeout: "30 seconds",
+        maxOutputBytes: TAR_LISTING_MAX_OUTPUT_BYTES,
+      })).trim();
+      const rawTypes = (yield* runCommand(tarCommand, ["-tvzf", downloadPath], {
+        timeout: "30 seconds",
+        maxOutputBytes: TAR_LISTING_MAX_OUTPUT_BYTES,
+      })).trim();
+      const entries = rawEntries ? rawEntries.split(/\r?\n/u) : [];
+      const types = rawTypes ? rawTypes.split(/\r?\n/u) : [];
+      if (
+        entries.length === 0 ||
+        entries.length > 1000 ||
+        entries.length !== types.length ||
+        types.some((line) => !["-", "d"].includes(line[0] ?? "")) ||
+        entries.some((entry, index) => {
+          if (!entry || entry.includes("\\") || entry.startsWith("/")) return true;
+          const normalized = entry.replace(/^(?:\.\/)+/u, "").replace(/\/$/u, "");
+          if (normalized === "" || normalized === ".") {
+            return (types[index]?.[0] ?? "") !== "d";
+          }
+          const parts = normalized.split("/");
+          return parts.some(
+            (part) => part === ".." || part === "." || part === "" || part.includes(":"),
+          );
+        })
+      ) {
+        return yield* installationError("extract", "The fx archive contains unsafe entries.");
       }
+      yield* runCommand(tarCommand, ["-xzf", downloadPath, "-C", runtime], {
+        timeout: "2 minutes",
+      });
 
       const binaryLstat = yield* fs.lstat(binaryPath).pipe(Effect.option);
       const realRuntime = yield* fs.realPath(runtime);
@@ -735,7 +593,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         message: "Verifying fx.",
       }));
       yield* verifyBinaryVersion(binaryPath, version);
-      const binarySha256 = selectedCandidate.isTarGz ? yield* sha256File(binaryPath) : digest;
+      const binarySha256 = yield* sha256File(binaryPath);
       yield* fs.writeFileString(
         path.join(runtime, ".install-complete.json"),
         yield* encodeInstalled({ version, target, sha256: digest, binarySha256 }),
@@ -752,13 +610,13 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
                 "An active fx session uses this installation directory. Stop active sessions and retry.",
               );
             }
-            yield* renameWithRetry(destination, backup);
+            yield* fs.rename(destination, backup);
             movedExisting = true;
           }
-          const swapExit = yield* Effect.exit(renameWithRetry(runtime, destination));
+          const swapExit = yield* Effect.exit(fs.rename(runtime, destination));
           if (Exit.isFailure(swapExit)) {
             if (movedExisting) {
-              yield* renameWithRetry(backup, destination).pipe(Effect.ignore);
+              yield* fs.rename(backup, destination).pipe(Effect.ignore);
             }
             return yield* Effect.failCause(swapExit.cause);
           }
@@ -787,17 +645,8 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         `fx does not publish a managed binary for ${platform}-${arch}.`,
       );
     }
-    let targetVersion = latestVersion;
-    if (!targetVersion) {
-      const fetched = yield* lookupLatestVersion.pipe(
-        Effect.timeout(UPDATE_CHECK_TIMEOUT),
-        Effect.orElseSucceed(() => null),
-      );
-      if (fetched) {
-        latestVersion = fetched;
-        targetVersion = fetched;
-      }
-    }
+    latestVersion = yield* lookupLatestVersion;
+    const targetVersion = latestVersion && offer(initial.installedVersion);
     if (!targetVersion) {
       return yield* installationError(
         "start",
@@ -821,25 +670,23 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
           };
           yield* SubscriptionRef.set(state, next);
           const work = installVersion(targetVersion).pipe(
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit)
-                ? SubscriptionRef.update(state, (value): ProviderInstallState => {
-                    if (value.operationId !== operationId || value.phase === "succeeded") {
-                      return value;
-                    }
-                    const error = Cause.findErrorOption(exit.cause);
-                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                    return {
-                      ...value,
-                      phase: cancelled ? "cancelled" : "failed",
-                      message: cancelled
-                        ? "Installation cancelled. The previous fx runtime is unchanged."
-                        : Option.isSome(error)
-                          ? error.value.detail
-                          : "Could not finish the fx installation.",
-                    };
-                  })
-                : Effect.void,
+            Effect.onError((cause) =>
+              SubscriptionRef.update(state, (value): ProviderInstallState => {
+                if (value.operationId !== operationId || value.phase === "succeeded") {
+                  return value;
+                }
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                return {
+                  ...value,
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous fx runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the fx installation.",
+                };
+              }),
             ),
             Effect.ignoreCause,
             Effect.ensuring(
@@ -884,49 +731,25 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
               "Stop active fx sessions before removing its managed runtime.",
             );
           }
-          const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
-          if (Option.isSome(realManaged)) {
-            for (const binary of protectedBinaryPaths) {
-              const resolved = yield* fs.realPath(binary).pipe(Effect.option);
-              const candidate = Option.getOrElse(resolved, () => path.resolve(binary));
-              if (candidate.startsWith(`${realManaged.value}${path.sep}`)) {
-                return yield* installationError(
-                  "remove",
-                  "A provider instance uses a custom path inside managed fx. Clear that path before removing it.",
-                );
-              }
-            }
+          const root = yield* fs
+            .realPath(managedDirectory)
+            .pipe(Effect.orElseSucceed(() => managedDirectory));
+          if (
+            (yield* protectedPaths(protectedBinaryPaths)).some((binary) =>
+              binary.startsWith(root + path.sep),
+            )
+          ) {
+            return yield* installationError(
+              "remove",
+              "A provider instance uses a custom path inside managed fx. Clear that path before removing it.",
+            );
           }
           yield* fs.remove(managedDirectory, { recursive: true, force: true });
           localProbeCache.clear();
-          yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
-            ...current,
-            operationId: null,
-            phase: "idle",
-            downloadedBytes: 0,
-            totalBytes: null,
-            version: latestVersion,
-            installedVersion: null,
-            executablePath: null,
-            source: null,
-            canRemove: false,
-            message: null,
-          }));
+          yield* SubscriptionRef.set(state, { ...idle, version: latestVersion });
         }).pipe(Effect.uninterruptible),
       );
-      const local = yield* resolveLocal();
-      if (local !== null) {
-        yield* SubscriptionRef.update(state, (current): ProviderInstallState => {
-          if (isRunning(current) || current.source === "managed") return current;
-          return {
-            ...current,
-            installedVersion: local.version,
-            version: latestVersion ?? local.version,
-            executablePath: local.executablePath,
-            source: "local",
-          };
-        });
-      }
+      yield* probeLocal;
     },
     Effect.mapError(wrapFailure("remove", "Could not remove the managed fx runtime.")),
   );
@@ -955,44 +778,24 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       canRemove = Option.isNone(remaining) || remaining.value.length > 0;
     }
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
-    if (yield* fs.exists(activePath)) {
-      const active = yield* readRecord(activePath, ActiveRelease);
-      const installed = yield* completedRelease(active.version);
-      yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
-        ...current,
-        installedVersion: installed.version,
-        version: latestVersion ?? installed.version,
-        executablePath: installed.executablePath,
-        source: "managed",
-      }));
-      yield* pruneInactiveReleases;
-      return;
-    }
-    yield* Effect.forkIn(
-      resolveLocal().pipe(
-        Effect.flatMap((local) => {
-          if (local === null) return Effect.void;
-          return SubscriptionRef.update(state, (current): ProviderInstallState => {
-            if (isRunning(current) || current.source === "managed") return current;
-            return {
-              ...current,
-              installedVersion: local.version,
-              version: latestVersion ?? local.version,
-              executablePath: local.executablePath,
-              source: "local",
-            };
-          });
-        }),
-        Effect.ignore,
-      ),
-      serviceScope,
-    );
   }).pipe(Effect.ignore);
 
+  const installed = yield* resolveManaged;
+  if (installed) {
+    yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
+      ...current,
+      installedVersion: installed.version,
+      version: installed.version,
+      executablePath: installed.executablePath,
+      source: "managed",
+    }));
+    yield* prune(installed.version);
+  } else {
+    yield* Effect.forkIn(probeLocal, serviceScope);
+  }
+
   return FxInstallation.of({
-    fxHome,
     supported: target !== null,
-    resolve,
     acquire,
     start,
     cancel,

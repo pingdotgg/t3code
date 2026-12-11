@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isProviderInstallActive,
   providerInstallAction,
-} from "@t3tools/client-runtime/provider-install";
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -70,7 +70,9 @@ export function ProviderRuntimeRow(props: {
             ? action === "update" && installation.version
               ? gt`v${{ installed: installation.installedVersion }} · v${{ version: installation.version }} available`
               : `v${installation.installedVersion}`
-            : gt`Not installed`;
+            : provider.installed
+              ? gt`Installed`
+              : gt`Not installed`;
 
   return (
     <View className="flex-row items-center gap-2 border-t border-border-subtle/60 px-4 py-2.5">

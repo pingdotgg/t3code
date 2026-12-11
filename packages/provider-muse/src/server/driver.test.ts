@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -47,6 +48,7 @@ const layerTest = TestProviderHost.layer({
       HttpClient.make(() => Effect.die("Unexpected HTTP request")),
     ),
   ),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 function nativeHost() {

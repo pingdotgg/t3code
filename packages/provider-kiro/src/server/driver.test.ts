@@ -127,7 +127,6 @@ function makeKiroDriverLayer(input: {
     compatibility: noCompatibilityPolicy,
   };
   return Layer.mergeAll(
-    SecureRandom.layerWebCrypto,
     FileSystem.layerNoop({}),
     Path.layer,
     IdAllocator.layer,
@@ -138,7 +137,7 @@ function makeKiroDriverLayer(input: {
     ),
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.spawner),
     Layer.succeed(ProviderHost.ProviderHost, host),
-  );
+  ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 }
 
 describe("KiroDriver", () => {
@@ -676,7 +675,9 @@ describe("KiroAuth", () => {
     Effect.gen(function* () {
       const events: Array<string> = [];
       let failStop = true;
-      const spawner = ChildProcessSpawner.make(() => Effect.succeed(makeCliHandle({ code: 0 })));
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(makeCliHandle({ code: 1, stdout: '{"account":null}\n' })),
+      );
       const store = makeMemoryCredentials();
       const credentials: ProviderCredentials = {
         ...store.credentials,
@@ -939,7 +940,9 @@ describe("KiroAuth", () => {
     "publishes succeeded state even if respond is interrupted during post-lock completion",
     () =>
       Effect.gen(function* () {
-        const spawner = ChildProcessSpawner.make(() => Effect.succeed(makeCliHandle({ code: 0 })));
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(makeCliHandle({ code: 1, stdout: '{"account":null}\n' })),
+        );
         const store = makeMemoryCredentials();
         const onAuthenticatedStarted = yield* Deferred.make<void>();
         const auth = yield* makeKiroAuth({
@@ -1020,7 +1023,9 @@ describe("KiroAuth", () => {
     "clears verifying state to idle when logout starts during post-lock respond verification and fails",
     () =>
       Effect.gen(function* () {
-        const spawner = ChildProcessSpawner.make(() => Effect.succeed(makeCliHandle({ code: 0 })));
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(makeCliHandle({ code: 1, stdout: '{"account":null}\n' })),
+        );
         const store = makeMemoryCredentials({ failRemove: true });
         const onAuthenticatedStarted = yield* Deferred.make<void>();
         const releaseOnAuthenticated = yield* Deferred.make<void>();

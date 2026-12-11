@@ -9,7 +9,6 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
-  type EnvironmentId,
   type ProviderAuthResponse,
   type ProviderAuthState,
   type ServerProvider,
@@ -17,7 +16,7 @@ import {
 import {
   isProviderInstallActive,
   providerInstallAction,
-} from "@t3tools/client-runtime/provider-install";
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -100,13 +99,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environment={props.target}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
+        <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
       {accounts.length === 0 ? (
         <TextBlock
@@ -123,11 +116,10 @@ function EnvironmentProviders(props: {
 
 function ProviderAccount(props: {
   readonly environment: SettingsTarget;
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
   readonly provider: ServerProvider;
 }) {
-  const { environment, environmentId, provider } = props;
+  const { environment, provider } = props;
+  const { environmentId } = environment;
   const m = useMessages();
   const theme = useTheme();
   const instanceId = provider.instanceId;
@@ -249,7 +241,7 @@ function ProviderAccount(props: {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+        msg`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -487,7 +479,9 @@ function ProviderRuntimeSection(props: {
                   msg`v${{ installed: installation.installedVersion }} · v${{ version: installation.version }} available`,
                 )
               : `v${installation.installedVersion}`
-            : m(msg("Not installed"));
+            : provider.installed
+              ? m(msg("Installed"))
+              : m(msg("Not installed"));
 
   const operationId = installation?.operationId;
   return (
