@@ -13,6 +13,7 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { trimCommentBody } from "./pullRequestDetail.logic";
 import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
@@ -86,10 +87,8 @@ export function PullRequestCommentForm({
         : null;
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
-    // Drop blank lines around the text but keep the first line's indentation: four spaces open
-    // an indented code block on the host, as visibleBody shows it.
-    const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
-    if (trimmed.trim().length === 0 || submitting !== null || actionPending) return;
+    const trimmed = trimCommentBody(text);
+    if (trimmed.length === 0 || submitting !== null || actionPending) return;
     setSubmitting(action);
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
