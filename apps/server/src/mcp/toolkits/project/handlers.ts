@@ -562,7 +562,13 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
-      const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+      const { runs, messages } = result.projection;
+      const run =
+        runs.find((run) => run.userMessageId === messageId) ??
+        // A replay names the run its prompt started, even one a steer restarted since.
+        ((replaying || result.resumed) && launchStartsWork(input)
+          ? runs.find((run) => run.id === messages.find((m) => m.id === messageId)?.runId)
+          : undefined);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
       if (caller !== undefined && !replaying && !result.resumed)
