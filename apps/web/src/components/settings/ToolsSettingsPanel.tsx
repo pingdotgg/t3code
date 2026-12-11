@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -159,6 +160,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           environmentId={environmentId}
           configs={configs}
           serversOff={settings?.disabledAgentMcpServers ?? []}
+          projectOverrides={settings?.projectSettingsOverrides ?? {}}
           canSwitch={canWriteSettings && settings !== null && !projectScoped}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
@@ -782,6 +784,7 @@ function AgentMcpServerRows({
   environmentId,
   configs,
   serversOff,
+  projectOverrides,
   canSwitch,
   canAdd,
   addLockedReason,
@@ -792,6 +795,7 @@ function AgentMcpServerRows({
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   /** The agents' own servers T3's agent sessions skip, by name. */
   readonly serversOff: ReadonlyArray<string>;
+  readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
@@ -806,7 +810,14 @@ function AgentMcpServerRows({
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const isOff = (name: string) =>
-    isAgentMcpServerOff({ disabledAgentMcpServers: serversOff, mcpServers: configs }, name);
+    isAgentMcpServerOff(
+      {
+        disabledAgentMcpServers: serversOff,
+        mcpServers: configs,
+        projectSettingsOverrides: projectOverrides,
+      },
+      name,
+    );
   // The dimmed row and "Turn on" carry the off state; status text would widen the action column.
   const turnedOff = (name: string) => (
     <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>

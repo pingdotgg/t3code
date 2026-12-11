@@ -5,7 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
@@ -47,7 +47,7 @@ export function McpSignInAction({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server T3 gives agents is switched in Settings → Tools; the agent's own one is turned off.
-  const ownServer = settings != null && !Object.hasOwn(settings.mcpServers, server);
+  const ownServer = settings != null && !isT3McpServer(settings, server);
   const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });

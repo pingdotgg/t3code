@@ -10,7 +10,11 @@ import {
   type ServerSettings,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
-import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import {
+  applyThreadToolOverrides,
+  isSkillDisabled,
+  isT3McpServer,
+} from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
@@ -35,7 +39,7 @@ export function resolveAgentTools(
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(
-    (name) => !Object.hasOwn(effective.mcpServers, name),
+    (name) => !isT3McpServer(settings, name),
   );
   return agentTools(servers, effective.disabledSkills, agentServersOff);
 }

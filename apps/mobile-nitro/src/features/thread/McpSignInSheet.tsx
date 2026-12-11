@@ -14,7 +14,7 @@ import {
   type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
@@ -138,7 +138,7 @@ function McpSignIn(props: {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
-  const ownServer = settings != null && !Object.hasOwn(settings.mcpServers, props.target.server);
+  const ownServer = settings != null && !isT3McpServer(settings, props.target.server);
   const [url, setUrl] = useState<string | null>(null);
   const callbackUrl = useRef("");
   const [hasCallback, setHasCallback] = useState(false);
