@@ -11,7 +11,8 @@ import { ChevronDown, GitBranch, Plus } from "lucide";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
-import { Menu, Skeleton } from "../../../ui/index.ts";
+import { LucideIcon, Menu, Skeleton } from "../../../ui/index.ts";
+import { STRIP_CONTROL } from "../../newThread/contextStripLabels.ts";
 import { Icons } from "../../Icons.ts";
 import { icon, LABEL, ROW } from "../detailsStyles.ts";
 
@@ -45,6 +46,8 @@ const BranchMenuProps = Schema.Struct({
   trigger: Schema.Literals(["name", "loading", "blank", "detached"]),
   /** Named instead of the checkout: a draft's new worktree base, as apps/web's resolveBranchTriggerLabel. */
   label: Schema.optional(Schema.String),
+  /** apps/web's toolbar display: a control in the composer's context strip, opening upward. */
+  strip: Schema.optional(Schema.Boolean),
 });
 
 const BranchMenuMessage = UiSchema.TaggedEnum({
@@ -155,8 +158,8 @@ export const BranchMenu = Html.component({
             ...refs.map((ref) => ({ value: ref.name, label: ref.name })),
             ...(createValue === null ? [] : [{ value: createValue, label: newRefName }]),
           ],
-          side: "bottom",
-          align: "start",
+          side: props.strip === true ? "top" : "bottom",
+          align: props.strip === true ? "end" : "start",
           query: model.query,
           // The server filters by the query; the list shows what it returned.
           filter: null,
@@ -172,26 +175,39 @@ export const BranchMenu = Html.component({
               })(event),
         view: (menu) =>
           h.div.class("contents").children(
-            menu
-              .trigger({ element: h.button })
-              .attr("aria-label", m(msg`Branch: ${{ branch: label }}`))
-              .class(ROW)
-              .children(
-                icon(h, GitBranch),
-                props.label !== undefined
-                  ? branchName(h, label)
-                  : props.trigger === "loading"
-                    ? Skeleton(h).class("h-3.5 w-32")
-                    : props.trigger === "blank"
-                      ? h.span.class("flex-1")
-                      : props.trigger === "detached"
-                        ? h.span.class("min-w-0 flex-1 truncate", LABEL).children(label)
-                        : branchName(h, label),
-                icon(h, ChevronDown),
-              ),
+            props.strip === true
+              ? menu
+                  .trigger({ element: h.button.attr("type", "button") })
+                  .attr("aria-label", m(msg`Branch: ${{ branch: label }}`))
+                  .class(STRIP_CONTROL, "min-w-0 max-w-full")
+                  .children(
+                    LucideIcon(h, GitBranch, { size: 12 }),
+                    h.span
+                      .attr("data-composer-label", "")
+                      .class("min-w-0 max-w-[240px] truncate")
+                      .attr("title", label)
+                      .children(label),
+                  )
+              : menu
+                  .trigger({ element: h.button })
+                  .attr("aria-label", m(msg`Branch: ${{ branch: label }}`))
+                  .class(ROW)
+                  .children(
+                    icon(h, GitBranch),
+                    props.label !== undefined
+                      ? branchName(h, label)
+                      : props.trigger === "loading"
+                        ? Skeleton(h).class("h-3.5 w-32")
+                        : props.trigger === "blank"
+                          ? h.span.class("flex-1")
+                          : props.trigger === "detached"
+                            ? h.span.class("min-w-0 flex-1 truncate", LABEL).children(label)
+                            : branchName(h, label),
+                    icon(h, ChevronDown),
+                  ),
             Menu.Popup(h, menu, { minWidth: "264px", padding: "none" })
               .attr("aria-label", m(msg("Branches")))
-              .class("flex w-(--anchor-width) flex-col")
+              .class("flex flex-col", props.strip === true ? "w-80" : "w-(--anchor-width)")
               .children(
                 h.div.class("px-3 pt-2").children(
                   h.div.class("flex items-center gap-2 border-b border-border").children(

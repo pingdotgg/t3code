@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+  EnvironmentMachineKind,
   GuestMessageId,
   isProviderDriverKind,
   type OrchestrationV2Subagent,
@@ -202,6 +203,11 @@ import { isElectron } from "../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { StartNativeFileDrag } from "./desktop/drag/nativeFileDrag.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
+
+// Off by default (Settings → Appearance → Composer context), so it loads on first use.
+const ThreadContextStrip = Component.lazy("ThreadContextStrip", () =>
+  import("./thread/ThreadContextStrip.ts").then((module) => module.ThreadContextStrip),
+);
 import { MissingWorkspaceWarning, workspaceMoveAccess } from "./thread/threadWorkspace.ts";
 import {
   ScrollRequest,
@@ -412,6 +418,19 @@ export const ThreadViewProps = Schema.Struct({
   request: Schema.optional(Schema.NullOr(ThreadRequest)),
   /** False while App keeps this view bound but shows another thread. */
   onScreen: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's composer context strip on a started thread, for a thread in a project. `machine`
+   * names its machine when another one could run it (shouldShowEnvironmentIndicator).
+   */
+  contextStrip: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        machine: Schema.NullOr(
+          Schema.Struct({ label: Schema.String, kind: Schema.optional(EnvironmentMachineKind) }),
+        ),
+      }),
+    ),
+  ),
 });
 export type ThreadViewProps = typeof ThreadViewProps.Type;
 
@@ -3013,6 +3032,8 @@ const ThreadViewBase = Html.component({
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
       PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
+      PressedLinkedItemsChip: ($) =>
+        askPanel($, PanelAsk.OpenSurface({ kind: "pullRequests" }), $.props.diffPanelOpen),
       PressedOpenSubagentsPanel: ($) =>
         askPanel($, PanelAsk.OpenSurface({ kind: "subagents" }), $.props.diffPanelOpen),
       RequestedOpenChangeRequest: ($, { url, ask, external }) => {
@@ -3685,6 +3706,44 @@ const ThreadViewBase = Html.component({
       const workspaceCwd =
         meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
       const missingWorkspace = missingWorkspaceOf(model, snapshot, h.props);
+      // apps/web's BranchToolbar on a started thread, while Composer context is kept.
+      const contextStrip =
+        meta?.providerSubagent == null &&
+        !hidden &&
+        h.props.contextStrip != null &&
+        Option.exists(
+          AsyncResult.value(h.queries.settings),
+          (settings) => settings.persistComposerContextStrip,
+        ) &&
+        ThreadContextStrip(h, {
+          key: "context-strip",
+          fallback: () => h.div.class("hidden"),
+          props: {
+            environmentId: h.props.environmentId,
+            threadId: h.props.threadId,
+            cwd: workspaceCwd,
+            worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
+            branch: h.props.fallbackThread?.branch ?? null,
+            machine: h.props.contextStrip.machine,
+            pullRequests: h.props.fallbackThread?.pullRequests ?? [],
+            pullRequest: h.props.fallbackThread?.pullRequest ?? null,
+            issues: h.props.fallbackThread?.issues ?? [],
+          },
+          onEmit: (event) => {
+            switch (event._tag) {
+              case "RequestedOpenLinkedItems":
+                return ThreadViewMessage.PressedLinkedItemsChip();
+              case "RequestedOpenPullRequest":
+                return ThreadViewMessage.RequestedOpenChangeRequest({
+                  url: event.url,
+                  ask: null,
+                  external: false,
+                });
+              case "FailedAction":
+                return ThreadViewMessage.FailedAction({ message: event.message });
+            }
+          },
+        });
       const worktreeSetup = Option.getOrNull(AsyncResult.value(h.queries.worktreeSetup));
       const hasRows = snapshot !== null && snapshot.rows.length > 0;
       // After the rows, inside the timeline's list while it has rows.
@@ -4475,6 +4534,7 @@ const ThreadViewBase = Html.component({
                             }
                           },
                         }),
+                    contextStrip,
                   ),
                 model.floatingPreviewTabId !== null &&
                   !hidden &&

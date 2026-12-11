@@ -190,6 +190,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** The composer's `/side` started this side chat. */
   StartedSideChat: { threadId: ThreadId },
   PressedOpenChanges: {},
+  /** The composer context strip's pull request or issue chip: the Linked items tab. */
+  PressedLinkedItemsChip: {},
   /** The right panel's Subagents tab, as apps/web's Lineage and command palette open it. */
   PressedOpenSubagentsPanel: {},
   /**

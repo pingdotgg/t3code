@@ -164,7 +164,11 @@ import {
   worktreeChoicesStore,
 } from "./newThread/newThreadWorktree.ts";
 import { WorktreeRepositoriesControl } from "./newThread/WorktreeRepositoriesControl.ts";
-import { CollapseContextStripLabels } from "./newThread/contextStripLabels.ts";
+import {
+  CollapseContextStripLabels,
+  LOCKED_ROW,
+  STRIP_CONTROL,
+} from "./newThread/contextStripLabels.ts";
 import { DraftNotice } from "./newThread/DraftNotice.ts";
 import {
   type AddProjectTarget,
@@ -2109,16 +2113,12 @@ const launchStep = (
 const PROJECT_SLOT = "\uE000";
 
 /** apps/web's locked strip row, such as a machine with no other to pick. */
-const LOCKED_ROW =
-  "inline-flex h-7 min-w-0 max-w-full cursor-default items-center gap-1.5 border border-transparent px-1.75 text-sm font-normal text-muted-foreground/70 outline-none sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
 
 /** apps/web's ADD_TO_MACHINE_LABEL_CLASS: the action reads quieter than the machines. */
 const ADD_TO_MACHINE_LABEL =
   "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
 
 /** apps/web's composer context strip control. */
-const STRIP_CONTROL =
-  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
 
 export const NewThreadViewNoDeps = Html.component({
   name: "NewThreadView",

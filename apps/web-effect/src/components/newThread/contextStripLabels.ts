@@ -1,6 +1,14 @@
 import * as Effect from "effect/Effect";
 import { Component, Mount } from "effect/ui";
 
+/** apps/web's ComposerControl at size xs: a control in the composer's context strip. */
+export const STRIP_CONTROL =
+  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
+
+/** A strip control that cannot change, such as a started thread's machine. */
+export const LOCKED_ROW =
+  "inline-flex h-7 min-w-0 max-w-full cursor-default items-center gap-1.5 border border-transparent px-1.75 text-sm font-normal text-muted-foreground/70 outline-none sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
+
 const LABEL_SELECTOR = "[data-composer-label]";
 const MOTION_DURATION_MS = 180;
 const MOTION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";

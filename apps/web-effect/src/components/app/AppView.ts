@@ -389,6 +389,14 @@ export function AppView(
   const request = model.request;
   const listFind = (page: "PullRequests" | "Issues") =>
     request?.ask._tag === "FindInList" && request.ask.page === page ? request.seq : null;
+  // apps/web's shouldShowEnvironmentIndicator: another machine could run the thread, or it runs
+  // on one other than this.
+  const stripMachineOf = (environmentId: EnvironmentId) => {
+    const own = draftEnvironments.find((env) => env.environmentId === environmentId);
+    return own === undefined || (draftEnvironments.length < 2 && environmentId === primaryId)
+      ? null
+      : { label: own.label, ...(own.machine === undefined ? {} : { kind: own.machine }) };
+  };
   const threadViewPropsOf = (ref: ScopedThreadRef): ThreadViewProps => {
     const key = scopedThreadKey(ref);
     const context = threadContextOf(model, ref);
@@ -423,6 +431,7 @@ export function AppView(
         ? {}
         : { historyProjectKey: historyProjectKeyOf(project, model.projectGrouping) }),
       environmentLabel: environment?.label ?? model.serverSummary?.environmentLabel,
+      ...(project === null ? {} : { contextStrip: { machine: stripMachineOf(ref.environmentId) } }),
       cwd: project?.workspaceRoot ?? (resolved ? (model.serverSummary?.cwd ?? "") : ""),
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
       scripts: project?.scripts,

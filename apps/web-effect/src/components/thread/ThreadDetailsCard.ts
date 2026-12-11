@@ -22,7 +22,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { buildRemoteOpenUrl } from "@t3tools/contracts";
-import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import * as Effect from "effect/Effect";
@@ -107,8 +106,6 @@ import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
 import { ScriptIcon } from "../scriptIcon.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import {
-  detailsActionCause,
-  type DetailsActionError,
   ThreadFacts,
   ThreadRelations,
   type LineageRow,
@@ -133,10 +130,7 @@ import {
 } from "./details/items.ts";
 import { FitDetailsDensity, ThreadDetailsDensity } from "./details/detailsDensity.ts";
 import { BranchMenu } from "./details/BranchMenu.ts";
-import {
-  resolveBranchSelectionTarget,
-  resolveConfirmedSelectedRef,
-} from "./details/branchCheckout.ts";
+import { SwitchThreadRefArgs, threadRefSwitcher } from "./details/switchThreadRef.ts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { AgentElapsed } from "./AgentElapsed.ts";
 import { RepositoriesSection } from "./details/RepositoriesSection.ts";
@@ -490,102 +484,21 @@ class RunVcsAction extends Command.Service<RunVcsAction>()("t3/thread/RunVcsActi
 export class SwitchThreadRef extends Command.Service<SwitchThreadRef>()(
   "t3/thread/SwitchThreadRef",
   {
-    args: {
-      threadId: ThreadId,
-      cwd: Schema.String,
-      worktreePath: Schema.NullOr(Schema.String),
-      /** The project checkout's root, known while the thread works in the project folder. */
-      projectCheckoutRoot: Schema.NullOr(Schema.String),
-      ref: VcsRef,
-      /** The thread has a provider session, which a move to another checkout stops first. */
-      stopSession: Schema.Boolean,
-      /** A turn runs: apps/web refuses to move the thread to another worktree meanwhile. */
-      turnRunning: Schema.Boolean,
-      locale: Schema.String,
-    },
+    args: SwitchThreadRefArgs.fields,
     success: ThreadDetailsCardMessage,
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const server = yield* T3Server.T3Server;
-      const api = yield* ThreadApi.ThreadApi;
-      const moveFailed = (error: DetailsActionError) =>
-        `${error.message}: ${detailsActionCause(error)}`;
-      return ({
-        threadId,
-        cwd,
-        worktreePath,
-        projectCheckoutRoot,
-        ref: listed,
-        stopSession,
-        turnRunning,
-        locale,
-      }) =>
-        Effect.gen(function* () {
-          // The listed refs can predate a checkout an agent ran itself.
-          const ref =
-            listed.worktreePath === null
-              ? listed
-              : resolveConfirmedSelectedRef(
-                  listed,
-                  yield* api
-                    .vcsRefs({ cwd: listed.worktreePath, query: listed.name })
-                    .pipe(Effect.orElseSucceed(() => null)),
-                );
-          const shell = yield* Stream.runHead(server.shellStream);
-          const projectId = Option.getOrNull(shell)?.threads.find(
-            (thread) => thread.id === threadId,
-          )?.projectId;
-          const projectCwd =
-            Option.getOrNull(shell)?.projects.find((project) => project.id === projectId)
-              ?.workspaceRoot ?? (worktreePath === null ? cwd : null);
-          if (projectCwd === null) {
-            return yield* server
-              .switchVcsRef({ cwd, refName: ref.name })
-              .pipe(Effect.mapError(T3Server.t3ServerErrorText));
-          }
-          const target = resolveBranchSelectionTarget({
-            activeProjectCwd: projectCwd,
-            activeProjectCheckoutRoot: projectCheckoutRoot ?? undefined,
-            activeWorktreePath: worktreePath,
-            refName: ref,
-          });
-          if (turnRunning && target.nextWorktreePath !== worktreePath) {
-            return yield* Effect.fail(
-              messagesFor(locale)(msg("Stop the current turn to switch worktrees.")),
-            );
-          }
-          if (target.reuseExistingWorktree && !target.staysInActiveCheckout) {
-            return yield* api
-              .moveThreadCheckout({
-                threadId,
-                branch: ref.name,
-                worktreePath: target.nextWorktreePath,
-                stopSession,
-              })
-              .pipe(Effect.mapError(moveFailed));
-          }
-          yield* server
-            .switchVcsRef({ cwd: target.checkoutCwd, refName: ref.name })
-            .pipe(Effect.mapError(T3Server.t3ServerErrorText));
-          return yield* api
-            .moveThreadCheckout({
-              threadId,
-              branch: ref.isRemote
-                ? deriveLocalBranchNameFromRemoteRef(ref.name, ref.remoteName)
-                : ref.name,
-              worktreePath: target.nextWorktreePath,
-              stopSession: stopSession && target.nextWorktreePath !== worktreePath,
-            })
-            .pipe(Effect.mapError(moveFailed));
-        }).pipe(
+    Effect.map(
+      threadRefSwitcher,
+      (switchRef) => (args) =>
+        switchRef(args).pipe(
           Effect.match({
             onSuccess: () => ThreadDetailsCardMessage.CompletedAction(),
             onFailure: (message) => ThreadDetailsCardMessage.FailedAction({ message }),
           }),
-        );
-    }),
+        ),
+    ),
   );
 }
 

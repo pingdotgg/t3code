@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import type { IssueState, ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
 import type { Html } from "effect/ui/html";
-import { msg } from "gt-i18n";
+import { msg, part as gtPart, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   CircleCheck,
@@ -20,6 +20,7 @@ import {
 
 import { LucideIcon } from "../../ui/index.ts";
 import {
+  type PullRequestBadgePresentation,
   type PullRequestBadgeIcon,
   pullRequestStatePresentation,
   PULL_REQUEST_STATE_TONES,
@@ -154,4 +155,44 @@ export function IssueMiniList<Msg>(h: Html.H<Msg>, m: M, issues: ReadonlyArray<T
     ),
     MoreLine(h, m, issues.length - PREVIEW_LIMIT),
   );
+}
+
+export function issueLabel(
+  m: M,
+  issues: ReadonlyArray<{ displayKey: string; title: string }>,
+  state: string | null,
+) {
+  const first = issues[0]!;
+  return issues.length === 1
+    ? state === null
+      ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
+      : m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}, ${{ state }}`)
+    : m(
+        msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
+      );
+}
+
+/** The issue badge's look: one issue shows its key, several `+N`. */
+export function issueFace<Msg>(
+  h: Html.H<Msg>,
+  issues: ReadonlyArray<{ displayKey: string }>,
+  state: IssueState | null,
+) {
+  const first = issues[0]!;
+  return [
+    LucideIcon(h, state === null ? CircleDot : issueStatePresentation(state).icon, {
+      size: 12,
+    }).attr("class", "size-3 shrink-0"),
+    // Issue keys show in full; they are what tells neighbouring issues apart.
+    h.span
+      .class("truncate")
+      .children(issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`),
+  ];
+}
+
+export function pullRequestFace<Msg>(h: Html.H<Msg>, badge: PullRequestBadgePresentation) {
+  return [
+    LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 }).attr("class", "size-3 shrink-0"),
+    h.span.class("max-w-16 truncate").children(badge.text),
+  ];
 }

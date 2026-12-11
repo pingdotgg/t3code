@@ -22,7 +22,6 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
-  CircleDot,
   CircleDotDashed,
   Clock,
   FolderGit2,
@@ -63,8 +62,11 @@ import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./
 import { hostPressureOf, threadHostPressureNote } from "./hostPressure.ts";
 import {
   IssueMiniList,
+  issueFace,
+  issueLabel,
   issueStatePresentation,
   PR_BADGE_ICONS,
+  pullRequestFace,
   PullRequestMiniList,
 } from "./sidebarLinkedItems.ts";
 import { linkedIssueState } from "./sidebarIssueStates.ts";
@@ -98,46 +100,6 @@ import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPu
 
 const BADGE_CLASS =
   "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
-function issueLabel(
-  m: M,
-  issues: ReadonlyArray<{ displayKey: string; title: string }>,
-  state: string | null,
-) {
-  const first = issues[0]!;
-  return issues.length === 1
-    ? state === null
-      ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
-      : m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}, ${{ state }}`)
-    : m(
-        msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
-      );
-}
-
-/** The issue badge's look: one issue shows its key, several `+N`. */
-function issueFace<Msg>(
-  h: Html.H<Msg>,
-  issues: ReadonlyArray<{ displayKey: string }>,
-  state: IssueState | null,
-) {
-  const first = issues[0]!;
-  return [
-    LucideIcon(h, state === null ? CircleDot : issueStatePresentation(state).icon, {
-      size: 12,
-    }).attr("class", "size-3 shrink-0"),
-    // Issue keys show in full; they are what tells neighbouring issues apart.
-    h.span
-      .class("truncate")
-      .children(issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`),
-  ];
-}
-
-function pullRequestFace<Msg>(h: Html.H<Msg>, badge: PullRequestBadgePresentation) {
-  return [
-    LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 }).attr("class", "size-3 shrink-0"),
-    h.span.class("max-w-16 truncate").children(badge.text),
-  ];
-}
 
 const BADGE_TOOLTIP = {
   side: "right",
