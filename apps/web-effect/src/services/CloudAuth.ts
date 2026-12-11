@@ -76,6 +76,53 @@ export class CloudAuthTokenError extends Schema.TaggedError<CloudAuthTokenError>
   }
 }
 
+/** A way to sign in that the desktop's first-run step offers, in display order. */
+export const SignInMethod = Schema.Literals(["github", "google", "email", "passkey"]);
+export type SignInMethod = typeof SignInMethod.Type;
+
+export class CloudSignInError extends Schema.TaggedError<CloudSignInError>()("CloudSignInError", {
+  /** The person backed out (closed the browser page or the passkey prompt): no error shows. */
+  cancelled: Schema.Boolean,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+// A person who backs out is not shown an error.
+const CANCELLED_CODES = new Set([
+  "oauth_access_denied",
+  "passkey_operation_aborted",
+  "passkey_retrieval_cancelled",
+]);
+
+const isCancelled = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  CANCELLED_CODES.has(String(error.code));
+
+const passkeysSupported = Effect.promise(() =>
+  import("@clerk/electron/passkeys").then(
+    ({ passkeys }) => passkeys.isSupported(),
+    () => false,
+  ),
+);
+
+/** apps/web DesktopSignInStep's availableMethods: what this Clerk turns on and this window can finish. */
+const availableMethods = (clerk: Clerk, passkey: boolean): ReadonlyArray<SignInMethod> => {
+  const settings = clerk.__internal_environment?.userSettings;
+  if (!settings) return [];
+  const social = settings.authenticatableSocialStrategies;
+  const firstFactor = (attribute: "email_address" | "passkey") =>
+    settings.attributes[attribute]?.enabled === true &&
+    settings.attributes[attribute].used_for_first_factor;
+  const methods: Array<SignInMethod> = [];
+  if (social.includes("oauth_github")) methods.push("github");
+  if (social.includes("oauth_google")) methods.push("google");
+  if (firstFactor("email_address")) methods.push("email");
+  // Linux Electron on the app's own scheme has neither renderer WebAuthn nor the native bridge.
+  if (firstFactor("passkey") && passkey) methods.push("passkey");
+  return methods;
+};
+
 export class CloudAuth extends Context.Service<
   CloudAuth,
   {
@@ -99,6 +146,16 @@ export class CloudAuth extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>;
     /** A Clerk session token for the relay's JWT template. */
     readonly relayToken: Effect.Effect<string, CloudAuthTokenError>;
+    /** The rows a loading sign-in step shows disabled: every method this window could finish. */
+    readonly likelySignInMethods: Effect.Effect<ReadonlyArray<SignInMethod>>;
+    /** The methods Clerk turns on and this window can finish; none when Clerk failed to load. */
+    readonly signInMethods: Effect.Effect<ReadonlyArray<SignInMethod>>;
+    /**
+     * Signs in with `method`: GitHub or Google in the system browser, a passkey, or Clerk's email
+     * modal. An OAuth sign-in returns once the person comes back from the browser it opened; the
+     * session lands in `state` when the browser's callback arrives.
+     */
+    readonly signInWith: (method: SignInMethod) => Effect.Effect<void, CloudSignInError>;
   }
 >()("@t3tools/web-effect/services/CloudAuth") {}
 
@@ -416,7 +473,106 @@ const make = Effect.gen(function* () {
       clerk.openSignIn({ forceRedirectUrl: href, signUpForceRedirectUrl: href });
     });
 
+  const modalProps = () => {
+    const href = signInRedirectUrl(window.location.href);
+    return { forceRedirectUrl: href, signUpForceRedirectUrl: href };
+  };
+
+  const signInWithProvider = (clerk: Clerk, strategy: "oauth_github" | "oauth_google") =>
+    Effect.callback<void, CloudSignInError>((resume) => {
+      const signIn = clerk.client?.signIn;
+      // Without the desktop transport Clerk would send this window away; its modal handles that.
+      if (!signIn || clerk.__internal_oauthTransport === null) {
+        clerk.openSignIn(modalProps());
+        resume(Effect.void);
+        return;
+      }
+      // Backing out of the browser sends no callback, and Clerk waits minutes for one, so coming
+      // back to the window once the browser has opened (a fresh attempt with its redirect URL)
+      // ends the wait; the callback still signs in when it arrives.
+      const previousId = signIn.id;
+      const listener = new AbortController();
+      window.addEventListener(
+        "focus",
+        () => {
+          if (
+            signIn.id !== previousId &&
+            signIn.firstFactorVerification.externalVerificationRedirectURL
+          ) {
+            listener.abort();
+            resume(Effect.void);
+          }
+        },
+        { signal: listener.signal },
+      );
+      const here = window.location.href;
+      signIn
+        .authenticateWithRedirect({
+          strategy,
+          redirectUrl: here,
+          redirectUrlComplete: here,
+          __internal_callbackParams: {
+            // Stay here once signed in: Connect setup opens over agent setup.
+            __internal_navigateOnSetActive: async () => {},
+            // A second factor or missing sign-up fields need Clerk's own screens.
+            __internal_navigate: async () => {
+              if (!listener.signal.aborted) clerk.openSignIn(modalProps());
+            },
+          },
+        })
+        .then(
+          () => resume(Effect.void),
+          (cause: unknown) =>
+            resume(Effect.fail(new CloudSignInError({ cancelled: isCancelled(cause), cause }))),
+        )
+        .finally(() => listener.abort());
+      return Effect.sync(() => listener.abort());
+    });
+
+  const signInWithPasskey = (clerk: Clerk) =>
+    Effect.tryPromise({
+      try: async () => {
+        const signIn = clerk.client?.signIn;
+        if (!signIn) return;
+        const result = await signIn.authenticateWithPasskey({ flow: "discoverable" });
+        if (result.status === "complete") {
+          await clerk.setActive({ session: result.createdSessionId });
+        } else {
+          clerk.openSignIn(modalProps());
+        }
+      },
+      catch: (cause) => new CloudSignInError({ cancelled: isCancelled(cause), cause }),
+    });
+
   return CloudAuth.of({
+    likelySignInMethods: Effect.map(passkeysSupported, (passkey) =>
+      passkey ? ["github", "google", "email", "passkey"] : ["github", "google", "email"],
+    ),
+    signInMethods: Effect.all([loaded, passkeysSupported]).pipe(
+      Effect.map(([clerk, passkey]) => availableMethods(clerk, passkey)),
+      Effect.orElseSucceed((): ReadonlyArray<SignInMethod> => []),
+    ),
+    signInWith: Effect.fn("CloudAuth.signInWith")(function* (method) {
+      const clerk = yield* loaded.pipe(
+        Effect.mapError((cause) => new CloudSignInError({ cancelled: false, cause })),
+      );
+      switch (method) {
+        case "email":
+          // Clerk's own email flow covers codes, passwords and new accounts; hide the providers.
+          return yield* Effect.sync(() =>
+            clerk.openSignIn({
+              ...modalProps(),
+              appearance: { elements: { socialButtonsRoot: "hidden", dividerRow: "hidden" } },
+            }),
+          );
+        case "passkey":
+          return yield* signInWithPasskey(clerk);
+        case "github":
+          return yield* signInWithProvider(clerk, "oauth_github");
+        case "google":
+          return yield* signInWithProvider(clerk, "oauth_google");
+      }
+    }),
     enabled: config !== null,
     state: Stream.unwrap(Effect.as(startLoading, SubscriptionRef.changes(state))),
     accountId: SubscriptionRef.get(state).pipe(
@@ -470,5 +626,8 @@ export const layerDisabled = Layer.succeed(
     openUserProfile: Effect.fn("CloudAuth.openUserProfile")(function* () {}),
     mountUserButton: Effect.fn("CloudAuth.mountUserButton")(function* () {}),
     relayToken: Effect.fail(new CloudAuthTokenError({ reason: "disabled" })),
+    likelySignInMethods: Effect.succeed([]),
+    signInMethods: Effect.succeed([]),
+    signInWith: Effect.fn("CloudAuth.signInWith")(function* () {}),
   }),
 );

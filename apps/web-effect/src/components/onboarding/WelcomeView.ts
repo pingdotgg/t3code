@@ -25,6 +25,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { DeclineNavigation } from "../../lib/navigationBlocks.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { FolderSearch } from "lucide";
+import { DesktopSignInStep } from "./DesktopSignInStep.ts";
 
 import { Alert, Button, Checkbox, InlineButton, LucideIcon, Toast } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -116,12 +117,18 @@ export const WelcomeModel = Schema.Struct({
       skippedThreads: Schema.Number,
     }),
   ),
+  /**
+   * apps/web's DesktopSignInStep before plain first-run setup: unknown until the hash is read, then
+   * shown, or passed for a shortcut into one part of setup.
+   */
+  signInStep: Schema.Literals(["unknown", "show", "passed"]),
 });
 export type WelcomeModel = typeof WelcomeModel.Type;
 
 export const WelcomeMessage = UiSchema.TaggedEnum({
   /** The page's `#hash`: Settings and setup links resume it at a section of one computer. */
   ReadResumeHash: { hash: Schema.String },
+  PassedSignInStep: {},
   SucceededLoadWelcome: { environment: WelcomeAgentsEnvironment },
   FailedLoadWelcome: { message: Schema.String },
   SucceededScanProjects: { scan: AgentSessionScanResult, scannedAt: Schema.Number },
@@ -549,6 +556,7 @@ export const WelcomeView = Html.component({
         importProgress: EMPTY_IMPORT_PROGRESS,
         lastImport: null,
         selection: null,
+        signInStep: "unknown",
       }).run(ReadResumeHash.make({})),
     update: {
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
@@ -565,7 +573,12 @@ export const WelcomeView = Html.component({
         // A Set up asked for one computer never starts on another.
         const setupInstanceId =
           hash.startsWith("agents:") && known === null ? null : $.props.setupInstanceId;
-        const step = $.evolve({ environmentId, setupInstanceId }).run(
+        // Plain first-run setup only: a shortcut into one part of setup goes straight there.
+        const signInStep =
+          reviewProjects || hash.startsWith("agents:") || setupInstanceId !== null
+            ? ("passed" as const)
+            : ("show" as const);
+        const step = $.evolve({ environmentId, setupInstanceId, signInStep }).run(
           LoadWelcome.make({ environmentId, refresh: true }),
           ...(environmentId === null ? [] : [ReadImportSelection.make({ environmentId })]),
         );
@@ -580,6 +593,7 @@ export const WelcomeView = Html.component({
           ? reviewing.run(AllowUsageAccess.make({ environmentId }))
           : reviewing;
       },
+      PassedSignInStep: ($) => $.evolve({ signInStep: "passed" }),
       SucceededLoadWelcome: ($, { environment }) =>
         $.evolve({
           label: environment.label,
@@ -812,6 +826,13 @@ export const WelcomeView = Html.component({
         ),
     ],
     view: (h, model) => {
+      if (model.signInStep !== "passed") {
+        return DesktopSignInStep(h, {
+          key: "desktop-sign-in",
+          props: { enabled: model.signInStep === "show" },
+          onEmit: () => WelcomeMessage.PassedSignInStep(),
+        });
+      }
       const m = messagesFor(h.reads.i18n.locale);
       const shownEnvironmentId = model.environmentId ?? h.props.primaryEnvironmentId;
       const projectsAnchor =

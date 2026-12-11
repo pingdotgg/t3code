@@ -428,6 +428,23 @@ const T3ConnectSidebarFooter = Component.lazy("T3ConnectSidebarFooter", () =>
   import("./settings/T3ConnectSidebarFooter.ts").then((module) => module.T3ConnectSidebarFooter),
 );
 
+/** apps/web's About → Welcome page: agent setup itself, past the first-run sign-in step. */
+class OpenWelcomeSetup extends Command.Service<OpenWelcomeSetup>()("t3/SettingsOpenWelcome", {
+  args: { environmentId: Schema.NullOr(EnvironmentId) },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ environmentId }) =>
+          router
+            .navigate(`/welcome#agents:${encodeURIComponent(environmentId ?? "")}`)
+            .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 class RestoreDeviceDefaults extends Command.Service<RestoreDeviceDefaults>()(
   "t3/settingsCore/RestoreDeviceDefaults",
   { args: {}, success: Component.Noop },
@@ -1013,7 +1030,7 @@ const SettingsViewBase = SettingsDef.make({
       }).run(RestoreDeviceDefaults.make({})),
     SelectedSection: ($, { section }) =>
       section === WELCOME_SECTION
-        ? $.run(Router.push(AppRoute, AppRoute.Welcome()).pipe(Command.asNoop))
+        ? $.run(OpenWelcomeSetup.make({ environmentId: primaryEnvironmentOf($.props) }))
         : $.evolve({
             restoreConfirmOpen: false,
             statusMessage: null,
@@ -1658,6 +1675,7 @@ const SettingsViewBase = SettingsDef.make({
 }).pipe(
   Component.provide([
     RestoreDeviceDefaults.layer,
+    OpenWelcomeSetup.layer,
     PrefetchSettingsSection.layer,
     SetEnvironmentPinned.layer,
   ]),
