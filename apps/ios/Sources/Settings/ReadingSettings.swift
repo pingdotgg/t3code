@@ -129,6 +129,11 @@ final class ReadingSettingsViewController: SettingsList {
                     ReadingPreferences.update { $0.terminal = follows ? nil : $0.terminalSize }
                 })),
             ] + (preferences.terminal == nil ? [] : [Row(String(localized: "Terminal text size"))])),
+            Section(nil, [
+                Row(String(localized: "Thread rows"), symbol: "list.bullet.rectangle", accessory: .disclosure) { [weak self] in
+                    self?.navigationController?.pushViewController(ThreadRowsViewController(), animated: true)
+                },
+            ]),
         ] + additionalSections(self) + [
             Section(nil, [Row(String(localized: "Reset text sizes"), color: .systemBlue) {
                 ReadingPreferences.update {

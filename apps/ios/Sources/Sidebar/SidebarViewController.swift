@@ -651,6 +651,8 @@ final class SidebarViewController: ThreadListViewController {
         }
         deferredRefresh = false
         let snapshot = displayedShell
+        var filter = self.filter
+        filter.rowLayout = ThreadRowLayout.current
         renderTask = Task { [weak self, filter, matches = waitingForTags ? [] : matches, list, tagVisibility, drafts, scratchWorkspaceRoot, environmentName] in
             let result = await SidebarList.build(shell: snapshot, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
                                                  drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName)
@@ -825,7 +827,7 @@ final class SidebarViewController: ThreadListViewController {
             UIAction(title: String(localized: "Filter by project"), subtitle: project?.title,
                      image: UIImage(systemName: "folder")) { [weak self] _ in self?.chooseProject(.filter) }
         ]
-        options += filter.menus(project: project) { [weak self] edit in
+        options += filter.menus(project: project, rows: threadRowsAction(filter: filter)) { [weak self] edit in
             guard let self else { return }
             pendingReveal = nil
             let old = filter

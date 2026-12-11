@@ -118,6 +118,27 @@ class ThreadListViewController: UITableViewController {
         tableView = list
     }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(rowLayoutChanged),
+                                               name: ThreadRowLayout.didChange, object: nil)
+    }
+
+    @objc func rowLayoutChanged() { refresh() }
+
+    func threadRowsAction(filter: SidebarFilter = .init()) -> UIAction {
+        UIAction(title: String(localized: "Thread rows"), image: UIImage(systemName: "list.bullet.rectangle")) { [weak self] _ in
+            guard let self else { return }
+            let page = ThreadRowsViewController(filter: filter)
+            page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak page] _ in
+                page?.dismiss(animated: true)
+            })
+            let navigation = UINavigationController(rootViewController: page)
+            (splitViewController as? WorkspaceController)?.placeSheet(navigation)
+            present(navigation, animated: true)
+        }
+    }
+
     // Prepare only local text during the tap. The live row must match the Markdown
     // cache key exactly. Opening a connection or marking the thread read waits for selection.
     func preparePreview(_ id: String, on workspace: WorkspaceController?) {

@@ -294,6 +294,7 @@ final class MachinesViewController: ThreadListViewController {
                 }
             }))
         }
+        result.append(threadRowsAction())
         result.append(UIMenu(options: [.displayInline, .singleSelection], children: scopes))
         result.append(UIAction(title: String(localized: "Archived threads"), image: UIImage(systemName: "archivebox"),
                                state: archived ? .on : .off) { [weak self] _ in
@@ -485,7 +486,11 @@ final class MachinesViewController: ThreadListViewController {
 
     private func filter(for id: String) -> SidebarFilter {
         SidebarFilter(query: query, archived: archived, projectID: projectIDs[id], projectMatch: project?.match,
-                      grouping: .project, scope: scope)
+                      grouping: .project, scope: scope, rowLayout: ThreadRowLayout.current)
+    }
+
+    override func rowLayoutChanged() {
+        if visible { updateAll() }
     }
 
     private func updateAll(typing: Bool = false) {

@@ -111,9 +111,12 @@ struct MachineInbox: Sendable {
         let source = shell.isCached ? name + " · " + String(localized: "Offline") : name
         func scoped(_ label: SidebarList.Label, in section: Section) -> SidebarList.Label {
             if case .project = section { return label }
-            let detail = [source, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            let named = label.arranged?.joined().contains { $0.item == .machine && !$0.iconOnly } == true
+            let context = named ? (shell.isCached ? String(localized: "Offline") : "") : source
+            let detail = [context, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
             return .init(title: label.title, detail: detail, date: label.date, state: label.state,
-                         unread: label.unread, wrapTitle: label.wrapTitle, hasDraft: label.hasDraft, excerpt: label.excerpt)
+                         unread: label.unread, wrapTitle: label.wrapTitle, hasDraft: label.hasDraft, excerpt: label.excerpt,
+                         arranged: label.arranged)
         }
 
         var section = Section.recent

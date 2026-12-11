@@ -37,24 +37,9 @@ extension SidebarFilter.Scope {
     }
 }
 
-private extension SidebarFilter.Field {
-    var title: String {
-        switch self {
-        case .project: String(localized: "Project name")
-        case .tags: String(localized: "Tags")
-        case .branch: String(localized: "Branch")
-        case .provider: String(localized: "Provider")
-        case .model: String(localized: "Model")
-        case .links: String(localized: "Pull requests and issues")
-        case .preview: String(localized: "Last message")
-        case .time: String(localized: "Time")
-        }
-    }
-}
-
 extension SidebarFilter {
     @MainActor
-    func menus(project: Project?, change: @escaping ((inout Self) -> Void) -> Void) -> [UIMenuElement] {
+    func menus(project: Project?, rows: UIAction, change: @escaping ((inout Self) -> Void) -> Void) -> [UIMenuElement] {
         var menus: [UIMenuElement] = []
         if let project, projectMatch != nil || project.raw["repositoryIdentity"] != .null {
             let choices: [(ProjectMatch?, String)] = [
@@ -93,23 +78,7 @@ extension SidebarFilter {
                             children: Order.allCases.map { item in
             UIAction(title: item.title, state: order == item ? .on : .off) { _ in change { $0.order = item } }
         }))
-        var details = Field.allCases.map { field in
-            UIAction(title: field.title, attributes: .keepsMenuPresented, state: fields.contains(field) ? .on : .off) { action in
-                change { filter in
-                    if !filter.fields.insert(field).inserted { filter.fields.remove(field) }
-                    action.state = filter.fields.contains(field) ? .on : .off
-                }
-            }
-        }
-        details.append(UIAction(title: String(localized: "Wrap long titles"), attributes: .keepsMenuPresented,
-                                state: wrapTitle ? .on : .off) { action in
-            change { filter in
-                filter.wrapTitle.toggle()
-                action.state = filter.wrapTitle ? .on : .off
-            }
-        })
-        appearance.append(UIMenu(title: String(localized: "Row details"), image: UIImage(systemName: "list.bullet.rectangle"),
-                                 children: details))
+        appearance.append(rows)
         menus.append(UIMenu(title: String(localized: "Customize list"), image: UIImage(systemName: "slider.horizontal.3"),
                             children: appearance))
         return menus

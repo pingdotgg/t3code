@@ -4,6 +4,39 @@ import XCTest
 
 final class MachinesTests: XCTestCase {
     @MainActor
+    func testCustomThreadRowsLoadInAVisibleInbox() async throws {
+        var layout = ThreadRowLayout()
+        let index = try XCTUnwrap(layout.lines[3].firstIndex(of: .machine))
+        layout.move(from: 3, at: index, to: 2, at: 0)
+        let project = Project(id: "p", title: "RouteKit")
+        let thread = ThreadSummary(id: "t", projectId: project.id, title: "Check the route", branch: "sample", updatedAt: Date())
+        let inbox = await MachineInbox.build(machine: machine("m"), shell: .init(projects: [project], threads: [thread]),
+                                             tags: .init(environmentID: "m", hidden: []), matches: [],
+                                             filter: .init(grouping: .project, rowLayout: layout))
+        let label = try XCTUnwrap(inbox.entries.first?.label)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        let table = UITableView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController?.view.addSubview(table)
+        table.estimatedRowHeight = 60
+        let source = UITableViewDiffableDataSource<Int, Int>(tableView: table) { _, _, _ in
+            let cell = SidebarCell(style: .default, reuseIdentifier: nil)
+            cell.show(label)
+            return cell
+        }
+        var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+        snapshot.appendSections([0])
+        snapshot.appendItems([1])
+        await source.applySnapshotUsingReloadData(snapshot)
+        table.layoutIfNeeded()
+        let cell = try XCTUnwrap(table.cellForRow(at: IndexPath(row: 0, section: 0)))
+        XCTAssertLessThan(cell.bounds.height, table.bounds.height)
+    }
+
+    @MainActor
     func testSearchFitsTheHeaderWhenTheColumnGetsItsWidthAfterLoading() throws {
         let list = MachinesViewController()
         let header = try XCTUnwrap(list.tableView.tableHeaderView)

@@ -37,6 +37,8 @@ struct SidebarFilter: Codable, Equatable, Sendable {
     var wrapTitle = true
     var collapsed: Set<SidebarList.Group> = []
     var scratchID: String?
+    // The device layout is shared by all machines. Keep the previous per-machine choices for Reset.
+    var rowLayout: ThreadRowLayout?
 
     static func load(for environmentID: String, defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: "sidebar/\(environmentID)"),
@@ -179,6 +181,7 @@ struct SidebarList: Sendable {
         let wrapTitle: Bool
         var hasDraft = false
         var excerpt: Excerpt?
+        var arranged: [[ThreadRowLayout.Part]]?
     }
 
     private struct Entry {
@@ -278,7 +281,7 @@ struct SidebarList: Sendable {
                 group = .drafts
                 name = String(localized: "Saved on this device")
             }
-            let label = draft.label(destination: name, wrapTitle: filter.wrapTitle)
+            let label = draft.label(destination: name, wrapTitle: filter.rowLayout?.wrapTitle ?? filter.wrapTitle)
             let fields = [label.title, label.detail, String(localized: "Draft")]
             guard localTerms.allSatisfy({ word in fields.contains { query.contains(word, in: $0) } }) else { continue }
             list.drafts[draft.id] = draft
@@ -344,8 +347,11 @@ struct SidebarList: Sendable {
             case .status: group
             case .none: .active
             }
-            var detail = filter.detail(thread, project: section == .project(thread.projectId) ? nil : project,
-                                       snippet: excerpt == nil ? hit?.preview : nil)
+            let snippet = excerpt == nil ? hit?.preview : nil
+            let arranged = filter.rowLayout?.content(thread, project: project, machine: environmentLabel)
+            var detail = arranged == nil
+                ? filter.detail(thread, project: section == .project(thread.projectId) ? nil : project, snippet: snippet)
+                : String((snippet ?? "").prefix(200))
             if let reply {
                 detail = [reply.queued ? String(localized: "Queued") : String(localized: "Draft"), excerpt == nil ? reply.title : "", detail]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -356,10 +362,11 @@ struct SidebarList: Sendable {
             list.labels[thread.id] = Label(
                 title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
                 detail: detail,
-                date: filter.fields.contains(.time) ? date.map {
+                date: (filter.rowLayout.map { !$0.lines[3].contains(.time) } ?? filter.fields.contains(.time)) ? date.map {
                     $0 >= SidebarSnooze.indefinite ? $0 : Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60)
                 } : nil,
-                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle, hasDraft: reply != nil, excerpt: excerpt
+                state: state, unread: thread.isUnread, wrapTitle: filter.rowLayout?.wrapTitle ?? filter.wrapTitle,
+                hasDraft: reply != nil, excerpt: excerpt, arranged: arranged
             )
             list.threads[thread.id] = thread
             let key: String?

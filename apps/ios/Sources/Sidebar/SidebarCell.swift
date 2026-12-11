@@ -82,7 +82,10 @@ final class SidebarCell: UITableViewCell {
             if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
             return date.formatted(.dateTime.month(.abbreviated).day())
         }
-        if largeText {
+        if label.arranged != nil {
+            timestamp.text = nil
+            accessoryView = nil
+        } else if largeText {
             let detail = [date, content.secondaryText].compactMap { $0 }.joined(separator: " · ")
             content.secondaryText = detail.isEmpty ? nil : detail
             timestamp.text = nil
@@ -119,8 +122,17 @@ final class SidebarCell: UITableViewCell {
             }
             content.secondaryAttributedText = detail
         }
-        contentConfiguration = content
-        accessibilityLabel = [label.title, appearance.label, label.detail, label.excerpt?.text, date]
+        var fields: String?
+        if let lines = label.arranged {
+            contentConfiguration = ThreadRowConfiguration(base: content, lines: lines, date: date)
+            fields = lines.joined().compactMap { part in
+                if part.item == .projectIcon || part.text.isEmpty { return nil }
+                return part.item == .agents ? part.item.name + " " + part.text : part.text
+            }.joined(separator: ", ")
+        } else {
+            contentConfiguration = content
+        }
+        accessibilityLabel = [label.title, appearance.label, fields, label.detail, label.excerpt?.text, date]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityHint = nil
         accessibilityTraits = .button
