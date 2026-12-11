@@ -153,7 +153,9 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  baselineStyles: Map<string, string>;
+  // Inline style before the first edit; null until something is edited.
+  baselineCssText: string | null;
+  editedProperties: Set<string>;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
 }
@@ -609,12 +611,16 @@ function startAnnotation(
   const hoverOutline = createBox(PRIMARY, PRIMARY_FILL);
   const marqueeBox = createBox(PRIMARY, PRIMARY_FILL);
   root.append(hoverOutline, marqueeBox);
+  let hoverPoint: PreviewAnnotationPoint | null = null;
+  const clearHoverOutline = (): void => {
+    hoverPoint = null;
+    hoverOutline.style.display = "none";
+  };
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute(OVERLAY_ATTRIBUTE, "");
   svg.setAttribute("width", "100%");
   svg.setAttribute("height", "100%");
-  svg.setAttribute("viewBox", `0 0 ${window.innerWidth} ${window.innerHeight}`);
   svg.style.cssText = "position:fixed;inset:0;overflow:visible;pointer-events:none";
   svg.style.zIndex = String(CONTENT_LAYER_Z_INDEX);
   root.appendChild(svg);
@@ -1041,18 +1047,37 @@ function startAnnotation(
       button.classList.toggle("text-primary", active);
       button.classList.toggle("text-foreground", !active);
     }
-    if (tool !== "select") hoverOutline.style.display = "none";
+    if (tool !== "select") clearHoverOutline();
     if (tool !== "marquee") marqueeBox.style.display = "none";
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
-  const removeSelected = (target: SelectedElement): void => {
-    if (target.element instanceof HTMLElement || target.element instanceof SVGElement) {
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
+  const longhandsOf = (property: string): string[] => {
+    const scratch = document.createElement("div").style;
+    scratch.setProperty(property, "initial");
+    return scratch.length > 0 ? Array.from(scratch) : [property];
+  };
+
+  // Per-property snapshots lose shorthands: one reads back as "" when its inline longhands are
+  // partial or mixed-priority, and its longhands read back as "" when it holds a var(). So clear
+  // the edited longhands and replay every baseline declaration that overlaps them.
+  const restoreBaseline = (target: SelectedElement): void => {
+    if (target.baselineCssText === null) return;
+    if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement)) return;
+    const { style } = target.element;
+    const baseline = document.createElement("div").style;
+    baseline.cssText = target.baselineCssText;
+    const edited = new Set(Array.from(target.editedProperties).flatMap(longhandsOf));
+    for (const longhand of edited) style.removeProperty(longhand);
+    for (const [, property = ""] of baseline.cssText.matchAll(/(?:^|;\s*)(-?-?[a-z][\w-]*):/gi)) {
+      const value = baseline.getPropertyValue(property);
+      if (!value || !longhandsOf(property).some((longhand) => edited.has(longhand))) continue;
+      style.setProperty(property, value, baseline.getPropertyPriority(property));
     }
+  };
+
+  const removeSelected = (target: SelectedElement): void => {
+    restoreBaseline(target);
     selected.delete(target.element);
     target.outline.remove();
     target.label.remove();
@@ -1068,7 +1093,8 @@ function startAnnotation(
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
-      baselineStyles: new Map(),
+      baselineCssText: null,
+      editedProperties: new Set(),
       rect: rectFromDomRect(element.getBoundingClientRect()),
     };
     selected.set(element, target);
@@ -1097,9 +1123,8 @@ function startAnnotation(
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
-      if (!target.baselineStyles.has(property)) {
-        target.baselineStyles.set(property, target.element.style.getPropertyValue(property));
-      }
+      target.baselineCssText ??= target.element.style.cssText;
+      target.editedProperties.add(property);
       const key = `${target.id}:${property}`;
       const previousValue =
         styleChanges.get(key)?.previousValue ??
@@ -1513,8 +1538,16 @@ function startAnnotation(
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
 
+  // A scroll moves the page under a still pointer without a pointermove.
+  const paintHoverOutline = (): void => {
+    if (hoverPoint === null) return;
+    const target = pickFromPoint(hoverPoint.x, hoverPoint.y);
+    if (target) positionBox(hoverOutline, visibleElementRect(target));
+    else hoverOutline.style.display = "none";
+  };
   const repaint = (): void => {
     for (const target of selected.values()) updateSelectedVisual(target);
+    paintHoverOutline();
     queueEditorLayout();
   };
   const onScroll = (): void => {
@@ -1600,19 +1633,14 @@ function startAnnotation(
     return candidates.length;
   };
 
-  const clearHoverOutline = (): void => {
-    hoverOutline.style.display = "none";
-  };
-
   const onPointerMove = (event: PointerEvent): void => {
     if (isAnnotationNode(event.target as Element)) {
       clearHoverOutline();
       return;
     }
     if (tool === "select" && dragStart === null) {
-      const target = pickFromPoint(event.clientX, event.clientY);
-      if (target) positionBox(hoverOutline, visibleElementRect(target));
-      else clearHoverOutline();
+      hoverPoint = { x: event.clientX, y: event.clientY };
+      paintHoverOutline();
       return;
     }
     clearHoverOutline();
@@ -1767,12 +1795,7 @@ function startAnnotation(
 
   const restoreStyles = (): void => {
     for (const target of selected.values()) {
-      if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
-        continue;
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
+      restoreBaseline(target);
     }
   };
 
@@ -1914,7 +1937,7 @@ function startAnnotation(
         };
         editor.style.display = "none";
         toolbar.style.display = "none";
-        hoverOutline.style.display = "none";
+        clearHoverOutline();
         const screenshotRect = unionRects([
           ...elements.map((target) => target.rect),
           ...submittedRegions.map((region) => region.rect),

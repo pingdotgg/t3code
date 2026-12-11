@@ -114,6 +114,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   triage: "stethoscope",
+  agents: "person.2",
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
@@ -202,6 +203,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
               fontSize={16}
               color={fg}
               numberOfLines={1}
+              iosRenderer="label"
               ellipsizeMode="tail"
               layout={{ flex: 1 }}
             >
@@ -210,7 +212,13 @@ function PaletteRowView(props: PaletteListRow["item"]) {
           </View>
           {detail ? (
             <View layout={{ paddingLeft: 40 }}>
-              <Text fontSize={14} color={muted} numberOfLines={1} ellipsizeMode="tail">
+              <Text
+                fontSize={14}
+                color={muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                ellipsizeMode="tail"
+              >
                 {detail}
               </Text>
             </View>
@@ -279,7 +287,7 @@ function CommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
 
   const selection = useAtomValue(selectionAtom);
@@ -499,6 +507,7 @@ function CommandPaletteContent() {
 
     if (activeThreadRef) {
       const threadActions = [
+        ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],

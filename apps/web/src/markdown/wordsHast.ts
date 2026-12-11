@@ -36,8 +36,15 @@ export interface MarkdownExtensions {
   readonly leadingWhitespace?: boolean;
   /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
   readonly inert?: boolean;
-  /** The whole message flattened to one line of text and math, or `fallback` when empty. */
-  readonly preview?: { readonly fallback: string; readonly maxLength: number };
+  /**
+   * The whole message flattened to one line of text and math, or `fallback` when empty.
+   * `html: "text"` shows raw HTML as its source instead of dropping it.
+   */
+  readonly preview?: {
+    readonly fallback: string;
+    readonly maxLength: number;
+    readonly html?: "text";
+  };
   /** A change request's body: root-relative media resolve on its host, and references link. */
   readonly changeRequest?: {
     readonly repositoryUrl: string;
@@ -68,12 +75,17 @@ export interface WordsHastOptions {
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
+const RAW_HEADING = /<h[12][\s/>]/i;
+const HEADING = /^h[1-6]$/;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
+// Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
+// As in an HTML parser, an attribute can follow a quoted value directly, and a `/` after a space
+// or quote that does not end the tag (`<img src="a" / >`) separates attributes like a space.
 const TAG =
-  /<(\/?)([a-zA-Z][\w:-]*)((?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*)[\t\n\f\r ]*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
+  /<(\/?)([a-zA-Z][\w:-]*)((?:(?:(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))+|(?<=["']))[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<>`]+))?)*)(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
 const ATTRIBUTE =
-  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/g;
+  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<>`]+)))?/g;
 
 // Start tags an HTML parser closes an open `<p>` for, and the elements that scope that search.
 const CLOSES_PARAGRAPH = new Set(
@@ -92,12 +104,15 @@ const PARAGRAPH_SCOPE = new Set([
   "template",
   "button",
 ]);
-// HTML special elements stop implicit </li> closing, except address, div, and p.
+// HTML special elements stop implicit list item closing, except address, div, and p.
 const LIST_ITEM_SCOPE = new Set(
   "applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd details dir dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input li link listing main marquee menu meta nav noembed noframes noscript object ol param plaintext pre script search section select source style summary table tbody td template textarea tfoot th thead title tr track ul wbr xmp".split(
     " ",
   ),
 );
+
+// Where implicit cell and row closing stops, so a table inside a cell keeps its own.
+const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -204,7 +219,13 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         });
         continue;
       }
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
+      // Any heading end tag closes the open heading, as `<h2>Title</h3>` does in an HTML parser.
+      const heading = HEADING.test(tagName);
+      const at = stack.findLastIndex(
+        (node) =>
+          node.type === "element" &&
+          (node.tagName === tagName || (heading && HEADING.test(node.tagName))),
+      );
       if (at > 0) {
         for (let index = at; index < stack.length; index++) {
           if ((stack[index] as Element).tagName === "svg") svgDepth--;
@@ -225,14 +246,25 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
-    if (!inSvg && tagName === "li") {
+    if (!inSvg && (tagName === "li" || tagName === "dd" || tagName === "dt")) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
-        if (openTag === "li") {
+        if (tagName === "li" ? openTag === "li" : openTag === "dd" || openTag === "dt") {
           stack.length = index;
           break;
         }
         if (LIST_ITEM_SCOPE.has(openTag)) break;
+      }
+    }
+    // A new cell closes the open cell and a new row the open row, as an HTML parser does.
+    if (!inSvg && (tagName === "td" || tagName === "th" || tagName === "tr")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "tr" ? openTag === "tr" : openTag === "td" || openTag === "th") {
+          stack.length = index;
+          break;
+        }
+        if (TABLE_SCOPE.has(openTag)) break;
       }
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
@@ -251,7 +283,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const element: Element = {
       type: "element",
-      tagName: inSvg ? match[2]! : tagName,
+      // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
+      tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
       properties: properties(match[3], inSvg),
       children: [],
     };
@@ -278,6 +311,10 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
       stack.push(element);
       if (tagName === "svg") svgDepth++;
+    }
+    // An HTML parser drops the line ending right after `<pre>` and `<listing>`.
+    if (!inSvg && (tagName === "pre" || tagName === "listing")) {
+      last += /^(?:\r\n?|\n)/.exec(html.slice(last, last + 2))?.[0].length ?? 0;
     }
   }
   text(html.length);
@@ -319,6 +356,24 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
 
 const positionKey = (node: Element) =>
   `${node.tagName.toLowerCase()}:${node.position!.start.offset}-${node.position!.end.offset}`;
+
+/**
+ * Words marks neither an underlined heading nor a raw HTML one, so a raw one shows as a heading
+ * that escaping the source's HTML takes away or changes.
+ */
+function hasRawHeading(source: string, options: RenderOptions): boolean {
+  if (options.escapeHtml || options.skipHtml || !RAW_HEADING.test(source)) return false;
+  const headings = (node: Root | Element): string[] =>
+    node.children.flatMap((child) =>
+      child.type !== "element"
+        ? []
+        : child.tagName === "h1" || child.tagName === "h2"
+          ? [child.tagName]
+          : headings(child),
+    );
+  const raw = headings(parse(source, options)).join();
+  return raw !== headings(parse(source, { ...options, escapeHtml: true })).join();
+}
 
 /**
  * Words' HTML for `markdown` as hast. A position marks what Words generated, so raw HTML that
@@ -482,6 +537,8 @@ interface Walk {
   readonly mathKey: string;
   /** What insightSource opened each insight block with, when it opened any. */
   readonly insightMarker: RegExp | null;
+  /** Soft breaks apply to headings: breaks are on and every heading is Markdown, not raw HTML. */
+  readonly breakHeadings: boolean;
 }
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
@@ -813,6 +870,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
       // lines as written, as remark-breaks never touched raw HTML.
       breakLines(child, walk.options.breaks);
+    } else if ((tagName === "h1" || tagName === "h2") && walk.breakHeadings) {
+      // An underlined heading can span lines; a raw HTML one keeps its lines as written.
+      breakLines(child, true);
     } else if (tagName === "blockquote") {
       // remarkGithubAlerts
       const paragraph = child.children.find((item) => item.type === "element");
@@ -1354,9 +1414,11 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     codeMeta: true,
     directives: CODEX_DIRECTIVES,
     // Previews and inert Markdown drop raw HTML, as their remark plugins dropped html nodes.
-    ...(extensions.preview || extensions.inert
-      ? { skipHtml: true }
-      : { escapeHtml: options.escapeHtml }),
+    ...(extensions.preview?.html === "text"
+      ? { escapeHtml: true }
+      : extensions.preview || extensions.inert
+        ? { skipHtml: true }
+        : { escapeHtml: options.escapeHtml }),
   };
   const insights = options.insights ? insightSource(text, renderOptions) : null;
   const source = insights?.source ?? text;
@@ -1381,6 +1443,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     math: new Map(),
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
+    breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);

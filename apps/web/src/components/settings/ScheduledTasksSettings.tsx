@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
 import { AsyncResult } from "effect/reactivity";
 import {
   ChevronDownIcon,
@@ -86,6 +87,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { markdownProseDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
@@ -1347,10 +1349,9 @@ function ScheduledTaskDestination({
     currentThreadId: threadId,
     query,
   });
-  const search = query.trim().toLocaleLowerCase();
   const items: ReadonlyArray<string> = [
-    ...(search ? [] : [NEW_THREAD_DESTINATION]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(search) ? [threadId] : []),
+    ...(query.trim() ? [] : [NEW_THREAD_DESTINATION]),
+    ...(threadId !== null && threadTitleMatchesQuery(currentLabel, query) ? [threadId] : []),
     ...threads.map((row) => row.id),
   ];
   const handleOpenChange = (next: boolean) => {
@@ -1925,6 +1926,7 @@ function ScheduledTaskEditorForm({
               id="scheduled-task-prompt"
               className="max-h-64 overflow-y-auto"
               placeholder={gt`What should the agent do each time this runs?`}
+              dir={markdownProseDirection(draft.prompt)}
               value={draft.prompt}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, prompt: event.target.value }))
@@ -2231,7 +2233,7 @@ function ScheduledTaskEditorForm({
             ) : draft.scheduleMode === "once" ? (
               <div className="flex items-center gap-2">
                 <Label htmlFor="scheduled-task-run-at">
-                  <T>Run on</T>
+                  <T context="a date and time">Run on</T>
                 </Label>
                 <Input
                   type="datetime-local"

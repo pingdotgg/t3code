@@ -16,6 +16,7 @@ import {
   threadLinkLabelText,
   threadLinkRefs,
 } from "./threadLinks.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({
@@ -167,6 +168,20 @@ describe("thread links", () => {
     expect(relabelThreadLinks("Intro\n    <t3-thread://v2/local/prose>", local, () => "New")).toBe(
       "Intro\n    [New](t3-thread://v2/local/prose)",
     );
+    // Code spans and autolinks bind tighter than link brackets.
+    for (const literal of [
+      "See [label `](t3-thread://v2/local/t1)`",
+      "[see <https://example.com/a](t3-thread://v2/local/t1)>",
+    ]) {
+      expect(relabelThreadLinks(literal, local, () => "New")).toBe(literal);
+    }
+    expect(
+      relabelThreadLinks(
+        "Note [x `a](b)` see <t3-thread://v2/local/t1> in `src/app.ts`",
+        local,
+        () => "New",
+      ),
+    ).toBe("Note [x `a](b)` see [New](t3-thread://v2/local/t1) in `src/app.ts`");
   });
 
   it("lists the threads a message's links can name, outside code", () => {
@@ -202,6 +217,25 @@ describe("thread links", () => {
     expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
     expect(relabelThreadLinks("<t3-thread://v2/there/t1>", local, () => title)).toBe(link);
     expect(relabelThreadLinks(link, local, () => title)).toBe(link);
+  });
+
+  it("keeps a title's pipes and dollar signs literal in a table cell with math on", () => {
+    const title = "Audit | Fix $x + 1$ bug";
+    const link = formatThreadLink(ref("there", "t1"), title);
+    const table = parseMarkdownWithMath(`| Thread | Status |\n| --- | --- |\n| ${link} | done |`);
+    expect(table.children[0]).toMatchObject({
+      type: "table",
+      children: [
+        {},
+        {
+          children: [
+            { children: [{ type: "link", children: [{ type: "text", value: title }] }] },
+            { children: [{ type: "text", value: "done" }] },
+          ],
+        },
+      ],
+    });
+    expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
   });
 
   it("keeps a link whose title ends a drive path with a backslash", () => {
@@ -294,6 +328,9 @@ describe("hosted thread links", () => {
         [
           "See https://app.t3.codes/threads/there/t1.",
           "See https://app.t3.codes/threads/local/task.foo.",
+          "Did you check https://app.t3.codes/threads/there/t1?",
+          "(https://app.t3.codes/threads/there/t1?)",
+          "https://app.t3.codes/threads/there/t1?.x",
           "[old](https://app.t3.codes/threads/there/t1)",
           "<https://app.t3.codes/threads/there/t1>",
           "`https://app.t3.codes/threads/there/t1`",
@@ -308,6 +345,9 @@ describe("hosted thread links", () => {
       [
         "See [There](t3-thread://v2/there/t1).",
         "See [Dotted](t3-thread://v2/local/task.foo).",
+        "Did you check [There](t3-thread://v2/there/t1)?",
+        "([There](t3-thread://v2/there/t1)?)",
+        "https://app.t3.codes/threads/there/t1?.x",
         "[There](t3-thread://v2/there/t1)",
         "[There](t3-thread://v2/there/t1)",
         "`https://app.t3.codes/threads/there/t1`",

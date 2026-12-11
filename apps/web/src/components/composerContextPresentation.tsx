@@ -336,6 +336,7 @@ function PullRequestContextChip(props: { record: ReviewCommentContext; kind: Con
     <PullRequestChip
       metadata={metadata}
       environmentId={actions.environmentId}
+      projectId={actions.projectId}
       label={reviewCommentContextLabel(props.record, messages)}
       kindLabel={pullRequestContextKindLabel(props.record, messages)}
       kind={props.kind}
@@ -455,7 +456,10 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
       ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
-          <ReadOnlySourcePreview name="review.diff" text={comment.diff} />
+          <ReadOnlySourcePreview
+            name={`review.${comment.fenceLanguage ?? "diff"}`}
+            text={comment.diff}
+          />
         </div>
       ) : null}
     </div>
