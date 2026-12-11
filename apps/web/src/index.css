@@ -1887,6 +1887,12 @@ body {
   padding-right: var(--desktop-window-right-resize-inset);
 }
 
+/* Pinch zoom pans the visual viewport only when scrolling chains out of every container, so
+   containment (kept at scale 1 to stop rubber-banding) is released while zoomed. */
+:root[data-pinch-zoomed] :is(#root, #root *) {
+  overscroll-behavior: auto;
+}
+
 .electron-windows {
   --desktop-window-right-resize-inset: 6px;
 }

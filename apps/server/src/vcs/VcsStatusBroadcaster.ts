@@ -799,34 +799,26 @@ export const make = Effect.gen(function* () {
     remoteRead: CachedRemoteStatus | null,
     policyCwds: ReadonlyArray<string>,
   ) {
-    const remote = remoteRead?.value ?? null;
-    let pullAttempted = false;
+    const remote = remoteRead?.value;
+    if (
+      !remoteRead?.branch ||
+      !remote?.hasUpstream ||
+      remote.aheadCount > 0 ||
+      remote.behindCount <= 0
+    ) {
+      return null;
+    }
+    const enabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
+      concurrency: "unbounded",
+    })).some(Boolean);
+    if (!enabled) return null;
+
+    const expectedBranch = remoteRead.branch;
     return yield* Effect.gen(function* () {
-      const autoPullEnabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
-        concurrency: "unbounded",
-      })).some(Boolean);
-      if (
-        remote === null ||
-        !remote.hasUpstream ||
-        remote.aheadCount > 0 ||
-        remote.behindCount <= 0 ||
-        !autoPullEnabled
-      ) {
-        return null;
-      }
-
-      yield* workflow.invalidateLocalStatus(cwd);
-      const local = yield* workflow.localStatus({ cwd });
-      if (
-        !local.isRepo ||
-        !local.isDefaultRef ||
-        local.hasWorkingTreeChanges ||
-        local.refName !== remoteRead?.branch
-      )
-        return null;
-
-      pullAttempted = true;
-      yield* withoutRoutineSpans(workflow.pullCurrentBranch(cwd));
+      const result = yield* withoutRoutineSpans(
+        workflow.autoPullDefaultBranch(cwd, expectedBranch),
+      );
+      if (typeof result === "string" && result !== "checkout-changed") return null;
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });
@@ -839,7 +831,6 @@ export const make = Effect.gen(function* () {
             cwdLength: cwd.length,
             errorTag: error._tag,
           });
-          if (!pullAttempted) return null;
           // A pull or its follow-up reads can fail after local state has changed.
           // Let a failed reconciliation reach the caller instead of publishing old status.
           yield* refreshLocalStatusCore(cwd);
@@ -868,13 +859,13 @@ export const make = Effect.gen(function* () {
           inputStamp,
           refreshedLocal,
         } = yield* readRemoteStatus(cwd, options, inputsAtLocalRead !== undefined);
-        const pulled =
+        const refreshedStatus =
           options?.refreshUpstream === false
             ? null
             : yield* maybeAutoPull(cwd, remoteRead, options?.policyCwds ?? [cwd]);
-        if (pulled !== null) {
+        if (refreshedStatus !== null) {
           if (inputsAtLocalRead !== undefined) yield* Ref.set(inputsAtLocalRead, null);
-          return pulled.remote;
+          return refreshedStatus.remote;
         }
         // Base refs and merge bases can move without changing divergence counts.
         if (inputsAtLocalRead === undefined) {
@@ -899,11 +890,14 @@ export const make = Effect.gen(function* () {
           yield* workflow.invalidateStatus(cwd);
           const { remote: remoteRead } = yield* readRemoteStatus(cwd, { refreshUpstream });
           // Without a fetch, the cached behind count cannot justify an automatic pull.
-          const pulled = refreshUpstream
+          const refreshedStatus = refreshUpstream
             ? yield* maybeAutoPull(cwd, remoteRead, [policyCwd])
             : null;
-          if (pulled !== null) {
-            return { status: mergeGitStatusParts(pulled.local, pulled.remote), refs: null };
+          if (refreshedStatus !== null) {
+            return {
+              status: mergeGitStatusParts(refreshedStatus.local, refreshedStatus.remote),
+              refs: null,
+            };
           }
           yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
           // A fetch, ours or not, can move the base used for local Changes totals.
@@ -1308,6 +1302,7 @@ export const make = Effect.gen(function* () {
 
   const retryCheckedOutRef = <E>(cwd: string, refresh: Effect.Effect<unknown, E>) =>
     refresh.pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- a held index.lock fails the read and nothing triggers another; ends when the read succeeds or the head watcher is interrupted
       Effect.retry(CHECKOUT_REFRESH_RETRY),
       Effect.catchCause((cause) =>
         Effect.logWarning("VCS checked-out ref refresh failed", {

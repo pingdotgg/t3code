@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Side chat",
+  "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
@@ -3792,7 +3793,6 @@
   "8596c2ed86e11334": "Invalid speech stream response.",
   "f821e2d5a7b9f13b": "The voice connection closed. Please record again.",
   "08a665e9d68c0120": "Could not connect to live transcription.",
-  "83d4b58f3b272668": "Voice recordings are limited to five minutes.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
   "35bce3e0c031e2f9": "Context compaction failed",
@@ -5613,6 +5613,7 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
   "ade9e61c4ba82bd0": "Project",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID or link",
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -6269,6 +6270,9 @@
   "7d4bb884e519b298": "Files are copied after the clone finishes. Folders git ignores whole, like node_modules, are left out.",
   "10da7d087cc8511f": "Close",
   "68c3fc91482c027e": "Close (Esc)",
+  "cfbdf75fdb0c8102": "Custom frontend",
+  "3fe91fa543770231": "Configure…",
+  "a348c948219c6dbf": "Restore bundled frontend",
   "9cf217639b7829ef": "Toggle main sidebar",
   "5a5871ff4f304d82": ["Toggle main sidebar (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
@@ -6532,7 +6536,6 @@
   "0a11016604287688": "Find on page in browser",
   "1e4799a24780496c": "Copy prompt link",
   "e7c030ee935e6eff": "Copy prompt link with repo and model",
-  "39314babd17a059d": "Copy PR link",
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
@@ -7587,6 +7590,7 @@
   "b45794e76c7f37f1": ["Workspace panel: ", ["title"]],
   "d9175a848697d7aa": "Workspace panel",
   "e11629372e332e53": "Add panel surface",
+  "b7d923328bbaa631": ["Add panel surface (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Scroll panel tabs",
   "0a4d897ac2f3206b": "Scroll tabs left",
   "325de97987514769": "Scroll tabs right",
@@ -9302,7 +9306,6 @@
   "dda50387fe076103": "Choose a project above to start a thread",
   "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
   "aa043d5d3cbc027c": "Use suggested prompt",
-  "1729510a38d64340": "Live transcription",
   "f8f53a7be3e36bb7": [
     "Switch to",
     " ",
@@ -9514,9 +9517,11 @@
   "50fbd8d1734a2f2a": "Transcribing…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "21755d6e9eaa5f1c": "Start voice input",
-  "3a81dfd73de98e14": "Cancel voice input",
   "6d1165b931746846": "Skip",
-  "7a69052b947a709b": "Finish voice input",
+  "af3f008d527296eb": "Stop voice input",
+  "6756ae8537340415": "Esc discards the recording",
+  "44efb3045fac788d": "Cancel download",
+  "f0b5887a12663c84": "Press the microphone to start dictating.",
   "f2b995a78c426a3c": ["Stashed prompts: ", ["count"], ". Open stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(empty)",
@@ -9874,6 +9879,11 @@
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
   "7833bb766b06f6d4": "Don't ask again",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
+  "34866ffe6c166212": "Turn off",
+  "f43fa890850a3e27": "Turned off",
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
+  "6e033e6754f40bdd": "Turn on",
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
@@ -15651,6 +15661,10 @@
   "dd89d1ad1667ec1e": ["Connected for ", ["duration"]],
   "4c036a30f07c7caf": ["Last connected at ", ["time"]],
   "3590f38baae16865": "Not connected yet.",
+  "6926af8ef81aa40a": "Desktop",
+  "e29138233134f2b1": "Mobile",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
   "3d9febf0b185622d": "Client scopes",
   "c01765f188188dcf": "Failed to create pairing URL.",
   "78664316c3e044ca": "Could not create pairing URL",
@@ -15668,7 +15682,7 @@
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
   "13488d9b83ff07dc": "Share",
   "5adbfd44f824ee4e": "Reach this machine via",
-  "8da0cf9e4d783da6": "Copy code only",
+  "a04b8b310b86dada": "Copy code only",
   "ee9a4237b04b3cf5": "No QR for this endpoint. Another device scanning a loopback link would dial itself; copy the URL for use on this machine instead.",
   "415be9664d98e332": "This device",
   "ee9249732796c1e0": "Use in another app (MCP)",
@@ -15720,7 +15734,7 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "a28418c4fb8f07c2": "seconds",
+  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -16439,6 +16453,8 @@
   "0b94a344e96fcd76": "Already available locally",
   "6f07262f55e55748": "Connected",
   "d0ff3301635f91ab": "Show error",
+  "2a2a42b92a143046": "This device host no longer exists.",
+  "ab997b43212e2afa": "This device host no longer exists.",
   "22ae7f418a124cfb": "Save host",
   "95ba87d3f22e9cdd": "Device list may be incomplete",
   "265a9156386708bf": "iOS list may be incomplete",
@@ -17110,7 +17126,6 @@
   "b5bff551bd7a6858": "Composer: Start or Finish Dictation",
   "2f33fd4ba878579a": "Queue: Send First Queued Message",
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
-  "e0d3d1518b158237": "Pull Request: Copy Link or Thread",
   "7becdc6f3255bcdb": "Sidebar: Toggle",
   "1f7a97cb2d7aeefd": "Navigation: Back",
   "c772c85d5f2f8eea": "Navigation: Forward",
@@ -17267,16 +17282,6 @@
       "c": "Sharing & access"
     },
     ". Turning it off stops every guest link."
-  ],
-  "bff0033ea41eb38e": [
-    "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Connections"
-    },
-    ". While off, nothing new starts over a link; running tasks finish."
   ],
   "ce6a3933a976ac7e": [
     "Let the Device panel lease simulators and emulators from your own",
@@ -19583,6 +19588,13 @@
   "2cc1ee6977e4b43a": "Approve the app on GitHub to finish signing in.",
   "7979a498bb621ce5": "A far higher GitHub API rate limit than a personal token or gh login.",
   "f3884f4e29e50718": "Sign in with GitHub",
+  "edf393ff951b533a": "Welcome to T3 Code",
+  "f932a5c20cca3fa7": "Sign in below for the best experience",
+  "4ce0ed431793c08c": "Sign in with Google",
+  "ac1c9d60f51adb0b": "Sign in with email",
+  "02b46c0369b573ca": "Sign in with a passkey",
+  "0bf62ec4a057e34d": "Could not sign in",
+  "32597d36fc24d5f2": "Try again, or skip for now.",
   "c97e21dd6897fa79": [
     "Signed in as",
     {
@@ -20048,6 +20060,7 @@
   "2e487089c231536b": "Service",
   "c732b08a5fa8c3d7": "Base URL",
   "3953d1cccd71ab7e": "Name (optional)",
+  "ab87d14b862648c5": "This text generator no longer exists.",
   "9d9bb2b3999c408b": [
     {
       "i": 1,
@@ -20544,7 +20557,14 @@
   "170505c0489f4421": "Close model test",
   "a836a4f621b15434": "Apple Speech (unavailable)",
   "f08f50f15e5fb4d4": "Manage key",
-  "84f46bbfb6d142e3": "Input",
+  "a00f790f49e96b07": "Not downloaded",
+  "5d91deb6e6c5cb88": "Ready",
+  "d659486fcc3a2f0b": [
+    "Your first dictation uses ",
+    ["label"],
+    ", so audio stays on this computer."
+  ],
+  "d72471303c3d1414": "Recognition",
   "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",
   "6b881c141776e1a9": "Dictation shortcut",
   "e8cf331376ab432d": "Dictation shortcut mode",
@@ -20814,10 +20834,10 @@
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
-  "5100b41c18d510a4": "beta link another machine vps peer agents work there delegate",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
-  "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
+  "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+  "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
@@ -22919,5 +22939,73 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "ade31d8f3cd4a6ba": [
+    "Copy ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link copied"
+  ],
+  "11e0375b8134ab22": "File path copied",
+  "b8cf40695721fb68": "Failed to copy file path",
+  "2eb72a7acdbc040b": "Clipboard API is unavailable while copying browser URL.",
+  "1ea98fb1513b6a6b": "Failed to copy browser URL to the clipboard.",
+  "59cd571af059f811": "Copy browser URL",
+  "c0f31b9d40b4aa85": "Browser URL copied",
+  "d5b4e63a37c269b0": "Failed to copy browser URL",
+  "b05ae817465ddd3d": "Clipboard API is unavailable while copying issue link.",
+  "8b6b2e00da0850df": "Failed to copy issue link to the clipboard.",
+  "00db45070352eb0e": "Copy issue link",
+  "c1239f4991e5cfc4": "Issue link copied",
+  "6e4585dde54a2de5": "Failed to copy issue link",
+  "05194d9cc16021dc": "Clipboard API is unavailable while copying folder path.",
+  "d5e3da8fe4351191": "Failed to copy folder path to the clipboard.",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "0a764ad416af5d9f": "Folder path copied",
+  "8b7fe7c0b46f87af": "Failed to copy folder path",
+  "105692901fd804b5": "Clipboard API is unavailable while copying commit SHA.",
+  "6073fdce618424d0": "Failed to copy commit SHA to the clipboard.",
+  "2c3e0ec0fbb00819": "Copy commit SHA",
+  "a045b52b2f442f74": "Commit SHA copied",
+  "04e228d8ab05eeb2": "Failed to copy commit SHA",
+  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "fa895ba7c209a3e5": [
+    "Your session on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cannot create pairing codes."
+  ],
+  "906ff163a619191c": "Use a pairing code instead",
+  "fd57ce952a2aa416": "optional",
+  "22061727f95c9104": "Gate script",
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
 }

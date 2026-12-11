@@ -64,6 +64,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
@@ -745,6 +746,7 @@ const whileAlive = <A, E, R>(
   processExit === undefined
     ? effect
     : effect.pipe(
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the race with processExit below ends it
         Effect.retry(OWNED_RECOVERY_RETRY),
         Effect.raceFirst(
           processExit.pipe(Effect.andThen(Effect.fail(new OpenCode2ServerExitedError()))),
@@ -913,20 +915,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       (state.goalRefreshing || (state.goalFresh && state.providerThread.goal?.status === "active"));
     let client = connection.client;
     const sessionScope = yield* Effect.scope;
+    const platform = yield* HostProcess.Platform;
+    const directoryKey = (directory: string) => {
+      const normalized =
+        platform === "win32" ? directory.replaceAll("\\", "/").toLowerCase() : directory;
+      const trimmed = normalized.replace(/\/+$/, "");
+      return trimmed.length === 0 ? "/" : trimmed;
+    };
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
-    const directoryReads = new Map<string, Effect.Effect<void>>();
-    const pendingModelReads = new Map<string, Deferred.Deferred<void>>();
     const compactionBuffers = new Map<string, number | undefined>();
     const compactionReads = new Map<string, Effect.Effect<void>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
-      contextWindows.get(directoryOf(cwd))?.get(model);
+      contextWindows.get(directoryKey(directoryOf(cwd)))?.get(model);
     const stepTokenUsage = (turn: ActiveTurn, step: Tokens, updatedAt: DateTime.Utc) => {
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
       const maxTokens = windowOf(directory, turn.input.modelSelection.model);
-      const buffer = compactionBuffers.get(directory);
+      const buffer = compactionBuffers.get(directoryKey(directory));
       return {
         usedTokens: step.input + step.cache.read + step.cache.write + step.output,
         maxTokens: maxTokens ?? null,
@@ -944,14 +951,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       selection: ModelSelection,
       cwd: string | null | undefined,
     ) {
-      const directory = directoryOf(cwd);
+      const directory = directoryKey(directoryOf(cwd));
       const selected = OpenCodeRuntime.openCodeVariant(selection);
       let listed = modelVariants.get(directory)?.get(selection.model);
-      let pending = pendingModelReads.get(directory);
+      let pending = modelRefreshes.get(directory);
       while (selected !== undefined && pending !== undefined && !listed?.has(selected)) {
         yield* Deferred.await(pending);
         listed = modelVariants.get(directory)?.get(selection.model);
-        pending = pendingModelReads.get(directory);
+        pending = modelRefreshes.get(directory);
       }
       return modelRef(selection, listed);
     });
@@ -974,6 +981,76 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       updatedAt: now,
       lastError: null,
     };
+    const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
+    const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
+    const modelStale = new Set<string>();
+    const runModelRefresh = Effect.fn("OpenCode2Adapter.readModels")(function* (
+      key: string,
+      directory: string,
+      done: Deferred.Deferred<void>,
+    ) {
+      // A model.updated during a list means the reply may predate discovery; list again.
+      while (true) {
+        modelStale.delete(key);
+        yield* client.model.list({ location: { directory } }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.tap((models) =>
+            Effect.sync(() => {
+              // Cold servers answer with an empty startup snapshot; keep it uncached.
+              const superseded = modelRefreshes.get(key) !== done || modelStale.has(key);
+              if (superseded || models.data.length === 0) {
+                return;
+              }
+              const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
+              const windows = new Map<string, number>();
+              const variants = new Map<string, ReadonlySet<string>>();
+              for (const model of models.data) {
+                const slug = `${model.providerID}/${model.id}`;
+                const { input, context } = model.limit;
+                const window =
+                  capsInputWindow && input && context ? Math.min(input, context) : input || context;
+                windows.set(slug, window);
+                variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
+              }
+              contextWindows.set(key, windows);
+              modelVariants.set(key, variants);
+            }),
+          ),
+          Effect.ignore({ log: true }),
+        );
+        // Retire in the same step as the stale check so a later model.updated starts a new list.
+        if (modelRefreshes.get(key) !== done) return;
+        if (!modelStale.has(key)) {
+          modelRefreshes.delete(key);
+          return;
+        }
+      }
+    });
+    const startModelRefresh = (directory: string, markStaleIfInFlight = false) =>
+      Effect.suspend(() => {
+        const key = directoryKey(directory);
+        if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
+        const inFlight = modelRefreshes.get(key);
+        if (inFlight !== undefined) {
+          if (markStaleIfInFlight) modelStale.add(key);
+          return Effect.succeed(inFlight);
+        }
+        const done = Deferred.makeUnsafe<void>();
+        modelRefreshes.set(key, done);
+        return runModelRefresh(key, directory, done).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (modelRefreshes.get(key) !== done) return;
+              modelStale.delete(key);
+              modelRefreshes.delete(key);
+            }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+          ),
+          Effect.forkIn(sessionScope, { startImmediately: true }),
+          Effect.as(done),
+        );
+      });
+    const readModels = (directory: string) =>
+      startModelRefresh(directory).pipe(Effect.flatMap(Deferred.await));
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
     const threads = new Map<string, ThreadState>();
     const childOwners = new Map<string, ThreadState>();
@@ -2491,6 +2568,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const turn = state.active;
       if (turn === undefined) return;
+      const directory = directoryOf(turn.input.runtimePolicy.cwd);
+      const lastStep = turn.lastStep;
+      let window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      // Await any cold-start catalog refresh before clearing state.active so interruption keeps the turn recoverable.
+      const waitedForModels =
+        lastStep !== undefined &&
+        window === undefined &&
+        threadDisposition === "reusable" &&
+        terminal.status === "completed";
+      if (waitedForModels) {
+        const done = yield* startModelRefresh(directory);
+        yield* Deferred.await(done).pipe(Effect.timeout("2 seconds"), Effect.ignore);
+        if (state.active !== turn) return;
+        if (turn.steers.size > 0 || goalHoldsTurn(state)) {
+          turn.heldEnd = terminal;
+          return;
+        }
+        window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       state.active = undefined;
       for (const inboxID of turn.steers) state.strandedSteers.add(inboxID);
@@ -2552,7 +2648,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         terminal.status,
         terminal.status === "failed" ? terminal.failure : undefined,
       );
-      const lastStep = turn.lastStep;
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
         status: terminal.status,
@@ -2617,12 +2712,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : { ...base, status: terminal.status, failure: null },
       );
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
-      const directory = directoryOf(turn.input.runtimePolicy.cwd);
-      if (
-        contextWindows.has(directory) &&
-        windowOf(directory, turn.input.modelSelection.model) === undefined
-      ) {
-        yield* Effect.forkIn(readModels(directory), sessionScope);
+      if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
+        yield* startModelRefresh(directory);
       }
     });
 
@@ -3146,6 +3237,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.cacheWrite += tokens.cache.write;
           turn.usage.output += tokens.output + tokens.reasoning;
           turn.usage.reasoning += tokens.reasoning;
+          const stepWindow = windowOf(
+            turn.input.runtimePolicy.cwd,
+            turn.input.modelSelection.model,
+          );
+          if (stepWindow === undefined) {
+            yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
+          }
           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           return yield* emitProviderTurn(turn, {
             ...turn.providerTurn,
@@ -3483,7 +3581,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const readCompaction = Effect.fn("OpenCode2Adapter.readCompaction")(function* (
       directory: string,
     ) {
-      const cached = compactionReads.get(directory);
+      const key = directoryKey(directory);
+      const cached = compactionReads.get(key);
       if (cached !== undefined) return yield* cached;
 
       const read: Effect.Effect<void> = yield* Effect.cached(
@@ -3491,9 +3590,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const entries = yield* client.config
             .get({ location: { directory } })
             .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
-          if (compactionReads.get(directory) !== read) return;
+          if (compactionReads.get(key) !== read) return;
           if (Option.isNone(entries)) {
-            compactionReads.delete(directory);
+            compactionReads.delete(key);
             return;
           }
           let enabled = true;
@@ -3505,91 +3604,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           }
           compactionBuffers.set(
-            directory,
+            key,
             enabled && buffer !== undefined && buffer >= 0 ? buffer : undefined,
           );
         }),
       );
-      compactionReads.set(directory, read);
+      compactionReads.set(key, read);
       yield* read;
     });
 
-    const readModels = Effect.fn("OpenCode2Adapter.readModels")(function* (directory: string) {
-      const read = yield* Deferred.make<void>();
-      const previous = pendingModelReads.get(directory);
-      pendingModelReads.set(directory, read);
-      if (previous !== undefined) Deferred.doneUnsafe(previous, Effect.void);
-      const windows = contextWindows.get(directory) ?? new Map<string, number>();
-      const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
-      modelVariants.set(directory, variants);
-      const location = { directory };
-      const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
-      yield* client.model.list({ location }).pipe(
-        Effect.timeout(INVENTORY_TIMEOUT),
-        Effect.tap((models) =>
-          Effect.sync(() => {
-            if (pendingModelReads.get(directory) !== read) return;
-            contextWindows.set(directory, windows);
-            windows.clear();
-            variants.clear();
-            for (const model of models.data) {
-              const slug = `${model.providerID}/${model.id}`;
-              const { input, context } = model.limit;
-              const window =
-                capsInputWindow && input && context ? Math.min(input, context) : input || context;
-              windows.set(slug, window);
-              variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
-            }
-          }),
-        ),
-        Effect.tapError(() =>
-          Effect.sync(() => {
-            if (pendingModelReads.get(directory) === read) directoryReads.delete(directory);
-          }),
-        ),
-        Effect.ignore({ log: true }),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (pendingModelReads.get(directory) === read) pendingModelReads.delete(directory);
-            Deferred.doneUnsafe(read, Effect.void);
-          }),
-        ),
-      );
-    });
     const readDirectoryLimitsOnce = Effect.fnUntraced(function* (
       cwd: string | null | undefined,
       mode: "initialize" | "background" = "initialize",
     ) {
       const directory = directoryOf(cwd);
-      const warm = contextWindows.has(directory) && compactionBuffers.has(directory);
-      const wait = mode === "initialize" && !warm;
-      const cached = directoryReads.get(directory);
-      if (cached !== undefined) {
-        if (wait) yield* cached;
-        return;
+      const key = directoryKey(directory);
+      const wait = mode === "initialize";
+      if (!modelDirectories.has(key) || !contextWindows.has(key)) {
+        const done = yield* startModelRefresh(directory);
+        if (wait && !contextWindows.has(key)) yield* Deferred.await(done);
       }
-      const read = yield* Effect.cached(
-        Effect.all([readModels(directory), readCompaction(directory)], {
-          concurrency: 2,
-          discard: true,
-        }),
-      );
-      directoryReads.set(directory, read);
-      if (wait) {
-        yield* read;
-      } else {
-        yield* Effect.forkIn(read, currentScope, { startImmediately: true });
+      if (wait && !compactionBuffers.has(key)) {
+        yield* readCompaction(directory);
+      } else if (!compactionReads.has(key)) {
+        yield* Effect.forkIn(readCompaction(directory), currentScope, { startImmediately: true });
       }
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
-      if (event.type === "config.updated") {
-        const directories = event.location ? [event.location.directory] : [...modelVariants.keys()];
+      if (event.type === "model.updated" || event.type === "config.updated") {
+        const target = event.location?.directory;
+        const directories =
+          target === undefined
+            ? modelDirectories.values()
+            : [modelDirectories.get(directoryKey(target))];
         for (const directory of directories) {
-          if (!modelVariants.has(directory)) continue;
-          compactionReads.delete(directory);
-          yield* Effect.forkIn(readCompaction(directory), sessionScope);
-          yield* Effect.forkIn(readModels(directory), sessionScope, { startImmediately: true });
+          if (directory === undefined) continue;
+          if (event.type === "config.updated") {
+            compactionReads.delete(directoryKey(directory));
+            yield* Effect.forkIn(readCompaction(directory), currentScope, {
+              startImmediately: true,
+            });
+          }
+          yield* startModelRefresh(directory, true);
         }
         return;
       }
@@ -4145,8 +4202,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
-      directoryReads.clear();
-      pendingModelReads.clear();
+      modelDirectories.clear();
+      modelRefreshes.clear();
+      modelStale.clear();
       compactionReads.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
@@ -5149,9 +5207,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      if (!compactionBuffers.has(location.directory)) {
+      if (!compactionBuffers.has(directoryKey(location.directory))) {
         yield* readCompaction(location.directory);
-      } else if (!compactionReads.has(location.directory)) {
+      } else if (!compactionReads.has(directoryKey(location.directory))) {
         yield* Effect.forkIn(readCompaction(location.directory), sessionScope);
       }
       const command = bare ? commandOf(text) : undefined;
@@ -5902,6 +5960,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               })
               .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
           }
+          const hasFormAnswer =
+            answers !== undefined && decision !== "decline" && decision !== "cancel";
           const delivered = yield* native.type === "permission"
             ? deliver(
                 client.permission
@@ -5914,7 +5974,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   .pipe(Effect.catchTags(permissionGone)),
               )
             : deliver(
-                (answers === undefined || decision === "decline" || decision === "cancel"
+                (!hasFormAnswer
                   ? client.session.form.cancel({
                       sessionID: entry.sessionId,
                       formID: Form.ID.make(native.id),
@@ -5929,7 +5989,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ).pipe(Effect.catchTags(formGone)),
               );
           yield* forgetRequest(entry);
-          if (!delivered) yield* abandonRequest(asker, "answer not delivered");
+          if (!delivered) {
+            yield* abandonRequest(asker, "answer not delivered");
+            if (native.type === "form" && hasFormAnswer) {
+              return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                driver,
+                requestId: requestInput.requestId,
+              });
+            }
+          }
         },
         (effect, requestInput) =>
           effect.pipe(
