@@ -13890,5 +13890,21 @@
         "other": [["count"], " running"]
       }
     ]
-  ]
+  ],
+  "771962ef67527f6f": "Space to use",
+  "688280f8a1e75025": "Turn off",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
+  "2f534072153fe558": "Turned off",
+  "a10f79215faceff5": [["preview"], ", turned off"],
+  "c58b93a7d1fc5b54": "Issue",
+  "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
+  "1ea17acfdb86b419": "Use a pairing code instead",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code."
 }
