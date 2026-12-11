@@ -155,6 +155,7 @@ const CONNECTION_LABEL = {
   connected: "Connected",
   offline: "Offline",
   revoked: "Access revoked. Pair again.",
+  unsupported: "Not available: this browser only works with T3 Code on this computer.",
 } as const;
 
 const tabName = (tab: PopupEnvironment["tabs"][number]) => tab.title || tab.url || "New tab";

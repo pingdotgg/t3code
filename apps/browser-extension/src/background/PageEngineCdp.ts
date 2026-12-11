@@ -14,8 +14,10 @@ import {
   executionFailure,
   fromApiError,
   fromPageResult,
+  movedFailure,
   type PageDialog,
   PageEngine,
+  type PageTarget,
   SCRIPTED_OPERATIONS,
   toScreenshot,
 } from "./PageEngine.ts";
@@ -83,6 +85,10 @@ const keyEvent = (key: string, modifiers: ReadonlyArray<string>) => {
 
 const PAGE_AGENT = pageAgent.toString();
 const encodeCommand = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const MOVED_MARK = "__t3_agent_tab_moved__";
+const originGuard = (origin: string) =>
+  `if (location.origin !== ${encodeCommand(origin)}) throw new Error(${encodeCommand(MOVED_MARK)});`;
 
 const MOUSE_BUTTONS = { left: 1, right: 2, middle: 4 } as const;
 
@@ -193,7 +199,7 @@ export const layer = (
             )
           : Effect.void;
 
-      const evaluate = Effect.fnUntraced(function* (
+      const evaluateRaw = Effect.fnUntraced(function* (
         tabId: number,
         expression: string,
         awaitPromise: boolean,
@@ -207,50 +213,70 @@ export const layer = (
         })) as EvaluateResult;
         if (response.exceptionDetails !== undefined) {
           const { exception, text } = response.exceptionDetails;
-          return yield* executionFailure(exception?.description ?? text ?? "The script threw.");
+          const thrown = exception?.description ?? text ?? "The script threw.";
+          return yield* thrown.includes(MOVED_MARK) ? movedFailure : executionFailure(thrown);
         }
         return response.result?.value ?? null;
       });
 
+      // The guard is a statement of its own ahead of the script, so it runs in the same
+      // document as the script does and leaves the script's value as the result.
+      const evaluate = (page: PageTarget, expression: string, awaitPromise: boolean) =>
+        evaluateRaw(page.tabId, `${originGuard(page.origin)}\n${expression}`, awaitPromise);
+
+      // Input goes to whatever document the tab holds, so the site is checked right before it.
+      const input = Effect.fnUntraced(function* (page: PageTarget) {
+        yield* evaluateRaw(page.tabId, originGuard(page.origin), false);
+      });
+
       return PageEngine.of({
         operations: OPERATIONS,
-        run: Effect.fnUntraced(function* (tabId, input) {
-          const value = yield* evaluate(tabId, `(${PAGE_AGENT})(${encodeCommand(input)})`, false);
+        run: Effect.fnUntraced(function* (page, command) {
+          const value = yield* evaluateRaw(
+            page.tabId,
+            `(${PAGE_AGENT})(${encodeCommand(command)},${encodeCommand(page.origin)})`,
+            false,
+          );
           return yield* fromPageResult(value as PageResult | undefined);
         }),
-        pointer: Effect.fnUntraced(function* (tabId, input) {
-          yield* unlessDialog(tabId);
-          const at = { x: input.x, y: input.y };
+        pointer: Effect.fnUntraced(function* (page, pointer) {
+          yield* input(page);
+          const { tabId } = page;
+          const at = { x: pointer.x, y: pointer.y };
           yield* send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
-          if (input.action === "hover") return;
-          for (let clickCount = 1; clickCount <= input.clickCount; clickCount++) {
-            const press = { ...at, button: input.button, clickCount };
+          if (pointer.action === "hover") return;
+          for (let clickCount = 1; clickCount <= pointer.clickCount; clickCount++) {
+            const press = { ...at, button: pointer.button, clickCount };
             yield* send(tabId, "Input.dispatchMouseEvent", {
               type: "mousePressed",
-              buttons: MOUSE_BUTTONS[input.button],
+              buttons: MOUSE_BUTTONS[pointer.button],
               ...press,
             });
             yield* send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
           }
         }),
-        insertText: Effect.fnUntraced(function* (tabId, text) {
-          yield* unlessDialog(tabId);
-          yield* send(tabId, "Input.insertText", { text });
+        insertText: Effect.fnUntraced(function* (page, text) {
+          yield* input(page);
+          yield* send(page.tabId, "Input.insertText", { text });
         }),
-        press: Effect.fnUntraced(function* (tabId, key, modifiers) {
-          yield* unlessDialog(tabId);
+        press: Effect.fnUntraced(function* (page, key, modifiers) {
+          yield* input(page);
           const event = keyEvent(key, modifiers);
-          yield* send(tabId, "Input.dispatchKeyEvent", {
+          yield* send(page.tabId, "Input.dispatchKeyEvent", {
             type: "text" in event ? "keyDown" : "rawKeyDown",
             ...event,
           });
-          yield* send(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...event });
+          yield* send(page.tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...event });
         }),
-        screenshot: Effect.fnUntraced(function* (tabId, page) {
-          const captured = (yield* send(tabId, "Page.captureScreenshot", { format: "png" })) as {
-            readonly data?: string;
-          };
-          return yield* toScreenshot(captured.data ?? "", page);
+        screenshot: Effect.fnUntraced(function* (page, size) {
+          yield* input(page);
+          const captured = (yield* send(page.tabId, "Page.captureScreenshot", {
+            format: "png",
+          })) as { readonly data?: string };
+          // The debugger captures this tab whatever the window shows, so only the site can
+          // have changed under it.
+          yield* input(page);
+          return yield* toScreenshot(captured.data ?? "", size);
         }),
         evaluate,
         setColorScheme: Effect.fnUntraced(function* (tabId, colorScheme) {

@@ -8,20 +8,16 @@ import * as Schema from "effect/Schema";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as Semaphore from "effect/Semaphore";
 
-// Every paired session is bound to this key, so it is kept in extension storage, which only
-// this extension can read, and loaded again each time the worker wakes.
+import { DpopKeyStore } from "./DpopKeyStore.ts";
 
-const KEY = "dpop-key";
+// Every paired session is bound to this key. Losing it ends them all, so it is made once and
+// a store that cannot be read is an error to retry, never a reason to make another.
+
 const ES256 = { name: "ECDSA", namedCurve: "P-256" } as const;
 
-const StoredKey = Schema.Struct({
-  publicJwk: DpopPublicJwk,
-  privateJwk: Schema.Struct({ ...DpopPublicJwk.fields, d: Schema.String }),
-});
-
-const decodeStoredKey = Schema.decodeUnknownEffect(StoredKey);
+const decodePublicJwk = Schema.decodeUnknownEffect(DpopPublicJwk);
 
 export class DpopKeyError extends Schema.TaggedError<DpopKeyError>()("DpopKeyError", {
   message: Schema.String,
@@ -43,77 +39,73 @@ export class Dpop extends Context.Service<
 const subtle = <A>(message: string, run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new DpopKeyError({ message, cause }) });
 
-const generate = Effect.gen(function* () {
-  const pair = yield* subtle("Could not create this browser's key.", () =>
-    crypto.subtle.generateKey(ES256, true, ["sign", "verify"]),
-  );
-  const exported = yield* subtle("Could not export this browser's key.", () =>
-    Promise.all([
-      crypto.subtle.exportKey("jwk", pair.publicKey),
-      crypto.subtle.exportKey("jwk", pair.privateKey),
-    ]),
-  );
-  return yield* decodeStoredKey({
-    publicJwk: exported[0],
-    privateJwk: exported[1],
-  }).pipe(
-    Effect.mapError(
-      (cause) => new DpopKeyError({ message: "This browser's key is not a P-256 key.", cause }),
-    ),
-  );
-});
-
 export const layer = Layer.effect(
   Dpop,
   Effect.gen(function* () {
-    const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, StoredKey);
+    const store = yield* DpopKeyStore;
     const signature = yield* Signature.Signature;
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
+    const loading = yield* Semaphore.make(1);
+    let loaded: DpopProof.DpopProofKey | undefined;
 
-    const stored = yield* store.get(KEY).pipe(Effect.orElseSucceed(Option.none));
-    const key = Option.isSome(stored) ? stored.value : yield* generate;
-    if (Option.isNone(stored)) {
-      yield* store
-        .set(KEY, key)
-        .pipe(
-          Effect.mapError(
-            (cause) => new DpopKeyError({ message: "Could not save this browser's key.", cause }),
-          ),
-        );
-    }
-    const cryptoKey = yield* subtle("Could not load this browser's key.", () =>
-      crypto.subtle.importKey("jwk", key.privateJwk, ES256, false, ["sign"]),
+    const fromStore = Effect.mapError(
+      (cause: { readonly message: string }) => new DpopKeyError({ message: cause.message, cause }),
     );
-    const privateKey = yield* Signature.privateKeyFromCryptoKey(
-      Signature.ecdsaP256,
-      cryptoKey,
-    ).pipe(
-      Effect.mapError(
-        (cause) => new DpopKeyError({ message: "Could not load this browser's key.", cause }),
+
+    const load = Effect.gen(function* () {
+      const stored = yield* store.get.pipe(fromStore);
+      const pair = Option.isSome(stored)
+        ? stored.value
+        : // Not extractable: the private half can sign and nothing can read it out.
+          yield* subtle("Could not create this browser's key.", () =>
+            crypto.subtle.generateKey(ES256, false, ["sign", "verify"]),
+          );
+      if (Option.isNone(stored)) yield* store.set(pair).pipe(fromStore);
+      const invalid = Effect.mapError(
+        (cause) => new DpopKeyError({ message: "This browser's key is not a P-256 key.", cause }),
+      );
+      const publicJwk = yield* subtle("Could not read this browser's public key.", () =>
+        crypto.subtle.exportKey("jwk", pair.publicKey),
+      ).pipe(Effect.flatMap((jwk) => decodePublicJwk(jwk).pipe(invalid)));
+      const privateKey = yield* Signature.privateKeyFromCryptoKey(
+        Signature.ecdsaP256,
+        pair.privateKey,
+      ).pipe(invalid);
+      return {
+        publicJwk,
+        sign: (signingInput) =>
+          signature
+            .sign(privateKey, signingInput)
+            .pipe(
+              Effect.mapError(
+                (cause) => new DpopProof.DpopProofError({ message: "Could not sign.", cause }),
+              ),
+            ),
+      } satisfies DpopProof.DpopProofKey;
+    });
+
+    // Read on first use, so a store that fails then is asked again by the next proof instead
+    // of stopping the worker. One at a time: two readers finding no key would make two.
+    const proofKey = loading.withPermits(1)(
+      Effect.suspend(() =>
+        loaded === undefined
+          ? Effect.tap(load, (key) => Effect.sync(() => void (loaded = key)))
+          : Effect.succeed(loaded),
       ),
     );
-    const proofKey: DpopProof.DpopProofKey = {
-      publicJwk: key.publicJwk,
-      sign: (signingInput) =>
-        signature
-          .sign(privateKey, signingInput)
-          .pipe(
-            Effect.mapError(
-              (cause) => new DpopProof.DpopProofError({ message: "Could not sign.", cause }),
-            ),
-          ),
-    };
 
     return Dpop.of({
       createProof: Effect.fn("Dpop.createProof")(
         function* (input) {
-          return yield* DpopProof.createProof({ ...input, key: proofKey });
+          return yield* DpopProof.createProof({ ...input, key: yield* proofKey });
         },
         Effect.provideService(SecureRandom.SecureRandom, random),
         Effect.provideService(Digest.Digest, digest),
-        Effect.mapError(
-          (cause) => new DpopKeyError({ message: "Could not prove this browser's key.", cause }),
+        Effect.mapError((cause) =>
+          cause._tag === "DpopKeyError"
+            ? cause
+            : new DpopKeyError({ message: "Could not prove this browser's key.", cause }),
         ),
       ),
     });

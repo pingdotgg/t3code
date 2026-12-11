@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 
-import type { NetRequestRule } from "./WebExtension.ts";
+import type { NetRequestRule, WebExtensionApi } from "./WebExtension.ts";
 
 // What an agent may load in the user's browser, decided here and never by the environment.
 
@@ -84,6 +84,45 @@ const PRIVATE_NETWORK_FILTERS = [
 const RULES_PER_TAB = 64;
 const firstRuleId = (browserTabId: number) => 10_000 + (browserTabId % 30_000) * RULES_PER_TAB;
 
+// A rule that names no kinds of request skips `main_frame`, the tab's own navigation, so a
+// page could send its tab to the router. These are the kinds every browser knows.
+const RESOURCE_TYPES = [
+  "main_frame",
+  "sub_frame",
+  "stylesheet",
+  "script",
+  "image",
+  "font",
+  "object",
+  "xmlhttprequest",
+  "ping",
+  "csp_report",
+  "media",
+  "websocket",
+  "other",
+];
+
+/** The browser's own list where it gives one, which names kinds only it has. */
+export const networkResourceTypes = (
+  netRequest: NonNullable<WebExtensionApi["declarativeNetRequest"]>,
+): ReadonlyArray<string> => {
+  const known = Object.values(netRequest.ResourceType ?? {});
+  return known.includes("main_frame") && known.includes("sub_frame") ? known : RESOURCE_TYPES;
+};
+
+/**
+ * Whether this browser can serve the environment. Without `declarativeNetRequest`, as in
+ * Safari, nothing keeps a page off this machine's network, and only an environment that is
+ * already on this machine loses nothing by that.
+ */
+export const canServe = (
+  environment: { readonly loopbackShared: boolean },
+  api: Pick<WebExtensionApi, "declarativeNetRequest">,
+) => environment.loopbackShared || api.declarativeNetRequest !== undefined;
+
+export const CANNOT_SERVE =
+  "This browser cannot keep an agent's tab off your local network, so it only works with T3 Code running on this computer.";
+
 export const privateNetworkRuleIds = (browserTabId: number) =>
   PRIVATE_NETWORK_FILTERS.map((_, index) => firstRuleId(browserTabId) + index);
 
@@ -91,10 +130,13 @@ export const privateNetworkRuleIds = (browserTabId: number) =>
  * Blocks one tab's requests to this machine and its network, whatever the page there asks
  * for. `judgePage` only sees the address the agent names, not what the page then loads.
  */
-export const privateNetworkRules = (browserTabId: number): ReadonlyArray<NetRequestRule> =>
+export const privateNetworkRules = (
+  browserTabId: number,
+  resourceTypes: ReadonlyArray<string> = RESOURCE_TYPES,
+): ReadonlyArray<NetRequestRule> =>
   PRIVATE_NETWORK_FILTERS.map((urlFilter, index) => ({
     id: firstRuleId(browserTabId) + index,
     priority: 1,
     action: { type: "block" },
-    condition: { tabIds: [browserTabId], urlFilter },
+    condition: { tabIds: [browserTabId], urlFilter, resourceTypes },
   }));

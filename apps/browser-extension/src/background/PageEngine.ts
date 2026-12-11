@@ -49,6 +49,7 @@ export const fromPageResult = (
       new AutomationFailure({ tag: "PreviewAutomationTargetNotEditableError", message }),
     );
   }
+  if (failure === "moved") return Effect.fail(movedFailure);
   if (failure === "not-found") {
     return Effect.fail(
       new AutomationFailure({
@@ -66,6 +67,29 @@ export const fromPageResult = (
     }),
   );
 };
+
+/**
+ * A tab and the site its thread was admitted to. The check that admits a request reads the
+ * tab's address, and the page can leave before the request runs, so each command carries the
+ * origin and the document it lands in refuses it when its own differs.
+ */
+export interface PageTarget {
+  readonly tabId: number;
+  /** As `location.origin` reads it: `"null"` for a blank tab. */
+  readonly origin: string;
+}
+
+/** `location.origin` of a page whose address has no origin of its own. */
+export const OPAQUE_ORIGIN = "null";
+
+/** The document a command reached is not of the site its request was admitted for. */
+export const movedFailure = new AutomationFailure({
+  tag: "PreviewAutomationExecutionError",
+  message: "The tab went to another site before this ran. Take a snapshot and try again.",
+  detail: { moved: true },
+});
+
+export const isMoved = (failure: AutomationFailure) => failure === movedFailure;
 
 export interface PointerInput {
   readonly action: "click" | "hover";
@@ -140,25 +164,26 @@ export class PageEngine extends Context.Service<
   {
     readonly operations: ReadonlyArray<PreviewAutomationOperation>;
     readonly run: (
-      tabId: number,
+      page: PageTarget,
       command: PageCommand,
     ) => Effect.Effect<PageSuccess, AutomationFailure>;
     readonly pointer: (
-      tabId: number,
+      page: PageTarget,
       input: PointerInput,
     ) => Effect.Effect<void, AutomationFailure>;
-    readonly insertText: (tabId: number, text: string) => Effect.Effect<void, AutomationFailure>;
+    readonly insertText: (page: PageTarget, text: string) => Effect.Effect<void, AutomationFailure>;
     readonly press: (
-      tabId: number,
+      page: PageTarget,
       key: string,
       modifiers: ReadonlyArray<string>,
     ) => Effect.Effect<void, AutomationFailure>;
+    /** Fails rather than return pixels that may not be the tab's own. */
     readonly screenshot: (
-      tabId: number,
-      page: PageSuccess,
+      page: PageTarget,
+      size: PageSuccess,
     ) => Effect.Effect<Screenshot, AutomationFailure>;
     readonly evaluate: (
-      tabId: number,
+      page: PageTarget,
       expression: string,
       awaitPromise: boolean,
     ) => Effect.Effect<unknown, AutomationFailure>;

@@ -13,7 +13,14 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 /** The name of the `runtime.Port` the popup opens to the service worker. */
 export const POPUP_PORT_NAME = "t3-popup";
 
-export const PopupConnection = Schema.Literals(["connecting", "connected", "offline", "revoked"]);
+export const PopupConnection = Schema.Literals([
+  "connecting",
+  "connected",
+  "offline",
+  "revoked",
+  /** This browser cannot safely serve the environment, as Safari cannot one on another machine. */
+  "unsupported",
+]);
 export type PopupConnection = typeof PopupConnection.Type;
 
 const { clientId: _clientId, ...originApprovalFields } = ExternalBrowserOriginApproval.fields;

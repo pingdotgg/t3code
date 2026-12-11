@@ -21,6 +21,7 @@ import * as Socket from "effect/socket/Socket";
 import { Automation } from "./Automation.ts";
 import { Dpop } from "./Dpop.ts";
 import { PageEngine } from "./PageEngine.ts";
+import { canServe } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
 import { call, WebExtension } from "./WebExtension.ts";
 import {
@@ -192,7 +193,8 @@ export const layer = Layer.effect(
         browserName: browser.browserName,
         os: browser.os,
         loopbackShared: environment.loopbackShared,
-        supportedOperations: engine.operations,
+        // None, where this browser cannot protect the user from the environment's pages.
+        supportedOperations: canServe(environment, api) ? engine.operations : [],
       });
 
       const answer = Effect.fnUntraced(function* (request: PreviewAutomationRequest) {
@@ -244,7 +246,7 @@ export const layer = Layer.effect(
             yield* answer(message.request).pipe(Effect.ignore, Effect.forkScoped);
             return;
           case "originDecision":
-            return yield* automation.decide(message.approvalId, message.decision);
+            return yield* automation.decide(message.approvalId, message.decision, environmentId);
         }
       });
 

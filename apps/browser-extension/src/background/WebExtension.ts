@@ -30,7 +30,11 @@ export interface NetRequestRule {
   readonly id: number;
   readonly priority: number;
   readonly action: { readonly type: "block" };
-  readonly condition: { readonly tabIds: ReadonlyArray<number>; readonly urlFilter: string };
+  readonly condition: {
+    readonly tabIds: ReadonlyArray<number>;
+    readonly urlFilter: string;
+    readonly resourceTypes: ReadonlyArray<string>;
+  };
 }
 
 export interface WebExtensionApi {
@@ -72,6 +76,8 @@ export interface WebExtensionApi {
     readonly onDetach: BrowserEvent<[source: unknown, reason: string]>;
   };
   readonly declarativeNetRequest?: {
+    /** Every kind of request this browser's rules can name. */
+    readonly ResourceType?: Readonly<Record<string, string>>;
     updateSessionRules(options: {
       removeRuleIds?: ReadonlyArray<number>;
       addRules?: ReadonlyArray<NetRequestRule>;
