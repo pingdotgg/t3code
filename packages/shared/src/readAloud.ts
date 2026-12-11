@@ -2,8 +2,10 @@ import type { Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
-import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
+import { markdownMathRanges, mayContainMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -11,7 +13,9 @@ import {
 } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+// Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectives).freeze();
+const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
 const SENTENCE_END = /[.!?؟۔…:;。！？：；]["'”’)\]]*$/u;
@@ -426,10 +430,9 @@ export function readAloudSpeech(
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
-  const tree =
-    speakMath && mayContainMath(markdown)
-      ? parseMarkdownWithMath(markdown)
-      : parser.parse(markdown);
+  const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
+  const tree = used.parse(markdown);
+  used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
   block(tree);
   return { text, sources, blocks, formulas, named };
