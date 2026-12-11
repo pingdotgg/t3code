@@ -1105,6 +1105,8 @@ export const RelayRegisterLiveActivityEndpoint = HttpApiEndpoint.post(
 ).annotate(OpenApi.Summary, "Register a Live Activity push token");
 
 export const RelayAgentActivitySnapshotResponse = Schema.Struct({
+  // Only widget snapshots carry identities for active rows beyond the display limit.
+  hiddenActiveThreadKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   aggregate: Schema.NullOr(RelayAgentActivityAggregateState),
 });
 export type RelayAgentActivitySnapshotResponse = typeof RelayAgentActivitySnapshotResponse.Type;

@@ -12,8 +12,9 @@ import * as RelayDb from "../db.ts";
 const asEffects = (value: object): unknown =>
   new Proxy(value, {
     get(target, key) {
-      if (key === Symbol.iterator) {
-        return () => Effect.promise(() => target as PromiseLike<unknown>)[Symbol.iterator]();
+      if (key === Symbol.iterator || key === "pipe") {
+        const query = Effect.promise(() => target as PromiseLike<unknown>);
+        return key === "pipe" ? query.pipe.bind(query) : query[Symbol.iterator].bind(query);
       }
       const member: unknown = Reflect.get(target, key);
       if (typeof member !== "function") return member;

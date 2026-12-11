@@ -8,10 +8,15 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 const decodePreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentAwarenessPreferences),
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...RelayAgentAwarenessPreferences.fields,
+      unmutedAtByThread: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+  ),
 );
 
-export function parsePreferences(value: string): RelayAgentAwarenessPreferences | null {
+export function parsePreferences(value: string) {
   return Option.getOrNull(decodePreferences(value));
 }
 

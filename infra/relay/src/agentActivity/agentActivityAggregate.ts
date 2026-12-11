@@ -116,6 +116,10 @@ export function preferenceReplayBaseline(
   return { ...current, activities };
 }
 
+export function isActiveAt(state: RelayAgentActivityState, nowMs: number): boolean {
+  return !isTerminalPhase(state) && !isExpiredAgentActivityState(state, nowMs);
+}
+
 export function makeAggregateState(input: {
   readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
@@ -125,9 +129,7 @@ export function makeAggregateState(input: {
   const visibleStates = input.activeStates.filter(
     (row) => !isMutedForDevice(input.mutedThreadKeys, row),
   );
-  const activeStates = visibleStates.filter(
-    (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
-  );
+  const activeStates = visibleStates.filter((state) => isActiveAt(state, input.nowMs));
   if (activeStates.length === 0) {
     if (
       input.terminalState !== null &&

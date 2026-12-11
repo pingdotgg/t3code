@@ -1106,7 +1106,11 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       response && preferences
         ? {
             ...response,
-            aggregate: filterMutedActivitySnapshot(response.aggregate, preferences.mutedThreadKeys),
+            aggregate: filterMutedActivitySnapshot(
+              response.aggregate,
+              preferences.mutedThreadKeys,
+              response.hiddenActiveThreadKeys,
+            ),
           }
         : null;
     if (!isNewestRead()) {

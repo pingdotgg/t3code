@@ -18,6 +18,35 @@ const preferences = {
 };
 
 describe("Devices", () => {
+  it.effect("records the device's unmute time and preserves it on registration replay", () =>
+    Effect.gen(function* () {
+      const { db, layer } = yield* makePgliteRelayDb;
+      const devices = yield* Effect.service(Devices.Devices).pipe(
+        Effect.provide(Devices.layer.pipe(Layer.provide(layer))),
+      );
+      const register = (mutedThreadKeys: string[]) =>
+        devices.register({
+          userId: "user",
+          registration: {
+            deviceId: "phone",
+            platform: "android",
+            androidApiLevel: 36,
+            label: "Phone",
+            preferences: { ...preferences, mutedThreadKeys },
+          },
+        });
+      yield* register(["a", "b"]);
+      yield* register(["b"]);
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* TestClock.adjust("1 minute");
+      yield* register(["b"]);
+      const [device] = yield* Effect.promise(() => db.select().from(relayMobileDevices));
+      expect(device?.preferencesJson).toMatchObject({
+        mutedThreadKeys: ["b"],
+        unmutedAtByThread: { a: at },
+      });
+    }),
+  );
   it.effect("prunes devices that stayed unreachable for 30 days, with their Live Activity", () =>
     Effect.gen(function* () {
       const now = Date.parse("2026-06-01T00:00:00.000Z");

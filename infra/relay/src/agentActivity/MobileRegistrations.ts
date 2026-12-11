@@ -1,5 +1,6 @@
 import { parsePreferences } from "./agentActivityAlerts.ts";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
+import { isActiveAt, makeAggregateState } from "./agentActivityAggregate.ts";
 import type {
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
@@ -117,16 +118,25 @@ const make = Effect.gen(function* () {
           : undefined;
         const activeStates = yield* rows.listForUser({ userId: input.userId });
         const now = yield* DateTime.now;
-        return {
-          aggregate: makeAggregateState({
-            activeStates,
-            mutedThreadKeys: target
-              ? parsePreferences(target.preferences_json)?.mutedThreadKeys
-              : undefined,
-            terminalState: null,
-            nowMs: now.epochMilliseconds,
-          }),
-        };
+        const mutedThreadKeys = target
+          ? parsePreferences(target.preferences_json)?.mutedThreadKeys
+          : undefined;
+        const aggregate = makeAggregateState({
+          activeStates,
+          mutedThreadKeys,
+          terminalState: null,
+          nowMs: now.epochMilliseconds,
+        });
+        if (!aggregate || aggregate.activeCount <= aggregate.activities.length)
+          return { aggregate };
+        const excluded = new Set(mutedThreadKeys);
+        for (const row of aggregate.activities)
+          excluded.add(deviceThreadKey(row.environmentId, row.threadId));
+        const hiddenActiveThreadKeys = activeStates
+          .filter((row) => isActiveAt(row, now.epochMilliseconds))
+          .map((row) => deviceThreadKey(row.environmentId, row.threadId))
+          .filter((key) => !excluded.has(key));
+        return { aggregate, hiddenActiveThreadKeys };
       },
     ),
     unregisterDevice: Effect.fn("relay.mobile_registrations.unregister_device")(function* (input) {

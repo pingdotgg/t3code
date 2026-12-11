@@ -311,7 +311,11 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     const response = await fetchAgentActivitySnapshot(current);
     const snapshot = response && {
       ...response,
-      aggregate: filterMutedActivitySnapshot(response.aggregate, readPreferences().mutedThreadKeys),
+      aggregate: filterMutedActivitySnapshot(
+        response.aggregate,
+        readPreferences().mutedThreadKeys,
+        response.hiddenActiveThreadKeys,
+      ),
     };
     if (!isCurrent() || read !== widgetSnapshotReads) return undefined;
     if (snapshot) {

@@ -1934,7 +1934,12 @@ function threadRowMenu(input: {
     });
   }
   if (!context.settlementSupported) {
-    return layout({ direct: [...direct, ARCHIVE], reorder, pin, secondary: [...title, DELETE] });
+    return layout({
+      direct: [...direct, ARCHIVE],
+      reorder,
+      pin,
+      secondary: [...title, ...deviceMute, ...mute, DELETE],
+    });
   }
   if (input.variant === "slim") {
     return layout({

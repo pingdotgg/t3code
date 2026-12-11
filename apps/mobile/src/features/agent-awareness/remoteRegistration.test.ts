@@ -835,10 +835,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }).pipe(Effect.provide(relay));
     });
 
-    it.effect.each([1, 5])(
+    it.effect.each([1, 5, 6, 7])(
       "keeps the full widget count when %i of five displayed rows are muted",
       (mutedCount) => {
-        const rows = Array.from({ length: 5 }, (_, index) => ({
+        const rows = Array.from({ length: 7 }, (_, index) => ({
           ...aggregate.activities[0]!,
           threadId: String(index) as ThreadId,
         }));
@@ -847,8 +847,11 @@ describe("makeRelayDeviceRegistrationRequest", () => {
             aggregate: {
               ...aggregate,
               activeCount: 7,
-              activities: rows,
+              activities: rows.slice(0, 5),
             },
+            hiddenActiveThreadKeys: rows
+              .slice(5)
+              .map((row) => JSON.stringify(["env-1", row.threadId])),
           }),
         );
         vi.mocked(loadPreferences).mockResolvedValue({
@@ -862,11 +865,14 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           yield* refreshActiveLiveActivityRemoteRegistration();
           expect(publishWidgetMock).toHaveBeenLastCalledWith({
             kind: "snapshot",
-            aggregate: {
-              ...aggregate,
-              activeCount: 7 - mutedCount,
-              activities: rows.slice(mutedCount),
-            },
+            aggregate:
+              mutedCount === 7
+                ? null
+                : {
+                    ...aggregate,
+                    activeCount: 7 - mutedCount,
+                    activities: rows.slice(mutedCount, 5),
+                  },
           });
         }).pipe(Effect.provide(relay));
       },

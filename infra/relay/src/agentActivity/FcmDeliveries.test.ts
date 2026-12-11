@@ -334,6 +334,49 @@ describe("Android delivery routing", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
+  it.effect(
+    "keeps a hidden restored completion quiet and delivers its later completion once",
+    () => {
+      const h = harness();
+      const old = { ...state, phase: "completed" as const };
+      h.current.state = old;
+      h.current.otherStates = Array.from({ length: 5 }, (_, i) => ({
+        ...secondState,
+        threadId: ThreadId.make(String(i)),
+      }));
+      h.current.target.preferences_json = encodeJson({
+        ...preferences,
+        unmutedAtByThread: {
+          [JSON.stringify([state.environmentId, state.threadId])]: state.updatedAt,
+        },
+      });
+      return Effect.gen(function* () {
+        const delivery = yield* FcmDeliveries.FcmDeliveries;
+        yield* delivery.process({ ...h.job, state: null, replay: true, restoredRows: [] });
+        h.current.otherStates.pop();
+        yield* delivery.process({ ...h.job, state: old });
+        expect(h.sent.every((message) => !message.alert)).toBe(true);
+        const next = { ...old, updatedAt: "1970-01-01T00:00:01.000Z" };
+        h.current.state = next;
+        yield* delivery.process({
+          ...h.job,
+          state: null,
+          replay: true,
+          restoredRows: aggregateFor([old]).activities,
+        });
+        yield* delivery.process({
+          ...h.job,
+          state: null,
+          replay: true,
+          restoredRows: aggregateFor([next]).activities,
+        });
+        yield* delivery.process({ ...h.job, state: next });
+        yield* delivery.process({ ...h.job, state: next });
+        expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
+
   it.effect("registration replay establishes a baseline without alerting", () => {
     const h = harness();
     h.current.state = { ...state, phase: "waiting_for_approval" };

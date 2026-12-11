@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import { and, eq } from "drizzle-orm";
 import {
   RelayAgentActivityAggregateRow,
@@ -226,6 +227,14 @@ const make = Effect.gen(function* () {
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
+      const canAlertAfterUnmute = (
+        row: Pick<RelayAgentActivityState, "phase" | "updatedAt" | "threadId" | "environmentId">,
+      ) => {
+        if (row.phase !== "completed" && row.phase !== "failed") return true;
+        const cutoff =
+          preferences.unmutedAtByThread?.[deviceThreadKey(row.environmentId, row.threadId)];
+        return !cutoff || Date.parse(row.updatedAt) > Date.parse(cutoff);
+      };
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate =
@@ -284,11 +293,13 @@ const make = Effect.gen(function* () {
             }
           }
           alert = androidAlertForAggregate({
-            previousAggregate,
+            previousAggregate: {
+              activities: previousAggregate.activities.filter(canAlertAfterUnmute),
+            },
             nextAggregate: {
               ...aggregate,
-              activities: aggregate.activities.filter((row) =>
-                allowedEnvironments.has(row.environmentId),
+              activities: aggregate.activities.filter(
+                (row) => allowedEnvironments.has(row.environmentId) && canAlertAfterUnmute(row),
               ),
             },
             preferences: preferences,
@@ -297,6 +308,7 @@ const make = Effect.gen(function* () {
         } else if (
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
+          canAlertAfterUnmute(state) &&
           state.updatedAt === job.state.updatedAt &&
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
@@ -353,7 +365,13 @@ const make = Effect.gen(function* () {
             previousAggregate,
             displayedAggregate,
             job.restoredThreadKeys,
-            job.restoredRows ??
+            // The durable cutoff already silences pre-unmute completions. A replay may
+            // read a newer terminal row before its notification job has run.
+            job.restoredRows?.filter(
+              (row) =>
+                (row.phase !== "completed" && row.phase !== "failed") ||
+                !preferences.unmutedAtByThread?.[deviceThreadKey(row.environmentId, row.threadId)],
+            ) ??
               (job.restoredThreadKeys
                 ? displayedAggregate?.activities.filter(
                     (row) =>

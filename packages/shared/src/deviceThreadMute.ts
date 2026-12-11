@@ -18,20 +18,24 @@ export function withThreadMute(
 export function filterMutedActivitySnapshot(
   aggregate: RelayAgentActivityAggregateState | null,
   keys: ReadonlyArray<string> | undefined,
+  hiddenActiveThreadKeys?: ReadonlyArray<string>,
 ): RelayAgentActivityAggregateState | null {
   if (!aggregate || !keys?.length) return aggregate;
+  const muted = new Set(keys);
   const activities = aggregate.activities.filter(
-    (row) => !keys.includes(deviceThreadKey(row.environmentId, row.threadId)),
+    (row) => !muted.has(deviceThreadKey(row.environmentId, row.threadId)),
   );
-  if (activities.length === aggregate.activities.length) return aggregate;
-  // The relay counts all active threads but only sends the first few rows.
-  const mutedActiveCount = aggregate.activities.filter(
-    (row) =>
-      row.phase !== "completed" &&
-      row.phase !== "failed" &&
-      keys.includes(deviceThreadKey(row.environmentId, row.threadId)),
-  ).length;
-  const activeCount = Math.max(0, aggregate.activeCount - mutedActiveCount);
+  const isActive = (row: (typeof activities)[number]) =>
+    row.phase !== "completed" && row.phase !== "failed";
+  const hiddenCount = aggregate.activeCount - aggregate.activities.filter(isActive).length;
+  // Older relays omit hidden identities. Count only hidden work that cannot be among the local mutes.
+  const possibleHiddenMutes = muted.size - (aggregate.activities.length - activities.length);
+  const hiddenUnmuted = hiddenActiveThreadKeys
+    ? hiddenActiveThreadKeys.filter((key) => !muted.has(key)).length
+    : Math.max(0, hiddenCount - possibleHiddenMutes);
+  const activeCount = activities.filter(isActive).length + hiddenUnmuted;
+  if (activeCount === aggregate.activeCount && activities.length === aggregate.activities.length)
+    return aggregate;
   if (!activities.length) return activeCount ? { ...aggregate, activities, activeCount } : null;
   const newest = activities.reduce((a, b) => (a.updatedAt >= b.updatedAt ? a : b));
   const subtitle = activeCount
