@@ -29,8 +29,6 @@ export const CloudSpeechKeys = Schema.Struct({
   xai: Schema.Boolean,
   openrouter: Schema.optionalKey(Schema.Boolean),
   elevenlabs: Schema.optionalKey(Schema.Boolean),
-  /** The cloud transcription route accepts PCM16 audio. */
-  supportsPcm16: Schema.optionalKey(Schema.Boolean),
 });
 export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
 
@@ -291,8 +289,11 @@ const SupportedSpeechStatus = Schema.Struct({
   supportsStreaming: Schema.Boolean,
   supportsBufferedStreaming: Schema.optionalKey(Schema.Boolean),
   supportsModelLinking: Schema.optionalKey(Schema.Boolean),
-  /** Transcription and the live stream accept PCM16 audio and the stream's `partialText` choice. */
-  supportsPcm16: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The live `SPEECH_STREAM_PATH` socket reads `audioEncoding: "pcm16"` and `partialText: false` in
+   * its start message. Uploads are separate: the environment's `voicePcm16` capability covers them.
+   */
+  supportsStreamPcm16: Schema.optionalKey(Schema.Boolean),
   supportsTranslation: Schema.Boolean,
   languages: Schema.optionalKey(Schema.Array(Schema.String)),
   supportsLanguageDetection: Schema.optionalKey(Schema.Boolean),

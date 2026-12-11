@@ -132,11 +132,18 @@ export class VoiceInputSession {
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
 
   setOwnerFocused(ownerKey: string, focused: boolean): void {
-    if (this.snapshot.focusedOwners.has(ownerKey) === focused) return;
+    // A draft the user left never sends on its own; its transcript still lands in it.
+    const dropsSend = !focused && this.pendingSend?.ownerKey === ownerKey;
+    if (dropsSend) this.pendingSend = null;
+    if (this.snapshot.focusedOwners.has(ownerKey) === focused && !dropsSend) return;
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
-    this.publish({ ...this.snapshot, focusedOwners });
+    this.publish({
+      ...this.snapshot,
+      focusedOwners,
+      pendingSendOwnerKey: this.pendingSend?.ownerKey ?? null,
+    });
   }
 
   cancel(ownerKey: string | null): void {
