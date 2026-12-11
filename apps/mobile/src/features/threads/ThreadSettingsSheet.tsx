@@ -300,15 +300,15 @@ type ThreadSettingsSessionProps = {
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
-  readonly prompt: string;
-  readonly onPromptChange: (prompt: string) => void;
+  readonly prompt?: string;
+  readonly onPromptChange?: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly onSelectModel: (option: ModelOption) => void;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
-  readonly runtimeMode: RuntimeMode;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly runtimeMode?: RuntimeMode;
+  readonly onUpdateRuntimeMode?: (mode: RuntimeMode) => void;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -329,9 +329,9 @@ type ThreadSettingsSessionValue = {
   readonly pendingHiddenKeys: ReadonlySet<string>;
   readonly manageHidden: boolean;
   readonly setManageHidden: (value: boolean) => void;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtimeMode: RuntimeMode | null;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly onUpdateRuntimeMode: ((mode: RuntimeMode) => void) | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -521,13 +521,14 @@ function ThreadSettingsSessionProvider(
   const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
   // A staged prompt rewrites the draft text it was made from; if that text changes while the
   // sheet is open (outbox recovery appends a message), the rewrite is dropped, not saved over it.
+  const currentPrompt = props.prompt ?? "";
   const [stagedPrompt, setStagedPrompt] = useState<{
     readonly source: string;
     readonly prompt: string;
   } | null>(null);
   const pendingPrompt =
-    stagedPrompt !== null && stagedPrompt.source === props.prompt ? stagedPrompt.prompt : null;
-  const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
+    stagedPrompt !== null && stagedPrompt.source === currentPrompt ? stagedPrompt.prompt : null;
+  const displayedPrompt = pendingModel ? (pendingPrompt ?? currentPrompt) : currentPrompt;
 
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
@@ -535,12 +536,26 @@ function ThreadSettingsSessionProvider(
   const isDisplayed = (option: ModelOption) =>
     pendingModel ? option.key === pendingModel.key : isApplied(option);
 
-  const displayedDescriptors = pendingModel
+  const rawDisplayedDescriptors = pendingModel
     ? resolveProviderOptionDescriptors({
         capabilities: pendingModel.capabilities,
         selections: pendingModel.selection.options,
       })
     : props.optionDescriptors;
+  const displayedDescriptors =
+    props.onPromptChange === undefined
+      ? rawDisplayedDescriptors.map((descriptor) => {
+          if (descriptor.type !== "select" || !descriptor.promptInjectedValues?.length) {
+            return descriptor;
+          }
+          const injected = new Set(descriptor.promptInjectedValues);
+          const { promptInjectedValues: _ignored, ...rest } = descriptor;
+          return {
+            ...rest,
+            options: descriptor.options.filter((option) => !injected.has(option.id)),
+          };
+        })
+      : rawDisplayedDescriptors;
   const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
   const appliedModel =
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
@@ -577,10 +592,10 @@ function ThreadSettingsSessionProvider(
         appliedRuntimeModeChoices,
       )
     : appliedRuntimeModeChoices;
-  const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
-    props.runtimeMode,
-    runtimeModeChoices,
-  );
+  const compatibleRuntimeMode =
+    props.runtimeMode === undefined
+      ? null
+      : compatibleRuntimeModeForChoices(props.runtimeMode, runtimeModeChoices);
 
   const hasLegacyModels = props.providerGroups.some((group) =>
     group.models.some((model) => model.isLegacy),
@@ -596,11 +611,15 @@ function ThreadSettingsSessionProvider(
       }
       void Haptics.selectionAsync();
       props.onSelectModel(pendingModel);
-      if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
+      if (props.onPromptChange && pendingPrompt !== null && pendingPrompt !== currentPrompt) {
         props.onPromptChange(pendingPrompt);
       }
       // The sheet previews the staged model's runtime; Save keeps what it showed.
-      if (compatibleRuntimeMode !== props.runtimeMode) {
+      if (
+        props.onUpdateRuntimeMode &&
+        compatibleRuntimeMode !== null &&
+        compatibleRuntimeMode !== props.runtimeMode
+      ) {
         props.onUpdateRuntimeMode(compatibleRuntimeMode);
       }
     }
@@ -618,11 +637,11 @@ function ThreadSettingsSessionProvider(
             value,
           )
         : null;
-    if (descriptor?.type === "select") {
+    if (descriptor?.type === "select" && props.onPromptChange) {
       if (!change) return;
       if (change.prompt !== displayedPrompt) {
         if (pendingModel) {
-          setStagedPrompt({ source: props.prompt, prompt: change.prompt });
+          setStagedPrompt({ source: currentPrompt, prompt: change.prompt });
         } else {
           props.onPromptChange(change.prompt);
         }
@@ -1082,73 +1101,91 @@ function ThreadSettingsOptionsItem(props: {
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
 
+  const showRuntime = session.onUpdateRuntimeMode !== undefined && session.runtimeMode !== null;
+  const hasOptions = session.displayedDescriptors.length > 0 || showRuntime;
+
   return (
     <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
       <ChatGptSharingStatus provider={selectedProvider} />
-      <Text className="px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted">
-        <T>Options</T>
-      </Text>
-      <Animated.View
-        className="mx-4 overflow-hidden rounded-2xl bg-grouped-card"
-        layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-      >
-        {session.displayedDescriptors.map((descriptor) => {
-          if (descriptor.type === "select") {
-            return (
-              <Animated.View
-                key={descriptor.id}
-                entering={
-                  props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
-                }
-                exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-                layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-              >
-                <DisclosureRow
-                  label={descriptor.label}
-                  value={
-                    session.promptTraits.ultrathinkPromptControlled &&
-                    descriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                      ? "Ultrathink"
-                      : getProviderOptionCurrentLabel(
-                          descriptor,
-                          session.displayedModelSelection,
-                          session.reportedModelSelection,
-                        )
+      {hasOptions ? (
+        <>
+          <Text className="px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted">
+            <T>Options</T>
+          </Text>
+          <Animated.View
+            className="mx-4 overflow-hidden rounded-2xl bg-grouped-card"
+            layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+          >
+            {session.displayedDescriptors.map((descriptor, index) => {
+              const isLast = !showRuntime && index === session.displayedDescriptors.length - 1;
+              if (descriptor.type === "select") {
+                return (
+                  <Animated.View
+                    key={descriptor.id}
+                    entering={
+                      props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
+                    }
+                    exiting={
+                      props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined
+                    }
+                    layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+                  >
+                    <DisclosureRow
+                      isLast={isLast}
+                      label={descriptor.label}
+                      value={
+                        session.promptTraits.ultrathinkPromptControlled &&
+                        descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                          ? "Ultrathink"
+                          : getProviderOptionCurrentLabel(
+                              descriptor,
+                              session.displayedModelSelection,
+                              session.reportedModelSelection,
+                            )
+                      }
+                      onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
+                    />
+                  </Animated.View>
+                );
+              }
+              return (
+                <Animated.View
+                  key={descriptor.id}
+                  entering={
+                    props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
                   }
-                  onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
+                  exiting={
+                    props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined
+                  }
+                  layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+                >
+                  <SwitchRow
+                    isLast={isLast}
+                    label={descriptor.label}
+                    value={descriptor.currentValue ?? false}
+                    onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
+                  />
+                </Animated.View>
+              );
+            })}
+            {showRuntime ? (
+              <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+                <DisclosureRow
+                  isLast
+                  label={gt({ context: "agent permission mode setting" })`Runtime`}
+                  value={(() => {
+                    const label = session.runtimeModeChoices.find(
+                      (choice) => choice.mode === session.runtimeMode,
+                    )?.label;
+                    return label === undefined ? undefined : m(label);
+                  })()}
+                  onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
                 />
               </Animated.View>
-            );
-          }
-          return (
-            <Animated.View
-              key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-            >
-              <SwitchRow
-                label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
-              />
-            </Animated.View>
-          );
-        })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <DisclosureRow
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
-          />
-        </Animated.View>
-      </Animated.View>
+            ) : null}
+          </Animated.View>
+        </>
+      ) : null}
 
       <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
         {gt({ context: "section heading for the model catalog" })`Catalog`}
@@ -1339,7 +1376,7 @@ function ThreadSettingsChoiceContent(props: {
             selected: choice.mode === session.runtimeMode,
             onPress: () => {
               void Haptics.selectionAsync();
-              session.onUpdateRuntimeMode(choice.mode);
+              session.onUpdateRuntimeMode?.(choice.mode);
               props.onSelected();
             },
           })),

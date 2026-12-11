@@ -21,6 +21,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { decodeJsonResult } from "../schemaJson.ts";
+import { parseUrl } from "../url.ts";
 
 /** What one command printed, and how it ended. */
 export interface ControlPlaneResult {
@@ -603,6 +604,70 @@ export function classifyEnsureLogLine(
   }
   if (mode === "new" && lower.includes("starting")) {
     return { stage: "creating", message: "Starting new sandbox…" };
+  }
+  return null;
+}
+
+/** Extracts a pairing link and its HTTP origin from `sbx up --pair` or `sbx pair` output. */
+export function extractPairingUrl(
+  output: string,
+): { readonly pairingUrl: string; readonly httpBaseUrl: string } | null {
+  const lineMatch = /^Pairing URL:\s*(\S+)/m.exec(output);
+  let pairingUrl = lineMatch?.[1]?.trim() ?? null;
+  if (!pairingUrl) {
+    const appLinkMatch = /t3code:\/\/pair\?[^\s"'<>]*\bpairingUrl=([^\s"'<>&]+)/.exec(output);
+    if (appLinkMatch?.[1]) {
+      try {
+        pairingUrl = decodeURIComponent(appLinkMatch[1]);
+      } catch {
+        pairingUrl = appLinkMatch[1];
+      }
+    }
+  }
+  if (!pairingUrl) {
+    const urlMatch = /(https?:\/\/[^\s"'<>]+\/pair(?:#|\?)[^\s"'<>]+)/.exec(output);
+    if (urlMatch?.[1]) {
+      pairingUrl = urlMatch[1];
+    }
+  }
+  if (!pairingUrl) return null;
+
+  const parsed = parseUrl(pairingUrl);
+  if (!parsed) return null;
+  return {
+    pairingUrl,
+    httpBaseUrl: `${parsed.origin}/`,
+  };
+}
+
+/** Extracts the sandbox working directory printed in `sbx up` output (e.g. `(branch → /work/repo)`). */
+export function extractWorkdirFromUpOutput(output: string): string | null {
+  const match = /\((?:[^→\n]+)\s*→\s*(\/[^\s)]+)\)/.exec(output);
+  return match?.[1]?.trim() || null;
+}
+
+/** Recognizes untrusted or changed `.sbxctl` repo config errors emitted by local `sbx`. */
+export function parseUntrustedRepoConfig(
+  output: string,
+): { readonly file: string; readonly changed: boolean } | null {
+  const changedMatch =
+    /this repo has a sandbox config,\s*([^,\n]+),\s*that changed since you trusted it/i.exec(
+      output,
+    );
+  if (changedMatch?.[1]) {
+    return { file: changedMatch[1].trim(), changed: true };
+  }
+  const untrustedMatch =
+    /this repo has a sandbox config,\s*([^,\n]+),\s*that this machine has not been told to trust/i.exec(
+      output,
+    );
+  if (untrustedMatch?.[1]) {
+    return { file: untrustedMatch[1].trim(), changed: false };
+  }
+  const noteMatch =
+    /this repo's sandbox config\s*\(([^)]+)\)\s*is not trusted on this machine/i.exec(output);
+  if (noteMatch?.[1]) {
+    return { file: noteMatch[1].trim(), changed: false };
   }
   return null;
 }

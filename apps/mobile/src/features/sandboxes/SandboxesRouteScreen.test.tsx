@@ -284,10 +284,10 @@ describe("SandboxesRouteScreen", () => {
       buttons[index]!.click();
     });
 
-  it("asks for a control plane before anything else", async () => {
+  it("asks for a host or control plane before anything else", async () => {
     mocks.host = null;
     await render();
-    expect(container.textContent).toContain("No control plane set");
+    expect(container.textContent).toContain("Sandboxes unavailable");
     await press("Set control plane");
     expect(mocks.navigate).toHaveBeenCalledWith("SettingsSandboxControlPlane");
   });
@@ -297,9 +297,17 @@ describe("SandboxesRouteScreen", () => {
     expect(container.textContent).toContain("api-fix");
     expect(container.textContent).toContain("team · acme/api");
     expect(container.textContent).toContain("Awake · 2h");
-    expect(container.textContent).toContain("Asleep");
+    expect(container.textContent).toContain("Sleeping sandboxes");
+    expect(container.textContent).not.toContain("docs");
     expect(container.textContent).toContain("From sbxctl on MacBook.");
     expect(container.textContent).toContain("modal · 2 sandboxes");
+
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
+    expect(container.textContent).toContain("docs");
+    expect(container.textContent).toContain("Asleep");
   });
 
   it("narrows the list to the chosen state", async () => {
@@ -307,6 +315,7 @@ describe("SandboxesRouteScreen", () => {
     await press("Show Asleep");
     expect(container.textContent).toContain("docs");
     expect(container.textContent).not.toContain("api-fix");
+    expect(container.textContent).not.toContain("Sleeping sandboxes");
   });
 
   it("wakes a sleeping sandbox through the host, then opens a new thread in it", async () => {
@@ -316,6 +325,10 @@ describe("SandboxesRouteScreen", () => {
       sandboxName: "docs",
     });
     await render();
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
     await press("Wake & open");
     expect(mocks.openSandbox).toHaveBeenCalledWith({
       hostEnvironmentId: hostId,
@@ -381,19 +394,63 @@ describe("SandboxesRouteScreen", () => {
     });
   });
 
-  it("asks for a control plane when none is set", async () => {
+  it("shows unavailable state when sbxctl and control plane are absent", async () => {
     mocks.status = {
       data: status({ available: false, sandboxes: [], profiles: [] }),
       error: null,
       isPending: false,
     };
     await render();
-    expect(container.textContent).toContain("No control plane set");
+    expect(container.textContent).toContain("Sandboxes unavailable");
     expect(container.textContent).toContain("Control plane: Not set");
     expect(
       [...container.querySelectorAll("button")].find((b) => b.textContent === "New sandbox")
         ?.disabled,
     ).toBe(true);
+  });
+
+  it("saves or resets the device default profile preference on a local sbxctl host", async () => {
+    mocks.status = {
+      data: status({
+        defaultProfile: "team",
+        profiles: [
+          {
+            name: "team",
+            provider: "modal",
+            sandboxCount: 2,
+            plugins: [],
+            isDefault: true,
+            source: null,
+            shared: true,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+          {
+            name: "gpu",
+            provider: "exe",
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: false,
+            source: null,
+            shared: true,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+    await press("gpu");
+    expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "gpu" });
+
+    mocks.defaultProfileOverride = "gpu";
+    await render();
+    await press("Host default");
+    expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "" });
   });
 
   it("talks to the control plane itself when one is set", async () => {
@@ -414,6 +471,10 @@ describe("SandboxesRouteScreen", () => {
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
       input: { name: "api-fix", profile: "team" },
     });
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
     await press("Wake & open");
     expect(mocks.openSandbox).toHaveBeenCalledWith({
       hostEnvironmentId: CONTROL_PLANE_SANDBOX_HOST,
@@ -498,5 +559,40 @@ describe("SandboxesRouteScreen", () => {
     );
     await act(async () => toggleButton!.click());
     expect(container.textContent).toContain("teammate-box");
+  });
+
+  it("puts the signed-in user's sandboxes first, shows summary counts, and toggles sleeping sandboxes", async () => {
+    mocks.status = {
+      data: status({
+        sandboxes: [
+          sandbox({ name: "alex-awake", owner: "alex", status: "awake" }),
+          sandbox({ name: "ada-awake", owner: "ada", status: "awake" }),
+          sandbox({ name: "alex-asleep", owner: "alex", status: "asleep" }),
+          sandbox({ name: "ada-asleep", owner: "ada", status: "asleep" }),
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+
+    const initialText = container.textContent ?? "";
+    expect(initialText).toContain("Your sandboxes");
+    expect(initialText).toContain("1 awake · 1 asleep");
+    expect(initialText).toContain("All sandboxes");
+    expect(initialText).toContain("2 awake · 4 total");
+    expect(initialText.indexOf("ada-awake")).toBeLessThan(initialText.indexOf("alex-awake"));
+    expect(initialText).toContain("ada (you)");
+    expect(initialText).not.toContain("ada-asleep");
+    expect(initialText).not.toContain("alex-asleep");
+
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
+    const expandedText = container.textContent ?? "";
+    expect(expandedText).toContain("ada-asleep");
+    expect(expandedText).toContain("alex-asleep");
+    expect(expandedText.indexOf("ada-asleep")).toBeLessThan(expandedText.indexOf("alex-asleep"));
   });
 });

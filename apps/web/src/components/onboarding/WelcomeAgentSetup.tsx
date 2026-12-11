@@ -13,6 +13,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { parseCodexCliAuthorizationRequest } from "@t3tools/shared/codexAuthHandoff";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import type { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -845,10 +846,35 @@ function StepBody({
   const { copyToClipboard, isCopied } = useCopyToClipboard({ onCopy: () => onMark("opened") });
   const [pending, setPending] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
+  const receivingCallbackRef = useRef<string | null>(null);
   const done = status === "done";
   const current = status === "current";
   const flowId = auth?.flowId ?? null;
   const disabled = !canSetUp || pending;
+
+  const activeBrowserUrl =
+    auth?.interaction?.type === "browser" &&
+    auth.interaction.acceptsCallback === true &&
+    flowId !== null &&
+    typeof window !== "undefined" &&
+    window.desktopBridge?.receiveProviderAuthCallback !== undefined &&
+    parseCodexCliAuthorizationRequest(auth.interaction.url) !== null &&
+    readProviderAuthCallbackMode(environmentId) === "client"
+      ? auth.interaction.url
+      : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the desktop loopback callback listener when the active sign-in URL changes or unmounts
+  useEffect(() => {
+    if (activeBrowserUrl === null) return;
+    return () => {
+      if (receivingCallbackRef.current === activeBrowserUrl) {
+        receivingCallbackRef.current = null;
+      }
+      void window.desktopBridge
+        ?.cancelProviderAuthCallback(activeBrowserUrl)
+        .catch(() => undefined);
+    };
+  }, [activeBrowserUrl]);
 
   const send = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     setPending(true);
@@ -863,10 +889,42 @@ function StepBody({
   };
 
   const unopenedMessage = gt`Could not open the sign-in page. Copy the link and open it in your browser.`;
+  const handleDesktopCodexCallback = async (url: string, activeFlowId: string) => {
+    const receive = window.desktopBridge?.receiveProviderAuthCallback;
+    if (!receive) return;
+    if (receivingCallbackRef.current === url) {
+      openSignInPage(url).catch(() => {
+        setError(unopenedMessage);
+        setUnopenedUrl(url);
+      });
+      return;
+    }
+    receivingCallbackRef.current = url;
+    onMark("opened");
+    let callbackUrl: string;
+    try {
+      callbackUrl = await receive(url);
+    } catch {
+      if (receivingCallbackRef.current === url) {
+        receivingCallbackRef.current = null;
+        setError(gt`Could not finish sign-in automatically. Paste the redirect URL below.`);
+      }
+      return;
+    }
+    if (receivingCallbackRef.current !== url) return;
+    receivingCallbackRef.current = null;
+    await send(() =>
+      complete({ environmentId, input: { instanceId, flowId: activeFlowId, callbackUrl } }),
+    );
+  };
   // Opens the page in the click itself and moves on once it opened; a consent the server asks for follows.
   const openPage = (url: string) => {
     setError(null);
     setUnopenedUrl(null);
+    if (activeBrowserUrl === url && flowId !== null) {
+      void handleDesktopCodexCallback(url, flowId);
+      return;
+    }
     openSignInPage(url).then(
       () => onMark("opened"),
       () => {
@@ -1124,7 +1182,12 @@ function StepBody({
     }
     case "pasteCode": {
       const host = step.host ?? gt`the sign-in page`;
-      const title = <StepTitle done={done}>{gt`Paste the code`}</StepTitle>;
+      const isRedirectUrl = step.via.type === "complete" && provider.driver !== "claudeAgent";
+      const title = (
+        <StepTitle done={done}>
+          {isRedirectUrl ? gt`Paste the redirect URL` : gt`Paste the code`}
+        </StepTitle>
+      );
       if (!current || flowId === null) return title;
       const via = step.via;
       const submit = (code: string) =>
@@ -1146,7 +1209,13 @@ function StepBody({
       return (
         <>
           {title}
-          <StepText>{gt`${{ host }} shows a code when you finish. Paste it here.`}</StepText>
+          <StepText>
+            {isRedirectUrl ? (
+              <T>If the final localhost page does not load, paste its full URL here.</T>
+            ) : (
+              gt`${{ host }} shows a code when you finish. Paste it here.`
+            )}
+          </StepText>
           {via.type === "respond" && via.fields.length !== 1 ? (
             <ProviderAuthCredentialsForm
               fields={via.fields}
@@ -1168,7 +1237,9 @@ function StepBody({
             />
           ) : (
             <CodeForm
-              placeholder={gt`Code from ${{ host }}`}
+              placeholder={
+                isRedirectUrl ? gt`Paste the URL from the sign-in tab` : gt`Code from ${{ host }}`
+              }
               disabled={disabled || auth?.phase === "verifying"}
               onSubmit={submit}
             />

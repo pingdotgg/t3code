@@ -3036,6 +3036,9 @@
   "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "fcfd9931dae568c4": "Connectez un environnement pour modifier ses paramètres.",
   "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
+  "254a0df29d26ca17": "Mixte",
+  "61ad7fa297ff3a99": "Fil parent",
+  "effee9f78fa526f7": "Modèle de discussion annexe",
   "5f4e3704eb9ccb53": [
     "Cette connexion peut afficher les paramètres de ",
     ["environment"],
@@ -3048,6 +3051,8 @@
   ],
   "3a062e698b951ddc": "Projet indisponible",
   "7f82a2bdd249e4f9": "Utiliser les valeurs par défaut",
+  "f6f00e5300ebc331": ["Modèle par défaut pour ", ["command"], "."],
+  "206e19cffe82596f": "Utiliser le modèle du fil parent",
   "8a0d63098b57730b": "Espace de travail par défaut",
   "87116d3aa4641da2": "Autorisations par défaut",
   "6e01051c277edcf0": "Affichage progressif des réponses",
@@ -3183,6 +3188,7 @@
   "5d74dca3617f2818": "sur l’appareil",
   "c2e01983b55f8e79": "comptes des fournisseurs",
   "7575ab5ac39016f6": "authentification",
+  "d5770a4391a2fd5a": "modèle de discussion annexe",
   "c51b91f33e09ec5c": "espace de travail par défaut",
   "732ee0e54c1a3a7a": "autorisations par défaut",
   "be92b27f88d00bca": "affichage progressif des réponses",
@@ -11019,6 +11025,8 @@
   "0e3ca59c02131255": "Impossible de démarrer le bac à sable ou de s’y connecter.",
   "259e16a6497d937d": "Le bac à sable n’est pas devenu prêt avec une connexion.",
   "2892a5efade0c31d": ["Impossible de se connecter au bac à sable via ", ["connect"], "."],
+  "0196c2d433f429e6": "Impossible de s’appairer avec le bac à sable.",
+  "c688aa5199d013a6": "Ce bac à sable n’est accessible qu’en SSH, ce qui nécessite l’app de bureau.",
   "7b2ead993a617194": [
     "Délai dépassé en attendant la fin de la synchronisation de ",
     ["sandbox"],
@@ -12470,11 +12478,17 @@
   "4d00506a478cd809": ["Ouverture de ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Connexion des bacs à sable",
   "cf0b5031d2a9d150": "Construction de l’image",
-  "abdb5035aaad52e6": "Aucun plan de contrôle défini",
-  "f50af8292bcf77a5": "Les sandboxes sont gérées par un plan de contrôle sbxctl. Définissez-en un pour voir et créer des sandboxes.",
+  "12c70e223844650d": "Bacs à sable indisponibles",
+  "c29b7d7a555dcc92": "Connectez un ordinateur sur lequel sbxctl est installé ou définissez un plan de contrôle pour voir et créer des bacs à sable.",
   "425dce3c09a657fa": "Définir le plan de contrôle",
   "f23b399f584c9f2c": "Rechercher des bacs à sable",
   "c28f6f46000ec2b3": "Effacer la recherche de bacs à sable",
+  "d391461d07ee0338": "Les vôtres éveillés",
+  "cc72186521e66f7e": "Les vôtres en veille",
+  "ad724c9dffb3d12a": "Autres éveillés",
+  "6cc0832099e8a29d": "Autres en veille",
+  "00f15881481a736f": "Éveillé",
+  "841b636f251131b3": "En veille",
   "3be138755f6c4fa3": "Impossible de synchroniser les sessions",
   "1b8575f68cffd90d": "Sessions partagées",
   "ec84a10f17acbc3f": ["Les sessions partagées ne sont pas activées sur ", ["host"], "."],
@@ -12487,6 +12501,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (vous)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12525,9 +12540,15 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Les sandboxes sont gérées par un plan de contrôle sbxctl. Définissez-en un ci-dessous.",
+  "8c83be0bee1feb7c": [
+    "Installez sbxctl sur ",
+    ["host"],
+    " ou définissez un plan de contrôle ci-dessous."
+  ],
+  "823905fc2947168e": "Vos sandboxes",
+  "b0105d82868e39b1": "Résumé des sandboxes",
+  "f6d4c0412ecfa239": [["label"], " : ", ["count"]],
   "cc61c0e08d01bcfe": "Tous",
-  "00f15881481a736f": "Éveillé",
   "aa1e798abc8cc7a3": "En veille",
   "0a56d4f8d0c138ec": [
     "Depuis le plan de contrôle à l’adresse ",
@@ -12537,12 +12558,17 @@
   "0e43a6852405d1c6": ["Depuis sbxctl sur ", ["host"], "."],
   "dd638e9b16d7b036": "Aucun bac à sable pour l’instant. Créez-en un avec le bouton plus.",
   "4abe0d7d7b26c7cb": "Aucun bac à sable ne correspond.",
+  "0fb9626a6e5b9e55": "Aucun sandbox S3 Code éveillé correspondant.",
+  "f0bc21284defc61a": "Aucun sandbox S3 Code éveillé. Dépliez les sandboxes en veille ci-dessous pour en réveiller un.",
   "dc5365059eab8cc0": "Aucun sandbox S3 Code correspondant.",
   "73444e9c399b24df": "Aucun sandbox S3 Code pour l’instant. Dépliez tous les sandboxes ci-dessous pour voir ceux qui existent.",
+  "08da5d8377be28ca": "Sandboxes en veille",
   "a1eba088d4f3ef15": "Tous les sandboxes",
   "83d621e31d8dfac2": "Autres sandboxes",
   "a1d2775efd66601b": ["Plan de contrôle (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Hôte (", ["profile"], ")"],
   "d29f134184d3b261": "Par défaut du plan de contrôle",
+  "59bb1df5fea8512b": "Par défaut de l’hôte",
   "31f6640060479991": ["Actuellement ", ["profile"]],
   "7af0441a9655e8f1": "Un plan de contrôle crée et exécute des bacs à sable pour votre équipe, de sorte qu’aucune de vos machines n’a besoin de sbxctl ni d’identifiants cloud.",
   "8353ba60651988db": ["Actions pour ", ["sandbox"]],
@@ -12557,6 +12583,33 @@
     ]
   ],
   "dd931219f0070815": "Chargement des bacs à sable…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " éveillés ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en veille"
+  ],
+  "a30a80d4e77657e4": "Tous les sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " éveillés ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " au total"
+  ],
   "0afbfa6d032d1318": "Le nom du bac à sable doit comporter 63 caractères au maximum.",
   "615087e769d9d056": "Utilisez des lettres minuscules, des chiffres et des tirets (commencez et terminez par une lettre ou un chiffre).",
   "fccab7a4e9f470f9": ["Impossible de mettre ", ["sandbox"], " en veille"],
@@ -12931,6 +12984,10 @@
   "a8d3f1c412a28aa6": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " sur ", ["count"]],
   "a71ffae963a09dca": "Sélectionnez un paramètre",
+  "2dd5f96004e752b0": "Paramètre verrouillé",
+  "455a5c8753fb3d98": "Cette connexion n’est pas autorisée à modifier les paramètres.",
+  "59e9d368216dbf97": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
+  "22c957b2e2915779": "Utilisez le filtre ci-dessus pour sélectionner un environnement connecté.",
   "d7b41088e0164ff1": "Faites glisser un élément ici pour le masquer.",
   "e350a6fa48c9b2f8": "Faites glisser un élément ici.",
   "98394a42ecdf8dd7": ["Déplacer ", ["item"], " plus tôt"],

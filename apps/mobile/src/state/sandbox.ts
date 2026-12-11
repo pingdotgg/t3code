@@ -61,6 +61,7 @@ import { fetch as expoFetch, type FetchRequestInit } from "expo/fetch";
 import { msg } from "gt-react-native";
 
 import { environmentCatalog } from "../connection/catalog";
+import { connectPairingUrl } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
 import { uuidv4 } from "../lib/uuid";
@@ -411,9 +412,14 @@ function invalidateDirectSandboxStatus(): void {
 const directSandboxStatusAtom = Atom.make((get) => {
   get(directStatusRevisionAtom);
   get(controlPlaneUrlAtom);
-  return viaControlPlane((controlPlane) =>
-    ControlPlaneSandboxes.status(controlPlane, { fetch: controlPlaneFetch }),
-  ).pipe(Effect.tap((result) => Effect.sync(() => reconcileSandboxStatus(result))));
+  return viaControlPlane(async (controlPlane) => {
+    const [statusResult, signIn] = await Promise.all([
+      ControlPlaneSandboxes.status(controlPlane, { fetch: controlPlaneFetch }),
+      controlPlaneSignIns.state(controlPlane.url).catch(() => null),
+    ]);
+    const currentOwner = signIn?.person?.trim() || signIn?.email?.trim() || null;
+    return currentOwner ? { ...statusResult, currentOwner } : statusResult;
+  }).pipe(Effect.tap((result) => Effect.sync(() => reconcileSandboxStatus(result))));
 }).pipe(Atom.setIdleTTL(2 * 60_000), Atom.withLabel("sandbox:direct-status"));
 
 const directProfileSettingsAtom = Atom.family((profile: string) =>
@@ -658,7 +664,13 @@ export async function streamSandboxEnsure(input: {
     sandboxEnvironment.ensure,
     {
       environmentId: input.environmentId,
-      input: { ...input.rpcInput, ...(controlPlane ? { controlPlane } : {}) },
+      input: {
+        ...input.rpcInput,
+        ...(!controlPlane && input.rpcInput.preferServerSshBridge === undefined
+          ? { preferServerSshBridge: true }
+          : {}),
+        ...(controlPlane ? { controlPlane } : {}),
+      },
       ...(input.signal ? { signal: input.signal } : {}),
       onEvent: (event) => {
         last = event;
@@ -753,6 +765,96 @@ async function rememberSandboxEnvironment(
   await rememberSandboxEnvironments([[environmentId, sandboxName]]);
 }
 
+async function reconnectExistingCatalogEntry(input: {
+  readonly environmentId: EnvironmentId;
+  readonly existingEntry: ConnectionCatalogEntry;
+  readonly labelPrefix: string;
+  readonly retryErrorMessage: string;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<void> {
+  if (!input.existingEntry.enabled) {
+    const enabled = await raceWithAbort(
+      runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.setEnabled,
+        { environmentId: input.environmentId, enabled: true },
+        { label: `${input.labelPrefix}:enable`, reportFailure: false, reportDefect: true },
+      ),
+      input.signal,
+    );
+    if (enabled._tag !== "Success") {
+      if (isAtomCommandInterrupted(enabled) || input.signal?.aborted) {
+        throw new SandboxCancelled({});
+      }
+      throw new Error(commandFailureMessage(enabled, input.retryErrorMessage));
+    }
+    return;
+  }
+  const presentation = environmentPresentations.presentationAtom
+    ? appAtomRegistry.get(environmentPresentations.presentationAtom(input.environmentId))
+    : null;
+  if (presentation?.connection.phase !== "connected") {
+    const retried = await raceWithAbort(
+      runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, input.environmentId, {
+        label: `${input.labelPrefix}:retry`,
+        reportFailure: false,
+        reportDefect: true,
+      }),
+      input.signal,
+    );
+    if (retried._tag !== "Success") {
+      if (isAtomCommandInterrupted(retried) || input.signal?.aborted) {
+        throw new SandboxCancelled({});
+      }
+      throw new Error(commandFailureMessage(retried, input.retryErrorMessage));
+    }
+  }
+}
+
+async function ensureRelayCatalogConnection(input: {
+  readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId?: EnvironmentId;
+  readonly sandboxName: string;
+  readonly labelPrefix: string;
+  readonly registerErrorMessage: string;
+  readonly retryErrorMessage: string;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<void> {
+  const existingEntry = appAtomRegistry
+    .get(environmentCatalog.catalogValueAtom)
+    .entries.get(input.environmentId);
+  if (!existingEntry) {
+    const registered = await raceWithAbort(
+      runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.register,
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({
+            environmentId: input.targetEnvironmentId ?? input.environmentId,
+            label: input.sandboxName,
+          }),
+        }),
+        { label: `${input.labelPrefix}:register-relay`, reportFailure: false, reportDefect: true },
+      ),
+      input.signal,
+    );
+    if (registered._tag !== "Success") {
+      if (isAtomCommandInterrupted(registered) || input.signal?.aborted) {
+        throw new SandboxCancelled({});
+      }
+      throw new Error(commandFailureMessage(registered, input.registerErrorMessage));
+    }
+    return;
+  }
+  await reconnectExistingCatalogEntry({
+    environmentId: input.environmentId,
+    existingEntry,
+    labelPrefix: input.labelPrefix,
+    retryErrorMessage: input.retryErrorMessage,
+    signal: input.signal,
+  });
+}
+
 const inFlightSandboxWakes = new Map<string, Promise<void>>();
 
 async function runWakeExistingSandboxEnvironment(input: {
@@ -771,70 +873,57 @@ async function runWakeExistingSandboxEnvironment(input: {
   });
   const sandboxName = ready.sandboxName ?? input.sandboxName;
 
-  await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
-    label: "sandbox:relay-discovery-refresh",
-    reportFailure: false,
-    reportDefect: false,
-  }).catch(() => undefined);
-
-  const existingEntry = appAtomRegistry
-    .get(environmentCatalog.catalogValueAtom)
-    .entries.get(input.sandboxEnvironmentId);
-  if (!existingEntry) {
-    const registered = await runAtomCommand(
-      appAtomRegistry,
-      environmentCatalog.register,
-      new RelayConnectionRegistration({
-        target: new RelayConnectionTarget({
-          environmentId:
-            (ready.connection.environmentId as EnvironmentId) ?? input.sandboxEnvironmentId,
-          label: sandboxName,
-        }),
-      }),
-      { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
-    );
-    if (registered._tag !== "Success") {
-      throw new Error(
-        commandFailureMessage(
-          registered,
-          m(msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`),
-        ),
-      );
-    }
-  } else if (!existingEntry.enabled) {
-    const enabled = await runAtomCommand(
-      appAtomRegistry,
-      environmentCatalog.setEnabled,
-      { environmentId: input.sandboxEnvironmentId, enabled: true },
-      { label: "sandbox:wake:enable", reportFailure: false, reportDefect: true },
-    );
-    if (enabled._tag !== "Success") {
-      throw new Error(
-        commandFailureMessage(enabled, m(msg("Could not start or connect to the sandbox."))),
-      );
-    }
-  } else {
+  let didRelayWake = false;
+  if (ready.connection.kind === "relay") {
+    await ensureRelayCatalogConnection({
+      environmentId: input.sandboxEnvironmentId,
+      targetEnvironmentId:
+        (ready.connection.environmentId as EnvironmentId) ?? input.sandboxEnvironmentId,
+      sandboxName,
+      labelPrefix: "sandbox:wake",
+      registerErrorMessage: m(
+        msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`,
+      ),
+      retryErrorMessage: m(msg("Could not start or connect to the sandbox.")),
+    });
+    didRelayWake = true;
+  } else if (ready.connection.kind === "pairing") {
     const presentation = environmentPresentations.presentationAtom
       ? appAtomRegistry.get(environmentPresentations.presentationAtom(input.sandboxEnvironmentId))
       : null;
     if (presentation?.connection.phase !== "connected") {
-      const retried = await runAtomCommand(
+      const paired = await runAtomCommand(
         appAtomRegistry,
-        environmentCatalog.retryNow,
-        input.sandboxEnvironmentId,
-        { label: "sandbox:wake:retry", reportFailure: false, reportDefect: true },
+        connectPairingUrl,
+        {
+          pairingUrl: ready.connection.pairingUrl,
+          expectedEnvironmentId: input.sandboxEnvironmentId,
+        },
+        { label: connectPairingUrl.label, reportFailure: false, reportDefect: true },
       );
-      if (retried._tag !== "Success") {
-        throw new Error(
-          commandFailureMessage(retried, m(msg("Could not start or connect to the sandbox."))),
-        );
+      if (paired._tag !== "Success") {
+        throw new Error(commandFailureMessage(paired, m(msg("Could not pair with the sandbox."))));
       }
     }
+  } else {
+    const existingEntry = appAtomRegistry
+      .get(environmentCatalog.catalogValueAtom)
+      .entries.get(input.sandboxEnvironmentId);
+    if (!existingEntry) {
+      throw new Error(
+        m(msg("This sandbox is reachable only over SSH, which needs the desktop app.")),
+      );
+    }
+    await reconnectExistingCatalogEntry({
+      environmentId: input.sandboxEnvironmentId,
+      existingEntry,
+      labelPrefix: "sandbox:wake",
+      retryErrorMessage: m(msg("Could not start or connect to the sandbox.")),
+    });
   }
 
   setDeletedSandboxOverrides([input.sandboxEnvironmentId], false);
   setLiveSandboxName(input.sandboxEnvironmentId, sandboxName);
-  await rememberSandboxEnvironment(input.sandboxEnvironmentId, sandboxName);
 
   const readyAtom = Atom.make((get) => {
     const presentation = environmentPresentations.presentationAtom
@@ -851,10 +940,21 @@ async function runWakeExistingSandboxEnvironment(input: {
       )
     );
   });
-  if (!(await waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS))) {
+  const [, readyOk] = await Promise.all([
+    rememberSandboxEnvironment(input.sandboxEnvironmentId, sandboxName),
+    waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS),
+  ]);
+  if (!readyOk) {
     throw new Error(m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing.`));
   }
 
+  if (didRelayWake) {
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+      label: "sandbox:relay-discovery-refresh",
+      reportFailure: false,
+      reportDefect: false,
+    }).catch(() => undefined);
+  }
   invalidateSandboxStatus(input.hostEnvironmentId, true);
 }
 
@@ -903,43 +1003,52 @@ async function connectAndPrepareSandboxEnvironment(input: {
   const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
   let environmentId = findCatalogEnvironmentForSandboxConnection({
     connection,
+    sandboxName,
     entries,
     usable: environmentIsLive,
   });
+  let didRelayConnect = false;
   if (environmentId === null) {
-    // Made by a control plane and linked to this S3 account: reached through S3 Connect.
-    await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
-      label: "sandbox:relay-discovery-refresh",
-      reportFailure: false,
-      reportDefect: false,
-    });
-    const registered = await raceWithAbort(
-      runAtomCommand(
-        appAtomRegistry,
-        environmentCatalog.register,
-        new RelayConnectionRegistration({
-          target: new RelayConnectionTarget({
-            environmentId: connection.environmentId as EnvironmentId,
-            label: sandboxName,
-          }),
-        }),
-        { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
-      ),
-      signal,
-    );
-    if (registered._tag !== "Success") {
-      throw new Error(
-        commandFailureMessage(
-          registered,
-          m(msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`),
+    if (connection.kind === "relay") {
+      // Made by a control plane and linked to this S3 account: reached through S3 Connect.
+      const targetEnvironmentId = connection.environmentId as EnvironmentId;
+      await ensureRelayCatalogConnection({
+        environmentId: targetEnvironmentId,
+        sandboxName,
+        labelPrefix: "sandbox:connect-relay",
+        registerErrorMessage: m(
+          msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`,
         ),
+        retryErrorMessage: m(msg("Could not start or connect to the sandbox.")),
+        signal,
+      });
+      environmentId = targetEnvironmentId;
+      didRelayConnect = true;
+    } else if (connection.kind === "pairing") {
+      const paired = await raceWithAbort(
+        runAtomCommand(
+          appAtomRegistry,
+          connectPairingUrl,
+          { pairingUrl: connection.pairingUrl },
+          { label: connectPairingUrl.label, reportFailure: false, reportDefect: true },
+        ),
+        signal,
+      );
+      if (paired._tag !== "Success") {
+        if (isAtomCommandInterrupted(paired) || signal?.aborted) {
+          throw new SandboxCancelled({});
+        }
+        throw new Error(commandFailureMessage(paired, m(msg("Could not pair with the sandbox."))));
+      }
+      environmentId = paired.value;
+    } else {
+      throw new Error(
+        m(msg("This sandbox is reachable only over SSH, which needs the desktop app.")),
       );
     }
-    environmentId = connection.environmentId as EnvironmentId;
   }
 
   const connectedEnvironmentId = environmentId;
-  await rememberSandboxEnvironment(connectedEnvironmentId, sandboxName);
   throwIfAborted(signal);
 
   const readyAtom = Atom.make(
@@ -952,8 +1061,19 @@ async function connectAndPrepareSandboxEnvironment(input: {
         AuthOrchestrationOperateScope,
       ),
   );
-  if (!(await raceWithAbort(waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS), signal))) {
+  const [, readyOk] = await Promise.all([
+    raceWithAbort(rememberSandboxEnvironment(connectedEnvironmentId, sandboxName), signal),
+    raceWithAbort(waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS), signal),
+  ]);
+  if (!readyOk) {
     throw new Error(m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing.`));
+  }
+  if (didRelayConnect) {
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+      label: "sandbox:relay-discovery-refresh",
+      reportFailure: false,
+      reportDefect: false,
+    }).catch(() => undefined);
   }
 
   input.onStage?.(m(msg`Opening the workspace in ${{ sandbox: sandboxName }}…`));
@@ -1030,7 +1150,9 @@ export function findLiveSandboxWorkspace(
 
 /** The saved environment that reaches a sandbox: the one remembered for it, else one that matches. */
 export function findSandboxEnvironmentId(input: {
-  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">;
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly profile?: string | null | undefined;
+  };
   readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly sandboxEnvironments: Readonly<Record<string, string>>;
 }): EnvironmentId | null {
@@ -1044,7 +1166,9 @@ export function findSandboxEnvironmentId(input: {
 }
 
 function sandboxConnectedEnvironmentId(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
+  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly profile?: string | null | undefined;
+  },
 ): EnvironmentId | null {
   return findSandboxEnvironmentId({
     sandbox,

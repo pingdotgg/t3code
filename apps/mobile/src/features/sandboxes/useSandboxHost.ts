@@ -16,10 +16,7 @@ export function useSandboxPreferences() {
   return {
     controlPlaneUrl,
     defaultProfile,
-    defaultProfileOverride:
-      normalizeSandboxControlPlaneUrl(controlPlaneUrl) !== null
-        ? defaultProfile.trim() || null
-        : null,
+    defaultProfileOverride: defaultProfile.trim() || null,
     hostEnvironmentId: saved.sandboxHostEnvironmentId,
     sandboxEnvironments: saved.sandboxEnvironments ?? {},
   };

@@ -34,7 +34,10 @@ export function ProjectSandboxProfileSection(props: {
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const { controlPlaneUrl, defaultProfileOverride } = useSandboxPreferences();
   const direct = normalizeSandboxControlPlaneUrl(controlPlaneUrl) !== null;
-  const status = useSandboxStatus(direct ? CONTROL_PLANE_SANDBOX_HOST : environmentId);
+  const status = useSandboxStatus(
+    direct ? CONTROL_PLANE_SANDBOX_HOST : environmentId,
+    !direct && member.workspaceRoot ? { projectCwd: member.workspaceRoot } : {},
+  );
 
   const savedProfile = settings?.sandboxProfile?.trim() || null;
   const profiles = status.data?.profiles ?? [];

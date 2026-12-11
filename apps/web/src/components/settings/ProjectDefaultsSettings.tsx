@@ -23,10 +23,14 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  resolveDefaultModelSettingsPresentation,
+  resolveSideChatModelSettingsPresentation,
+} from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -105,6 +109,25 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     fallbackSelection?.instanceId,
     fallbackSelection?.model,
   );
+  const mixedSideChat = useScopedSettingsMixed(["sideChatModelSelection"]);
+  const sideChatPresentation = resolveSideChatModelSettingsPresentation(
+    {
+      entries,
+      providers,
+      settings,
+    },
+    m,
+  );
+  const sideChatPickerSelection = sideChatPresentation.selection ?? selection;
+  const sideChatEntry = entries.find(
+    (entry) => entry.instanceId === sideChatPickerSelection?.instanceId,
+  );
+  const sideChatModelOptions = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    sideChatPickerSelection?.instanceId,
+    sideChatPickerSelection?.model,
+  );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -122,6 +145,12 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const effortDisabledReason = selection
     ? modelDisabledReason(selection.instanceId, selection.model)
     : null;
+  const sideChatEffortDisabledReason = sideChatPresentation.selection
+    ? modelDisabledReason(
+        sideChatPresentation.selection.instanceId,
+        sideChatPresentation.selection.model,
+      )
+    : null;
 
   const setModel = (value: ModelSelection | null) => {
     const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
@@ -134,6 +163,19 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       return;
     }
     updateSettings({ defaultModelSelection: value });
+  };
+
+  const setSideChatModel = (value: ModelSelection | null) => {
+    const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
+    if (reason) {
+      toastManager.add({
+        type: "error",
+        title: gt`Side chat model not saved`,
+        description: reason,
+      });
+      return;
+    }
+    updateSettings({ sideChatModelSelection: value });
   };
 
   const modelRow = (
@@ -348,6 +390,111 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   ) : null;
 
+  const sideChatModelRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["sideChatModelSelection"]}
+      mixed={mixedSideChat}
+      {...searchableSetting("side-chat-model")}
+      description={
+        isProjectScope
+          ? gt`Default model for side chats (${{ command: "/side" }}) in this project.`
+          : gt`Default model for side chats (${{ command: "/side" }}). Projects can override it.`
+      }
+      status={
+        mixedSideChat
+          ? gt`Defaults differ. Select one environment or choose a shared model to edit effort.`
+          : settings.sideChatModelSelection !== null
+            ? (sideChatPresentation.providerNote ?? sideChatEffortDisabledReason)
+            : null
+      }
+      resetAction={
+        mixedSideChat || settings.sideChatModelSelection !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset side chat model to default`}
+            onClick={() => setSideChatModel(null)}
+          />
+        ) : null
+      }
+      control={
+        sideChatPickerSelection ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            <ProviderModelPicker
+              environmentId={representative?.environmentId ?? null}
+              activeInstanceId={sideChatPickerSelection.instanceId}
+              model={sideChatPickerSelection.model}
+              lockedProvider={null}
+              instanceEntries={entries}
+              modelOptionsByInstance={sideChatModelOptions}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              triggerAriaLabel={gt`Side chat model`}
+              {...(mixedSideChat
+                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
+                : settings.sideChatModelSelection === null
+                  ? {
+                      triggerLabel: gt({
+                        context: "side chat inherits parent thread model",
+                      })`Parent thread`,
+                    }
+                  : {})}
+              getModelDisabledReason={modelDisabledReason}
+              onOpenProviderSetup={(instanceId) => {
+                if (representative)
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId: representative.environmentId, instanceId },
+                  });
+              }}
+              onInstanceModelChange={(instanceId, model) =>
+                setSideChatModel(
+                  pickModelSelection(
+                    mixedSideChat ? null : settings.sideChatModelSelection,
+                    instanceId,
+                    model,
+                  ),
+                )
+              }
+            />
+            {settings.sideChatModelSelection !== null &&
+            sideChatEntry &&
+            !mixedSideChat &&
+            !sideChatPresentation.providerNote &&
+            !sideChatEffortDisabledReason ? (
+              <TraitsPicker
+                provider={sideChatEntry.driverKind}
+                models={sideChatEntry.models}
+                model={sideChatPickerSelection.model}
+                modelOptions={sideChatPickerSelection.options ?? []}
+                allowPromptInjectedEffort={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  setSideChatModel(
+                    createModelSelection(
+                      sideChatPickerSelection.instanceId,
+                      sideChatPickerSelection.model,
+                      options,
+                    ),
+                  )
+                }
+              />
+            ) : null}
+            {isProjectScope && (mixedSideChat || settings.sideChatModelSelection !== null) ? (
+              <Button size="sm" variant="ghost" onClick={() => setSideChatModel(null)}>
+                {gt`Use parent thread`}
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            {mixedSideChat
+              ? gt({ context: "values differ across targets" })`Mixed`
+              : gt`No providers available`}
+          </span>
+        )
+      }
+    />
+  );
+
   return (
     <SettingsSection
       id={category === "source-control" ? "source-control-defaults" : "project-defaults"}
@@ -357,12 +504,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         <>
           {modelRow}
           {fallbackRow}
+          {sideChatModelRow}
           {workspaceRow}
         </>
       ) : category === "general" ? (
         <>
           {modelRow}
           {fallbackRow}
+          {sideChatModelRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}

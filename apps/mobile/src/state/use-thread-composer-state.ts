@@ -111,6 +111,7 @@ import {
   useComposerDraftSettings,
 } from "./use-composer-drafts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { resolveSideChatModelSelection } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -715,6 +716,19 @@ export function useThreadComposerState(input: {
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
+      const sideChatModelSelection =
+        serverConfig?.settings && serverConfig.providers
+          ? (resolveSideChatModelSelection({
+              settings: serverConfig.settings,
+              providers: serverConfig.providers,
+              projectId: thread.projectId,
+              parentModelSelection: modelSelection,
+              managedPolicy: serverConfig.managedPolicy,
+            }) ?? modelSelection)
+          : modelSelection;
+      const sideChatModelUnavailable =
+        selectedEnvironmentRuntime?.connectionState === "connected" &&
+        isModelSelectionUnavailable(serverConfig, sideChatModelSelection, thread.projectId);
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
       } else if (
@@ -726,8 +740,13 @@ export function useThreadComposerState(input: {
           m(msg("Ask a side question")),
           m(msg`Type the question after ${{ command: "/side" }}, then send it.`),
         );
-      } else if (modelUnavailable) {
-        alertModelUnavailable();
+      } else if (sideChatModelUnavailable) {
+        const { title, detail } = describeUnavailableModelSelection(
+          serverConfig,
+          sideChatModelSelection,
+          thread.projectId,
+        );
+        Dialog.alert(title, detail);
       } else {
         startingSideChatRef.current = true;
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
@@ -762,7 +781,7 @@ export function useThreadComposerState(input: {
             },
             {
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-              modelSelection,
+              modelSelection: sideChatModelSelection,
             },
           );
         });

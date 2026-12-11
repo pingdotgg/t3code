@@ -136,6 +136,9 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsThreads: [
     msg({ context: "settings search keyword" })`new threads`,
+    msg({ context: "settings search keyword" })`side chat model`,
+    "/side",
+    "/btw",
     msg({ context: "settings search keyword" })`default workspace`,
     msg({ context: "settings search keyword" })`default permissions`,
     msg({ context: "settings search keyword" })`access`,

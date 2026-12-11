@@ -41,6 +41,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { readQuickThreadMoveActions } from "../state/threadMove";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -177,6 +178,7 @@ export function useThreadActionMenu(input: {
         readCanMoveThreadWorkspace(threadRef.environmentId),
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+      ...readQuickThreadMoveActions(threadRef),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       canLocalArchiveOrDelete: isDeletedSandboxEnvironment(threadRef.environmentId),
     });
@@ -316,6 +318,12 @@ export function useThreadActionMenu(input: {
           return;
         case "move-workspace":
           openThreadWorkspaceDialog(threadRef, "project");
+          return;
+        case "move-to-new-sandbox":
+          readQuickThreadMoveActions(threadRef).moveToNewSandbox();
+          return;
+        case "move-to-local":
+          readQuickThreadMoveActions(threadRef).moveToLocal();
           return;
         case "continue-elsewhere":
           openThreadHandoffDialog(threadRef);

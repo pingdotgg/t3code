@@ -331,6 +331,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
 // One check probes the endpoint, the tunnel edge, and Tailscale, each with its own timeout.
 const CLOUD_CLI_REACHABILITY_TIMEOUT = Duration.seconds(30);
 const CLOUD_CLI_REACHABILITY_WAIT = Duration.seconds(60);
+const CLOUD_CLI_REACHABILITY_INITIAL_RETRY = Duration.seconds(1);
 const CLOUD_CLI_REACHABILITY_RETRY = Duration.seconds(5);
 
 /** Asks the running server to check T3 Connect now. `null` when no server answers. */
@@ -369,14 +370,18 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   const deadline =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(CLOUD_CLI_REACHABILITY_WAIT);
   let last: EnvironmentConnectReachability | null = null;
+  let retryDelayMs = Duration.toMillis(CLOUD_CLI_REACHABILITY_INITIAL_RETRY);
+  const maxRetryDelayMs = Duration.toMillis(CLOUD_CLI_REACHABILITY_RETRY);
   while (true) {
     last = (yield* checkLiveReachability()) ?? last;
     if (last?.status === "reachable") {
       yield* Console.log("✓ S3 Connect is reachable.");
       return;
     }
-    if ((yield* Clock.currentTimeMillis) >= deadline) break;
-    yield* Effect.sleep(CLOUD_CLI_REACHABILITY_RETRY);
+    const remainingMs = deadline - (yield* Clock.currentTimeMillis);
+    if (remainingMs <= 0) break;
+    yield* Effect.sleep(Duration.millis(Math.min(retryDelayMs, remainingMs)));
+    retryDelayMs = Math.min(retryDelayMs * 2, maxRetryDelayMs);
   }
   yield* Console.error(
     formatAlertBox(

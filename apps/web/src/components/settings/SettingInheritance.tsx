@@ -72,13 +72,15 @@ function formatValue(
         ? resolve(msg("Never"))
         : key === "defaultModelSelection"
           ? resolve(msg("Automatic"))
-          : key === "sourceControlWriterModelSelection"
-            ? resolve(msg("Text generation model"))
-            : key === "reviewGuideModelSelection"
-              ? resolve(msg("Source control writer model"))
-              : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? resolve(msg("Inherit"))
-                : resolve(msg("Not set"));
+          : key === "sideChatModelSelection"
+            ? resolve(msg({ context: "side chat inherits parent thread model" })`Parent thread`)
+            : key === "sourceControlWriterModelSelection"
+              ? resolve(msg("Text generation model"))
+              : key === "reviewGuideModelSelection"
+                ? resolve(msg("Source control writer model"))
+                : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
+                  ? resolve(msg("Inherit"))
+                  : resolve(msg("Not set"));
   }
   if (typeof value === "boolean") {
     return value

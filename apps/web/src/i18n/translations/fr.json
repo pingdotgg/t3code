@@ -6644,7 +6644,7 @@
   "7a6ed75e657a1522": ["Could not sleep ", ["sandbox"]],
   "7b32a4b06fd9e3cb": ["Could not remove ", ["sandbox"]],
   "93eae74f5fccb1d9": "Impossible de mettre à jour le profil par défaut du projet",
-  "6eefe1fb6f2e849c": "Définissez un plan de contrôle sbxctl dans Paramètres → Connexions pour exécuter des prompts dans des sandboxes.",
+  "7f9449e313143e67": "Installez sbxctl (sbx) sur cette machine ou définissez un plan de contrôle dans Paramètres → Connexions pour exécuter des prompts dans des sandboxes.",
   "2c3076cfa25ed9a0": "Filter sandboxes by name or repo…",
   "a9878cef2732372c": "Loading sandboxes…",
   "da3dede8cf93aa1f": "No existing sandboxes found.",
@@ -9518,6 +9518,9 @@
   "3ed712b3f567105b": ["Timed out waiting for ", ["sandbox"], " to wake and reconnect."],
   "bf0961c695fa9abd": ["Connecting to ", ["sandbox"], "…"],
   "e4493b004687bf22": "Could not connect to the sandbox through S3 Connect.",
+  "d8fe6cb28e3b437b": "Impossible d’appairer le serveur S3 du sandbox.",
+  "641b8ecc323407d3": "Les connexions SSH directes aux sandboxes nécessitent l’app desktop S3 ou un pont SSH sur l’hôte.",
+  "cb1099dcee5856f7": "Impossible de se connecter au sandbox via SSH.",
   "42642feadb7777d3": ["Timed out waiting for ", ["sandbox"], " to finish syncing with S3 Code."],
   "83d7ce716d22f134": ["Opening workspace in ", ["sandbox"], "…"],
   "ee5149db6b68b1c9": "Could not open workspace inside sandbox.",
@@ -12109,6 +12112,7 @@
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
   "ca4a81232e0343af": "Impossible d’envoyer le message de la discussion annexe.",
+  "46e0523f51328645": "Impossible de définir le modèle de la discussion annexe.",
   "31cc4741c77c0b87": "Impossible de reconnecter l’environnement",
   "652f4d960cad23e0": "Échec de la reconnexion.",
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
@@ -16035,6 +16039,81 @@
     ]
   ],
   "095a31bac63ac346": "Impossible de mettre à jour la pull request du fil",
+  "a1b5f83ffbb4488e": [["name"], " · ", ["count"], " éveillés"],
+  "888bfa36a90a813d": [["name"], " · ", ["count"], " en veille"],
+  "d391461d07ee0338": "Les vôtres éveillés",
+  "cc72186521e66f7e": "Les vôtres en veille",
+  "ad724c9dffb3d12a": "Autres éveillés",
+  "6cc0832099e8a29d": "Autres en veille",
+  "841b636f251131b3": "En veille",
+  "53ae11ac35051433": ["+", ["count"], " de plus"],
+  "7303eaeee297fbde": [["count"], " profils supplémentaires"],
+  "a7fa3bb3284419c4": "Non attribué",
+  "cc29cd0f294179a7": [["count"], " autres"],
+  "e4ff9b0ebc822f42": [["count"], " autres propriétaires"],
+  "4bbdb48e7742a221": "Résumé d’utilisation des sandboxes",
+  "658534028671706c": "Répartition du parc de sandboxes",
+  "ec55161ac4c7dfa0": "Votre utilisation par profil",
+  "15fc37720137f585": "Utilisation par profil",
+  "97cda14b7007f80e": "Utilisation par propriétaire",
+  "18a36ea7c8bc7242": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " éveillés · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en veille"
+  ],
+  "6b0d119273a66742": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " awake"
+  ],
+  "bf28f455bf534fed": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " en veille"
+  ],
+  "d27f13e1e62caffb": "Non attribué",
+  "e2f5a3551c85ac34": "Vous",
+  "e172813d7825cf96": "Vos sandboxes",
+  "a3226c7be149fd1b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " éveillés · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en veille · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " au total"
+  ],
+  "cb2edce0a1f6d5de": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "à vous"
+  ],
+  "7059f70c6c1f11ef": "Résumé des sandboxes",
+  "272cb9ff13423c15": "Votre utilisation par profil",
+  "41e557a2ecb45671": "Utilisation par profil",
+  "8aeb38eaaf478461": "Utilisation par propriétaire",
   "ab9278401b3b4279": "Could not open sandbox in S3 Code.",
   "723b6f4ff6c104f9": ["[", ["sandbox"], "] Connecté"],
   "b8fadd4556c35e3f": ["[", ["sandbox"], "] Échec : ", ["message"]],
@@ -16090,7 +16169,7 @@
   "54a91ff60df73f67": "S’exécute sur",
   "5a615a173e022cf5": [["provider"], " (par défaut)"],
   "a4750a3eb36ba966": "Auto-generated",
-  "1bd07a721bce8312": "Définissez un plan de contrôle sbxctl dans Paramètres → Connexions pour gérer les sandboxes.",
+  "04ed9d96e283f1ab": "Installez sbxctl (sbx) sur la machine hôte ou définissez un plan de contrôle dans Paramètres → Connexions pour gérer les sandboxes.",
   "e08ada22db96e51a": "All profiles",
   "b0e0f67d06da93f3": "Filter sandboxes by name, repo, branch, or host…",
   "bfb6b05cbfb38d0b": "Sandboxes breadcrumb",
@@ -16100,12 +16179,12 @@
   "946196e49bad6204": "Settled",
   "115c69de3202f664": "Ouvrir",
   "43de9f0b791ff4ad": "Wake & open",
-  "6b0d119273a66742": [
+  "c217f072b5063a41": [
     {
       "i": 1,
       "v": "v"
     },
-    " awake"
+    " à vous"
   ],
   "123b9a210fa706f6": [
     {
@@ -16124,7 +16203,7 @@
   "9373e4c5f815e074": "Create & Open",
   "8bcd0f32c3c5f3cb": "Host environment unavailable",
   "2b0571830e74a12e": "Connect to your local S3 Code server to inspect and manage sbxctl sandboxes.",
-  "b1566a8314c68318": "Aucun plan de contrôle défini",
+  "e411adc1b6582447": "Sandboxes indisponibles",
   "ab2fb70fb25a6084": "Could not load sandboxes",
   "a65ad03dda72be9a": "Tous",
   "7b73f00a26375b95": "Awake",
@@ -16135,10 +16214,15 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
+  "14ae2f2ccf650496": "Aucun sandbox S3 Code éveillé correspondant",
+  "81ea8f169f0c1566": "Aucun sandbox S3 Code éveillé",
   "ea179ff1e04ed6ec": "Aucun sandbox S3 Code correspondant",
   "97cbae43346cb767": "Aucun sandbox S3 Code pour l’instant",
+  "b04be5034ece14d9": "Ajustez vos filtres d’état, de profil ou de recherche, ou dépliez les sandboxes en veille ci-dessous.",
+  "3ed4626417bc29a6": "Tous les sandboxes S3 Code sont actuellement en veille. Dépliez les sandboxes en veille ci-dessous pour en réveiller un, ou créez un nouveau sandbox.",
   "f18c284be48f4d78": "Ajustez vos filtres d’état, de profil ou de recherche, ou dépliez tous les sandboxes ci-dessous.",
   "e55e20a8faa776a2": "Les sandboxes créés dans S3 Code apparaissent ici. Dépliez tous les sandboxes ci-dessous pour voir ceux qui existent.",
+  "ad33f07280234bae": "Sandboxes en veille",
   "46ba1456cee8b681": "Autres sandboxes",
   "3b1b3fa4b0e42003": "Configured profiles",
   "affaa9baf4210546": "Par défaut",
@@ -18085,7 +18169,6 @@
   "9ccdc3db777ed5db": ["Modifier le raccourci de ", ["command"], " : ", ["shortcut"]],
   "5cc061b32f25fe0a": "Non attribué",
   "8ef4d5c2e49aae58": ["Raccourci clavier de ", ["command"]],
-  "a7fa3bb3284419c4": "Non attribué",
   "4f66e4567e415898": ["Actions pour ", ["command"]],
   "d5c70a1cfaa5abc5": "Retirer l’attribution",
   "86f7e91122095bfc": "Supprimer",
@@ -18498,6 +18581,7 @@
   "ac497701853768ee": [["provider"], " est désactivé."],
   "200ff55eaf23c2f1": [["provider"], " n’est pas disponible."],
   "97c143e17621f8a1": "Modèle par défaut non enregistré",
+  "1cd9f4372ef8cc72": "Modèle de discussion annexe non enregistré",
   "c64ab020a8d1c210": "Modèle",
   "3ff3dc70aa94787d": "Modèle des nouveaux fils de ce projet.",
   "d7aedaf2fd73c419": "Modèle par défaut des nouveaux fils, sélectionné automatiquement. Les projets peuvent le remplacer.",
@@ -18517,6 +18601,20 @@
   "c190142bc3ddfe92": "Modèle de secours",
   "367731ba52fe87d8": "Aucun",
   "c79388eb51b3174d": "Modèle de secours non enregistré",
+  "b9bf694db47c5396": [
+    "Modèle par défaut des discussions annexes (",
+    ["command"],
+    ") dans ce projet."
+  ],
+  "4f6cc2d1aa0ae9dc": [
+    "Modèle par défaut des discussions annexes (",
+    ["command"],
+    "). Les projets peuvent le remplacer."
+  ],
+  "50eb713694629d46": "Réinitialiser le modèle de discussion annexe à la valeur par défaut",
+  "effee9f78fa526f7": "Modèle de discussion annexe",
+  "61ad7fa297ff3a99": "Fil parent",
+  "e38c4b1e00d6b586": "Utiliser le fil parent",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "557c56510769a334": "Autorisations des nouveaux fils de ce projet.",
   "68ed8b9e3bc92b69": "Autorisations par défaut des nouveaux fils. Les projets peuvent les remplacer.",
@@ -19382,13 +19480,16 @@
   "6a4179c7bae88893": "Control plane address",
   "1fadce9b62e9c85a": ["Par défaut du plan de contrôle (", ["profile"], ")"],
   "d29f134184d3b261": "Par défaut du plan de contrôle",
+  "7f2c72f89e74a282": ["Par défaut de sbx local (", ["profile"], ")"],
+  "23da478883566be6": "Par défaut de sbx local",
+  "7239b0de25a475ec": "Réinitialiser le profil de sandbox par défaut sur celui du plan de contrôle",
+  "0caefc022a2bc815": "Réinitialiser le profil de sandbox par défaut sur celui de sbx local",
   "970b485c0df86bbd": "Profile name",
   "f5a3366ca0b6c93a": "Repo (optional, e.g. owner/repo)",
   "25d622ee8e5dcccb": "Default repository",
   "0a5df37990e36fff": "Default provider",
   "6f636ac00e821c61": "Copy settings from",
   "8e8abb7a3fcbbc5d": "From defaults",
-  "7239b0de25a475ec": "Réinitialiser le profil de sandbox par défaut sur celui du plan de contrôle",
   "f6ea082dc45be247": "config file",
   "dd5214c4c465d9af": "control plane",
   "5a61d2e3049f88ed": "Email address",
@@ -19408,6 +19509,8 @@
   "5e903ad8b646ff26": "modifié",
   "4b41a33da0c2c3f6": "fichier",
   "44956ff5c8ae5d77": "Un plan de contrôle sbxctl (https://…) pour gérer les sandboxes ; ils s’ouvrent via S3 Connect. Vide utilise le sbx de cette machine.",
+  "31df6fd624f5f8b4": "Profil par défaut utilisé sur cet appareil lors de la création de sandboxes via ce plan de contrôle.",
+  "b62b00308852e424": "Profil par défaut utilisé sur cet appareil lors de la création de sandboxes avec sbx local.",
   "daf8daec701f0863": "Compte",
   "66d3d4a164c29509": "Asking the control plane…",
   "143062d2804f1bbb": "Connectez-vous sur la page de connexion du plan de contrôle pour utiliser ses profils.",
@@ -19440,7 +19543,6 @@
   "a9259586993dea80": "Creating…",
   "baaf07d893736ec8": "Create",
   "2cc28b97b913cbf2": "Use lowercase letters, digits, and dashes, starting with a letter (max 20 characters).",
-  "31df6fd624f5f8b4": "Profil par défaut utilisé sur cet appareil lors de la création de sandboxes via ce plan de contrôle.",
   "aeb3e97bdc42aa73": "Team",
   "12c36d8a5cf648c7": [
     "Who may sign in to this control plane (plus everyone at ",
@@ -21991,6 +22093,7 @@
   "6a8eb002d70c2a5f": "Modèle par défaut",
   "467875da50db85b7": "nouveau fil projet fournisseur effort de raisonnement",
   "7faaa0f1c83fec5b": "secours agent fournisseur plus de quota nouveaux fils",
+  "9949704fb01c692d": "/side /btw discussion annexe question modèle par défaut fournisseur effort de raisonnement",
   "6d8e3d01a4c7a48f": "nouveau fil mode d’exécution par défaut supervisé approbations acceptation auto des modifications accès complet",
   "07b88f0e514ec75b": "Jeu de couleurs",
   "814fc53dfb629524": "apparence clair sombre système mode",
@@ -23801,5 +23904,69 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "05bf71ae69ca98a6": "Moving thread",
+  "0431042c56e39de5": "Move to new sandbox",
+  "b8069a23ea3a3253": "Move to Local",
+  "c98a67e5a7bdb33c": "Update this environment to move threads.",
+  "4d8417a4100ca5b5": "This connection cannot move threads.",
+  "b5caf58cae2d3522": "Unarchive this thread before moving it.",
+  "8763af0aab4621c6": "Adopt this thread before moving it.",
+  "7f291c3823311bcb": "This thread has already been moved.",
+  "f96b949327d5a868": "This sandbox has been deleted.",
+  "78b95f9faf507ffc": "Stop the active run before moving this thread.",
+  "0030ce3ce7941e36": "Wait for running subagents to finish before moving.",
+  "fba62e6298f56bd7": "A move is already in progress.",
+  "4709f09bd7467edc": "Connect to the sandbox host to create a sandbox.",
+  "57850e682107763f": "Sandboxes require a Git repository.",
+  "255a77b95ad00766": "Exporting thread & workspace…",
+  "dc0e2d4589f7056e": "Transferring workspace…",
+  "a2fd312ab69db091": "Connect to both the source and destination environments.",
+  "0b4bbbd0f489ed24": "Failed to resolve source workspace download URL.",
+  "629958d80ea54a83": ["Failed to download workspace bundle (", ["status"], ")."],
+  "da9abec7ba9eecd1": "Failed to resolve destination workspace upload URL.",
+  "edae31edc327acc4": ["Failed to upload workspace bundle (", ["status"], ")."],
+  "6ed7329ec71e6e6d": ["Creating thread on ", ["target"], "…"],
+  "2ae953835f0f2d24": "Finishing move…",
+  "6430751c55c43fed": ["Moved thread to ", ["target"]],
+  "a887e363146a0d78": "Adjusted branch and model for destination",
+  "4e66b61a59b34a9a": [
+    "Created branch ",
+    ["branch"],
+    " (because ",
+    ["original"],
+    " was unavailable) and switched to ",
+    ["model"],
+    "."
+  ],
+  "7555699d7bf6cc45": ["Created branch ", ["branch"]],
+  "939d8108b58a9db5": [["original"], " was already checked out or diverged on ", ["target"], "."],
+  "34d2ada03b2695a0": ["Switched model to ", ["model"]],
+  "f387cea12357da7f": ["The original model was unavailable on ", ["target"], "."],
+  "db1a287b7a17f297": "Thread details are still loading.",
+  "8592354f03376884": "Creating new sandbox…",
+  "f50bb7c446a241cd": "Sandbox did not return connection details.",
+  "1dd047d7d4829b31": "Add this project to the destination machine first.",
+  "06de4351db626bf8": ["Preparing move to ", ["target"], "…"],
+  "9bc4f99eada51c5f": ["Waking ", ["sandbox"], "…"],
+  "0fa973a14b6cbddb": "Could not move thread.",
+  "c616f442a1ee2caf": ["Could not move thread to ", ["target"]],
+  "97be0bc26acbaf9b": "Could not move thread",
+  "c5619c27e9dc09a0": "An error occurred while moving this thread.",
+  "6b09ba524a29d4d8": ["Moving thread to ", ["target"], "…"],
+  "048a6cff3b1aa177": "Moving thread…",
+  "5cb49a1cc5b20449": ["Sandbox: ", ["name"]],
+  "cc1b01739c39bc0f": "Hide logs",
+  "a2814ff65113a20e": "Show logs",
+  "24eb54605f0410d5": ["Moving to ", ["target"], "…"],
+  "9354693e967bfbfa": "Moving active chat",
+  "047b6be5b2e25b74": "Cancel move",
+  "4aa76404c672d58d": "Move active chat",
+  "d9c113009355e02f": "Move to new sandbox",
+  "d2c769def099a596": "Choose sandbox profile",
+  "2d1a29d4b46f4576": "Add project…",
+  "3c5ace0dc3d6b24a": "Continue on another machine…",
+  "48991bc51e471953": "Collez l’URL de redirection",
+  "a52ac8ccc8ecce75": "Impossible de terminer la connexion automatiquement. Ouvrez le lien et collez l’URL de redirection ici.",
+  "a7aa7cc8ea64b579": "Impossible de terminer la connexion automatiquement. Collez l’URL de redirection ci-dessous."
 }

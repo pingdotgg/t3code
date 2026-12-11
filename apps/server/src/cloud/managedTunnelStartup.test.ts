@@ -5,6 +5,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   retryManagedTunnelRegistration,
+  shouldJitterManagedTunnelRegistration,
   watchManagedTunnelOrigin,
 } from "./managedTunnelStartup.ts";
 
@@ -80,4 +81,49 @@ describe("watchManagedTunnelOrigin", () => {
       expect(result.registeredAtMinute).toEqual([1, 3, 7, 15]);
     }),
   );
+});
+
+describe("shouldJitterManagedTunnelRegistration", () => {
+  it("jitters only legacy pre-confirmation upgrades, not fresh links or woken hosts", () => {
+    expect(
+      shouldJitterManagedTunnelRegistration({
+        startedConfirmed: false,
+        desiredCliLinkMode: "managed",
+        hasRuntimeConfig: true,
+        hasConfirmedOrigin: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldJitterManagedTunnelRegistration({
+        startedConfirmed: false,
+        desiredCliLinkMode: "managed",
+        hasRuntimeConfig: false,
+        hasConfirmedOrigin: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldJitterManagedTunnelRegistration({
+        startedConfirmed: false,
+        desiredCliLinkMode: "managed",
+        hasRuntimeConfig: true,
+        hasConfirmedOrigin: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldJitterManagedTunnelRegistration({
+        startedConfirmed: false,
+        desiredCliLinkMode: "publish_only",
+        hasRuntimeConfig: true,
+        hasConfirmedOrigin: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldJitterManagedTunnelRegistration({
+        startedConfirmed: true,
+        desiredCliLinkMode: "managed",
+        hasRuntimeConfig: true,
+        hasConfirmedOrigin: false,
+      }),
+    ).toBe(false);
+  });
 });

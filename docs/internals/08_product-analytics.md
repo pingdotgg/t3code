@@ -47,8 +47,8 @@ count as product use.
 - Delivery ([`AnalyticsService.ts`](../../apps/server/src/telemetry/AnalyticsService.ts)) attaches a
   UUID per event, backs off on failure, and drops batches after bounded retries so a stuck batch
   cannot loop forever.
-- Dev-runner servers and servers on CI runners disable telemetry (and relay tracing) by default so
-  they do not inflate install counts. CI detection is `isCiEnvironment` in
-  [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts). An explicit
-  `T3CODE_TELEMETRY_ENABLED=true` overrides both defaults; a managed policy that denies telemetry
-  overrides everything.
+- S3 Code has no default ingest: analytics stay off unless `T3CODE_TELEMETRY_HOST`,
+  `T3CODE_TELEMETRY_KEY`, and `T3CODE_TELEMETRY_ENABLED=true` are all set, so S3 Code never reports
+  into upstream T3 Code's project. `DO_NOT_TRACK` and a managed policy that denies telemetry
+  override everything. Relay tracing still turns off on dev runners and CI (see
+  [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts)).

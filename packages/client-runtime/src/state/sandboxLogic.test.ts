@@ -1,28 +1,88 @@
-import { EnvironmentId, type SandboxProfileInfo } from "@t3tools/contracts";
+import { EnvironmentId, type SandboxEntry, type SandboxProfileInfo } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { PrimaryConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
+import {
+  BearerConnectionProfile,
+  SshConnectionProfile,
+  type ConnectionCatalogEntry,
+} from "../connection/catalog.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionTarget,
+} from "../connection/model.ts";
 import {
   collectMatchedSandboxEnvironmentIds,
+  extractSandboxNameFromCatalogEntry,
   findCatalogEnvironmentForSandboxConnection,
+  findMatchingSandboxEnvironmentIds,
   findSandboxEntryForEnvironment,
+  formatSandboxDisplayLabel,
+  isSandboxCatalogEntry,
   isSandboxCreatedByT3,
+  isSandboxOwnedByUser,
   matchSandboxConnectedEnvironment,
+  matchesSandboxOwner,
+  partitionSandboxesByStatus,
   partitionT3Sandboxes,
+  rankSandboxesForProject,
+  resolveCurrentOwnerLabel,
   resolveEffectiveDefaultProfile,
   sandboxNameProblem,
   shouldRefreshSandboxStatusOnDisconnect,
+  summarizeSandboxUsage,
 } from "./sandboxLogic.ts";
 
 const relayEnv = EnvironmentId.make("env-relay");
+const pairedEnv = EnvironmentId.make("env-paired");
+const sshEnv = EnvironmentId.make("env-ssh");
 
 function relayEntry(label: string, enabled = true): ConnectionCatalogEntry {
   return {
     target: new RelayConnectionTarget({ environmentId: relayEnv, label }),
     profile: Option.none(),
     enabled,
+  };
+}
+
+function pairedEntry(label: string, httpBaseUrl: string): ConnectionCatalogEntry {
+  return {
+    target: new BearerConnectionTarget({
+      environmentId: pairedEnv,
+      label,
+      connectionId: "conn-paired",
+    }),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: "conn-paired",
+        environmentId: pairedEnv,
+        label,
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+      }),
+    ),
+    enabled: true,
+  };
+}
+
+function sshEntry(label: string, sshHost: string): ConnectionCatalogEntry {
+  return {
+    target: new SshConnectionTarget({
+      environmentId: sshEnv,
+      label,
+      connectionId: "conn-ssh",
+    }),
+    profile: Option.some(
+      new SshConnectionProfile({
+        connectionId: "conn-ssh",
+        environmentId: sshEnv,
+        label,
+        target: { alias: sshHost, hostname: sshHost, username: null, port: null },
+      }),
+    ),
+    enabled: true,
   };
 }
 
@@ -54,6 +114,7 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection: { kind: "relay", environmentId: relayEnv, sandboxWorkdir: "/work" },
+        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("something else")]]),
         usable: always,
       }),
@@ -65,6 +126,7 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection,
+        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("api-fix", false)]]),
         usable: always,
       }),
@@ -72,10 +134,72 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection,
+        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("api-fix")]]),
         usable: () => false,
       }),
     ).toBeNull();
+  });
+
+  it("matches pairing connections by HTTP origin, SSH host, or label fallback", () => {
+    const byOrigin = pairedEntry("custom", "https://api-fix.ts.net/");
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "https://api-fix.ts.net/pair#token=abc",
+          httpBaseUrl: "https://api-fix.ts.net/",
+          sandboxWorkdir: "/work",
+          sshHost: null,
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[pairedEnv, byOrigin]]),
+        usable: always,
+      }),
+    ).toBe(pairedEnv);
+
+    const bySsh = sshEntry("sbx api-fix", "sbx-api-fix");
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "http://127.0.0.1:4123/pair#token=abc",
+          httpBaseUrl: "http://127.0.0.1:4123/",
+          sandboxWorkdir: "/work",
+          sshHost: "sbx-api-fix",
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[sshEnv, bySsh]]),
+        usable: always,
+      }),
+    ).toBe(sshEnv);
+
+    const byLabel = pairedEntry("sbx api-fix", "https://other.ts.net/");
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "https://fresh.ts.net/pair#token=abc",
+          httpBaseUrl: "https://fresh.ts.net/",
+          sandboxWorkdir: "/work",
+          sshHost: null,
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[pairedEnv, byLabel]]),
+        usable: always,
+      }),
+    ).toBe(pairedEnv);
+  });
+
+  it("matches ssh connections by SSH host", () => {
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: { kind: "ssh", sshHost: "sbx-api-fix", sandboxWorkdir: "/work" },
+        sandboxName: "api-fix",
+        entries: new Map([[sshEnv, sshEntry("custom", "sbx-api-fix")]]),
+        usable: always,
+      }),
+    ).toBe(sshEnv);
   });
 });
 
@@ -330,5 +454,197 @@ describe("shouldRefreshSandboxStatusOnDisconnect", () => {
         connectionError: "No sandbox named sbxctl-3648",
       }),
     ).toBe(true);
+  });
+});
+
+function sandboxEntry(overrides: Partial<SandboxEntry> & Pick<SandboxEntry, "name">): SandboxEntry {
+  return {
+    profile: "dev",
+    status: "awake",
+    since: null,
+    owner: null,
+    repo: null,
+    branch: null,
+    kind: null,
+    sshHost: null,
+    hasT3Plugin: true,
+    hasSshPlugin: false,
+    ...overrides,
+  };
+}
+
+describe("owner matching, local-user-first ranking, status partitioning, and usage summary", () => {
+  it("matches sandbox owners case-insensitively and falls back to email local part when person is absent", () => {
+    expect(resolveCurrentOwnerLabel("  cole  ")).toBe("cole");
+    expect(resolveCurrentOwnerLabel({ person: "ada", owner: "cole", email: "a@b.c" })).toBe("ada");
+    expect(resolveCurrentOwnerLabel({ person: null, owner: " ", email: "ada@example.com" })).toBe(
+      "ada@example.com",
+    );
+    expect(resolveCurrentOwnerLabel({ person: null, owner: null, email: null })).toBeNull();
+
+    expect(matchesSandboxOwner("Cole", "cole")).toBe(true);
+    expect(matchesSandboxOwner("ada", { person: "ada", email: "ada.lovelace@example.com" })).toBe(
+      true,
+    );
+    expect(matchesSandboxOwner("ada", { person: null, email: "ada@example.com" })).toBe(true);
+    expect(
+      matchesSandboxOwner("ada.lovelace", { person: "ada", email: "ada.lovelace@example.com" }),
+    ).toBe(false);
+    expect(matchesSandboxOwner("ada", "ada@example.com")).toBe(true);
+    expect(matchesSandboxOwner(null, "cole")).toBe(false);
+    expect(isSandboxOwnedByUser(sandboxEntry({ name: "a", owner: "cole" }), "cole")).toBe(true);
+    expect(isSandboxOwnedByUser(sandboxEntry({ name: "a", owner: null }), "cole")).toBe(false);
+  });
+
+  it("ranks the local user's sandboxes first while still keeping preferredSandboxName pinned", () => {
+    const sandboxes = [
+      sandboxEntry({
+        name: "teammate-repo-match",
+        owner: "alex",
+        repo: "acme/app",
+        status: "awake",
+      }),
+      sandboxEntry({ name: "mine-asleep", owner: "cole", status: "asleep" }),
+      sandboxEntry({ name: "mine-awake", owner: "cole", status: "awake" }),
+      sandboxEntry({ name: "preferred-box", owner: "alex", status: "asleep" }),
+    ];
+
+    expect(
+      rankSandboxesForProject({
+        sandboxes,
+        projectRepoUrl: "https://github.com/acme/app.git",
+        preferredOwner: "cole",
+        preferredSandboxName: "preferred-box",
+      }).map((entry) => entry.name),
+    ).toEqual(["preferred-box", "mine-awake", "mine-asleep", "teammate-repo-match"]);
+  });
+
+  it("partitions sandboxes by awake vs sleeping while preserving input order", () => {
+    const partitioned = partitionSandboxesByStatus([
+      sandboxEntry({ name: "awake-b", status: "awake" }),
+      sandboxEntry({ name: "sleep-a", status: "asleep" }),
+      sandboxEntry({ name: "awake-a", status: "awake" }),
+      sandboxEntry({ name: "sleep-b", status: "asleep" }),
+    ]);
+    expect(partitioned.awakeSandboxes.map((entry) => entry.name)).toEqual(["awake-b", "awake-a"]);
+    expect(partitioned.sleepingSandboxes.map((entry) => entry.name)).toEqual([
+      "sleep-a",
+      "sleep-b",
+    ]);
+  });
+
+  it("summarizes fleet counts, your-vs-others split, and sorted profile/owner usage", () => {
+    const teamSummary = summarizeSandboxUsage({
+      currentOwner: { person: "cole", email: "cole@example.com" },
+      sandboxes: [
+        sandboxEntry({ name: "c1", owner: "cole", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "c2", owner: "Cole", profile: "gpu", status: "asleep" }),
+        sandboxEntry({ name: "c3", owner: "cole", profile: "gpu", status: "asleep" }),
+        sandboxEntry({ name: "a1", owner: "alex", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "a2", owner: "alex", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "u1", owner: null, profile: "dev", status: "asleep" }),
+      ],
+    });
+    expect(teamSummary.hasKnownOwner).toBe(true);
+    expect(teamSummary.currentOwnerLabel).toBe("cole");
+    expect(teamSummary.hasOwnedSandboxes).toBe(true);
+    expect(teamSummary.hasOtherOwners).toBe(true);
+    expect(teamSummary.all).toEqual({ awake: 3, asleep: 3, total: 6 });
+    expect(teamSummary.yours).toEqual({ awake: 1, asleep: 2, total: 3 });
+    expect(teamSummary.others).toEqual({ awake: 2, asleep: 1, total: 3 });
+    expect(teamSummary.byProfile).toEqual([
+      { profile: "dev", awake: 1, asleep: 0, total: 1 },
+      { profile: "gpu", awake: 0, asleep: 2, total: 2 },
+    ]);
+    expect(teamSummary.byOwner).toEqual([
+      { owner: "cole", isCurrentUser: true, awake: 1, asleep: 2, total: 3 },
+      { owner: "alex", isCurrentUser: false, awake: 2, asleep: 0, total: 2 },
+      { owner: null, isCurrentUser: false, awake: 0, asleep: 1, total: 1 },
+    ]);
+
+    const soloSummary = summarizeSandboxUsage({
+      currentOwner: "cole",
+      sandboxes: [
+        sandboxEntry({ name: "c1", owner: "cole", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "c2", owner: "cole", profile: "gpu", status: "asleep" }),
+      ],
+    });
+    expect(soloSummary.hasOtherOwners).toBe(false);
+    expect(soloSummary.yours).toEqual({ awake: 1, asleep: 1, total: 2 });
+
+    const zeroYoursSummary = summarizeSandboxUsage({
+      currentOwner: "cole",
+      sandboxes: [sandboxEntry({ name: "a1", owner: "alex", profile: "dev", status: "awake" })],
+    });
+    expect(zeroYoursSummary.yours).toEqual({ awake: 0, asleep: 0, total: 0 });
+    expect(zeroYoursSummary.byProfile).toEqual([]);
+
+    const unknownOwnerSummary = summarizeSandboxUsage({
+      currentOwner: null,
+      sandboxes: [
+        sandboxEntry({ name: "s1", owner: null, profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "s2", owner: null, profile: "gpu", status: "asleep" }),
+      ],
+    });
+    expect(unknownOwnerSummary.hasKnownOwner).toBe(false);
+    expect(unknownOwnerSummary.hasOwnedSandboxes).toBe(false);
+    expect(unknownOwnerSummary.byProfile).toEqual([
+      { profile: "dev", awake: 1, asleep: 0, total: 1 },
+      { profile: "gpu", awake: 0, asleep: 1, total: 1 },
+    ]);
+  });
+});
+
+describe("sbx naming scheme matching", () => {
+  it("matches sbx-<name>, <profile>-<name>, and sandboxes whose name begins with sbx-", () => {
+    const hyphenPaired = pairedEntry("sbx-api-fix", "http://127.0.0.1:4123/");
+    expect(isSandboxCatalogEntry(hyphenPaired)).toBe(true);
+    expect(extractSandboxNameFromCatalogEntry(hyphenPaired)).toBe("api-fix");
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "api-fix", sshHost: null },
+        new Map([[pairedEnv, hyphenPaired]]),
+      ),
+    ).toBe(pairedEnv);
+
+    const tailscaleEntry = relayEntry("s3dev-api-fix");
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "api-fix", sshHost: null, profile: "s3dev" },
+        new Map([[relayEnv, tailscaleEntry]]),
+      ),
+    ).toBe(relayEnv);
+
+    const prefixedBare = pairedEntry("sbx-infra-a1b2", "http://127.0.0.1:4124/");
+    const prefixedSshLabel = pairedEntry("sbx-sbx-infra-a1b2", "http://127.0.0.1:4125/");
+    const prefixedSsh = sshEntry("sbx-sbx-infra-a1b2", "sbx-sbx-infra-a1b2");
+    expect(extractSandboxNameFromCatalogEntry(prefixedSsh)).toBe("sbx-infra-a1b2");
+    expect(extractSandboxNameFromCatalogEntry(prefixedSshLabel)).toBe("sbx-infra-a1b2");
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "sbx-infra-a1b2", sshHost: null },
+        new Map([[pairedEnv, prefixedBare]]),
+      ),
+    ).toBe(pairedEnv);
+    expect(
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: "sbx-infra-a1b2",
+        catalogEntries: new Map([[pairedEnv, prefixedBare]]),
+      }),
+    ).toEqual([pairedEnv]);
+    expect(
+      findSandboxEntryForEnvironment({
+        environmentId: pairedEnv,
+        sandboxes: [{ name: "sbx-infra-a1b2", sshHost: null, s3EnvironmentId: null }],
+        catalogEntries: new Map([[pairedEnv, prefixedBare]]),
+      })?.name,
+    ).toBe("sbx-infra-a1b2");
+    expect(
+      collectMatchedSandboxEnvironmentIds({
+        sandboxes: [{ name: "sbx-infra-a1b2", sshHost: null, s3EnvironmentId: null }],
+        catalogEntries: new Map([[pairedEnv, prefixedBare]]),
+      }),
+    ).toEqual([pairedEnv]);
+    expect(formatSandboxDisplayLabel("sbx-sbx-infra-a1b2")).toBe("sbx-infra-a1b2");
   });
 });

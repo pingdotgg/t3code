@@ -111,6 +111,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffExport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffImport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffComplete]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   // Sandbox actions start/wake/sleep/remove sandboxes.

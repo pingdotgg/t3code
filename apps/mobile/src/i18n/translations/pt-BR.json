@@ -3012,6 +3012,9 @@
   "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
   "fcfd9931dae568c4": "Conecte um ambiente para alterar as configurações dele.",
   "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
+  "254a0df29d26ca17": "Misto",
+  "61ad7fa297ff3a99": "Thread principal",
+  "effee9f78fa526f7": "Modelo do chat paralelo",
   "5f4e3704eb9ccb53": [
     "Esta conexão pode ver as configurações de ",
     ["environment"],
@@ -3024,6 +3027,8 @@
   ],
   "3a062e698b951ddc": "Projeto indisponível",
   "7f82a2bdd249e4f9": "Usar padrões",
+  "f6f00e5300ebc331": ["Modelo padrão para ", ["command"], "."],
+  "206e19cffe82596f": "Usar o modelo da thread principal",
   "8a0d63098b57730b": "Workspace padrão",
   "87116d3aa4641da2": "Permissões padrão",
   "6e01051c277edcf0": "Streaming de respostas",
@@ -3159,6 +3164,7 @@
   "5d74dca3617f2818": "no dispositivo",
   "c2e01983b55f8e79": "contas de provedores",
   "7575ab5ac39016f6": "autenticação",
+  "d5770a4391a2fd5a": "modelo do chat paralelo",
   "c51b91f33e09ec5c": "workspace padrão",
   "732ee0e54c1a3a7a": "permissões padrão",
   "be92b27f88d00bca": "streaming de respostas",
@@ -10948,6 +10954,8 @@
   "0e3ca59c02131255": "Não foi possível iniciar o sandbox nem conectar a ele.",
   "259e16a6497d937d": "O sandbox não ficou pronto com uma conexão.",
   "2892a5efade0c31d": ["Não foi possível conectar ao sandbox pelo ", ["connect"], "."],
+  "0196c2d433f429e6": "Não foi possível parear com o sandbox.",
+  "c688aa5199d013a6": "Este sandbox só pode ser acessado por SSH, o que exige o app desktop.",
   "7b2ead993a617194": ["Tempo esgotado aguardando ", ["sandbox"], " terminar de sincronizar."],
   "bf0961c695fa9abd": ["Conectando a ", ["sandbox"], "…"],
   "e7f28d4ac9d52bdf": ["Abrindo o workspace em ", ["sandbox"], "…"],
@@ -12390,11 +12398,17 @@
   "4d00506a478cd809": ["Abrindo ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Conectando sandboxes",
   "cf0b5031d2a9d150": "Construindo imagem",
-  "abdb5035aaad52e6": "Nenhum plano de controle definido",
-  "f50af8292bcf77a5": "As sandboxes são gerenciadas por um plano de controle do sbxctl. Defina um para ver e criar sandboxes.",
+  "12c70e223844650d": "Sandboxes indisponíveis",
+  "c29b7d7a555dcc92": "Conecte um computador com o sbxctl instalado ou defina um plano de controle para ver e criar sandboxes.",
   "425dce3c09a657fa": "Definir plano de controle",
   "f23b399f584c9f2c": "Pesquisar sandboxes",
   "c28f6f46000ec2b3": "Limpar pesquisa de sandboxes",
+  "d391461d07ee0338": "Seus ativos",
+  "cc72186521e66f7e": "Seus dormindo",
+  "ad724c9dffb3d12a": "Outros ativos",
+  "6cc0832099e8a29d": "Outros dormindo",
+  "00f15881481a736f": "Ativo",
+  "841b636f251131b3": "Dormindo",
   "3be138755f6c4fa3": "Não foi possível sincronizar as sessões",
   "1b8575f68cffd90d": "Sessões compartilhadas",
   "ec84a10f17acbc3f": ["As sessões compartilhadas não estão ativadas em ", ["host"], "."],
@@ -12407,6 +12421,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (você)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12445,9 +12460,11 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "As sandboxes são gerenciadas por um plano de controle do sbxctl. Defina um abaixo.",
+  "8c83be0bee1feb7c": ["Instale o sbxctl em ", ["host"], " ou defina um plano de controle abaixo."],
+  "823905fc2947168e": "Seus sandboxes",
+  "b0105d82868e39b1": "Resumo dos sandboxes",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Todos",
-  "00f15881481a736f": "Ativo",
   "aa1e798abc8cc7a3": "Em repouso",
   "0a56d4f8d0c138ec": [
     "Do plano de controle em ",
@@ -12457,12 +12474,17 @@
   "0e43a6852405d1c6": ["Do sbxctl em ", ["host"], "."],
   "dd638e9b16d7b036": "Nenhum sandbox ainda. Crie um com o botão de mais.",
   "4abe0d7d7b26c7cb": "Nenhum sandbox corresponde.",
+  "0fb9626a6e5b9e55": "Nenhum sandbox ativo do S3 Code correspondente.",
+  "f0bc21284defc61a": "Nenhum sandbox ativo do S3 Code. Expanda os sandboxes dormindo abaixo para acordar um.",
   "dc5365059eab8cc0": "Nenhum sandbox do S3 Code correspondente.",
   "73444e9c399b24df": "Ainda não há sandboxes do S3 Code. Expanda todos os sandboxes abaixo para ver os existentes.",
+  "08da5d8377be28ca": "Sandboxes dormindo",
   "a1eba088d4f3ef15": "Todos os sandboxes",
   "83d621e31d8dfac2": "Outros sandboxes",
   "a1d2775efd66601b": ["Plano de controle (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Padrão do plano de controle",
+  "59bb1df5fea8512b": "Padrão do host",
   "31f6640060479991": ["Atualmente ", ["profile"]],
   "7af0441a9655e8f1": "Um plano de controle cria e executa sandboxes para sua equipe, então nenhuma máquina sua precisa do sbxctl nem de credenciais de nuvem.",
   "8353ba60651988db": ["Ações de ", ["sandbox"]],
@@ -12477,6 +12499,33 @@
     ]
   ],
   "dd931219f0070815": "Carregando sandboxes…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ativos ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " dormindo"
+  ],
+  "a30a80d4e77657e4": "Todos os sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ativos ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " no total"
+  ],
   "0afbfa6d032d1318": "O nome do sandbox deve ter no máximo 63 caracteres.",
   "615087e769d9d056": "Use letras minúsculas, números e hifens (comece e termine com uma letra ou um número).",
   "fccab7a4e9f470f9": ["Não foi possível colocar ", ["sandbox"], " em repouso"],
@@ -12847,6 +12896,10 @@
   "a8d3f1c412a28aa6": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " de ", ["count"]],
   "a71ffae963a09dca": "Selecione uma configuração",
+  "2dd5f96004e752b0": "Configuração bloqueada",
+  "455a5c8753fb3d98": "Esta conexão não tem permissão para alterar configurações.",
+  "59e9d368216dbf97": "Selecione um projeto com checkout em um ambiente conectado.",
+  "22c957b2e2915779": "Use o filtro acima para selecionar um ambiente conectado.",
   "d7b41088e0164ff1": "Arraste um item para cá para ocultá-lo.",
   "e350a6fa48c9b2f8": "Arraste um item para cá.",
   "98394a42ecdf8dd7": ["Mover ", ["item"], " para antes"],

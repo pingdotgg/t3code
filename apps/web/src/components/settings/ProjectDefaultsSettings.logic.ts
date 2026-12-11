@@ -40,6 +40,33 @@ export function resolveDefaultModelSettingsPresentation(
     };
   }
 
+  return resolveSavedModelSettingsPresentation(input, saved, resolve);
+}
+
+export function resolveSideChatModelSettingsPresentation(
+  input: {
+    readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly settings: UnifiedSettings;
+  },
+  resolve: MessageResolver = m,
+): DefaultModelSettingsPresentation {
+  const saved = input.settings.sideChatModelSelection;
+  if (saved === null) {
+    return { selection: null, providerNote: null };
+  }
+  return resolveSavedModelSettingsPresentation(input, saved, resolve);
+}
+
+function resolveSavedModelSettingsPresentation(
+  input: {
+    readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly settings: UnifiedSettings;
+  },
+  saved: ModelSelection,
+  resolve: MessageResolver,
+): DefaultModelSettingsPresentation {
   const savedEntry = input.entries.find((entry) => entry.instanceId === saved.instanceId);
   const resolved = resolveDefaultProviderModelSelection(input.providers, saved);
   // Settings can turn a provider off before the server snapshot catches up, so check both.

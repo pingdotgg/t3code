@@ -85,7 +85,10 @@ import {
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  offersClientThreadHandoff,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -113,8 +116,12 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
+  type ProjectId,
+  resolveEnvironmentMachineKind,
   resolveIdleCompaction,
   RuntimeMode,
+  type SandboxProfileInfo,
+  type SandboxStatusInput,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -157,7 +164,10 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  resolveProjectSettings,
+  resolveSideChatModelSelection,
+} from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -249,6 +259,8 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
+import { type ActiveThreadMoveMenuProps } from "./chat/ThreadMoveDeviceMenu";
+import { useThreadMoveBannerItem } from "./chat/ThreadMoveBanner";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
@@ -308,7 +320,11 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
-import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
+import {
+  useEnvironmentQuery,
+  useEnvironmentQueryData,
+  useEnvironmentQueryRefresh,
+} from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
@@ -417,7 +433,24 @@ import {
 import { waitForEnvironmentProviderSignIn } from "./chat/waitForProviderSignIn";
 import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
 import { useSandboxDispatch } from "./chat/useSandboxDispatch";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
+  cancelThreadMove,
+  moveThreadToEnvironment,
+  moveThreadToNewSandbox,
+  useThreadMoveState,
+} from "../state/threadMove";
+import {
+  isThreadMoveBusy,
+  resolveActiveThreadMoveTargets,
+  type ThreadMoveCandidateEnvironment,
+  type ThreadMoveTargetEnvironment,
+} from "../state/threadMove.logic";
+import {
+  sandboxEnvironment,
+  useSandboxDefaultProfileOverride,
   useSandboxEnvironmentIds,
   useSandboxHostEnvironmentId,
   useSandboxSleepStates,
@@ -465,6 +498,7 @@ import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
   readPreparedConnection,
+  useEnvironmentsWithScope,
   usePreparedConnection,
 } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -497,6 +531,8 @@ import {
 } from "./ChatView.logic";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
+const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
+const EMPTY_SANDBOX_PROFILES: ReadonlyArray<SandboxProfileInfo> = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "queued",
@@ -3271,10 +3307,144 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+  const activeServerThreadRef = isServerThread ? activeThreadRef : null;
+  const activeThreadMoveState = useThreadMoveState(activeServerThreadRef);
+  const activeThreadMoveBusy = isThreadMoveBusy(activeThreadMoveState);
+  const sandboxStatusForMove = useEnvironmentQueryData(
+    isServerThread && !isActiveSandboxEnvironment && sandboxHostEnvironmentId !== null
+      ? sandboxEnvironment.status({
+          environmentId: sandboxHostEnvironmentId,
+          input: EMPTY_SANDBOX_STATUS_INPUT,
+        })
+      : null,
+  );
+  const sandboxDefaultProfileOverride = useSandboxDefaultProfileOverride();
+  const moveAddTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
+  const operableMoveEnvironmentIds = useEnvironmentsWithScope(
+    environments,
+    AuthOrchestrationOperateScope,
+  );
+  const moveCandidateEnvironments: ThreadMoveCandidateEnvironment[] = (() => {
+    const candidates: ThreadMoveCandidateEnvironment[] = [];
+    const seen = new Set<EnvironmentId>();
+    const appendCandidate = (candidateEnvId: EnvironmentId, projectId: ProjectId | null) => {
+      if (seen.has(candidateEnvId)) return;
+      const env = environmentById.get(candidateEnvId);
+      if (!env) return;
+      seen.add(candidateEnvId);
+      candidates.push({
+        environmentId: candidateEnvId,
+        label: env.label,
+        machineKind: resolveEnvironmentMachineKind(env.serverConfig),
+        projectId,
+        isSandbox: sandboxEnvironmentIds.has(candidateEnvId),
+        isLocal:
+          candidateEnvId === primaryEnvironment?.environmentId ||
+          env.entry.target._tag === "PrimaryConnectionTarget" ||
+          isDesktopLocalConnectionTarget(env.entry.target),
+        connected: env.connection.phase === "connected",
+        canOperate: operableMoveEnvironmentIds.has(candidateEnvId),
+        supportsClientHandoff: offersClientThreadHandoff(env.serverConfig),
+      });
+    };
+    for (const option of logicalProjectEnvironments) {
+      appendCandidate(option.environmentId, option.projectId);
+    }
+    for (const target of moveAddTargets) {
+      appendCandidate(target.environmentId, null);
+    }
+    return candidates;
+  })();
+  const activeThreadMoveTargets = resolveActiveThreadMoveTargets(
+    {
+      isServerThread,
+      environmentId,
+      isArchived: activeThreadShell?.archivedAt != null,
+      isRunning: isWorking,
+      hasRunningSubagents:
+        serverProjection?.subagents.some((subagent) => subagent.completedAt === null) ?? false,
+      handoff: activeThreadShell?.handoff,
+      linkOrigin: activeThreadShell?.linkOrigin,
+      canOperateSource: canOperateThread,
+      sourceSupportsClientHandoff: offersClientThreadHandoff(activeEnvironment?.serverConfig),
+      isSandboxEnvironment: isActiveSandboxEnvironment,
+      sandboxSleepState: activeSandboxSleepState,
+      isGitRepo: activeProject !== null && isGitRepo,
+      sandboxHostEnvironmentId,
+      sandboxHostConnected: sandboxHostEnvironment?.connection.phase === "connected",
+      sandboxCliAvailable: sandboxStatusForMove
+        ? sandboxStatusForMove.available && sandboxStatusForMove.error === null
+        : null,
+      sandboxProfiles: sandboxStatusForMove?.profiles ?? EMPTY_SANDBOX_PROFILES,
+      statusDefaultProfile: sandboxStatusForMove?.defaultProfile ?? null,
+      preferredDefaultProfile: sandboxDefaultProfileOverride,
+      availableEnvironments: moveCandidateEnvironments,
+      canContinueElsewhere:
+        isServerThread &&
+        activeThreadShell !== null &&
+        threadCanStartHandoff(activeThreadShell.handoff) &&
+        readCanMoveThreads(activeThreadShell.environmentId),
+      isBusy: activeThreadMoveBusy,
+    },
+    messages,
+  );
+  const handleMoveThreadToNewSandboxStable = useStableCallback(
+    (hostEnvironmentId: EnvironmentId, profile?: string) => {
+      if (!activeServerThreadRef) return;
+      void moveThreadToNewSandbox({
+        threadRef: activeServerThreadRef,
+        sandboxHostEnvironmentId: hostEnvironmentId,
+        ...(profile !== undefined ? { profile } : {}),
+        ...(activeProjectRepoUrl ? { repo: activeProjectRepoUrl } : {}),
+        ...(lockedProvider ? { preferredProvider: lockedProvider } : {}),
+      });
+    },
+  );
+  const handleMoveThreadToEnvironmentStable = useStableCallback(
+    (target: ThreadMoveTargetEnvironment) => {
+      if (!activeServerThreadRef) return;
+      void moveThreadToEnvironment({
+        threadRef: activeServerThreadRef,
+        targetEnvironmentId: target.environmentId,
+        targetLabel: target.label,
+        targetProjectId: target.projectId,
+        ...(lockedProvider ? { preferredProvider: lockedProvider } : {}),
+      });
+    },
+  );
+  const handleContinueThreadElsewhereStable = useStableCallback(() => {
+    if (!activeServerThreadRef) return;
+    openThreadHandoffDialog(activeServerThreadRef);
+  });
+  const handleCancelThreadMoveStable = useStableCallback(() => {
+    if (!activeServerThreadRef) return;
+    cancelThreadMove(activeServerThreadRef);
+  });
+  const activeThreadMoveMenu: ActiveThreadMoveMenuProps | undefined =
+    activeServerThreadRef !== null && activeThreadMoveTargets.showDeviceMenu
+      ? {
+          moveState: activeThreadMoveState,
+          targets: activeThreadMoveTargets,
+          onMoveToNewSandbox: handleMoveThreadToNewSandboxStable,
+          onMoveToEnvironment: handleMoveThreadToEnvironmentStable,
+          onContinueElsewhere: handleContinueThreadElsewhereStable,
+          onCancelMove: handleCancelThreadMoveStable,
+        }
+      : undefined;
+
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const threadMoveBannerItem = useThreadMoveBannerItem(
+    activeServerThreadRef,
+    activeThreadMoveState,
+  );
   const composerBannerItems = (() => {
     const sandboxItems = sandboxSetupBanner === null ? [] : [sandboxSetupBanner];
-    const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const moveItems = threadMoveBannerItem === null ? [] : [threadMoveBannerItem];
+    const handoffItems =
+      threadHandoffBannerItem === null ||
+      (activeThreadMoveBusy && activeThreadShell?.handoff?.state === "departing")
+        ? []
+        : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -3356,6 +3526,7 @@ export default function ChatView(props: ChatViewProps) {
         ...heldSendItems,
         ...providerSignInItems,
         ...systemComposerBannerItems,
+        ...moveItems,
         ...handoffItems,
       ];
     }
@@ -3371,6 +3542,7 @@ export default function ChatView(props: ChatViewProps) {
       ...heldSendItems,
       ...providerSignInItems,
       ...systemComposerBannerItems,
+      ...moveItems,
       ...handoffItems,
       branchMismatchBannerItem(
         {
@@ -3567,7 +3739,14 @@ export default function ChatView(props: ChatViewProps) {
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
       runtimeMode,
-      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+      modelSelection:
+        resolveSideChatModelSelection({
+          settings,
+          providers: providerStatuses,
+          projectId: activeThread?.projectId ?? null,
+          parentModelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+          managedPolicy: serverConfig?.managedPolicy,
+        }) ?? undefined,
     }),
     onError: (message) => {
       if (activeThread) setThreadError(activeThread.id, message);
@@ -4644,6 +4823,7 @@ export default function ChatView(props: ChatViewProps) {
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
+                                      (activeThreadMoveBusy ? gt`Moving thread` : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
                                       (pendingChatSignIn?.request.queuedPrompt === true
                                         ? gt`Waiting for sign-in`
@@ -4824,6 +5004,7 @@ export default function ChatView(props: ChatViewProps) {
                                   availableEnvironments={logicalProjectEnvironments}
                                   isSandboxEnvironment={isActiveSandboxEnvironment}
                                   sandboxSleepState={activeSandboxSleepState}
+                                  {...(activeThreadMoveMenu ? { activeThreadMoveMenu } : {})}
                                   {...(showSandboxContextControl
                                     ? {
                                         sandboxTarget,
@@ -4831,6 +5012,8 @@ export default function ChatView(props: ChatViewProps) {
                                           setDraftSandboxTarget(composerDraftTarget, nextTarget),
                                         sandboxHostEnvironmentId,
                                         sandboxHostProjectId: sandboxHostProjectRef?.projectId,
+                                        sandboxProjectCwd:
+                                          sandboxHostProject?.workspaceRoot ?? null,
                                         onLaunchSandboxNow: (targetOverride) => {
                                           const effectiveTarget = targetOverride ?? sandboxTarget;
                                           if (
@@ -4973,6 +5156,7 @@ export default function ChatView(props: ChatViewProps) {
                         }
                       : null
                   }
+                  {...(activeThreadMoveMenu ? { activeThreadMoveMenu } : {})}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&

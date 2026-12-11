@@ -4,7 +4,10 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  resolveDefaultModelSettingsPresentation,
+  resolveSideChatModelSettingsPresentation,
+} from "./ProjectDefaultsSettings.logic";
 
 const claudeId = ProviderInstanceId.make("claudeAgent");
 const high = [{ id: "effort", value: "high" }];
@@ -82,6 +85,49 @@ describe("resolveDefaultModelSettingsPresentation", () => {
       providerNote: "Claude is unavailable.",
     });
     expect(present(withoutClaude)).toEqual({
+      selection: savedClaude,
+      providerNote: "This provider is not available on this environment.",
+    });
+  });
+});
+
+describe("resolveSideChatModelSettingsPresentation", () => {
+  it("returns null when unset and preserves saved selection with note when unavailable", () => {
+    const unset = { ...DEFAULT_UNIFIED_SETTINGS, sideChatModelSelection: null };
+    expect(
+      resolveSideChatModelSettingsPresentation({
+        entries: providerInstanceEntriesFor(claudeAndCodex, unset, null),
+        providers: claudeAndCodex,
+        settings: unset,
+      }),
+    ).toEqual({ selection: null, providerNote: null });
+
+    const saved = { ...DEFAULT_UNIFIED_SETTINGS, sideChatModelSelection: savedClaude };
+    expect(
+      resolveSideChatModelSettingsPresentation({
+        entries: providerInstanceEntriesFor(claudeAndCodex, saved, null),
+        providers: claudeAndCodex,
+        settings: saved,
+      }),
+    ).toEqual({ selection: savedClaude, providerNote: null });
+
+    const disabledSettings = { ...saved, ...claudeOff };
+    expect(
+      resolveSideChatModelSettingsPresentation({
+        entries: providerInstanceEntriesFor(claudeAndCodex, disabledSettings, null),
+        providers: claudeAndCodex,
+        settings: disabledSettings,
+      }),
+    ).toEqual({ selection: savedClaude, providerNote: "Claude is turned off." });
+
+    const withoutClaude = claudeAndCodex.filter((entry) => entry.instanceId !== claudeId);
+    expect(
+      resolveSideChatModelSettingsPresentation({
+        entries: providerInstanceEntriesFor(withoutClaude, saved, null),
+        providers: withoutClaude,
+        settings: saved,
+      }),
+    ).toEqual({
       selection: savedClaude,
       providerNote: "This provider is not available on this environment.",
     });

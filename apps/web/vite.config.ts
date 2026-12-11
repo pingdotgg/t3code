@@ -475,6 +475,12 @@ export default defineConfig(({ command, mode }) => {
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      // Dev only: sbx sandboxes set this, so a dev app inside one lists sandboxes without setup.
+      "import.meta.env.VITE_DEV_SANDBOX_CONTROL_PLANE_URL": JSON.stringify(
+        command === "serve" || builtDev
+          ? process.env.T3CODE_SANDBOX_CONTROL_PLANE_URL?.trim() || ""
+          : "",
+      ),
     },
     resolve: {
       tsconfigPaths: true,

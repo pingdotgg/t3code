@@ -185,6 +185,22 @@ describe("filterSandboxes", () => {
     filterSandboxes({ sandboxes, filter: "all", query: "" });
     expect(sandboxes.map((entry) => entry.name)).toEqual(["zeta", "beta", "alpha"]);
   });
+
+  it("ranks sandboxes owned by preferredOwner first, then awake status and name", () => {
+    const ownedSandboxes = [
+      sandbox({ name: "alex-awake", owner: "alex", status: "awake" }),
+      sandbox({ name: "cole-asleep", owner: "cole", status: "asleep" }),
+      sandbox({ name: "cole-awake", owner: "cole", status: "awake" }),
+    ];
+    expect(
+      filterSandboxes({
+        sandboxes: ownedSandboxes,
+        filter: "all",
+        query: "",
+        preferredOwner: "cole",
+      }).map((entry) => entry.name),
+    ).toEqual(["cole-awake", "cole-asleep", "alex-awake"]);
+  });
 });
 
 describe("sandbox labels", () => {

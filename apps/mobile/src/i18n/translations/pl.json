@@ -3142,6 +3142,9 @@
   "1a4a8e845b1c3a17": "Wybierz projekt z checkoutem na połączonym środowisku.",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "254a0df29d26ca17": "Mieszany",
+  "61ad7fa297ff3a99": "Wątek nadrzędny",
+  "effee9f78fa526f7": "Model czatu bocznego",
   "5f4e3704eb9ccb53": [
     "This connection can view ",
     ["environment"],
@@ -3154,6 +3157,8 @@
   ],
   "3a062e698b951ddc": "Niedostępny projekt",
   "7f82a2bdd249e4f9": "Użyj domyślnych",
+  "f6f00e5300ebc331": ["Domyślny model dla ", ["command"], "."],
+  "206e19cffe82596f": "Użyj modelu wątku nadrzędnego",
   "8a0d63098b57730b": "Domyślny obszar roboczy",
   "87116d3aa4641da2": "Domyślne uprawnienia",
   "6e01051c277edcf0": "Strumieniowanie odpowiedzi",
@@ -3289,6 +3294,7 @@
   "5d74dca3617f2818": "na urządzeniu",
   "c2e01983b55f8e79": "konta dostawców",
   "7575ab5ac39016f6": "uwierzytelnianie",
+  "d5770a4391a2fd5a": "model czatu bocznego",
   "c51b91f33e09ec5c": "domyślny obszar roboczy",
   "732ee0e54c1a3a7a": "domyślne uprawnienia",
   "be92b27f88d00bca": "strumieniowanie odpowiedzi",
@@ -11765,6 +11771,8 @@
   "0e3ca59c02131255": "Nie udało się uruchomić sandboxa ani się z nim połączyć.",
   "259e16a6497d937d": "Sandbox nie osiągnął gotowości z połączeniem.",
   "2892a5efade0c31d": ["Nie udało się połączyć z sandboxem przez ", ["connect"], "."],
+  "0196c2d433f429e6": "Nie udało się sparować z sandboxem.",
+  "c688aa5199d013a6": "Ten sandbox jest dostępny tylko przez SSH, a to wymaga aplikacji desktopowej.",
   "7b2ead993a617194": [
     "Przekroczono limit czasu oczekiwania na zakończenie synchronizacji ",
     ["sandbox"],
@@ -13444,11 +13452,17 @@
   "4d00506a478cd809": ["Otwieranie ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Łączenie sandboxów",
   "cf0b5031d2a9d150": "Budowanie obrazu",
-  "abdb5035aaad52e6": "Nie ustawiono płaszczyzny sterowania",
-  "f50af8292bcf77a5": "Piaskownicami zarządza płaszczyzna sterowania sbxctl. Ustaw ją, aby widzieć i tworzyć piaskownice.",
+  "12c70e223844650d": "Sandboxy niedostępne",
+  "c29b7d7a555dcc92": "Połącz komputer z zainstalowanym sbxctl lub ustaw płaszczyznę sterowania, aby przeglądać i tworzyć sandboxy.",
   "425dce3c09a657fa": "Ustaw płaszczyznę sterowania",
   "f23b399f584c9f2c": "Szukaj sandboxów",
   "c28f6f46000ec2b3": "Wyczyść wyszukiwanie sandboxów",
+  "d391461d07ee0338": "Twoje wybudzone",
+  "cc72186521e66f7e": "Twoje uśpione",
+  "ad724c9dffb3d12a": "Inne wybudzone",
+  "6cc0832099e8a29d": "Inne uśpione",
+  "00f15881481a736f": "Działa",
+  "841b636f251131b3": "Uśpione",
   "3be138755f6c4fa3": "Nie udało się zsynchronizować sesji",
   "1b8575f68cffd90d": "Współdzielone sesje",
   "ec84a10f17acbc3f": ["Współdzielone sesje nie są włączone dla ", ["host"], "."],
@@ -13461,6 +13475,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (ty)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -13499,9 +13514,15 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Piaskownicami zarządza płaszczyzna sterowania sbxctl. Ustaw ją poniżej.",
+  "8c83be0bee1feb7c": [
+    "Zainstaluj sbxctl na ",
+    ["host"],
+    " lub ustaw płaszczyznę sterowania poniżej."
+  ],
+  "823905fc2947168e": "Twoje piaskownice",
+  "b0105d82868e39b1": "Podsumowanie piaskownic",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Wszystkie",
-  "00f15881481a736f": "Działa",
   "aa1e798abc8cc7a3": "Śpi",
   "0a56d4f8d0c138ec": [
     "Z warstwy sterowania pod adresem ",
@@ -13511,12 +13532,17 @@
   "0e43a6852405d1c6": ["Z sbxctl na ", ["host"], "."],
   "dd638e9b16d7b036": "Nie ma jeszcze sandboxów. Utwórz pierwszy przyciskiem plusa.",
   "4abe0d7d7b26c7cb": "Żaden sandbox nie pasuje.",
+  "0fb9626a6e5b9e55": "Brak pasujących wybudzonych piaskownic S3 Code.",
+  "f0bc21284defc61a": "Brak wybudzonych piaskownic S3 Code. Rozwiń uśpione piaskownice poniżej, aby którąś obudzić.",
   "dc5365059eab8cc0": "Brak pasujących piaskownic S3 Code.",
   "73444e9c399b24df": "Brak piaskownic S3 Code. Rozwiń wszystkie piaskownice poniżej, aby zobaczyć istniejące.",
+  "08da5d8377be28ca": "Uśpione piaskownice",
   "a1eba088d4f3ef15": "Wszystkie piaskownice",
   "83d621e31d8dfac2": "Inne piaskownice",
   "a1d2775efd66601b": ["Płaszczyzna sterowania (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Domyślny profil płaszczyzny sterowania",
+  "59bb1df5fea8512b": "Domyślny profil hosta",
   "31f6640060479991": ["Obecnie ", ["profile"]],
   "7af0441a9655e8f1": "Warstwa sterowania tworzy i uruchamia sandboxy dla Twojego zespołu, więc żadna z Twoich maszyn nie potrzebuje sbxctl ani danych uwierzytelniających do chmury.",
   "8353ba60651988db": ["Akcje dla ", ["sandbox"]],
@@ -13531,6 +13557,33 @@
     ]
   ],
   "dd931219f0070815": "Ładowanie sandboxów…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wybudzone ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " uśpione"
+  ],
+  "a30a80d4e77657e4": "Wszystkie piaskownice",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wybudzone ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " łącznie"
+  ],
   "0afbfa6d032d1318": "Nazwa sandboxa może mieć co najwyżej 63 znaki.",
   "615087e769d9d056": "Używaj małych liter, cyfr i łączników (na początku i na końcu litera lub cyfra).",
   "fccab7a4e9f470f9": ["Nie udało się uśpić ", ["sandbox"]],
@@ -13912,6 +13965,10 @@
   "a8d3f1c412a28aa6": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " z ", ["count"]],
   "a71ffae963a09dca": "Wybierz ustawienie",
+  "2dd5f96004e752b0": "Ustawienie zablokowane",
+  "455a5c8753fb3d98": "To połączenie nie ma uprawnienia do zmiany ustawień.",
+  "59e9d368216dbf97": "Wybierz projekt z checkoutem na połączonym środowisku.",
+  "22c957b2e2915779": "Użyj filtru powyżej, aby wybrać połączone środowisko.",
   "d7b41088e0164ff1": "Przeciągnij tu element, aby go ukryć.",
   "e350a6fa48c9b2f8": "Przeciągnij tu element.",
   "98394a42ecdf8dd7": ["Przesuń ", ["item"], " wcześniej"],

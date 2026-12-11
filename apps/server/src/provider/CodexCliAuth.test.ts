@@ -24,7 +24,13 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
+  scenario:
+    | "complete"
+    | "hang"
+    | "deviceCodeDisabled"
+    | "deviceCodeDisabledLoopback"
+    | "loopbackCallback"
+    | "rejectApiKey",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -206,4 +212,96 @@ it.live("reports a missing Codex binary as not installed", () =>
     const failed = yield* h.phase("failed");
     assert.strictEqual(failed.message, "Codex is not installed. Install Codex, then sign in.");
   }).pipe(Effect.scoped, provide),
+);
+
+it.live(
+  "forwards loopback OAuth callbacks for chatgptBrowser in client mode and rejects foreign redirects",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness("loopbackCallback");
+      const started = yield* h.controller.start(
+        "owner",
+        undefined,
+        "chatgptBrowser",
+        undefined,
+        "client",
+      );
+      const waiting = yield* h.phase("waiting");
+      assert.strictEqual(waiting.interaction?.type, "browser");
+      if (waiting.interaction?.type !== "browser") throw new Error("expected browser interaction");
+      assert.isTrue(waiting.interaction.acceptsCallback);
+
+      const authUrl = new URL(waiting.interaction.url);
+      const redirectUri = authUrl.searchParams.get("redirect_uri")!;
+      const state = authUrl.searchParams.get("state")!;
+      const port = Number(new URL(redirectUri).port);
+
+      const wrongState = yield* h.controller.complete!("owner", {
+        flowId: started.flowId!,
+        callbackUrl: `${redirectUri}?state=wrong&code=abc`,
+      }).pipe(Effect.flip);
+      assert.include(wrongState.detail, "does not belong");
+
+      const wrongPort = yield* h.controller.complete!("owner", {
+        flowId: started.flowId!,
+        callbackUrl: `http://127.0.0.1:${port + 1}/auth/callback?state=${state}&code=abc`,
+      }).pipe(Effect.flip);
+      assert.include(wrongPort.detail, "does not belong");
+
+      // Accepts a valid redirect URL copied without its scheme.
+      const callbackWithoutScheme = `${redirectUri}?state=${state}&code=good-code`.slice(
+        "http://".length,
+      );
+      yield* h.controller.complete!("owner", {
+        flowId: started.flowId!,
+        callbackUrl: callbackWithoutScheme,
+      });
+
+      const done = yield* h.phase("succeeded");
+      assert.strictEqual(done.credentialOwner, "provider");
+      assert.strictEqual(h.changed(), 1);
+    }).pipe(Effect.scoped, provide),
+);
+
+it.live(
+  "falls back from disabled device code to loopback browser sign-in unless chatgptDeviceCode was explicit",
+  () =>
+    Effect.gen(function* () {
+      const explicit = yield* makeHarness("deviceCodeDisabledLoopback");
+      yield* explicit.controller.start(
+        "owner",
+        undefined,
+        "chatgptDeviceCode",
+        undefined,
+        "client",
+      );
+      const explicitFailed = yield* explicit.phase("failed");
+      assert.include(
+        explicitFailed.message,
+        "Turn on device code sign-in for Codex in ChatGPT security",
+      );
+
+      const fallback = yield* makeHarness("deviceCodeDisabledLoopback");
+      const started = yield* fallback.controller.start(
+        "owner",
+        undefined,
+        "chatgpt",
+        undefined,
+        "client",
+      );
+      const waiting = yield* fallback.phase("waiting");
+      assert.strictEqual(waiting.interaction?.type, "browser");
+      if (waiting.interaction?.type !== "browser") throw new Error("expected browser interaction");
+      assert.isTrue(waiting.interaction.acceptsCallback);
+
+      const authUrl = new URL(waiting.interaction.url);
+      const redirectUri = authUrl.searchParams.get("redirect_uri")!;
+      const state = authUrl.searchParams.get("state")!;
+      yield* fallback.controller.complete!("owner", {
+        flowId: started.flowId!,
+        callbackUrl: `${redirectUri}?state=${state}&code=fallback-code`,
+      });
+      yield* fallback.phase("succeeded");
+      assert.strictEqual(fallback.changed(), 1);
+    }).pipe(Effect.scoped, provide),
 );

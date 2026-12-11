@@ -489,6 +489,43 @@ it("has two steps when the sign-in page finishes the sign-in on this machine", a
   expect(pageText()).toContain("Finish signing in at claude.ai.");
 });
 
+it("asks for a redirect URL rather than a code when Codex uses browser callback sign-in", async () => {
+  setup([agent("claudeAgent", "Claude Code"), agent("codex", "Codex", signedOut)]);
+  signInsStartWith({
+    codex: {
+      methods: [
+        { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
+        { id: "chatgptBrowser", name: "ChatGPT in browser", description: null, type: "agent" },
+      ],
+      interaction: {
+        type: "browser",
+        id: "browser",
+        url: "https://auth.openai.com/oauth/authorize?state=s",
+        requiresConsent: false,
+        acceptsCallback: true,
+      },
+    },
+  });
+  await using _screen = await mountWelcome();
+
+  await click("Set up Codex");
+  await vi.waitFor(() => expect(pageText()).toContain("Sign in at auth.openai.com"));
+  expect(pageText()).toContain("Paste the redirect URL");
+  expect(pageText()).not.toContain("Paste the code");
+  await click("Open auth.openai.com");
+  const redirectInput = screenInput("Paste the URL from the sign-in tab");
+  await userEvent.type(redirectInput, "http://127.0.0.1:1455/auth/callback?state=s&code=c");
+  await click("Finish");
+  expect(state.completeProviderAuth).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: {
+      instanceId: "codex",
+      flowId: "codex-flow",
+      callbackUrl: "http://127.0.0.1:1455/auth/callback?state=s&code=c",
+    },
+  });
+});
+
 it("shows why an install failed and tries again on Retry", async () => {
   setup([agent("claudeAgent", "Claude Code", notInstalled), agent("codex", "Codex")]);
   await using _screen = await mountWelcome();

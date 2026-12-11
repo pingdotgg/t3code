@@ -22,6 +22,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as ClientThreadHandoff from "./peer/handoff/ClientThreadHandoff.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -404,6 +405,7 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
+  sharedSessionsStatus?: Effect.Effect<SharedSessionStore.SharedSessionsStatus>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -470,11 +472,26 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  const lateSharedSessions =
+    config.sharedSessions === undefined && sharedSessionsStatus !== undefined
+      ? Stream.fromEffect(sharedSessionsStatus).pipe(
+          Stream.catchCause(() => Stream.empty),
+          Stream.filter((status) => status.enabled),
+          Stream.map((sharedSessions) => ({
+            type: "sharedSessionsResolved" as const,
+            sharedSessions,
+          })),
+        )
+      : Stream.empty;
+
   return Stream.merge(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(
+        lateRemoteOpenTargets,
+        Stream.merge(lateDirectEndpoints, Stream.merge(lateScratchRoot, lateSharedSessions)),
+      ),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -533,6 +550,10 @@ const withLateConfigDiscovery = <E, R>(
           }
           case "scratchRootResolved": {
             const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "sharedSessionsResolved": {
+            const next = { ...current, sharedSessions: event.sharedSessions };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -2179,6 +2200,7 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      const clientThreadHandoff = yield* ClientThreadHandoff.ClientThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -2474,6 +2496,7 @@ export const layerWsRpc = (
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          sharedSessionsStatus,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2485,6 +2508,12 @@ export const layerWsRpc = (
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            sharedSessionsStatus: Option.isSome(sharedSessions)
+              ? (options.deferOpenDiscovery
+                  ? sharedSessions.value.getCachedStatus().pipe(Effect.map(Option.getOrUndefined))
+                  : sharedSessions.value.getStatus()
+                ).pipe(Effect.orElseSucceed(() => undefined))
+              : Effect.undefined,
           },
           { concurrency: "unbounded" },
         );
@@ -2516,10 +2545,6 @@ export const layerWsRpc = (
               ? directEndpoints.resolveAvailable()
               : directEndpoints.resolve()),
         });
-
-        const sharedSessionsStatus = Option.isSome(sharedSessions)
-          ? yield* sharedSessions.value.getStatus().pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
 
         const newProjectsRoot = resolveServerNewProjectsRoot(currentSettings);
         return {
@@ -3721,6 +3746,18 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
+        [WS_METHODS.threadHandoffExport]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(clientThreadHandoff.exportThread(input)),
+          ),
+        [WS_METHODS.threadHandoffImport]: (input) =>
+          Effect.annotateCurrentSpan({
+            "orchestration_v2.thread_id": input.source.threadId,
+          }).pipe(Effect.andThen(clientThreadHandoff.importThread(input))),
+        [WS_METHODS.threadHandoffComplete]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(clientThreadHandoff.completeExport(input)),
+          ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
@@ -4195,8 +4232,18 @@ export const layerWsRpc = (
           worktreeSetupTracker
             .cancel(input.threadId)
             .pipe(Effect.map((cancelled) => ({ cancelled }))),
-        [WS_METHODS.sandboxStatus]: (input) =>
-          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.status)),
+        [WS_METHODS.sandboxStatus]: Effect.fn("ws.sandboxStatus")(function* (input) {
+          const signedInput = yield* controlPlaneSignIn.withSignIn(input);
+          const result = yield* sandboxService.status(signedInput);
+          if (result.currentOwner || !signedInput.controlPlane) {
+            return result;
+          }
+          const signIn = yield* controlPlaneSignIn
+            .state(signedInput.controlPlane.url)
+            .pipe(Effect.orElseSucceed(() => null));
+          const currentOwner = signIn?.person?.trim() || signIn?.email?.trim() || null;
+          return currentOwner ? { ...result, currentOwner } : result;
+        }),
         [WS_METHODS.sandboxEnsure]: (input) =>
           Stream.unwrap(
             controlPlaneSignIn.withSignIn(input).pipe(Effect.map(sandboxService.ensure)),
@@ -4695,6 +4742,7 @@ export const layerWsRpc = (
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
+                Option.isSome(sharedSessions) ? sharedSessions.value.getStatus() : undefined,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const events = Stream.concat(
@@ -4838,6 +4886,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const clientThreadHandoff = yield* ClientThreadHandoff.ClientThreadHandoff;
     const sandboxService = yield* SandboxService.SandboxService;
     const controlPlaneSignIn = yield* SandboxControlPlaneSignIn.SandboxControlPlaneSignIn;
     const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
@@ -4930,7 +4979,12 @@ export const layer = Layer.unwrap(
           Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
           Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
           Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-          Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+          Layer.provide(
+            Layer.merge(
+              Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+              Layer.succeed(ClientThreadHandoff.ClientThreadHandoff, clientThreadHandoff),
+            ),
+          ),
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(SandboxService.SandboxService, sandboxService),

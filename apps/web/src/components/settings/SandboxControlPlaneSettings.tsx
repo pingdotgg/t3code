@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, SandboxProfileSetting } from "@t3tools/contracts";
+import type { EnvironmentId, SandboxProfileSetting, SandboxStatusResult } from "@t3tools/contracts";
 import { validateProfileName } from "@t3tools/shared/sandbox/controlPlane";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -18,6 +18,7 @@ import {
   syncControlPlaneS3ConnectAccount,
   useSandboxDefaultProfileOverride,
 } from "../../state/sandbox";
+import { DEV_SANDBOX_CONTROL_PLANE_URL } from "../../state/sandboxControlPlane";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveEffectiveDefaultProfile } from "../BranchToolbarSandboxSelector.logic";
 import { Badge } from "../ui/badge";
@@ -45,6 +46,7 @@ export function SandboxControlPlaneSettings({
   const saved = useClientSettings((settings) => settings.sandboxControlPlaneUrl);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? saved;
+  const effective = (saved.trim() || DEV_SANDBOX_CONTROL_PLANE_URL).replace(/\/+$/, "");
   const save = async () => {
     if (draft === null) return;
     const next = draft.trim().replace(/\/+$/, "");
@@ -67,7 +69,7 @@ export function SandboxControlPlaneSettings({
           <Input
             className="w-72"
             value={value}
-            placeholder="https://sbx.example.com"
+            placeholder={DEV_SANDBOX_CONTROL_PLANE_URL || "https://sbx.example.com"}
             spellCheck={false}
             aria-label={gt`Control plane address`}
             onChange={(event) => setDraft(event.target.value)}
@@ -78,10 +80,102 @@ export function SandboxControlPlaneSettings({
           />
         }
       />
-      {saved && environmentId !== null ? (
-        <ControlPlaneAccount environmentId={environmentId} url={saved} />
+      {effective && environmentId !== null ? (
+        <ControlPlaneAccount environmentId={environmentId} url={effective} />
+      ) : environmentId !== null ? (
+        <LocalSandboxDefaultProfile environmentId={environmentId} />
       ) : null}
     </>
+  );
+}
+
+function LocalSandboxDefaultProfile({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const status = useAtomValue(
+    sandboxEnvironment.status({ environmentId, input: EMPTY_STATUS_INPUT }),
+  );
+  if (!AsyncResult.isSuccess(status) || !status.value.available || status.value.error) {
+    return null;
+  }
+  const healthyProfiles = status.value.profiles.filter((profile) => !profile.error);
+  if (healthyProfiles.length === 0) return null;
+  return <SandboxDefaultProfileRow result={status.value} mode="local" />;
+}
+
+function SandboxDefaultProfileRow({
+  result,
+  mode,
+}: {
+  readonly result: SandboxStatusResult;
+  readonly mode: "control_plane" | "local";
+}) {
+  const gt = useGT();
+  const defaultProfileOverride = useSandboxDefaultProfileOverride();
+  const healthyProfiles = result.profiles.filter((profile) => !profile.error);
+  const resetSentinel = mode === "control_plane" ? "__control_plane__" : "__local_sbx__";
+  const hasHealthyOverride =
+    defaultProfileOverride !== null &&
+    healthyProfiles.some((profile) => profile.name === defaultProfileOverride);
+  const selectedDefaultValue = hasHealthyOverride ? defaultProfileOverride : resetSentinel;
+  const fallbackLabel =
+    mode === "control_plane"
+      ? result.defaultProfile
+        ? gt`Control plane default (${{ profile: result.defaultProfile }})`
+        : gt`Control plane default`
+      : result.defaultProfile
+        ? gt`Local sbx default (${{ profile: result.defaultProfile }})`
+        : gt`Local sbx default`;
+
+  return (
+    <SettingsRow
+      id="sandbox-default-profile"
+      title={gt`Default profile`}
+      description={
+        mode === "control_plane" ? (
+          <T>
+            Default profile used on this device when creating sandboxes through this control plane.
+          </T>
+        ) : (
+          <T>Default profile used on this device when creating sandboxes with local sbx.</T>
+        )
+      }
+      resetAction={
+        defaultProfileOverride !== null ? (
+          <SettingResetButton
+            ariaLabel={
+              mode === "control_plane"
+                ? gt`Reset default sandbox profile to control plane default`
+                : gt`Reset default sandbox profile to local sbx default`
+            }
+            onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={selectedDefaultValue}
+          onValueChange={(next) => {
+            if (typeof next !== "string") return;
+            void updateClientSettings({
+              sandboxDefaultProfile: next === resetSentinel ? "" : next,
+            });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Default sandbox profile`}>
+            <SelectValue>
+              {selectedDefaultValue === resetSentinel ? fallbackLabel : selectedDefaultValue}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem value={resetSentinel}>{fallbackLabel}</SelectItem>
+            {healthyProfiles.map((profile) => (
+              <SelectItem key={profile.name} value={profile.name}>
+                {profile.name} ({profile.provider})
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 
@@ -237,13 +331,6 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
     result.defaultProfile,
     defaultProfileOverride,
   );
-  const hasHealthyOverride =
-    defaultProfileOverride !== null &&
-    healthyProfiles.some((profile) => profile.name === defaultProfileOverride);
-  const selectedDefaultValue = hasHealthyOverride ? defaultProfileOverride : "__control_plane__";
-  const controlPlaneDefaultLabel = result.defaultProfile
-    ? gt`Control plane default (${{ profile: result.defaultProfile }})`
-    : gt`Control plane default`;
 
   const validName = validateProfileName(name);
   const handleCreate = async () => {
@@ -376,51 +463,7 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
         ) : null}
       </SettingsRow>
       {healthyProfiles.length > 0 ? (
-        <SettingsRow
-          id="sandbox-default-profile"
-          title={gt`Default profile`}
-          description={
-            <T>
-              Default profile used on this device when creating sandboxes through this control
-              plane.
-            </T>
-          }
-          resetAction={
-            defaultProfileOverride !== null ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset default sandbox profile to control plane default`}
-                onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={selectedDefaultValue}
-              onValueChange={(next) => {
-                if (typeof next !== "string") return;
-                void updateClientSettings({
-                  sandboxDefaultProfile: next === "__control_plane__" ? "" : next,
-                });
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Default sandbox profile`}>
-                <SelectValue>
-                  {selectedDefaultValue === "__control_plane__"
-                    ? controlPlaneDefaultLabel
-                    : selectedDefaultValue}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="__control_plane__">{controlPlaneDefaultLabel}</SelectItem>
-                {healthyProfiles.map((profile) => (
-                  <SelectItem key={profile.name} value={profile.name}>
-                    {profile.name} ({profile.provider})
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
+        <SandboxDefaultProfileRow result={result} mode="control_plane" />
       ) : null}
       {result.profiles.map((profile) => (
         <ProfileSettings

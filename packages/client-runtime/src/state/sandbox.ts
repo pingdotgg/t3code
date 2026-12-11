@@ -34,10 +34,9 @@ export function normalizeSandboxControlPlaneUrl(url: string | null | undefined):
 }
 
 /**
- * Sandbox requests to one environment's server, which hands each to an sbxctl control plane.
- * `controlPlane` resolves what a request carries to use the control plane: undefined when none
- * is set, and then there are no sandboxes. A control plane without a token is signed in to by the
- * server itself.
+ * Sandbox requests to one environment's server, which routes each to an sbxctl control plane when
+ * configured or falls back to the host's local `sbx` CLI otherwise. A control plane without a
+ * token is signed in to by the server itself.
  */
 export function createSandboxEnvironmentAtoms<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,

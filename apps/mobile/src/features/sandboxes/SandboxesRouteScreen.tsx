@@ -6,13 +6,17 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import {
+  isSandboxOwnedByUser,
+  partitionSandboxesByStatus,
   partitionT3Sandboxes,
   resolveEffectiveDefaultProfile,
   selectDisconnectedConnectableSandboxes,
+  summarizeSandboxUsage,
+  type SandboxOwnerIdentity,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { part, plural, T, useGT, useMessages } from "gt-react-native";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -67,8 +71,8 @@ export function SandboxesRouteScreen() {
       <SettingsScreen title={gt`Sandboxes`}>
         <View className="flex-1 justify-center px-5">
           <EmptyState
-            title={gt`No control plane set`}
-            detail={gt`Sandboxes are managed by an sbxctl control plane. Set one to see and make sandboxes.`}
+            title={gt`Sandboxes unavailable`}
+            detail={gt`Connect a computer with sbxctl installed or set a control plane to see and make sandboxes.`}
             actionLabel={gt`Set control plane`}
             onAction={() => navigation.navigate("SettingsSandboxControlPlane")}
           />
@@ -106,6 +110,8 @@ function HostSandboxes(props: {
   });
   const [filter, setFilter] = useState<SandboxStatusFilter>("all");
   const [query, setQuery] = useState("");
+  const [sleepingOpen, setSleepingOpen] = useState(false);
+  const [sleepingToggledQuery, setSleepingToggledQuery] = useState<string | null>(null);
   const [otherOpen, setOtherOpen] = useState(false);
   const [otherToggledQuery, setOtherToggledQuery] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -117,9 +123,16 @@ function HostSandboxes(props: {
   };
   const searchInset = useSearchToolbarInset(search);
 
+  const accountData = AsyncResult.isSuccess(account) ? account.value : null;
+  const ownerIdentity: SandboxOwnerIdentity = {
+    owner: status.data?.currentOwner,
+    person: accountData?.person,
+    email: accountData?.email,
+  };
   const sandboxes = status.data?.sandboxes ?? [];
   const problem = status.data ? sandboxStatusProblem(status.data) : null;
-  const visible = filterSandboxes({ sandboxes, filter, query });
+  const visible = filterSandboxes({ sandboxes, filter, query, preferredOwner: ownerIdentity });
+  const usageSummary = summarizeSandboxUsage({ sandboxes, currentOwner: ownerIdentity });
   const chatCount = (environmentId: EnvironmentId | null) =>
     environmentId === null
       ? 0
@@ -133,11 +146,73 @@ function HostSandboxes(props: {
     visible,
     hasConnectedChat,
   );
+  const { awakeSandboxes: awakeT3, sleepingSandboxes: sleepingT3 } =
+    partitionSandboxesByStatus(visibleT3);
+  const primaryT3 = filter === "asleep" ? sleepingT3 : awakeT3;
+  const collapsibleSleepingT3 = filter === "all" ? sleepingT3 : [];
   const normalizedQuery = query.trim().toLowerCase();
+  const autoExpandSleeping =
+    normalizedQuery.length > 0 && primaryT3.length === 0 && collapsibleSleepingT3.length > 0;
+  const effectiveSleepingOpen =
+    autoExpandSleeping && sleepingToggledQuery !== normalizedQuery ? true : sleepingOpen;
   const autoExpandOther =
-    normalizedQuery.length > 0 && visibleT3.length === 0 && visibleOther.length > 0;
+    normalizedQuery.length > 0 &&
+    primaryT3.length === 0 &&
+    collapsibleSleepingT3.length === 0 &&
+    visibleOther.length > 0;
   const effectiveOtherOpen =
     autoExpandOther && otherToggledQuery !== normalizedQuery ? true : otherOpen;
+
+  const showOwnershipSplit = usageSummary.hasKnownOwner && usageSummary.hasOwnedSandboxes;
+  const mobileShareSegments = (
+    showOwnershipSplit && usageSummary.hasOtherOwners
+      ? [
+          {
+            key: "your-awake",
+            label: gt`Your awake`,
+            count: usageSummary.yours.awake,
+            barClassName: "h-full rounded-full bg-emerald-500",
+            dotClassName: "size-2 rounded-full bg-emerald-500",
+          },
+          {
+            key: "your-asleep",
+            label: gt`Your sleeping`,
+            count: usageSummary.yours.asleep,
+            barClassName: "h-full rounded-full bg-amber-500",
+            dotClassName: "size-2 rounded-full bg-amber-500",
+          },
+          {
+            key: "others-awake",
+            label: gt`Others awake`,
+            count: usageSummary.others.awake,
+            barClassName: "h-full rounded-full bg-sky-500",
+            dotClassName: "size-2 rounded-full bg-sky-500",
+          },
+          {
+            key: "others-asleep",
+            label: gt`Others sleeping`,
+            count: usageSummary.others.asleep,
+            barClassName: "h-full rounded-full bg-subtle-strong",
+            dotClassName: "size-2 rounded-full bg-subtle-strong",
+          },
+        ]
+      : [
+          {
+            key: "awake",
+            label: gt`Awake`,
+            count: usageSummary.all.awake,
+            barClassName: "h-full rounded-full bg-emerald-500",
+            dotClassName: "size-2 rounded-full bg-emerald-500",
+          },
+          {
+            key: "asleep",
+            label: gt`Sleeping`,
+            count: usageSummary.all.asleep,
+            barClassName: "h-full rounded-full bg-amber-500",
+            dotClassName: "size-2 rounded-full bg-amber-500",
+          },
+        ]
+  ).filter((segment) => segment.count > 0);
   const unconnected = selectDisconnectedConnectableSandboxes({
     sandboxes: t3Sandboxes,
     catalogEntries,
@@ -150,10 +225,9 @@ function HostSandboxes(props: {
   const effectiveDefaultProfile = status.data
     ? resolveEffectiveDefaultProfile(profiles, status.data.defaultProfile, defaultProfileOverride)
     : null;
-  // The default profile is this device's own choice; a control plane keeps none for a person.
   const onSelectDefaultProfile = async (nextValue: string) => {
     await savePreferences({
-      sandboxDefaultProfile: nextValue === "__control_plane__" ? "" : nextValue,
+      sandboxDefaultProfile: nextValue === "__default__" ? "" : nextValue,
     });
   };
   const runSyncSessions = async () => {
@@ -187,6 +261,13 @@ function HostSandboxes(props: {
         sandbox={sandbox}
         detail={[
           sandboxStatusLabel(sandbox, m),
+          ...(sandbox.owner
+            ? [
+                isSandboxOwnedByUser(sandbox, ownerIdentity)
+                  ? gt`${{ owner: sandbox.owner }} (you)`
+                  : sandbox.owner,
+              ]
+            : []),
           ...(connection.connected ? [gt`Connected`] : []),
           ...(chats > 0
             ? [
@@ -309,8 +390,8 @@ function HostSandboxes(props: {
           </Text>
         ) : problem === "unavailable" ? (
           <EmptyState
-            title={gt`No control plane set`}
-            detail={gt`Sandboxes are managed by an sbxctl control plane. Set one below.`}
+            title={gt`Sandboxes unavailable`}
+            detail={gt`Install sbxctl on ${{ host: props.host.label }} or set a control plane below.`}
             actionLabel={gt`Check again`}
             onAction={refresh}
           />
@@ -318,6 +399,85 @@ function HostSandboxes(props: {
           <>
             {problem === "error" && status.data.error ? (
               <Text className="px-2 text-base text-danger-foreground">{status.data.error}</Text>
+            ) : null}
+            {sandboxes.length > 0 ? (
+              <SettingsSection
+                title={showOwnershipSplit ? gt`Your sandboxes` : gt`Sandbox summary`}
+              >
+                <View className="gap-3 px-4 py-3.5">
+                  <View className="flex-row items-end justify-between gap-3">
+                    {showOwnershipSplit ? (
+                      <>
+                        <View className="gap-0.5">
+                          {usageSummary.currentOwnerLabel ? (
+                            <Text className="text-xs text-foreground-muted">
+                              {usageSummary.currentOwnerLabel}
+                            </Text>
+                          ) : null}
+                          <Text className="font-t3-semibold text-2xl text-foreground tabular-nums">
+                            {usageSummary.yours.total}
+                          </Text>
+                          <Text className="text-sm text-foreground-muted tabular-nums">
+                            <T>
+                              <Var>{usageSummary.yours.awake}</Var> awake ·{" "}
+                              <Var>{usageSummary.yours.asleep}</Var> asleep
+                            </T>
+                          </Text>
+                        </View>
+                        {usageSummary.hasOtherOwners ? (
+                          <View className="items-end gap-0.5">
+                            <Text className="text-xs text-foreground-muted">
+                              <T>All sandboxes</T>
+                            </Text>
+                            <Text className="text-sm text-foreground-muted tabular-nums">
+                              <T>
+                                <Var>{usageSummary.all.awake}</Var> awake ·{" "}
+                                <Var>{usageSummary.all.total}</Var> total
+                              </T>
+                            </Text>
+                          </View>
+                        ) : null}
+                      </>
+                    ) : (
+                      <View className="gap-0.5">
+                        <Text className="font-t3-semibold text-2xl text-foreground tabular-nums">
+                          {usageSummary.all.total}
+                        </Text>
+                        <Text className="text-sm text-foreground-muted tabular-nums">
+                          <T>
+                            <Var>{usageSummary.all.awake}</Var> awake ·{" "}
+                            <Var>{usageSummary.all.asleep}</Var> asleep
+                          </T>
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {mobileShareSegments.length > 0 ? (
+                    <>
+                      <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full bg-subtle">
+                        {mobileShareSegments.map((segment) => (
+                          <View
+                            key={segment.key}
+                            className={segment.barClassName}
+                            style={{ flex: segment.count }}
+                          />
+                        ))}
+                      </View>
+                      <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+                        {mobileShareSegments.map((segment) => (
+                          <View key={segment.key} className="flex-row items-center gap-1.5">
+                            <View className={segment.dotClassName} />
+                            <Text className="text-xs text-foreground-muted tabular-nums">
+                              {gt`${{ label: segment.label }}: ${{ count: segment.count }}`}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </>
+                  ) : null}
+                </View>
+              </SettingsSection>
             ) : null}
             <SegmentedControl
               options={[
@@ -336,20 +496,54 @@ function HostSandboxes(props: {
                   : gt`From sbxctl on ${{ host: props.host.label }}.`
               }
             >
-              {visibleT3.length === 0 ? (
+              {primaryT3.length === 0 ? (
                 <Text className="p-4 text-base text-foreground-muted">
                   {sandboxes.length === 0
                     ? gt`No sandboxes yet. Create one with the plus button.`
-                    : visibleOther.length === 0
+                    : collapsibleSleepingT3.length === 0 && visibleOther.length === 0
                       ? gt`No sandboxes match.`
-                      : normalizedQuery.length > 0 || filter !== "all"
-                        ? gt`No matching S3 Code sandboxes.`
-                        : gt`No S3 Code sandboxes yet. Expand all sandboxes below to view existing ones.`}
+                      : collapsibleSleepingT3.length > 0
+                        ? normalizedQuery.length > 0
+                          ? gt`No matching awake S3 Code sandboxes.`
+                          : gt`No awake S3 Code sandboxes. Expand sleeping sandboxes below to wake one.`
+                        : normalizedQuery.length > 0 || filter !== "all"
+                          ? gt`No matching S3 Code sandboxes.`
+                          : gt`No S3 Code sandboxes yet. Expand all sandboxes below to view existing ones.`}
                 </Text>
               ) : (
-                visibleT3.map((sandbox, index) => renderSandboxRow(sandbox, index === 0))
+                primaryT3.map((sandbox, index) => renderSandboxRow(sandbox, index === 0))
               )}
             </SettingsSection>
+            {collapsibleSleepingT3.length > 0 ? (
+              <SettingsSection>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: effectiveSleepingOpen }}
+                  onPress={() => {
+                    setSleepingOpen(!effectiveSleepingOpen);
+                    setSleepingToggledQuery(normalizedQuery);
+                  }}
+                  className="flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"
+                >
+                  <Text textRole="body" className="font-t3-medium text-foreground">
+                    {gt`Sleeping sandboxes`}
+                  </Text>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-sm text-foreground-muted">
+                      {collapsibleSleepingT3.length}
+                    </Text>
+                    <SymbolView
+                      name={effectiveSleepingOpen ? "chevron.down" : "chevron.right"}
+                      size={12}
+                      tintColorClassName="accent-chevron"
+                    />
+                  </View>
+                </Pressable>
+                {effectiveSleepingOpen
+                  ? collapsibleSleepingT3.map((sandbox) => renderSandboxRow(sandbox, false))
+                  : null}
+              </SettingsSection>
+            ) : null}
             {visibleOther.length > 0 ? (
               <SettingsSection>
                 <Pressable
@@ -362,7 +556,9 @@ function HostSandboxes(props: {
                   className="flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"
                 >
                   <Text textRole="body" className="font-t3-medium text-foreground">
-                    {visibleT3.length === 0 ? gt`All sandboxes` : gt`Other sandboxes`}
+                    {primaryT3.length === 0 && collapsibleSleepingT3.length === 0
+                      ? gt`All sandboxes`
+                      : gt`Other sandboxes`}
                   </Text>
                   <View className="flex-row items-center gap-2">
                     <Text className="text-sm text-foreground-muted">{visibleOther.length}</Text>
@@ -402,13 +598,17 @@ function HostSandboxes(props: {
                     value={
                       defaultProfileOverride ??
                       (status.data.defaultProfile
-                        ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
-                        : gt`Control plane default`)
+                        ? controlPlane
+                          ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
+                          : gt`Host (${{ profile: status.data.defaultProfile }})`
+                        : controlPlane
+                          ? gt`Control plane default`
+                          : gt`Host default`)
                     }
                     actions={[
                       {
-                        id: "__control_plane__",
-                        title: gt`Control plane default`,
+                        id: "__default__",
+                        title: controlPlane ? gt`Control plane default` : gt`Host default`,
                         ...(status.data.defaultProfile
                           ? { subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}` }
                           : {}),

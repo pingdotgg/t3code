@@ -55,6 +55,7 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
+import type { ActiveThreadMoveMenuProps } from "./ThreadMoveDeviceMenu";
 import { Menu, MenuPopup } from "../ui/menu";
 
 interface ThreadDetailsPanelProps extends Pick<
@@ -87,6 +88,7 @@ interface ThreadDetailsPanelProps extends Pick<
   sandboxSleepState?: SandboxSleepState | null | undefined;
   /** The thread's own sandbox, when it runs in one. */
   sandbox?: Omit<ComponentProps<typeof ThreadDetailsSandbox>, "sleepState"> | null | undefined;
+  activeThreadMoveMenu?: ActiveThreadMoveMenuProps | undefined;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
@@ -218,6 +220,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               availableEnvironments={props.availableEnvironments}
               isSandboxEnvironment={props.isSandboxEnvironment}
               sandboxSleepState={props.sandboxSleepState}
+              {...(props.activeThreadMoveMenu
+                ? { activeThreadMoveMenu: props.activeThreadMoveMenu }
+                : {})}
               {...(props.onEnvironmentChange
                 ? { onEnvironmentChange: props.onEnvironmentChange }
                 : {})}

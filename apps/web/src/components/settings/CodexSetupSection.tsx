@@ -24,6 +24,7 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
+import { useSandboxEnvironmentIds } from "../../state/sandbox";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -156,7 +157,12 @@ function ManagedCodexSetup({
   const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
   const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
   const installation = installQuery.data;
-  const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)));
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const sandboxIds = useSandboxEnvironmentIds();
+  const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)), {
+    descriptor: serverConfig?.environment ?? null,
+    isSandbox: sandboxIds.has(environmentId),
+  });
   const options = { reportFailure: false, reportDefect: false };
   const startAuth = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);

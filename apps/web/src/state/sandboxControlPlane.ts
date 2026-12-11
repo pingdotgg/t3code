@@ -7,9 +7,14 @@ import type { SandboxControlPlane } from "@t3tools/contracts";
 
 import { getClientSettings } from "../hooks/useSettings";
 
+/** Dev builds only: the sbx sandbox's own control plane, used while Settings names none. */
+export const DEV_SANDBOX_CONTROL_PLANE_URL = import.meta.env.VITE_DEV_SANDBOX_CONTROL_PLANE_URL;
+
 /** The control plane set in Settings, or null to use the local `sbx`. */
 export function configuredControlPlaneUrl(): string | null {
-  const url = getClientSettings().sandboxControlPlaneUrl.trim().replace(/\/+$/, "");
+  const url = (
+    getClientSettings().sandboxControlPlaneUrl.trim() || DEV_SANDBOX_CONTROL_PLANE_URL
+  ).replace(/\/+$/, "");
   return url.length > 0 ? url : null;
 }
 

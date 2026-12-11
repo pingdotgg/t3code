@@ -2973,6 +2973,9 @@
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "7baeba88b961ec4c": "Environment-wide setting. Select All projects to change it.",
+  "254a0df29d26ca17": "Mixed",
+  "61ad7fa297ff3a99": "Parent thread",
+  "effee9f78fa526f7": "Side chat model",
   "5f4e3704eb9ccb53": [
     "This connection can view ",
     ["environment"],
@@ -2985,6 +2988,8 @@
   ],
   "3a062e698b951ddc": "Unavailable project",
   "7f82a2bdd249e4f9": "Use defaults",
+  "f6f00e5300ebc331": ["Default model for ", ["command"], "."],
+  "206e19cffe82596f": "Use parent thread's model",
   "8a0d63098b57730b": "Default workspace",
   "87116d3aa4641da2": "Default permissions",
   "6e01051c277edcf0": "Response streaming",
@@ -3120,6 +3125,7 @@
   "5d74dca3617f2818": "on-device",
   "c2e01983b55f8e79": "provider accounts",
   "7575ab5ac39016f6": "auth",
+  "d5770a4391a2fd5a": "side chat model",
   "c51b91f33e09ec5c": "default workspace",
   "732ee0e54c1a3a7a": "default permissions",
   "be92b27f88d00bca": "response streaming",
@@ -10772,6 +10778,8 @@
   "0e3ca59c02131255": "Could not start or connect to the sandbox.",
   "259e16a6497d937d": "The sandbox did not become ready with a connection.",
   "2892a5efade0c31d": ["Could not connect to the sandbox through ", ["connect"], "."],
+  "0196c2d433f429e6": "Could not pair with the sandbox.",
+  "c688aa5199d013a6": "This sandbox is reachable only over SSH, which needs the desktop app.",
   "7b2ead993a617194": ["Timed out waiting for ", ["sandbox"], " to finish syncing."],
   "bf0961c695fa9abd": ["Connecting to ", ["sandbox"], "…"],
   "e7f28d4ac9d52bdf": ["Opening the workspace in ", ["sandbox"], "…"],
@@ -12217,11 +12225,17 @@
   "4d00506a478cd809": ["Opening ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Connecting sandboxes",
   "cf0b5031d2a9d150": "Building image",
-  "abdb5035aaad52e6": "No control plane set",
-  "f50af8292bcf77a5": "Sandboxes are managed by an sbxctl control plane. Set one to see and make sandboxes.",
+  "12c70e223844650d": "Sandboxes unavailable",
+  "c29b7d7a555dcc92": "Connect a computer with sbxctl installed or set a control plane to see and make sandboxes.",
   "425dce3c09a657fa": "Set control plane",
   "f23b399f584c9f2c": "Search sandboxes",
   "c28f6f46000ec2b3": "Clear sandbox search",
+  "d391461d07ee0338": "Your awake",
+  "cc72186521e66f7e": "Your sleeping",
+  "ad724c9dffb3d12a": "Others awake",
+  "6cc0832099e8a29d": "Others sleeping",
+  "00f15881481a736f": "Awake",
+  "841b636f251131b3": "Sleeping",
   "3be138755f6c4fa3": "Could not sync sessions",
   "1b8575f68cffd90d": "Shared sessions",
   "ec84a10f17acbc3f": ["Shared sessions are not turned on for ", ["host"], "."],
@@ -12234,6 +12248,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (you)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12267,20 +12282,27 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Sandboxes are managed by an sbxctl control plane. Set one below.",
+  "8c83be0bee1feb7c": ["Install sbxctl on ", ["host"], " or set a control plane below."],
+  "823905fc2947168e": "Your sandboxes",
+  "b0105d82868e39b1": "Sandbox summary",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "All",
-  "00f15881481a736f": "Awake",
   "aa1e798abc8cc7a3": "Asleep",
   "0a56d4f8d0c138ec": ["From the control plane at ", ["url"], ", asked directly from this device."],
   "0e43a6852405d1c6": ["From sbxctl on ", ["host"], "."],
   "dd638e9b16d7b036": "No sandboxes yet. Create one with the plus button.",
   "4abe0d7d7b26c7cb": "No sandboxes match.",
+  "0fb9626a6e5b9e55": "No matching awake S3 Code sandboxes.",
+  "f0bc21284defc61a": "No awake S3 Code sandboxes. Expand sleeping sandboxes below to wake one.",
   "dc5365059eab8cc0": "No matching S3 Code sandboxes.",
   "73444e9c399b24df": "No S3 Code sandboxes yet. Expand all sandboxes below to view existing ones.",
+  "08da5d8377be28ca": "Sleeping sandboxes",
   "a1eba088d4f3ef15": "All sandboxes",
   "83d621e31d8dfac2": "Other sandboxes",
   "a1d2775efd66601b": ["Control plane (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Control plane default",
+  "59bb1df5fea8512b": "Host default",
   "31f6640060479991": ["Currently ", ["profile"]],
   "7af0441a9655e8f1": "A control plane makes and runs sandboxes for your team, so no machine of yours needs sbxctl or cloud credentials.",
   "8353ba60651988db": ["Actions for ", ["sandbox"]],
@@ -12295,6 +12317,33 @@
     ]
   ],
   "dd931219f0070815": "Loading sandboxes…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " awake ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " asleep"
+  ],
+  "a30a80d4e77657e4": "All sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " awake ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " total"
+  ],
   "0afbfa6d032d1318": "Sandbox name must be 63 characters or fewer.",
   "615087e769d9d056": "Use lowercase letters, numbers, and hyphens (start and end with a letter or number).",
   "fccab7a4e9f470f9": ["Could not put ", ["sandbox"], " to sleep"],
@@ -12664,6 +12713,10 @@
   "a8d3f1c412a28aa6": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " of ", ["count"]],
   "a71ffae963a09dca": "Select a setting",
+  "2dd5f96004e752b0": "Setting locked",
+  "455a5c8753fb3d98": "This connection lacks permission to change settings.",
+  "59e9d368216dbf97": "Select a project with a checkout on a connected environment.",
+  "22c957b2e2915779": "Use the filter above to select a connected environment.",
   "d7b41088e0164ff1": "Drag an item here to hide it.",
   "e350a6fa48c9b2f8": "Drag an item here.",
   "98394a42ecdf8dd7": ["Move ", ["item"], " earlier"],
