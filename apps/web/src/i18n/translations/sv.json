@@ -2659,6 +2659,7 @@
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
+  "ef6d00e9d8b8b447": "Fortsätt där du slutade.",
   "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
   "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
   "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",

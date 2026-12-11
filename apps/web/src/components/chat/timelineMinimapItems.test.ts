@@ -1,12 +1,51 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, USAGE_LIMIT_RESUME_TEXT } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import { m, type MessageResolver } from "~/i18n/messages";
+
+import { deriveTimelineMinimapItems, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+
+describe("deriveTimelineMinimapItems", () => {
+  it("shows T3 Code's usage-limit resume prompt in the reader's language", () => {
+    const at = "2026-10-01T00:00:00Z";
+    const german = ((message, options) => {
+      const english = m(message, options);
+      return english === USAGE_LIMIT_RESUME_TEXT
+        ? "Mach da weiter, wo du aufgehört hast."
+        : english;
+    }) as MessageResolver;
+    const items = deriveTimelineMinimapItems(
+      [
+        {
+          kind: "message",
+          id: "resume",
+          createdAt: at,
+          showAssistantMeta: false,
+          showAssistantCopyButton: false,
+          assistantCopyStreaming: false,
+          message: {
+            id: MessageId.make("resume"),
+            role: "user",
+            text: USAGE_LIMIT_RESUME_TEXT,
+            createdBy: "agent",
+            creationSource: "server",
+            runId: null,
+            streaming: false,
+            createdAt: at,
+            updatedAt: at,
+          },
+        },
+      ],
+      german,
+    );
+    expect(items[0]?.userText).toBe("Mach da weiter, wo du aufgehört hast.");
+  });
+});
 
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {
