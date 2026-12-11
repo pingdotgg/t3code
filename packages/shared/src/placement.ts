@@ -56,6 +56,8 @@ export interface PlacementEntryDecision {
   readonly compactBeforeLimit?: string;
   /** Session percent this account is expected to reach by its reset with one more thread. */
   readonly predictedSessionPercent?: number;
+  /** Minutes until a window runs out with one more thread, at the pace placement expects. */
+  readonly runwayMinutes?: number;
 }
 
 export interface PlacementProfileDecision {
@@ -262,6 +264,13 @@ export interface PlacementLoad {
   readonly running: number;
   /** Session percent one running thread spends per hour, when it has been measured. */
   readonly burnPerThreadPerHour?: number;
+  /** Weekly percent one running thread spends per hour, when it has been measured. */
+  readonly weeklyBurnPerThreadPerHour?: number;
+  /**
+   * The fastest pace measured on any account for the same model. Work moved onto an account
+   * that has no pace of its own brings about this one.
+   */
+  readonly modelPace?: { readonly session?: number; readonly weekly?: number };
 }
 
 export interface PlacementRankInput {
@@ -434,6 +443,19 @@ const resetsWithinWait = (window: { readonly resetsAt?: string | undefined }, no
 const minutesToLimit = (used: number, percentPerHour: number) =>
   percentPerHour > 0 ? (Math.max(0, 100 - used) / percentPerHour) * 60 : undefined;
 
+/** How long an account must last with a moved thread added before placement moves one onto it. */
+const PLACEMENT_MOVE_RUNWAY_MINUTES = 60;
+
+/** Minutes until the window runs out at this pace, or undefined when it resets first. */
+function runwayOf(window: Reading | undefined, percentPerHour: number | undefined, now: number) {
+  if (window === undefined || percentPerHour === undefined) return undefined;
+  const minutes = minutesToLimit(window.usedPercent, percentPerHour);
+  const reset = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
+  return minutes === undefined || (Number.isFinite(reset) && now + minutes * 60_000 >= reset)
+    ? undefined
+    : minutes;
+}
+
 /**
  * Why a running thread should be interrupted and compacted now: its session is at the switch
  * point, or its session or weekly window runs out within PLACEMENT_PREEMPT_LEAD_MS at the
@@ -444,7 +466,7 @@ function placementPreemptReason(
   weekly: { readonly usedPercent: number; readonly resetsAt?: string | undefined } | undefined,
   entry: PlacementEntry,
   switchAtPercent: number,
-  load: { readonly running: number; readonly burnPerThreadPerHour?: number },
+  load: PlacementLoad,
   now: number,
 ): string | null {
   const leadMinutes = PLACEMENT_PREEMPT_LEAD_MS / 60_000;
@@ -462,16 +484,14 @@ function placementPreemptReason(
       return `The session limit is at ${percent(session.usedPercent)} and runs out in about ${Math.max(1, Math.round(minutes))} min at the current pace.`;
     }
   }
-  if (
-    weekly !== undefined &&
-    sessionRate !== undefined &&
-    entry.sessionShareOfWeekly !== undefined &&
-    !resetsWithinWait(weekly, now)
-  ) {
-    const minutes = minutesToLimit(
-      weekly.usedPercent,
-      (sessionRate * entry.sessionShareOfWeekly) / 100,
-    );
+  const weeklyRate =
+    load.weeklyBurnPerThreadPerHour !== undefined
+      ? load.weeklyBurnPerThreadPerHour * Math.max(1, load.running)
+      : sessionRate !== undefined && entry.sessionShareOfWeekly !== undefined
+        ? (sessionRate * entry.sessionShareOfWeekly) / 100
+        : undefined;
+  if (weekly !== undefined && weeklyRate !== undefined && !resetsWithinWait(weekly, now)) {
+    const minutes = minutesToLimit(weekly.usedPercent, weeklyRate);
     if (minutes !== undefined && minutes <= leadMinutes) {
       return `The weekly limit is at ${percent(weekly.usedPercent)} and runs out in about ${Math.max(1, Math.round(minutes))} min at the current pace.`;
     }
@@ -553,9 +573,25 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
       session.usedPercent + load.burnPerThreadPerHour * (load.running + 1) * hoursLeft;
   }
 
+  // One more thread at the account's own pace, or at the pace of the work moving onto it.
+  const sessionPace = load.burnPerThreadPerHour ?? load.modelPace?.session;
+  const weeklyPace =
+    load.weeklyBurnPerThreadPerHour ??
+    load.modelPace?.weekly ??
+    (sessionPace !== undefined && entry.sessionShareOfWeekly !== undefined
+      ? (sessionPace * entry.sessionShareOfWeekly) / 100
+      : undefined);
+  const threads = load.running + 1;
+  const runways = [
+    runwayOf(session, sessionPace === undefined ? undefined : sessionPace * threads, input.now),
+    runwayOf(weekly, weeklyPace === undefined ? undefined : weeklyPace * threads, input.now),
+  ].filter((minutes) => minutes !== undefined);
+  const runwayMinutes = runways.length === 0 ? undefined : Math.min(...runways);
+
   const decision = {
     ...base,
     ...readings,
+    ...(runwayMinutes === undefined ? {} : { runwayMinutes }),
     ...(preempt !== null && fillsWeekly ? { compactBeforeLimit: preempt } : {}),
     ...(preempt !== null || (session?.usedPercent ?? 0) >= input.policy.switchAtPercent
       ? { acceptsNewWork: false }
@@ -696,14 +732,24 @@ export function placementReturnTarget(
   };
 }
 
+/**
+ * Where a thread on `current` moves, when its own entry no longer runs. A planned move, made
+ * before the thread hit a limit, only goes where it lasts PLACEMENT_MOVE_RUNWAY_MINUTES;
+ * otherwise it would soon be moved again.
+ */
 export function placementMoveTarget(
   decision: PlacementProfileDecision,
   current: ModelSelection,
+  options?: { readonly planned?: boolean },
 ): { readonly to: ModelSelection; readonly reason: string } | null {
   const own = decision.ranked.find((entry) => sameEntry(entry.selection, current));
   if (own !== undefined && RUNNABLE.has(own.state)) return null;
   const to = decision.ranked.find(
-    (entry) => placementAcceptsNewWork(entry) && !sameEntry(entry.selection, current),
+    (entry) =>
+      placementAcceptsNewWork(entry) &&
+      !sameEntry(entry.selection, current) &&
+      (options?.planned !== true ||
+        (entry.runwayMinutes ?? Infinity) >= PLACEMENT_MOVE_RUNWAY_MINUTES),
   )?.selection;
   if (to === undefined) return null;
   return {

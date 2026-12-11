@@ -59,6 +59,8 @@ export interface PlacementBook {
   readonly running: Map<string, number>;
   readonly samples: Map<string, Sample[]>;
   readonly burn: Map<string, number>;
+  readonly weeklySamples: Map<string, Sample[]>;
+  readonly weeklyBurn: Map<string, number>;
   /** Accounts a provider refused here, until their reset. */
   readonly limitedUntilByAccount: Map<string, number>;
   /** Of those, the ones whose provider named no reset, so their end is a guess. */
@@ -87,6 +89,8 @@ export function makePlacementBook(): PlacementBook {
     running: new Map(),
     samples: new Map(),
     burn: new Map(),
+    weeklySamples: new Map(),
+    weeklyBurn: new Map(),
     limitedUntilByAccount: new Map(),
     guessedLimitAccounts: new Set(),
     limitedSinceByAccount: new Map(),
@@ -105,13 +109,36 @@ export class PlacementBookRef extends Context.Reference<PlacementBook>(
   { defaultValue: () => shared },
 ) {}
 
+/** The model an entry key runs, without the gateway account in front of it. */
+function modelOfEntryKey(key: string) {
+  const [instanceId = "", model = ""] = key.split("\u0000");
+  return `${instanceId}\u0000${model.slice(model.indexOf("/") + 1)}`;
+}
+
+function fastestForModel(burn: ReadonlyMap<string, number>, model: string) {
+  let fastest: number | undefined;
+  for (const [key, rate] of burn) {
+    if (modelOfEntryKey(key) === model && rate > (fastest ?? 0)) fastest = rate;
+  }
+  return fastest;
+}
+
 function placementLoad(book: PlacementBook) {
   return (selection: ModelSelection): PlacementLoad => {
     const key = placementEntryKey(selection);
     const burn = book.burn.get(key);
+    const weekly = book.weeklyBurn.get(key);
+    const model = modelOfEntryKey(key);
+    const session = fastestForModel(book.burn, model);
+    const weeklyPace = fastestForModel(book.weeklyBurn, model);
     return {
       running: book.running.get(key) ?? 0,
       ...(burn === undefined ? {} : { burnPerThreadPerHour: burn }),
+      ...(weekly === undefined ? {} : { weeklyBurnPerThreadPerHour: weekly }),
+      modelPace: {
+        ...(session === undefined ? {} : { session }),
+        ...(weeklyPace === undefined ? {} : { weekly: weeklyPace }),
+      },
     };
   };
 }
@@ -121,18 +148,28 @@ function placementLoad(book: PlacementBook) {
  * running thread spends per hour over the last readings. A drop means the window reset, so
  * the readings before it no longer count.
  */
-export function recordSessionSample(
-  book: PlacementBook,
+export function recordSessionSample(book: PlacementBook, key: string, sample: Sample) {
+  return recordBurnSample(book.samples, book.burn, key, sample);
+}
+
+/** The same for the weekly window. */
+export function recordWeeklySample(book: PlacementBook, key: string, sample: Sample) {
+  return recordBurnSample(book.weeklySamples, book.weeklyBurn, key, sample);
+}
+
+function recordBurnSample(
+  book: Map<string, Sample[]>,
+  burn: Map<string, number>,
   key: string,
   sample: Sample,
 ): number | undefined {
-  const previous = book.samples.get(key) ?? [];
+  const previous = book.get(key) ?? [];
   const last = previous.at(-1);
   const reset = last !== undefined && sample.used + 0.5 < last.used;
   const kept = reset ? [] : previous.filter((entry) => sample.at - entry.at <= BURN_WINDOW_MS);
-  if (reset) book.burn.delete(key);
+  if (reset) burn.delete(key);
   const samples = [...kept, sample];
-  book.samples.set(key, samples);
+  book.set(key, samples);
   const rate = (readings: ReadonlyArray<Sample>) => {
     const first = readings[0];
     if (first === undefined) return undefined;
@@ -146,9 +183,9 @@ export function recordSessionSample(
   const full = rate(samples);
   const recent = rate(samples.filter((entry) => sample.at - entry.at <= RECENT_BURN_WINDOW_MS));
   if (full !== undefined || recent !== undefined) {
-    book.burn.set(key, Math.max(full ?? 0, recent ?? 0));
+    burn.set(key, Math.max(full ?? 0, recent ?? 0));
   }
-  return book.burn.get(key);
+  return burn.get(key);
 }
 
 // Gateway Codex and Claude expose several models per named account on one
