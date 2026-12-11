@@ -354,6 +354,7 @@ const cleanupFixture = (
     let sessionLive = true;
     let sessionLiveChecks = 0;
     let onLiveCheck: Effect.Effect<void> = Effect.void;
+    let afterGit: (args: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void;
     let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
@@ -383,7 +384,9 @@ const cleanupFixture = (
               (input.args.includes("remove") || input.args.includes("--porcelain"))
             )
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
-            return yield* git.execute(input);
+            const result = yield* git.execute(input);
+            yield* afterGit(input.args);
+            return result;
           }),
         statusDetailsLocal: (...args) => {
           fullStatusCalls++;
@@ -600,6 +603,9 @@ const cleanupFixture = (
         branchPullRequests = next;
       },
       threadBranches: () => threads.map((thread) => thread.branch),
+      setAfterGit: (hook: typeof afterGit) => {
+        afterGit = hook;
+      },
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
         onLiveCheck = hook;
       },
@@ -864,6 +870,9 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
           ]);
         }
         if (kind === "uppercase") yield* fs.rename(`${nested}/.git`, `${nested}/.GIT`);
+        // Without a remote, the bare repository's history has no other copy.
+        if (kind === "bare")
+          yield* command(repo, [`--git-dir=${nested}`, "remote", "remove", "origin"]);
         yield* fs.writeFileString(`${nested}/uncommitted.txt`, "irreplaceable work\n");
         expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
         const report = yield* service.runNow;
@@ -888,6 +897,194 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
         ).toBe(String(kind === "bare"));
       }),
     ),
+);
+
+it.live.each([
+  "clean",
+  "swiftpm mirror",
+  "local mirror branch",
+  "paused rebase",
+  "reflog-only commit",
+  "local tag",
+  "assume-unchanged edit",
+  "assume-unchanged deletion",
+  "executable bit",
+  "dirty inner clone",
+  "stored submodule",
+  "uppercase marker",
+  "second git directory",
+  "in-tree backup",
+  "bare clone with extra file",
+  "fetch mirror with extra file",
+  "edit after measuring",
+] as const)("removes a worktree only when its ignored clone holds no work (%s)", (kind) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fixture = yield* cleanupFixture();
+      const { service, fs, repo, worktree, command, setPolicy } = fixture;
+      setPolicy("tracked-changes");
+      // The parent's own history is on a remote, so only the clone can keep the worktree.
+      yield* command(repo, ["update-ref", "refs/remotes/origin/main", "main"]);
+      // SwiftPM and xcodebuild clone every dependency as a full repository inside .build/.
+      const checkouts = `${worktree}/dist/checkouts`;
+      yield* fs.makeDirectory(checkouts, { recursive: true });
+      const checkout = `${checkouts}/package`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, checkout]);
+      const commitLocally = command(checkout, [
+        "-c",
+        "user.email=cleanup@example.test",
+        "-c",
+        "user.name=Cleanup test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "local only",
+      ]);
+      const mirror = `${worktree}/dist/repositories/package`;
+      if (kind === "swiftpm mirror") {
+        // Upstream tags a release no branch reaches; SwiftPM pins it through its in-tree mirror.
+        const release = (yield* command(repo, [
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "release",
+        ])).stdout.trim();
+        yield* command(repo, ["tag", "1.0.0", release]);
+        yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
+        const pinned = `${checkouts}/pinned`;
+        yield* command(repo, ["clone", "--shared", "--no-checkout", mirror, pinned]);
+        yield* command(pinned, ["checkout", "--quiet", "--detach", "1.0.0"]);
+      }
+      if (kind === "local mirror branch") {
+        yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
+        const local = (yield* command(repo, [
+          `--git-dir=${mirror}`,
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "local only",
+        ])).stdout.trim();
+        yield* command(repo, [`--git-dir=${mirror}`, "update-ref", "refs/heads/local-work", local]);
+      }
+      if (kind === "paused rebase") {
+        // An interrupted `rebase --autostash` keeps its stash outside every ref and reflog.
+        yield* fs.makeDirectory(`${checkout}/.git/rebase-merge`);
+      }
+      if (kind === "reflog-only commit") {
+        yield* commitLocally;
+        yield* command(checkout, ["reset", "--hard", "HEAD~1"]);
+      }
+      if (kind === "local tag") {
+        yield* commitLocally;
+        yield* command(checkout, ["tag", "local-only"]);
+        yield* command(checkout, ["reset", "--hard", "HEAD~1"]);
+        yield* command(checkout, ["reflog", "expire", "--expire=all", "--all"]);
+      }
+      if (kind === "assume-unchanged edit") {
+        yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
+        yield* fs.writeFileString(`${checkout}/tracked.txt`, "irreplaceable work\n");
+      }
+      if (kind === "assume-unchanged deletion") {
+        // git status omits the deletion of an assume-unchanged file.
+        yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
+        yield* fs.remove(`${checkout}/tracked.txt`);
+      }
+      if (kind === "executable bit") {
+        yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
+        yield* fs.chmod(`${checkout}/tracked.txt`, 0o755);
+      }
+      if (kind === "dirty inner clone") {
+        yield* fs.writeFileString(`${checkout}/.git/info/exclude`, "inner/\n");
+        yield* command(repo, ["clone", "--no-hardlinks", repo, `${checkout}/inner`]);
+        yield* fs.writeFileString(`${checkout}/inner/uncommitted.txt`, "irreplaceable work\n");
+      }
+      if (kind === "stored submodule") {
+        // A deinitialized submodule leaves its history only in the clone's `.git/modules`.
+        const store = `${checkout}/.git/modules/sub`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
+        const local = (yield* command(repo, [
+          `--git-dir=${store}`,
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "local only",
+        ])).stdout.trim();
+        yield* command(repo, [`--git-dir=${store}`, "update-ref", "refs/heads/local-work", local]);
+      }
+      if (kind === "uppercase marker") {
+        // On a case-sensitive disk Git does not read `.GIT` and finds the parent worktree instead.
+        // The parent's history is published by a surviving local remote, so the identity check is
+        // what keeps this worktree, not the publication check.
+        yield* command(worktree, ["remote", "add", "origin", repo]);
+        yield* command(worktree, ["update-ref", "refs/remotes/origin/main", "main"]);
+        yield* commitLocally;
+        yield* fs.rename(`${checkout}/.git`, `${checkout}/.GIT`);
+      }
+      if (kind === "second git directory") {
+        // A differently cased marker is not the clone's Git data, so its history is not covered
+        // by the clone's check. Git ignores it for status, so only the walk can protect it.
+        yield* fs.writeFileString(`${checkout}/.git/info/exclude`, ".GIT/\n");
+        const second = `${checkout}/.GIT`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, second]);
+        const local = (yield* command(repo, [
+          `--git-dir=${second}`,
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "local only",
+        ])).stdout.trim();
+        yield* command(repo, [`--git-dir=${second}`, "update-ref", "refs/heads/local-work", local]);
+      }
+      if (kind === "in-tree backup") {
+        // The commit's only copies are the clone and a backup inside it, both removed together.
+        const backup = `${checkout}/.git/backup.git`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, backup]);
+        yield* command(checkout, ["remote", "add", "backup", backup]);
+        yield* commitLocally;
+        yield* command(checkout, ["push", "--quiet", "backup", "HEAD:refs/heads/backup-main"]);
+      }
+      if (kind === "bare clone with extra file") {
+        // A bare repository keeps files of its own beside the Git data; only a fetch mirror is
+        // a regenerable copy of another repository.
+        const bare = `${checkouts}/bare`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, bare]);
+        yield* fs.writeFileString(`${bare}/uncommitted.txt`, "irreplaceable work\n");
+      }
+      if (kind === "fetch mirror with extra file") {
+        // The mirror's commits are published, but the file beside them is not.
+        yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
+        yield* fs.writeFileString(`${mirror}/uncommitted.txt`, "irreplaceable work\n");
+      }
+      if (kind === "edit after measuring") {
+        let measured = false;
+        fixture.setAfterGit((args) =>
+          args[0] === "rev-list" && args.includes("--reflog") && !measured
+            ? Effect.andThen(
+                Effect.sync(() => (measured = true)),
+                fs.writeFileString(`${checkout}/uncommitted.txt`, "irreplaceable work\n"),
+              ).pipe(Effect.orDie)
+            : Effect.void,
+        );
+      }
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+      const report = yield* service.runNow;
+      const removable = kind === "clean" || kind === "swiftpm mirror";
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject(
+        removable
+          ? { outcome: "removed" }
+          : { outcome: "kept", reason: "Contains a nested Git repository" },
+      );
+      expect(yield* fs.exists(worktree)).toBe(!removable);
+    }),
+  ),
 );
 
 const submoduleCleanupFixture = () =>
@@ -1035,6 +1232,62 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ]);
       expect(yield* fs.exists(adminDir)).toBe(false);
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
+    }),
+  ),
+);
+
+it.live("keeps a task folder checkout whose ignored clone is edited after measuring", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fixture = yield* cleanupFixture();
+      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } = fixture;
+      setPolicy("tracked-changes");
+      const folder = `${repo}/dist/web`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/.gitignore`, "deps/\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "web", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const checkout = taskFolder.repositories[0]!.worktreePath;
+      const dependency = `${checkout}/deps/package`;
+      yield* command(repo, ["clone", "--no-hardlinks", folder, dependency]);
+      let measured = false;
+      fixture.setAfterGit((args) =>
+        args[0] === "rev-list" && args.includes("--reflog") && !measured
+          ? Effect.andThen(
+              Effect.sync(() => (measured = true)),
+              fs.writeFileString(`${dependency}/uncommitted.txt`, "irreplaceable work\n"),
+            ).pipe(Effect.orDie)
+          : Effect.void,
+      );
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: taskFolder.root })]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+      expect(yield* fs.exists(`${dependency}/uncommitted.txt`)).toBe(true);
     }),
   ),
 );
