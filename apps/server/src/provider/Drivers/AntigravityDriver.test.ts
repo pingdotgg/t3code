@@ -1438,6 +1438,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.instance.snapshot.refreshUsage!({ fresh: true });
       const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
       expect(after.usageLimits?.windows).toEqual([]);
+      expect(after.auth.email).toBeUndefined();
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
