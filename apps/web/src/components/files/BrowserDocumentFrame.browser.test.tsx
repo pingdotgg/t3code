@@ -57,6 +57,7 @@ describe("HtmlRenderDocument", () => {
       <HtmlRenderDialog
         src={src}
         htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
+        formStateKey="env:html:fullscreen"
         onClose={onClose}
       />,
     );
@@ -92,6 +93,152 @@ describe("HtmlRenderDocument", () => {
     window.postMessage(sizeChanged(999), "*");
     await delivered;
     expect(onContentHeight).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores form input when the page mounts again, as after a thread switch", async () => {
+    // The page reports its fields on load and after every edit, including restored ones. Its
+    // startup input event must not erase saved input, its note handler rebuilds a later field, a
+    // native pick fills a later field silently, ticking "more" adds a field before itself, and a
+    // form reset clears a field without an input event.
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <textarea name="note"></textarea>
+      <input name="extra">
+      <select name="tags" multiple><option>x</option><option>y</option><option>z</option></select>
+      <input type="radio" name="pick" value="a" aria-label="Pick a" checked>
+      <input type="radio" name="pick" value="b" aria-label="Pick b">
+      <input name="choice" value="a">
+      <div id="more-slot"></div>
+      <input type="checkbox" name="more">
+      <form id="draft"><input name="draft"></form>
+      <output id="echo"></output>
+      <script>
+        var note = document.querySelector("textarea");
+        var tags = document.querySelector("select");
+        var extra = function() { return document.querySelector('input[name="extra"]'); };
+        var detail = function() { return document.querySelector('input[name="detail"]'); };
+        note.addEventListener("input", function() {
+          document.getElementById("echo").textContent = note.value;
+          extra().replaceWith(extra().cloneNode());
+        });
+        // A real click fires change only on the radio it checks; restore must match.
+        var uncheckedPickChanges = 0;
+        // Fills a later field without an input event, so its value only exists after this handler.
+        document.addEventListener("change", function(event) {
+          if (event.target.name === "pick" && !event.target.checked) uncheckedPickChanges++;
+          if (event.target.name === "pick") {
+            document.querySelector('input[name="choice"]').value = event.target.value;
+          }
+          if (event.target.name === "more" && event.target.checked && !detail()) {
+            document.getElementById("more-slot").innerHTML = '<input name="detail">';
+          }
+        });
+        // Deferred like the bootstrap's own report, so the host has the snapshot before the test sees this.
+        function report() { setTimeout(send); }
+        function send() {
+          window.parent.postMessage({
+            type: "fields",
+            note: note.value,
+            extra: extra().value,
+            tags: Array.from(tags.selectedOptions, function(option) { return option.value; }),
+            pick: document.querySelector('input[name="pick"]:checked').value,
+            choice: document.querySelector('input[name="choice"]').value,
+            uncheckedPickChanges: uncheckedPickChanges,
+            more: document.querySelector('input[name="more"]').checked,
+            detail: detail() ? detail().value : null,
+            draft: document.querySelector('input[name="draft"]').value,
+            echo: document.getElementById("echo").textContent
+          }, "*");
+        }
+        document.addEventListener("input", report);
+        document.addEventListener("change", report);
+        window.addEventListener("message", function(event) {
+          if (event.source !== window.parent) return;
+          if (event.data.type === "reset") {
+            document.getElementById("draft").reset();
+            report();
+            return;
+          }
+          if (event.data.type !== "edit") return;
+          note.value = "keep this";
+          note.dispatchEvent(new Event("input", { bubbles: true }));
+          extra().value = "two";
+          extra().dispatchEvent(new Event("input", { bubbles: true }));
+          tags.options[1].selected = true;
+          tags.options[2].selected = true;
+          tags.dispatchEvent(new Event("change", { bubbles: true }));
+          var more = document.querySelector('input[name="more"]');
+          more.checked = true;
+          more.dispatchEvent(new Event("change", { bubbles: true }));
+          detail().value = "shown";
+          detail().dispatchEvent(new Event("input", { bubbles: true }));
+          var draft = document.querySelector('input[name="draft"]');
+          draft.value = "typed";
+          draft.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        note.dispatchEvent(new Event("input", { bubbles: true }));
+      </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    let fields: unknown;
+    const messages = new AbortController();
+    using _messages = { [Symbol.dispose]: () => messages.abort() };
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.data?.type === "fields") fields = event.data;
+      },
+      { signal: messages.signal },
+    );
+    const edited = {
+      type: "fields",
+      note: "keep this",
+      extra: "two",
+      tags: ["y", "z"],
+      pick: "b",
+      choice: "b",
+      uncheckedPickChanges: 0,
+      more: true,
+      detail: "shown",
+      draft: "typed",
+      echo: "keep this",
+    };
+    const afterReset = { ...edited, draft: "" };
+
+    {
+      await using screen = await render(
+        <HtmlRenderDocument src={src} title="Form" formStateKey="env:form" />,
+      );
+      await vi.waitFor(() =>
+        expect(fields).toEqual({
+          type: "fields",
+          note: "",
+          extra: "",
+          tags: [],
+          pick: "a",
+          choice: "a",
+          uncheckedPickChanges: 0,
+          more: false,
+          detail: null,
+          draft: "",
+          echo: "",
+        }),
+      );
+      const frame = screen.getByTitle("Form").element() as HTMLIFrameElement;
+      frame.contentWindow?.postMessage({ type: "edit" }, "*");
+      await vi.waitFor(() => expect(fields).toEqual({ ...edited, pick: "a", choice: "a" }));
+      // Native input runs microtasks between listeners, unlike a scripted dispatchEvent.
+      await page.frameLocator(screen.getByTitle("Form")).getByLabelText("Pick b").click();
+      await vi.waitFor(() => expect(fields).toEqual(edited));
+      // Last, since any later save would capture the cleared field even without the reset listener.
+      frame.contentWindow?.postMessage({ type: "reset" }, "*");
+      await vi.waitFor(() => expect(fields).toEqual(afterReset));
+    }
+
+    fields = undefined;
+    await using _screen = await render(
+      <HtmlRenderDocument src={src} title="Form" formStateKey="env:form" />,
+    );
+    await vi.waitFor(() => expect(fields).toEqual(afterReset));
   });
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
