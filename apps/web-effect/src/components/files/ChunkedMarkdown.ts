@@ -80,7 +80,7 @@ const MAX_RECENT_PIECES = 2;
 function piecesOf(text: string, cwd: string): Pieces {
   const recent = recentPieces.find((entry) => entry.text === text && entry.cwd === cwd);
   if (recent) return recent.pieces;
-  const split = splitMarkdown(text);
+  const split = splitMarkdown(text, undefined, { mathHtmlBlocks: true });
   const footnotes = buildMarkdownFootnotesSection(split.definitions, split.footnotes);
   const findText: Array<string | undefined> = [];
   // Mirrors what each row draws, parsed once.
