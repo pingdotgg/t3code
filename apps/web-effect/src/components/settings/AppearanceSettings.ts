@@ -904,7 +904,7 @@ function ThemeLibrary(h: CoreFormH, { m, model, theme: state }: CoreFormContext)
               .class(
                 "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
                 active
-                  ? "border-transparent bg-accent/30 ring-2 ring-ring ring-inset"
+                  ? "border-transparent bg-accent/30 ring-2 ring-ring ring-inset forced-colors:bg-[Highlight]"
                   : "border-border/70 bg-card/60 hover:bg-accent/10",
               )
               .on("click", setAppearanceMode(mode))
