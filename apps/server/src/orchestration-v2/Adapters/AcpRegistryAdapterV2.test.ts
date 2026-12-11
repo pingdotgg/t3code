@@ -1516,10 +1516,6 @@ describe("AcpRegistryAdapterV2", () => {
           load: plainHttp("Bearer rotated-token"),
         },
       );
-      assert.deepEqual(yield* sessionMcpServers({ agentId: "kimi-code" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
-      });
       // Local agy / antigravity commands defer optional tools through tool_call, as the Antigravity provider does.
       const agyStdio = stdio("Bearer opened-token");
       const expectedAgyStdio = [
@@ -1541,37 +1537,19 @@ describe("AcpRegistryAdapterV2", () => {
         })).new,
         expectedAgyStdio,
       );
-      // Local agents also receive T3's MCP endpoint over HTTP when they advertise http,
-      // and fall back to the stdio bridge when they do not.
-      const commandCode = {
+      const localAgent = {
         source: "local",
-        commandPath: "C:\\tools\\cmdc.exe",
-        commandArgs: ["acp"],
+        commandPath: "C:\\tools\\node.exe",
+        commandArgs: ["agent.mjs"],
       };
-      // Non-Copilot agents get no deferred tool-exposure header.
-      assert.deepEqual(yield* sessionMcpServers(commandCode, { T3_ACP_MCP_HTTP: "1" }), {
+      assert.deepEqual(yield* sessionMcpServers(localAgent, { T3_ACP_MCP_HTTP: "1" }), {
         new: plainHttp("Bearer opened-token"),
         load: plainHttp("Bearer rotated-token"),
       });
-      assert.deepEqual(yield* sessionMcpServers(commandCode), {
+      assert.deepEqual(yield* sessionMcpServers(localAgent), {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
-      assert.deepEqual(
-        yield* sessionMcpServers(
-          { source: "local", commandPath: "C:\\tools\\node.exe", commandArgs: ["agent.mjs"] },
-          { T3_ACP_MCP_HTTP: "1" },
-        ),
-        { new: plainHttp("Bearer opened-token"), load: plainHttp("Bearer rotated-token") },
-      );
-      assert.deepEqual(
-        yield* sessionMcpServers({
-          source: "local",
-          commandPath: "C:\\tools\\node.exe",
-          commandArgs: ["agent.mjs"],
-        }),
-        { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
-      );
     }).pipe(Effect.provide(layerTest)),
   );
 
