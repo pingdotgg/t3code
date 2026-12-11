@@ -561,6 +561,25 @@ it.effect(
     ),
 );
 
+it.effect("project icon picker keeps a picked icon in view and won't save a pasted non-emoji", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Choose a project icon" }));
+    yield* play.type(HtmlLocator.label("Search Lucide icons"), "data");
+    yield* play.click(HtmlLocator.label("Database"));
+    yield* play.type(HtmlLocator.label("Search Lucide icons"), "");
+    yield* play.expect(HtmlLocator.label("Database")).toHaveAttribute("aria-pressed", "true");
+
+    yield* play.click(HtmlLocator.role("button", { name: "Emoji" }));
+    yield* play.type(HtmlLocator.label("Custom emoji"), "abc");
+    yield* play.expect(HtmlLocator.label("Custom emoji")).toHaveAttribute("aria-invalid", "true");
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Save icon" }))
+      .toHaveAttribute("disabled");
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("project icon, t3.json import, action shortcut and worktree layout approval", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);

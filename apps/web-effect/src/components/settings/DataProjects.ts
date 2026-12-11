@@ -172,7 +172,11 @@ export function iconDraftFor(title: string, current: ProjectIconOverride | null)
     query: "",
     letters: current?.kind === "monogram" ? current.text : projectMonogram(title),
     emoji: current?.kind === "emoji" ? current.emoji : "💻",
-    customEmoji: "",
+    // A saved emoji outside the presets shows in the field it was pasted into.
+    customEmoji:
+      current?.kind === "emoji" && !PROJECT_EMOJIS.some((option) => option.emoji === current.emoji)
+        ? current.emoji
+        : "",
     color: current && current.kind !== "emoji" ? current.color : projectColor(title),
   };
 }
@@ -180,10 +184,23 @@ export function iconDraftFor(title: string, current: ProjectIconOverride | null)
 export const draftMonogram = (draft: IconDraft) =>
   draft.letters.normalize("NFKC").trim().toUpperCase();
 
-/** The override a draft saves, or null for a monogram that isn't one or two letters. */
+/** A pasted value that holds no emoji. */
+export const invalidCustomEmoji = (draft: IconDraft) =>
+  draft.customEmoji.trim() !== "" && firstEmoji(draft.customEmoji) === null;
+
+/**
+ * The override a draft saves, or null for a monogram that isn't one or two letters, or an emoji
+ * draft whose pasted value holds no emoji.
+ */
 export function iconFromDraft(draft: IconDraft): ProjectIconOverride | null {
   if (draft.kind === "lucide") return { kind: "lucide", name: draft.name, color: draft.color };
-  if (draft.kind === "emoji") return { kind: "emoji", emoji: draft.emoji };
+  if (draft.kind === "emoji") {
+    const chosen =
+      draft.customEmoji.trim() !== ""
+        ? !invalidCustomEmoji(draft)
+        : PROJECT_EMOJIS.some((option) => option.emoji === draft.emoji);
+    return chosen ? { kind: "emoji", emoji: draft.emoji } : null;
+  }
   const text = draftMonogram(draft);
   return isValidProjectMonogram(text) ? { kind: "monogram", text, color: draft.color } : null;
 }

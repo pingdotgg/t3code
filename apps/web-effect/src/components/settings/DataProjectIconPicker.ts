@@ -24,6 +24,7 @@ import {
   iconFromDraft,
   isValidProjectMonogram,
   firstEmoji,
+  invalidCustomEmoji,
   PROJECT_EMOJIS,
   PROJECT_ICON_COLOR_LABELS,
   PROJECT_ICON_COLORS,
@@ -80,7 +81,8 @@ export const DataProjectIconPicker = Html.component({
     UpdatedIconQuery: ($, { value }) =>
       $.evolve({ draft: (draft) => ({ ...draft, query: value }) }),
     PickedLucideIcon: ($, { name }) => $.evolve({ draft: (draft) => ({ ...draft, name }) }),
-    PickedEmoji: ($, { emoji }) => $.evolve({ draft: (draft) => ({ ...draft, emoji }) }),
+    PickedEmoji: ($, { emoji }) =>
+      $.evolve({ draft: (draft) => ({ ...draft, emoji, customEmoji: "" }) }),
     UpdatedCustomEmoji: ($, { value }) => {
       const emoji = firstEmoji(value);
       return $.evolve({
@@ -102,7 +104,17 @@ export const DataProjectIconPicker = Html.component({
     const monogram = draftMonogram(draft);
     const validMonogram = isValidProjectMonogram(monogram);
     const icons = filterLucideIconNames(draft.query);
-    const shown = draft.query.trim() === "" ? icons.slice(0, POPULAR_ICON_COUNT) : icons;
+    const popular = draft.query.trim() === "";
+    const matches = popular ? icons.slice(0, POPULAR_ICON_COUNT) : icons;
+    // Without a search, the picked and saved icons stay in view even when they aren't popular.
+    const saved = h.props.current?.kind === "lucide" ? h.props.current.name : null;
+    const pinned = popular
+      ? [...new Set([draft.name, saved])].filter(
+          (name): name is string => name !== null && !matches.includes(name),
+        )
+      : [];
+    const shown = [...pinned, ...matches];
+    const canSave = iconFromDraft(draft) !== null;
     const colorPicker = h.div.children(
       h.div.class("mb-2 text-xs font-medium text-muted-foreground").children(m(msg("Color"))),
       h.div
@@ -240,6 +252,7 @@ export const DataProjectIconPicker = Html.component({
                             .children(m(msg("Or paste any emoji"))),
                           Input(h, {
                             value: draft.customEmoji,
+                            invalid: invalidCustomEmoji(draft),
                             onUpdate: (value) =>
                               DataProjectIconPickerMessage.UpdatedCustomEmoji({ value }),
                           })
@@ -254,7 +267,7 @@ export const DataProjectIconPicker = Html.component({
                 onPress: DataProjectIconPickerMessage.PressedCancel(),
               }).children(m(msg("Cancel"))),
               Button(h, {
-                disabled: draft.kind === "monogram" && !validMonogram,
+                disabled: !canSave,
                 onPress: DataProjectIconPickerMessage.PressedSave(),
               }).children(m(msg("Save icon"))),
             ),
