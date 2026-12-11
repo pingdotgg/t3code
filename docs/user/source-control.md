@@ -34,6 +34,7 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 - **Commits view** (web/desktop): Switch the Diff pane source picker to **Commits** to inspect the latest 100 local commits one by one.
 - **Commit links**: Links to local commits open in the Diff pane (follows **Settings → Diffs → Open pull requests in T3 Code**; `Cmd/Ctrl+Click` opens in browser).
 - **Multi-repo projects**: Use the repository picker in the Diff pane and expand per-repo rows in thread details. See [Projects with several repositories](./multi-repo-projects.md).
+- **Git graph** (web/desktop): Choose **Git graph** from the right panel's **+** menu to see the latest 200 commits of the thread checkout's history as a read-only graph. Branches, remotes, and tags that point at those commits are labeled; branches that have diverged from the checked-out commit are not shown. It appears only in Git repositories on an up-to-date server, and loads when opened; use its refresh button after new commits.
 
 ## Create, review, and merge pull requests
 

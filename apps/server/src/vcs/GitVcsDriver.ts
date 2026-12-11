@@ -26,6 +26,8 @@ import {
   type VcsError,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type VcsCommitGraphInput,
+  type VcsCommitGraphResult,
   type ReviewBranchCommitsInput,
   type ReviewBranchCommitsResult,
   type ReviewDiffPreviewInput,
@@ -515,6 +517,9 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
+    readonly listCommitGraph: (
+      input: VcsCommitGraphInput,
+    ) => Effect.Effect<VcsCommitGraphResult, GitCommandError>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,

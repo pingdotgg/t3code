@@ -15,6 +15,8 @@ import {
   type ReviewDiffPreviewError,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
+  type VcsCommitGraphInput,
+  type VcsCommitGraphResult,
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
@@ -24,6 +26,7 @@ import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 
 const WORKSPACE_BOUND_SUBJECTS = {
   "ReviewService.getBranchCommits": "commit list",
+  "ReviewService.getCommitGraph": "commit graph",
   "ReviewService.getDiffPreview": "diff preview",
   "ReviewService.getDiffFileContents": "diff file contents",
 } as const;
@@ -34,6 +37,9 @@ export class ReviewService extends Context.Service<
     readonly getBranchCommits: (
       input: ReviewBranchCommitsInput,
     ) => Effect.Effect<ReviewBranchCommitsResult, ReviewDiffPreviewError>;
+    readonly getCommitGraph: (
+      input: VcsCommitGraphInput,
+    ) => Effect.Effect<VcsCommitGraphResult, ReviewDiffPreviewError>;
     readonly getDiffPreview: (
       input: ReviewDiffPreviewInput,
     ) => Effect.Effect<ReviewDiffPreviewResult, ReviewDiffPreviewError>;
@@ -110,6 +116,23 @@ export const make = Effect.gen(function* () {
     return yield* git.getReviewBranchCommits(input);
   });
 
+  const getCommitGraph: ReviewService["Service"]["getCommitGraph"] = Effect.fn(
+    "ReviewService.getCommitGraph",
+  )(function* (input) {
+    yield* assertWorkspaceBoundCwd("ReviewService.getCommitGraph", input.cwd);
+
+    const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
+    if (!handle) return { isRepo: false, commits: [], truncated: false };
+    if (handle.kind !== "git") {
+      return yield* new VcsUnsupportedOperationError({
+        operation: "ReviewService.getCommitGraph",
+        kind: handle.kind,
+        detail: "Git graph requires a Git repository.",
+      });
+    }
+    return yield* git.listCommitGraph(input);
+  });
+
   const getDiffPreview: ReviewService["Service"]["getDiffPreview"] = Effect.fn(
     "ReviewService.getDiffPreview",
   )(function* (input) {
@@ -146,6 +169,7 @@ export const make = Effect.gen(function* () {
 
   return ReviewService.of({
     getBranchCommits,
+    getCommitGraph,
     getDiffPreview,
     getDiffFileContents,
   });

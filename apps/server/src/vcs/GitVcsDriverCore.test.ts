@@ -5399,6 +5399,70 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
   });
 
+  describe("commit graph", () => {
+    it.effect("returns an empty graph for a repository without commits", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        assert.deepStrictEqual(yield* driver.listCommitGraph({ cwd }), {
+          isRepo: true,
+          commits: [],
+          truncated: false,
+        });
+      }),
+    );
+
+    it.effect("lists merges and branch, remote, tag and HEAD refs without internal refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "feature/side"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "side change"], {
+          GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
+        });
+        const sideParent = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["checkout", initialBranch]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "main change"], {
+          GIT_COMMITTER_DATE: "2091-01-01T00:00:00Z",
+        });
+        const mainParent = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["merge", "--no-ff", "--no-edit", "feature/side"], {
+          GIT_COMMITTER_DATE: "2092-01-01T00:00:00Z",
+        });
+        const merge = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        yield* git(cwd, ["tag", "-a", "v1", "-m", "release"]);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread", "HEAD"]);
+        // A worktree file named HEAD must not turn the revision into a pathspec.
+        yield* writeTextFile(cwd, "HEAD", "not a ref\n");
+
+        const graph = yield* driver.listCommitGraph({ cwd });
+        assert.isFalse(graph.truncated);
+        assert.deepStrictEqual(
+          graph.commits.slice(0, 3).map((c) => [c.sha, c.parents]),
+          [
+            [merge, [mainParent, sideParent]],
+            [mainParent, [graph.commits[3]!.sha]],
+            [sideParent, [graph.commits[3]!.sha]],
+          ],
+        );
+        assert.sameMembers(
+          [...graph.commits[0]!.refs],
+          [`HEAD -> ${initialBranch}`, "origin/main", "tag: v1"],
+        );
+        assert.deepStrictEqual(graph.commits[2]!.refs, ["feature/side"]);
+        assert.strictEqual(graph.commits.length, 4);
+
+        yield* git(cwd, ["checkout", "--detach", "HEAD~1"]);
+        const detached = yield* driver.listCommitGraph({ cwd });
+        assert.include([...detached.commits[0]!.refs], "HEAD");
+      }),
+    );
+  });
+
   describe("repository status", () => {
     it.effect("does not open a project folder laid out as a bare repository", () =>
       Effect.gen(function* () {
