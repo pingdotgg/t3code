@@ -1,4 +1,5 @@
 import { Html } from "effect/ui/html";
+import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
@@ -182,8 +183,7 @@ export function SidebarContextMenu(
   });
 }
 
-const SCOPE_ROW =
-  "group/scope-row flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] sm:min-h-7 sm:text-sm";
+const SCOPE_ROW = `group/scope-row flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] sm:min-h-7 sm:text-sm ${PICKER_HIGHLIGHTED_FORCED_COLORS}`;
 
 /** apps/web's ProjectScopeRowIcon badge: a check on the row's icon when it's in the filter. */
 function ScopeCheck(h: H, selected: boolean) {

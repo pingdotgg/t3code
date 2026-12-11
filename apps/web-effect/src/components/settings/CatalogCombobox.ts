@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import type { M } from "gt-i18n";
 
 import { comboboxContains } from "../../lib/comboboxFilter.ts";
@@ -69,6 +70,7 @@ export const catalogCombobox = <Msg>(
               .item({
                 element: h.div.class(
                   "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
+                  PICKER_HIGHLIGHTED_FORCED_COLORS,
                 ),
                 value,
               })

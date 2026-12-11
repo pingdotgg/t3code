@@ -61,7 +61,7 @@ import {
   Popover,
   Tooltip,
 } from "../../ui/index.ts";
-import { ACTIVE_ITEM_FORCED_COLORS } from "../../ui/internal.ts";
+import { ACTIVE_ITEM_FORCED_COLORS, PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import {
   isRuntimeModeValue,
   modelKey,
@@ -1566,6 +1566,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                   .attr("data-highlighted", index === highlighted ? "" : undefined)
                                   .class(
                                     "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] aria-disabled:cursor-not-allowed aria-disabled:opacity-64",
+                                    PICKER_HIGHLIGHTED_FORCED_COLORS,
                                   )
                                   .on("pointerenter", ComposerMessage.HoveredModelRow({ index }))
                                   .on("click", ({ shift }) =>

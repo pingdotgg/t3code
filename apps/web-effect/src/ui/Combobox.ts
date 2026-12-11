@@ -13,6 +13,7 @@ import {
   ANCHOR_HIDDEN,
   POSITIONER_SLOT,
   mergeClasses,
+  PICKER_HIGHLIGHTED_FORCED_COLORS,
 } from "./internal.ts";
 import * as ScrollArea from "./ScrollArea.ts";
 
@@ -48,8 +49,7 @@ export const events =
     }
   };
 
-const ITEM =
-  "grid min-h-7 cursor-pointer select-none grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground";
+const ITEM = `grid min-h-7 cursor-pointer select-none grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground ${PICKER_HIGHLIGHTED_FORCED_COLORS}`;
 
 /** The input with an optional clear button and the chevron trigger, in one bordered group. */
 export const Input = <M>(

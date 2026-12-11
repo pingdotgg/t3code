@@ -1,4 +1,5 @@
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
@@ -302,8 +303,7 @@ function tallestTabUnits(
   return rows === 0 ? 0 : rows * ROW_UNITS + (rows - 1) * ROW_SEPARATOR_UNITS;
 }
 
-const ROW =
-  "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09]";
+const ROW = `group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] ${PICKER_HIGHLIGHTED_FORCED_COLORS}`;
 
 /** apps/web's ModelPickerSidebar: Favorites, a rule, then one tile per provider instance. */
 const ProviderRail = (h: H, m: M, providers: ReadonlyArray<RailProvider>, selected: string) => {
