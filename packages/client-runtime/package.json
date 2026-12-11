@@ -444,6 +444,10 @@
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
     },
+    "./state/unstarted-thread-model": {
+      "types": "./src/state/unstartedThreadModel.ts",
+      "default": "./src/state/unstartedThreadModel.ts"
+    },
     "./state/issue-trackers": {
       "types": "./src/state/issueTrackers.ts",
       "default": "./src/state/issueTrackers.ts"

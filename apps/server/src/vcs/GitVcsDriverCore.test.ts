@@ -200,9 +200,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
-  const byteChunks = (text: string) =>
-    Stream.fromIterable(Array.from(new TextEncoder().encode(text), (byte) => Uint8Array.of(byte)));
-  const makeDriver = (output: { stdout?: string; stderr?: string }) =>
+  const byteChunks = (text: string | Uint8Array) =>
+    Stream.fromIterable(
+      Array.from(typeof text === "string" ? new TextEncoder().encode(text) : text, (byte) =>
+        Uint8Array.of(byte),
+      ),
+    );
+  const makeDriver = (output: { stdout?: string | Uint8Array; stderr?: string }) =>
     makeGitVcsDriverCore().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -255,6 +259,29 @@ describe("Git output collection", () => {
     ),
   );
 
+  it.effect("guesses the legacy encoding of each NUL-separated path on its own", () =>
+    Effect.gen(function* () {
+      // GBK `简体中文说明.txt` and CP949 `한국어 설명.txt`, as `git ... -z` lists them.
+      const stdout = Buffer.from(
+        "bcf2cce5d6d0cec4cbb5c3f72e74787400c7d1b1b9beee20bcb3b8ed2e74787400",
+        "hex",
+      );
+      const driver = yield* makeDriver({ stdout });
+      const result = yield* driver.execute({
+        operation: "test.legacyPaths",
+        cwd: "/repo",
+        args: ["ls-files", "-z"],
+      });
+      assert.equal(result.stdout, "简体中文说明.txt\0한국어 설명.txt\0");
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("caps output without line callbacks", () =>
     Effect.gen(function* () {
       const driver = yield* makeDriver({ stderr: "é雪\rdone" });
@@ -273,6 +300,43 @@ describe("Git output collection", () => {
       assert.equal(error.outputLength, 4);
       assert.include(error.detail, "exceeded 3 bytes");
     }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("ends Git output past the cap inside an uninterruptible caller", () =>
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      const run = (args: ReadonlyArray<string>, options: Partial<GitVcsDriver.ExecuteGitInput>) =>
+        driver.execute({
+          operation: "test.outputPastCap",
+          cwd,
+          args,
+          timeoutMs: null,
+          ...options,
+        });
+      yield* run(["init", "-q"], {});
+      const blob = (yield* run(["hash-object", "-w", "--stdin"], {
+        stdin: "x".repeat(4 * 1024 * 1024),
+      })).stdout.trim();
+      const readBlob = (appendTruncationMarker: boolean) =>
+        run(["cat-file", "blob", blob], { maxOutputBytes: 1000, appendTruncationMarker }).pipe(
+          Effect.uninterruptible,
+        );
+
+      const truncated = yield* readBlob(true);
+      assert.equal(truncated.stdout.length, 1000);
+      assert.isTrue(truncated.stdoutTruncated);
+
+      const error = yield* readBlob(false).pipe(Effect.flip);
+      assert.include(error.detail, "exceeded 1000 bytes");
+    }).pipe(
+      Effect.scoped,
       Effect.provide(
         layerServerConfig.pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -1295,6 +1359,31 @@ describe("pullCurrentBranch", () => {
         refName: initialBranch,
         upstreamRef: `origin/${initialBranch}`,
       });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("pulls projects in subfolders of one checkout at the same time", () =>
+    Effect.gen(function* () {
+      const { cwd, remoteHead } = yield* cloneBehindRemote;
+      const driver = yield* makeGitVcsDriverCore();
+      const subfolders = ["a", "b", "c", "d"].map((name) => {
+        NodeFS.mkdirSync(`${cwd}/${name}`);
+        return `${cwd}/${name}`;
+      });
+
+      // Concurrent `git pull`s in one checkout share FETCH_HEAD and fail with
+      // "Cannot fast-forward to multiple branches".
+      const results = yield* Effect.forEach(subfolders, driver.pullCurrentBranch, {
+        concurrency: "unbounded",
+      });
+
+      assert.deepEqual(results.map((result) => result.status).toSorted(), [
+        "pulled",
+        "skipped_up_to_date",
+        "skipped_up_to_date",
+        "skipped_up_to_date",
+      ]);
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -2468,6 +2557,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("cuts a long commit subject before a flag that straddles the limit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "feature/flag-subject"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", `${"a".repeat(298)}🇺🇸 tail`]);
+
+        const result = yield* driver.getReviewBranchCommits({ cwd, baseRef: initialBranch });
+        assert.strictEqual(result.commits[0]?.subject, "a".repeat(298));
+      }),
+    );
+
     it.effect("previews one selected commit, a merge against its first parent", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -2595,6 +2697,89 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }
         }
       }),
+    );
+
+    // POSIX fails the exit code on the signal; Windows' taskkill /F exits 1.
+    it.effect.each(["signal", "taskkill"] as const)(
+      "reads only a stopped bounded patch when untracked files are over budget (%s)",
+      (killedExit) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+          const untracked = Array.from({ length: 5001 }, (_, index) => `u-${index}.txt\0`).join("");
+          const chunk = new TextEncoder().encode(`+${"x".repeat(1023)}`);
+          const patchChunks = 1024;
+          let emittedPatchChunks = 0;
+          let patchKilled = false;
+          let numstatReads = 0;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("--numstat")) numstatReads += 1;
+              if (command.args.includes("ls-files") && command.args.includes("--others")) {
+                return Effect.succeed(makeSuccessfulHandle(untracked));
+              }
+              if (command.args.includes("--patch")) {
+                return Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    ...makeSuccessfulHandle(""),
+                    exitCode: Effect.suspend(() =>
+                      patchKilled && killedExit === "taskkill"
+                        ? Effect.succeed(ChildProcessSpawner.ExitCode(1))
+                        : patchKilled
+                          ? Effect.fail(
+                              PlatformError.systemError({
+                                _tag: "Unknown",
+                                module: "ChildProcess",
+                                method: "exitCode",
+                              }),
+                            )
+                          : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                    ),
+                    kill: () =>
+                      Effect.sync(() => {
+                        patchKilled = true;
+                      }),
+                    // One chunk per pull, like a pipe, until killed or out of output.
+                    stdout: Stream.fromEffectRepeat(
+                      Effect.sync(() => {
+                        emittedPatchChunks += 1;
+                        return chunk;
+                      }),
+                    ).pipe(
+                      Stream.takeWhile(() => !patchKilled && emittedPatchChunks <= patchChunks),
+                    ),
+                  }),
+                );
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            metadataOnly: true,
+            sourceKind: "working-tree",
+          });
+
+          // The file list stays honestly unknown, with the bounded patch in its place.
+          const source = preview.sources.find((source) => source.kind === "working-tree")!;
+          assert.isUndefined(source.files);
+          assert.isUndefined(source.patchesDeferred);
+          assert.isTrue(source.truncated);
+          assert.isUndefined(preview.incomplete);
+          assert.isAbove(source.diff.length, 0);
+          assert.isAtMost(source.diff.length, 120_000 + 64);
+          // Statistics the partial preview drops are not read, and Git stops at the cap.
+          assert.equal(numstatReads, 0);
+          assert.isTrue(patchKilled);
+          assert.isBelow(emittedPatchChunks, patchChunks);
+        }),
     );
 
     it.effect(
@@ -4299,6 +4484,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("counts no lines in a PDF whose first 8 KB has no NUL byte", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const header = "%PDF-1.4\n" + "1 0 obj << /Type /Catalog >> endobj\n".repeat(250);
+        const body = new Uint8Array(4000).map((_, index) => (index % 40 === 39 ? 10 : index % 7));
+        yield* (yield* FileSystem.FileSystem).writeFile(
+          NodePath.join(cwd, "Watch Later.pdf"),
+          new Uint8Array([...new TextEncoder().encode(header), ...body]),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(
+          source.files?.map((file) => [file.path, file.additions, file.deletions]),
+          [["Watch Later.pdf", 0, 0]],
+        );
+        assert.include(source.diff, "Binary files /dev/null and b/Watch Later.pdf differ");
+        assert.notInclude(source.diff, "%PDF-1.4");
+
+        yield* git(cwd, ["add", "Watch Later.pdf"]);
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(
+          [status.workingTree.insertions, status.workingTree.deletions, status.branchChanges],
+          [0, 0, { baseRef: null, insertions: 0, deletions: 0 }],
+        );
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.notInclude(context?.stagedPatch, "%PDF-1.4");
+        assert.include(context?.stagedPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
+        yield* git(cwd, ["commit", "-m", "add pdf"]);
+        const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+        assert.notInclude(range.diffPatch, "%PDF-1.4");
+        assert.include(range.diffPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
+      }),
+    );
+
     it.effect("reviews untracked files outside the sparse-checkout cone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -4772,6 +4994,59 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
         );
         assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+      }),
+    );
+
+    it.effect(
+      "keeps short Korean lines of a CP949 file Korean in the review diff and expansion",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const before = '// 사용자 이름\nlabel = "취소";\n';
+          const after = '// 사용자 이름\nlabel = "삭제";\n';
+          // CP949 bytes of `before` and `after`; alone, each label line also reads as common Chinese.
+          const writeMain = (hex: string) =>
+            Effect.sync(() =>
+              NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+            );
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022c3ebbcd2223b0a");
+          yield* git(cwd, ["add", "main.c"]);
+          yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022bbe8c1a6223b0a");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd });
+          const diff = preview.sources.map((source) => source.diff).join("\n");
+          assert.include(diff, '-label = "취소";');
+          assert.include(diff, '+label = "삭제";');
+
+          const contents = yield* driver.getReviewDiffFileContents(
+            makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+          );
+          assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+        }),
+    );
+
+    it.effect("decodes each side of the review diff in its own legacy encoding", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const write = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(NodePath.join(cwd, "main.txt"), Buffer.from(hex, "hex")),
+          );
+        // GBK `简体中文说明`, then CP949 `한국어 설명`.
+        yield* write("bcf2cce5d6d0cec4cbb5c3f70a");
+        yield* git(cwd, ["add", "main.txt"]);
+        yield* git(cwd, ["commit", "-m", "add GBK file"]);
+        yield* write("c7d1b1b9beee20bcb3b8ed0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-简体中文说明");
+        assert.include(diff, "+한국어 설명");
       }),
     );
 
@@ -6356,6 +6631,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           exactName: true,
         });
         assert.equal(renamed.branch, "Julius/ABC-124.v2");
+      }),
+    );
+
+    it.effect("still names the branch after 101 earlier runs left the same name behind", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        // A recurring scheduled task generates the same name on every run; each run's worktree is
+        // removed but its renamed branch, with no worktree and no commits of its own, stays behind.
+        yield* git(cwd, ["branch", "t3/run-nightly-sync"]);
+        for (let suffix = 1; suffix <= 100; suffix += 1) {
+          yield* git(cwd, ["branch", `t3/run-nightly-sync-${suffix}`]);
+        }
+        yield* git(cwd, ["checkout", "-b", "t3/5d81e54a"]);
+
+        const renamed = yield* driver.renameBranch({
+          cwd,
+          oldBranch: "t3/5d81e54a",
+          newBranch: "t3/run-nightly-sync",
+        });
+
+        assert.match(renamed.branch, /^t3\/run-nightly-sync/);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), renamed.branch);
       }),
     );
 
