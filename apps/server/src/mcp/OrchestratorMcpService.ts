@@ -65,6 +65,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
+  type TurnTokenUsage,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   orchestratorMcpThreadReadOnly,
@@ -1219,6 +1220,90 @@ function runExecutedModel(
     : (latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.model ?? null);
 }
 
+function sumUsageField(
+  usages: ReadonlyArray<TurnTokenUsage | undefined>,
+  field:
+    | "inputTokens"
+    | "cachedInputTokens"
+    | "cacheCreationTokens"
+    | "outputTokens"
+    | "reasoningTokens",
+  requireAll: boolean,
+): number | undefined {
+  let total = 0;
+  let count = 0;
+  for (const usage of usages) {
+    const value = usage?.[field];
+    if (value === undefined) {
+      if (requireAll) return undefined;
+      continue;
+    }
+    total += value;
+    count += 1;
+  }
+  return count > 0 ? total : undefined;
+}
+
+function runTurnTokenUsage(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
+): TurnTokenUsage | null {
+  const attemptId = run?.activeAttemptId;
+  if (attemptId == null) return null;
+  const turns = projection.providerTurns
+    .filter((turn) => turn.runAttemptId === attemptId)
+    .toSorted((left, right) => left.ordinal - right.ordinal);
+  if (turns.length === 0) return null;
+  if (turns.length === 1) return turns[0]?.turnTokenUsage ?? null;
+  const usages = turns.map((turn) => turn.turnTokenUsage);
+  const measured = usages.filter((usage): usage is TurnTokenUsage => usage !== undefined);
+  if (measured.length === 0) return null;
+  const allComplete = usages.every((usage) => usage?.usageStatus === "complete");
+  const cachedInputTokens = sumUsageField(usages, "cachedInputTokens", true);
+  const cacheCreationTokens = sumUsageField(usages, "cacheCreationTokens", true);
+  const reasoningTokens = sumUsageField(usages, "reasoningTokens", true);
+  const models = [...new Set(measured.flatMap((usage) => usage.models ?? []))];
+  const localCommand = usages.every((usage) => usage?.localCommand === true);
+  const allOtherKnown = usages.every((usage) => usage?.otherUsage !== undefined);
+  const common = {
+    usageScope: "main_agent" as const,
+    hasSubagents: measured.some((usage) => usage.hasSubagents),
+    ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+    ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+    ...(models.length === 0 ? {} : { models }),
+    ...(localCommand ? { localCommand: true } : {}),
+    ...(allOtherKnown
+      ? {
+          otherUsage: {
+            inputTokens: measured.reduce((sum, u) => sum + (u.otherUsage?.inputTokens ?? 0), 0),
+            outputTokens: measured.reduce((sum, u) => sum + (u.otherUsage?.outputTokens ?? 0), 0),
+          },
+        }
+      : {}),
+  };
+  if (allComplete) {
+    return {
+      ...common,
+      usageStatus: "complete",
+      inputTokens: sumUsageField(usages, "inputTokens", true) ?? 0,
+      outputTokens: sumUsageField(usages, "outputTokens", true) ?? 0,
+    };
+  }
+  const inputTokens = sumUsageField(usages, "inputTokens", false);
+  const outputTokens = sumUsageField(usages, "outputTokens", false);
+  const hasAnyUsage =
+    inputTokens !== undefined ||
+    outputTokens !== undefined ||
+    measured.some((usage) => usage.usageStatus !== "unavailable");
+  return {
+    ...common,
+    usageStatus: hasAnyUsage ? "partial" : "unavailable",
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+  };
+}
+
 function threadRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: OrchestrationV2Run,
@@ -1230,6 +1315,7 @@ function threadRun(
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     executedModel: runExecutedModel(projection, run),
+    turnTokenUsage: runTurnTokenUsage(projection, run),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -2216,6 +2302,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
+      turnTokenUsage: runTurnTokenUsage(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
       resultContextTransferId,
@@ -2415,6 +2502,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      turnTokenUsage: task.turnTokenUsage ?? null,
       summary: task.result,
       resultContextTransferId: null,
       latestTerminalRunId: null,

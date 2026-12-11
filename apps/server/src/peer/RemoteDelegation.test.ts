@@ -20,6 +20,7 @@ import {
   type ServerProvider,
   ThreadId,
   TurnItemId,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -128,6 +129,8 @@ interface BoxThread {
   readonly restart: Ref.Ref<{ readonly of: RunId; readonly reply: string } | null>;
   /** The model the provider there reported running the task's run. */
   readonly executedModel: Ref.Ref<string | null>;
+  /** Token usage the provider there reported for the task's run. */
+  readonly turnTokenUsage: Ref.Ref<TurnTokenUsage | null>;
   /** The run each wait asked for, in order. */
   readonly waitedFor: Ref.Ref<ReadonlyArray<RunId | undefined>>;
   /** The thread's run ends with a task of its own still running, whose result wakes it again. */
@@ -187,6 +190,7 @@ const makeBoxThread = Effect.gen(function* () {
     nestedRunId: yield* Ref.make(boxWakeRunId),
     restart: yield* Ref.make<{ readonly of: RunId; readonly reply: string } | null>(null),
     executedModel: yield* Ref.make<string | null>(null),
+    turnTokenUsage: yield* Ref.make<TurnTokenUsage | null>(null),
     waitedFor: yield* Ref.make<ReadonlyArray<RunId | undefined>>([]),
     nested: yield* Ref.make(false),
     nestedWaiting: yield* Deferred.make<void>(),
@@ -285,6 +289,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       const status = yield* Ref.get(thread.status);
       const runless = yield* Ref.get(thread.runless);
       const model = yield* Ref.get(thread.executedModel);
+      const usage = yield* Ref.get(thread.turnTokenUsage);
       const sent = yield* Ref.get(thread.sent);
       const laterEnded = yield* Deferred.isDone(thread.laterFinished);
       return shell === null
@@ -305,9 +310,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
                         },
                       ]),
                 ],
-            providerTurns: (model === null
+            providerTurns: (model === null && usage === null
               ? []
-              : [{ runAttemptId: "attempt:box", ordinal: 1, model }]) as never,
+              : [
+                  {
+                    runAttemptId: "attempt:box",
+                    ordinal: 1,
+                    ...(model === null ? {} : { model }),
+                    ...(usage === null ? {} : { turnTokenUsage: usage }),
+                  },
+                ]) as never,
           };
     });
   // One record per command id, as its receipt replays a repeat.
@@ -1570,7 +1582,17 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       const long = "x".repeat(45_000);
       yield* Ref.set(thread.reply, long);
       yield* Ref.set(thread.laterReply, "Someone else asked a follow-up.");
+      const remoteUsage: TurnTokenUsage = {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 900,
+        outputTokens: 210,
+        cachedInputTokens: 450,
+        models: ["gpt-5.4-mini"],
+      };
       yield* Ref.set(thread.executedModel, "gpt-5.4-mini");
+      yield* Ref.set(thread.turnTokenUsage, remoteUsage);
       yield* Ref.set(thread.status, "completed");
       yield* Deferred.succeed(thread.finished, undefined);
       const task = yield* taskResult(a, taskId);
@@ -1582,6 +1604,7 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       expect(status.structuredContent).toMatchObject({
         status: "completed",
         executedModel: "gpt-5.4-mini",
+        turnTokenUsage: remoteUsage,
       });
       // Every wait was for the run the launch started.
       const waits = yield* Ref.get(thread.waitedFor);
@@ -1607,6 +1630,13 @@ it.effect("a task whose thread there waits on its own task ends with the answer 
 
       // The task's run there ends after delegating a review of its own.
       yield* Ref.set(thread.executedModel, "gpt-5.4-mini");
+      yield* Ref.set(thread.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        hasSubagents: true,
+        inputTokens: 400,
+        outputTokens: 90,
+      });
       yield* Ref.set(thread.nested, true);
       yield* Ref.set(thread.reply, "Started a review; I will answer when it reports.");
       yield* Ref.set(thread.status, "completed");
@@ -1628,6 +1658,7 @@ it.effect("a task whose thread there waits on its own task ends with the answer 
       expect(status.structuredContent).toMatchObject({
         status: "completed",
         executedModel: null,
+        turnTokenUsage: null,
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

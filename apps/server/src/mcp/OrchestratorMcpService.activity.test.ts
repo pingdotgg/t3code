@@ -1,7 +1,7 @@
 import {
   EnvironmentId,
   NodeId,
-  type OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadResult,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -12,12 +12,14 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
   TurnItemId,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
@@ -41,6 +43,8 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
+const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
+const decodeThreadRead = Schema.decodeEffect(OrchestratorMcpThreadReadResult);
 
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const projectId = ProjectId.make("project-mcp-orchestrator-detail");
@@ -105,11 +109,13 @@ function makeRun(input: {
   readonly ordinal: number;
   readonly status: "running" | "waiting" | "cancelled" | "queued" | "completed" | "failed";
   readonly instanceId?: ProviderInstanceId;
+  readonly activeAttemptId?: RunAttemptId | null;
 }) {
   return {
     id: input.id,
     ordinal: input.ordinal,
     status: input.status,
+    activeAttemptId: input.activeAttemptId ?? null,
     modelSelection: {
       instanceId: input.instanceId ?? parentInstanceId,
       model: "gpt-5.4",
@@ -354,6 +360,221 @@ it("readThread preserves caller access errors and matches shell status and lates
       .pipe(Effect.flip);
     expect(missingCaller.code).toBe("orchestration_error");
     expect(missingCaller.message).toContain(`Unable to read thread ${parentThreadId}:`);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("readThread exposes per-run turnTokenUsage across complete, partial, multi-turn, and unreported runs", async () => {
+  const completeAttempt = RunAttemptId.make("attempt-complete");
+  const partialAttempt = RunAttemptId.make("attempt-partial");
+  const multiCompleteAttempt = RunAttemptId.make("attempt-multi-complete");
+  const multiMixedAttempt = RunAttemptId.make("attempt-multi-mixed");
+  const emptyAttempt = RunAttemptId.make("attempt-empty");
+  const completeUsage: TurnTokenUsage = {
+    usageScope: "main_agent",
+    usageStatus: "complete",
+    hasSubagents: false,
+    inputTokens: 1_200,
+    outputTokens: 340,
+    cachedInputTokens: 800,
+    cacheCreationTokens: 100,
+    reasoningTokens: 90,
+    models: ["gpt-5.4"],
+  };
+  const partialUsage: TurnTokenUsage = {
+    usageScope: "main_agent",
+    usageStatus: "partial",
+    hasSubagents: false,
+    inputTokens: 500,
+    outputTokens: 120,
+    cachedInputTokens: 200,
+    reasoningTokens: 40,
+  };
+  const projection = {
+    thread: baseThread({
+      threadId: parentThreadId,
+      title: "Usage thread",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    runs: [
+      makeRun({
+        id: RunId.make("run-complete"),
+        ordinal: 1,
+        status: "completed",
+        activeAttemptId: completeAttempt,
+      }),
+      makeRun({
+        id: RunId.make("run-partial"),
+        ordinal: 2,
+        status: "completed",
+        activeAttemptId: partialAttempt,
+      }),
+      makeRun({
+        id: RunId.make("run-multi-complete"),
+        ordinal: 3,
+        status: "completed",
+        activeAttemptId: multiCompleteAttempt,
+      }),
+      makeRun({
+        id: RunId.make("run-multi-mixed"),
+        ordinal: 4,
+        status: "completed",
+        activeAttemptId: multiMixedAttempt,
+      }),
+      makeRun({
+        id: RunId.make("run-empty"),
+        ordinal: 5,
+        status: "running",
+        activeAttemptId: emptyAttempt,
+      }),
+    ],
+    providerTurns: [
+      {
+        runAttemptId: completeAttempt,
+        ordinal: 1,
+        model: "gpt-5.4",
+        turnTokenUsage: completeUsage,
+      },
+      {
+        runAttemptId: partialAttempt,
+        ordinal: 1,
+        turnTokenUsage: partialUsage,
+      },
+      {
+        runAttemptId: multiCompleteAttempt,
+        ordinal: 2,
+        model: "gpt-5.4-mini",
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: true,
+          inputTokens: 400,
+          outputTokens: 150,
+          cachedInputTokens: 100,
+          models: ["gpt-5.4-mini"],
+          otherUsage: { inputTokens: 30, outputTokens: 10 },
+        },
+      },
+      {
+        runAttemptId: multiCompleteAttempt,
+        ordinal: 1,
+        model: "gpt-5.4",
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 600,
+          outputTokens: 50,
+          cachedInputTokens: 250,
+          reasoningTokens: 25,
+          models: ["gpt-5.4"],
+          otherUsage: { inputTokens: 70, outputTokens: 20 },
+        },
+      },
+      {
+        runAttemptId: multiMixedAttempt,
+        ordinal: 1,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 300,
+          outputTokens: 80,
+        },
+      },
+      {
+        runAttemptId: multiMixedAttempt,
+        ordinal: 2,
+        turnTokenUsage: undefined,
+      },
+    ],
+    visibleTurnItems: [],
+    runtimeRequests: [],
+    messages: [],
+    contextTransfers: [],
+    subagents: [],
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection;
+
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getRunCount: () => Effect.succeed(projection.runs.length),
+          getThreadShell: () =>
+            Effect.succeed({
+              ...liveThreadShell(parentThreadId),
+              ...projection.thread,
+              status: "running",
+              latestRunId: RunId.make("run-empty"),
+              activeRunId: RunId.make("run-empty"),
+            } as unknown as OrchestrationV2ThreadShell),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const result = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+    const byId = new Map(result.recentRuns.map((run) => [run.runId, run]));
+
+    expect(byId.get(RunId.make("run-complete"))?.turnTokenUsage).toEqual(completeUsage);
+    expect(byId.get(RunId.make("run-partial"))).toMatchObject({
+      executedModel: null,
+      turnTokenUsage: partialUsage,
+    });
+    expect(byId.get(RunId.make("run-multi-complete"))).toMatchObject({
+      executedModel: "gpt-5.4-mini",
+      turnTokenUsage: {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: true,
+        inputTokens: 1_000,
+        outputTokens: 200,
+        cachedInputTokens: 350,
+        models: ["gpt-5.4", "gpt-5.4-mini"],
+        otherUsage: { inputTokens: 100, outputTokens: 30 },
+      },
+    });
+    expect(
+      byId.get(RunId.make("run-multi-complete"))?.turnTokenUsage?.reasoningTokens,
+    ).toBeUndefined();
+    expect(byId.get(RunId.make("run-multi-mixed"))?.turnTokenUsage).toEqual({
+      usageScope: "main_agent",
+      usageStatus: "partial",
+      hasSubagents: false,
+      inputTokens: 300,
+      outputTokens: 80,
+    });
+    expect(byId.get(RunId.make("run-empty"))?.turnTokenUsage).toBeNull();
+
+    const encoded = yield* encodeThreadRead(result);
+    expect(yield* decodeThreadRead(encoded)).toEqual(result);
+    const legacyPeerPayload = {
+      ...encoded,
+      recentRuns: encoded.recentRuns.map(({ turnTokenUsage: _omitted, ...run }) => run),
+    };
+    const decodedLegacy = yield* decodeThreadRead(legacyPeerPayload);
+    expect(decodedLegacy.recentRuns[0]?.turnTokenUsage).toBeUndefined();
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 

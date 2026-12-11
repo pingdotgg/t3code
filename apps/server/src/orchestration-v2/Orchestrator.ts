@@ -11814,6 +11814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      ...(command.turnTokenUsage === undefined ? {} : { turnTokenUsage: command.turnTokenUsage }),
       completedAt: now,
       updatedAt: now,
     };

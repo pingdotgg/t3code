@@ -22,8 +22,10 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
+  type TurnTokenUsage,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -558,10 +560,28 @@ describe("OrchestratorMcpService", () => {
             },
           ],
         }) as unknown as OrchestrationV2ThreadProjection;
+      const childAttemptId = RunAttemptId.make("attempt:mcp-next-child");
+      const partialUsage: TurnTokenUsage = {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        hasSubagents: false,
+        inputTokens: 150,
+        outputTokens: 40,
+      };
+      const completeUsage: TurnTokenUsage = {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 320,
+        outputTokens: 110,
+        cachedInputTokens: 64,
+        models: ["gpt-5.6-terra"],
+      };
       const childRun = () => ({
         id: RunId.make("run:mcp-next-child"),
         ordinal: 1,
         status: finished && !firstRun ? ("completed" as const) : ("running" as const),
+        activeAttemptId: childAttemptId,
         // A task's first run is untagged; the child's fork node names the task.
         ...(firstRun ? {} : { delegatedTaskId: taskId }),
       });
@@ -577,7 +597,13 @@ describe("OrchestratorMcpService", () => {
           messages: [],
           subagents: [],
           providerThreads: [],
-          providerTurns: [],
+          providerTurns: [
+            {
+              runAttemptId: childAttemptId,
+              ordinal: 1,
+              turnTokenUsage: finished ? completeUsage : partialUsage,
+            },
+          ],
           runtimeRequests:
             pendingRequest === null
               ? []
@@ -635,6 +661,7 @@ describe("OrchestratorMcpService", () => {
         const running = yield* service.taskStatus(scope, taskId);
         assert.equal(running.status, "running");
         assert.equal(running.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        assert.deepEqual(running.turnTokenUsage, partialUsage);
         const waiting = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(waiting.timedOut);
         assert.equal(waiting.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
@@ -665,6 +692,7 @@ describe("OrchestratorMcpService", () => {
         const completed = yield* service.taskStatus(scope, taskId);
         assert.equal(completed.status, "completed");
         assert.notProperty(completed, "next");
+        assert.deepEqual(completed.turnTokenUsage, completeUsage);
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
         assert.notProperty(waited, "next");
