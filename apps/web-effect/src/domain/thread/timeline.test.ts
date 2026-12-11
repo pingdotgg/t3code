@@ -718,6 +718,9 @@ it("draws subagents one provider turn launched together as one group row", () =>
     groups[0]?._tag === "Subagent" ? groups[0].members.map((member) => member.title) : [],
     ["Check the tests", "Check the docs"],
   );
+  // apps/web: the Thinking row says the turn waits on its running children.
+  const thinking = rows.at(-1);
+  assert.strictEqual(thinking?._tag === "Thinking" ? thinking.waitingOn : undefined, 2);
 });
 
 it("names a model divider's models from the catalog, by slug without one", () => {

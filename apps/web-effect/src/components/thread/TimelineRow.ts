@@ -35,6 +35,7 @@ import {
   subagentDetailPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { waitingOnSubagentsLabel } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
@@ -2822,7 +2823,13 @@ function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }
               }),
             )
           : ThreadIcons.brain(h, 16),
-      label: starting !== undefined ? m(starting.label) : (row.preview ?? m(msg("Thinking"))),
+      label:
+        starting !== undefined
+          ? m(starting.label)
+          : (row.preview ??
+            (row.waitingOn !== undefined
+              ? waitingOnSubagentsLabel(row.waitingOn, m)
+              : m(msg("Thinking")))),
       active: true,
       shimmer: true,
     }),

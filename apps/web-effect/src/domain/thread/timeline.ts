@@ -148,10 +148,12 @@ import {
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import {
+  compactDynamicToolOutput,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
+import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import {
   dynamicToolTitle,
@@ -181,7 +183,10 @@ import {
 } from "../../model.ts";
 import { countDiffLines } from "../../lib/diffStats.ts";
 import { WorkflowOpening } from "./workflowOpening.ts";
-import { workflowOpeningParentThreadId } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  isLiveSubagentTurnItem,
+  workflowOpeningParentThreadId,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 
 const WorkTone = Schema.Literals(["thinking", "tool", "info", "error"]);
 
@@ -743,6 +748,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     starting: Schema.optional(Schema.Struct({ label: Schema.String, driver: Schema.String })),
     /** apps/web liveAnswerPreview: zen's live line, the opening of the latest reply or thought. */
     preview: Schema.optional(Schema.String),
+    /** apps/web's "Waiting on N subagents": the run's tail is its children still running. */
+    waitingOn: Schema.optional(Schema.Number),
   },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
@@ -3532,11 +3539,13 @@ export function projectThreadSnapshot(
     // apps/web: zen hides the work, so the row reads the opening of the reply or thought instead.
     const preview = zen ? liveAnswerPreview(shown) : null;
     if (!live && !awaiting) {
+      const waitingOn = runningSubagentsAtRunTail(projection.visibleTurnItems, activeRun.id);
       rows.push(
         ThreadRow.Thinking({
           id: `thinking:${activeRun.id}`,
           ...(starting === null ? {} : { starting }),
           ...(preview === null ? {} : { preview }),
+          ...(waitingOn > 0 ? { waitingOn } : {}),
         }),
       );
     }
@@ -3679,6 +3688,43 @@ const workflowOpeningOf = (projection: OrchestrationV2ThreadProjection) => {
     ? null
     : { parentThreadId, messageId: first.id, script: first.text };
 };
+
+/**
+ * apps/web runningSubagentsAtRunTail over withoutSubagentDelegationRows: the children still
+ * running at the end of `runId`. The run's settled reply is the parent parking on them, and a
+ * `delegate_task` call whose child has its own card is that child's, so neither ends the tail.
+ */
+function runningSubagentsAtRunTail(
+  items: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  runId: RunId,
+): number {
+  const appOwnedChildren = new Set<string>(
+    items.flatMap(({ item }) =>
+      item.type === "subagent" && item.origin === "app_owned" && item.runId === runId
+        ? [item.subagentId]
+        : [],
+    ),
+  );
+  let running = 0;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!.item;
+    if (item.type === "assistant_message" && !item.streaming && item.runId === runId) continue;
+    if (
+      item.type === "dynamic_tool" &&
+      item.runId === runId &&
+      (item.status === "running" || item.status === "completed") &&
+      resolveT3McpToolDefinition(item.toolName)?.summaryAction === "delegate"
+    ) {
+      const output = compactDynamicToolOutput(item.output);
+      if (output?.isError !== true && output?.taskId !== undefined) {
+        if (appOwnedChildren.has(output.taskId)) continue;
+      }
+    }
+    if (item.type !== "subagent" || item.runId !== runId) break;
+    if (isLiveSubagentTurnItem(item)) running += 1;
+  }
+  return running;
+}
 
 /** apps/web's threadHasStarted: the thread ran, holds items, or has a runtime. */
 const threadHasStarted = (
