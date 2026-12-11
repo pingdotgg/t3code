@@ -1,10 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type EnvironmentSpeechModel } from "@t3tools/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  EnvironmentId,
+  type EnvironmentSpeechModel,
+} from "@t3tools/contracts";
+import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
-import { installEnvironmentSpeechModel } from "./environment.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "../connection/model.ts";
+import * as RpcHttp from "../rpc/http.ts";
+import {
+  finishOpenRouterSignIn,
+  installEnvironmentSpeechModel,
+  startSpeechSynthesis,
+  transcribeEnvironmentPcm,
+} from "./environment.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PREPARED: PreparedConnection = {
@@ -67,6 +82,120 @@ describe("installEnvironmentSpeechModel", () => {
         ...(selects ? ["/api/voice/models/select"] : []),
       ]);
       expect(models[0]?.active).toBe(selects || downloaded.active);
+    }),
+  );
+});
+
+const SPEECH_TARGET = new PrimaryConnectionTarget({
+  environmentId: "environment-speech" as never,
+  label: "Speech",
+  httpBaseUrl: "https://environment.example.test",
+  wsBaseUrl: "wss://environment.example.test",
+});
+
+const SPEECH_PREPARED: PreparedConnection = {
+  environmentId: SPEECH_TARGET.environmentId,
+  label: SPEECH_TARGET.label,
+  httpBaseUrl: SPEECH_TARGET.httpBaseUrl,
+  socketUrl: SPEECH_TARGET.wsBaseUrl,
+  httpAuthorization: null,
+  target: SPEECH_TARGET,
+};
+
+const start = (response: Response) =>
+  startSpeechSynthesis(SPEECH_PREPARED, "local", {
+    text: "Hello",
+    model: "",
+    voice: "",
+    speed: 1,
+    language: "en",
+  }).pipe(Effect.provide(RpcHttp.layerRemoteHttpClient(() => Promise.resolve(response))));
+
+describe("startSpeechSynthesis", () => {
+  it.effect("returns the environment's stream URL and token for the started synthesis", () =>
+    Effect.gen(function* () {
+      expect(yield* start(Response.json({ token: "stream-token" }))).toEqual({
+        url: "https://environment.example.test/api/voice/synthesis/audio?token=stream-token",
+        token: "stream-token",
+      });
+    }),
+  );
+
+  it.effect("fails with the environment's speech error instead of a fetch failure", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        start(
+          Response.json(
+            { _tag: "SpeechSynthesisError", provider: "local", reason: "missing-model" },
+            { status: 422 },
+          ),
+        ),
+      );
+      expect(error._tag).toBe("SpeechSynthesisError");
+      expect(error.message).toBe("Download a local speech model in Settings → Voice.");
+    }),
+  );
+});
+
+describe("transcribeEnvironmentPcm", () => {
+  const s16le = new Uint8Array(new Int16Array([16384, -32768]).buffer);
+  it.effect.each([
+    { name: "uploads 16-bit PCM as recorded to a server that reads it", voicePcm16: true },
+    { name: "widens 16-bit PCM to Float32 for an older server", voicePcm16: false },
+  ])("$name", ({ voicePcm16 }) =>
+    Effect.gen(function* () {
+      let body: ArrayBuffer | undefined;
+      yield* transcribeEnvironmentPcm(
+        {
+          ...SPEECH_PREPARED,
+          descriptor: {
+            environmentId: SPEECH_PREPARED.environmentId,
+            label: "Speech",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true, voicePcm16 },
+          },
+        },
+        { s16le },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(
+        Effect.provide(
+          RpcHttp.layerRemoteHttpClient(async (input, init) => {
+            body = await new Request(input, init).arrayBuffer();
+            return Response.json({ text: "hello" });
+          }),
+        ),
+      );
+      expect(new Uint8Array(body!)).toEqual(
+        encodeSpeechPcmRequest(
+          voicePcm16 ? { s16le } : speechPcm16ToFloat32(s16le),
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ),
+      );
+    }),
+  );
+});
+
+describe("finishOpenRouterSignIn", () => {
+  it.effect("fails with the environment's sign-in error instead of a fetch failure", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        finishOpenRouterSignIn(SPEECH_PREPARED, "state", "code").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  { _tag: "OpenRouterSignInError", reason: "rejected" },
+                  { status: 422 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(error._tag).toBe("OpenRouterSignInError");
+      expect(error.message).toBe("OpenRouter didn’t accept this sign-in. Sign in again.");
     }),
   );
 });
