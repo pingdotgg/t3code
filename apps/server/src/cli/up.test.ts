@@ -226,6 +226,18 @@ it.layer(
       envAfter: "T3CODE_LAN=false\n",
     },
     {
+      label: "status names the machine running another home's service",
+      installed: true,
+      status: { current: false, otherBaseDir: "/srv/t3 home", otherBaseDirHostname: "peer" },
+      reportStatus: true,
+      prints: ["installed for another T3 home · /srv/t3 home on `peer`", "Manage it on `peer`"],
+      env: "",
+      args: [],
+      installs: 0,
+      restarts: 0,
+      envAfter: "",
+    },
+    {
       label: "no service manager still records the choice",
       installed: false,
       status: { supported: false },
@@ -276,6 +288,9 @@ it.layer(
                     new BootService.BootServiceOtherBaseDirError({
                       installedBaseDir: status.otherBaseDir,
                       baseDir,
+                      ...(status.otherBaseDirHostname === undefined
+                        ? {}
+                        : { hostname: status.otherBaseDirHostname }),
                     }),
                   )
                 : input.installFails === true
