@@ -766,6 +766,7 @@ describe("document preview contents", () => {
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
           <li><a href="a.xhtml">第一章 <ruby>漢字<rt>かんじ</rt></ruby>の話</a></li>
+          <li><a href="b.xhtml"><ruby><rb>旧</rb><rb>金</rb><rb>山</rb><rtc>San Francisco</rtc></ruby></a></li>
         </ol></nav></body></html>`,
       )
       .file(
@@ -774,11 +775,14 @@ describe("document preview contents", () => {
       )
       .file(
         "b.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby>東京<rt>とうきょう</rt></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp></ruby></h1></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby><rb>東京</rb><rtc><rt>とうきょう</rt></rtc></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp><rtc>Kyoto</rtc></ruby></h1></body></html>`,
       );
     const book = await openEpub(archive);
-    expect(book.contents).toEqual([{ index: 0, title: "第一章 漢字(かんじ)の話" }]);
-    expect((await book.page(1)).title).toBe("第二章 東京(とうきょう)と京都(きょうと)");
+    expect(book.contents).toEqual([
+      { index: 0, title: "第一章 漢字(かんじ)の話" },
+      { index: 1, title: "旧金山(San Francisco)" },
+    ]);
+    expect((await book.page(1)).title).toBe("第二章 東京(とうきょう)と京都(きょうと)(Kyoto)");
   });
 
   it("names EPUB chapters from only the matching branch of an epub:switch", async () => {
