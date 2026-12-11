@@ -841,6 +841,23 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(ghost.unavailableReason).toMatch(/ghostDriver/);
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("reports an enabled instance that failed to start as an error, not disabled", () =>
+    Effect.gen(function* () {
+      const ghostId = ProviderInstanceId.make("ghost_main");
+      const { registry } = yield* makeProviderInstanceRegistry<CodexDriverEnv>({
+        drivers: [CodexDriver],
+        configMap: {
+          [ghostId]: { driver: ProviderDriverKind.make("ghostDriver"), enabled: true },
+        },
+      });
+
+      const [ghost] = yield* registry.listUnavailable;
+      expect(ghost?.availability).toBe("unavailable");
+      expect(ghost?.status).toBe("error");
+      expect(ghost?.enabled).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("ProviderInstanceRegistry secret environment", () => {
