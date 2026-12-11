@@ -79,11 +79,7 @@ const transcriptPathCases: ReadonlyArray<readonly [string, string | undefined, s
     undefined,
     "mistakes a drive root for a subagent's project",
   ],
-  [
-    "\\\\host\\share\\project\\session.jsonl",
-    "session",
-    "rejects a project on a network share",
-  ],
+  ["\\\\host\\share\\project\\session.jsonl", "session", "rejects a project on a network share"],
   ["\\\\host\\share\\session.jsonl", undefined, "mistakes a share root for a project"],
   [
     "\\\\host\\share\\parent\\subagents\\agent.jsonl",
@@ -101,37 +97,42 @@ const transcriptPathCases: ReadonlyArray<readonly [string, string | undefined, s
   ["", undefined, "accepts an empty path"],
 ];
 
-for (const [transcriptPath, sessionId, mutation] of transcriptPathCases) {
-  it(`parses transcript paths and catches an implementation that ${mutation}`, () => {
-    expect(sessionIdFromTranscriptPath(transcriptPath)).toBe(sessionId);
-  });
-}
+it.each(
+  transcriptPathCases.map(([transcriptPath, sessionId, mutation]) => ({
+    transcriptPath,
+    sessionId,
+    mutation,
+  })),
+)("parses transcript paths and catches an implementation that $mutation", (testCase) => {
+  expect(sessionIdFromTranscriptPath(testCase.transcriptPath)).toBe(testCase.sessionId);
+});
 
 it.layer(NodeServices.layer)("session initiative attribution", (it) => {
-  for (const role of ["driver", "supervisor"]) {
-    for (const seat of ["current", "previous"]) {
-      it.effect(`keeps the ${seat} ${role} ahead of every lower-priority match`, () =>
-        Effect.gen(function* () {
-          const { path, root, pair, live, worktrees, transcript } = yield* setup;
-          const checkout = path.join(root, "checkout");
-          yield* pair("seat-owner", "", {
-            [role]:
-              seat === "current"
-                ? { session_id: "session", previous: null }
-                : { session_id: "replacement", previous: [{ session_id: "session" }] },
-          });
-          yield* pair("pair-dir", checkout);
-          yield* live("orchestrator", { orchestratorSession: "session" });
-          yield* worktrees("worktree", checkout);
-          const session = yield* transcript("session", cwdLine(checkout));
+  it.effect.each([
+    { role: "driver", seat: "current" },
+    { role: "driver", seat: "previous" },
+    { role: "supervisor", seat: "current" },
+    { role: "supervisor", seat: "previous" },
+  ] as const)("keeps the $seat $role ahead of every lower-priority match", ({ role, seat }) =>
+    Effect.gen(function* () {
+      const { path, root, pair, live, worktrees, transcript } = yield* setup;
+      const checkout = path.join(root, "checkout");
+      yield* pair("seat-owner", "", {
+        [role]:
+          seat === "current"
+            ? { session_id: "session", previous: null }
+            : { session_id: "replacement", previous: [{ session_id: "session" }] },
+      });
+      yield* pair("pair-dir", checkout);
+      yield* live("orchestrator", { orchestratorSession: "session" });
+      yield* worktrees("worktree", checkout);
+      const session = yield* transcript("session", cwdLine(checkout));
 
-          expect(yield* attributeSessionsToInitiatives(root, [session])).toEqual(
-            new Map([["session", { slug: "seat-owner", rule: "pair-seat" }]]),
-          );
-        }),
+      expect(yield* attributeSessionsToInitiatives(root, [session])).toEqual(
+        new Map([["session", { slug: "seat-owner", rule: "pair-seat" }]]),
       );
-    }
-  }
+    }),
+  );
 
   it.effect("keeps a previous seat when its role has no current session", () =>
     Effect.gen(function* () {
@@ -451,8 +452,9 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
     }),
   );
 
-  for (const fault of ["invalid JSON", "invalid fields", "directory in place of file"]) {
-    it.effect(`skips registry and pair entries with ${fault} while keeping healthy matches`, () =>
+  it.effect.each(["invalid JSON", "invalid fields", "directory in place of file"] as const)(
+    "skips registry and pair entries with %s while keeping healthy matches",
+    (fault) =>
       Effect.gen(function* () {
         const { fs, path, root, write, live, pair, transcript } = yield* setup;
         const badLive = path.join(root, ".live", "a-bad.json");
@@ -485,8 +487,7 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
           ]),
         );
       }),
-    );
-  }
+  );
 
   it.effect("skips read failures after registry files have resolved", () =>
     Effect.gen(function* () {
@@ -519,8 +520,9 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
     }),
   );
 
-  for (const location of ["registry directories", "record files", "pair entry directory"]) {
-    it.effect(`skips ${location} symlinked outside the initiatives root`, () =>
+  it.effect.each(["registry directories", "record files", "pair entry directory"] as const)(
+    "skips %s symlinked outside the initiatives root",
+    (location) =>
       Effect.gen(function* () {
         const { fs, path, temp, root, live, pair, transcript } = yield* setup;
         const outside = `${root}-outside`;
@@ -567,8 +569,7 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
           ]),
         ).toEqual(new Map([["external-pair", { slug: "fallback", rule: "initiative-dir" }]]));
       }),
-    );
-  }
+  );
 
   it.effect("uses registry files that resolve inside a symlinked initiatives root", () =>
     Effect.gen(function* () {
