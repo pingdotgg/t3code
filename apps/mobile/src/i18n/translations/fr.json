@@ -14184,5 +14184,8 @@
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "c582e63ceef6b938": "Script de contrôle (facultatif)",
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "5a880d5a7ba95979": "Passer le compactage et envoyer",
+  "d2df20a7faeba496": ["Passer le compactage et envoyer le message en file d’attente ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Passer et envoyer"
 }

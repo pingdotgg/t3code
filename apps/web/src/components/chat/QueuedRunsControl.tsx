@@ -365,7 +365,11 @@ export function QueuedRunsControl({
                         }}
                       >
                         <ArrowUpIcon />
-                        <T>Send now</T>
+                        {workflow?.promoteSkipsCompaction ? (
+                          <T>Skip compaction & send</T>
+                        ) : (
+                          <T>Send now</T>
+                        )}
                         {item.serverIndex === 0 && steerShortcutKeyParts ? (
                           <span aria-hidden className="inline-flex pointer-coarse:hidden">
                             <KbdGroup>

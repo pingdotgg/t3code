@@ -158,6 +158,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const promoteSkipsCompaction = workflow?.promoteSkipsCompaction === true;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
@@ -314,7 +315,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       ? [
                           {
                             id: "steer",
-                            title: gt`Send now`,
+                            title: promoteSkipsCompaction
+                              ? gt`Skip compaction and send`
+                              : gt`Send now`,
                             attributes: { disabled: !controls.canSend },
                             image: "arrow.up",
                           },
@@ -386,7 +389,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
+                    accessibilityLabel={
+                      promoteSkipsCompaction
+                        ? gt`Skip compaction and send, queued message ${{ number: index + 1 }}`
+                        : gt`Send now, queued message ${{ number: index + 1 }}`
+                    }
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
@@ -398,7 +405,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         tintColorClassName="accent-primary-foreground"
                       />
                       <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
+                        {promoteSkipsCompaction ? <T>Skip & send</T> : <T>Send now</T>}
                       </Text>
                     </View>
                   </Pressable>

@@ -14123,5 +14123,8 @@
   "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
   "c582e63ceef6b938": "Script de verificação (opcional)",
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "5a880d5a7ba95979": "Pular a compactação e enviar",
+  "d2df20a7faeba496": ["Pular a compactação e enviar, mensagem da fila ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Pular e enviar"
 }
