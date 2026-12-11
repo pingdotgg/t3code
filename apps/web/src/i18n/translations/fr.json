@@ -20878,7 +20878,7 @@
   "dc6f407ba5e69d41": "Modèle en mémoire",
   "eeb001ea5e6cefc8": "Impossible de décharger le modèle",
   "ab732b0fa2fbcd09": "Transcription en continu",
-  "b4d0d3b786a4af86": "Activez cette option pour transcrire pendant l’enregistrement. Dans les deux cas, le brouillon est mis à jour après l’arrêt de l’enregistrement.",
+  "79223fd2dc2e037f": "Transcrit pendant l’enregistrement. Dans les deux cas, le brouillon est mis à jour après l’arrêt. Désactivez pour transcrire après l’arrêt, ce qui peut aider quand la transcription prend du retard.",
   "8fa4062d32019264": "Ce modèle ne prend pas en charge le streaming natif.",
   "4bf3d831ca39ec14": "Matériel",
   "35ed9ff75aeec07f": "Auto utilise le GPU de l’environnement s’il en a un.",

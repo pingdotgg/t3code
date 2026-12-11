@@ -20839,7 +20839,7 @@
   "dc6f407ba5e69d41": "Modell im Speicher",
   "eeb001ea5e6cefc8": "Das Modell konnte nicht entladen werden",
   "ab732b0fa2fbcd09": "Streaming-Transkription",
-  "b4d0d3b786a4af86": "Aktiviere diese Option, um während der Aufnahme zu transkribieren. Der Entwurf wird in beiden Fällen erst nach dem Ende der Aufnahme aktualisiert.",
+  "79223fd2dc2e037f": "Während der Aufnahme transkribieren. Der Entwurf wird in beiden Fällen erst nach dem Stoppen aktualisiert. Ausschalten, um nach dem Stoppen zu transkribieren; das kann helfen, wenn die Transkription hinterherhinkt.",
   "8fa4062d32019264": "Dieses Modell unterstützt kein natives Streaming.",
   "4bf3d831ca39ec14": "Hardware",
   "35ed9ff75aeec07f": "„Automatisch“ verwendet die GPU der Umgebung, sofern vorhanden.",

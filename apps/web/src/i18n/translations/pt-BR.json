@@ -20784,7 +20784,7 @@
   "dc6f407ba5e69d41": "Modelo na memória",
   "eeb001ea5e6cefc8": "Não foi possível liberar o modelo",
   "ab732b0fa2fbcd09": "Transcrição em streaming",
-  "b4d0d3b786a4af86": "Ative esta opção para transcrever durante a gravação. Nos dois modos, o rascunho só é atualizado depois que você para de gravar.",
+  "79223fd2dc2e037f": "Transcreve durante a gravação. Nos dois modos, o rascunho só é atualizado depois que você para. Desative para transcrever depois de parar, o que pode ajudar quando a transcrição fica para trás.",
   "8fa4062d32019264": "Este modelo não suporta streaming nativo.",
   "4bf3d831ca39ec14": "Hardware",
   "35ed9ff75aeec07f": "Automático usa a GPU do ambiente quando houver uma.",

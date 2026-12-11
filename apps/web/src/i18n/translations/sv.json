@@ -20660,7 +20660,7 @@
   "dc6f407ba5e69d41": "Modell i minnet",
   "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
   "ab732b0fa2fbcd09": "Strömmande transkribering",
-  "b4d0d3b786a4af86": "Slå på för att transkribera under inspelningen. Oavsett inställning uppdateras utkastet först när du slutar spela in.",
+  "79223fd2dc2e037f": "Transkribera under inspelningen. Oavsett inställning uppdateras utkastet först när du stoppar. Stäng av för att transkribera efter att du stoppat, vilket kan hjälpa när transkriberingen ligger efter.",
   "8fa4062d32019264": "Den här modellen stöder inte inbyggd strömning.",
   "4bf3d831ca39ec14": "Maskinvara",
   "35ed9ff75aeec07f": "Auto använder miljöns GPU om den har en.",
