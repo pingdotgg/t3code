@@ -5,6 +5,7 @@
   "be9c862bf6362cf6": "Digite o caminho completo de uma pasta de compilação com index.html.",
   "2fcf62b16083c240": "Não foi possível salvar a preferência da interface",
   "e65bbe9fcd576a10": "OK",
+  "e7526290d42a763c": ["Abrir ", ["appName"]],
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],

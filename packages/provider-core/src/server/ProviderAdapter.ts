@@ -951,11 +951,6 @@ export class ProviderAdapterV2 extends Context.Service<
      */
     readonly checksVersionAtHandshake?: boolean;
     /**
-     * Set when the adapter knows ahead of opening a session whether released native sessions can be
-     * reopened across restarts (e.g. Pi sets `supportsNativeResume: false` yet reopens sessions).
-     */
-    readonly canResumeAfterRestart?: boolean;
-    /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */

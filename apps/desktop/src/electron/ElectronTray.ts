@@ -6,30 +6,21 @@ import * as Electron from "electron";
 
 export class ElectronTrayError extends Schema.TaggedError<ElectronTrayError>()(
   "ElectronTrayError",
-  {
-    cause: Schema.Defect(),
-  },
+  { cause: Schema.Defect() },
 ) {
   override get message(): string {
     return "Failed to create desktop system tray icon.";
   }
 }
 
-export interface ElectronTrayMenuItem {
-  readonly label?: string;
-  readonly type?: "separator";
-  readonly enabled?: boolean;
-  readonly click?: () => void;
-}
-
 export interface ElectronTrayConfig {
   readonly iconPath: string | undefined;
-  readonly resizeForTaskbar: boolean;
   readonly tooltip: string;
-  readonly menu: ReadonlyArray<ElectronTrayMenuItem>;
+  readonly menu: ReadonlyArray<Electron.MenuItemConstructorOptions>;
   readonly onClick: () => void;
 }
 
+/** One tray icon at a time: `show` is a no-op while it exists. */
 export class ElectronTray extends Context.Service<
   ElectronTray,
   {
@@ -40,59 +31,31 @@ export class ElectronTray extends Context.Service<
 
 /** @public */
 export const make = Effect.sync(() => {
-  let activeTray: Electron.Tray | null = null;
+  let tray: Electron.Tray | null = null;
 
   const destroy = Effect.sync(() => {
-    if (activeTray === null) return;
-    const tray = activeTray;
-    activeTray = null;
-    try {
-      if (!tray.isDestroyed()) tray.destroy();
-    } catch {
-      // Tray teardown during shutdown is best-effort.
-    }
+    if (tray !== null && !tray.isDestroyed()) tray.destroy();
+    tray = null;
   });
 
   const show = (config: ElectronTrayConfig) =>
     Effect.try({
       try: () => {
-        if (activeTray !== null && !activeTray.isDestroyed()) return;
-        if (
-          typeof Electron.Tray !== "function" ||
-          typeof Electron.nativeImage?.createFromPath !== "function"
-        ) {
-          throw new Error("Electron Tray API is unavailable.");
-        }
-        const rawIcon = config.iconPath
-          ? Electron.nativeImage.createFromPath(config.iconPath)
-          : Electron.nativeImage.createEmpty();
+        if (tray !== null && !tray.isDestroyed()) return;
         const icon =
-          !rawIcon.isEmpty() && config.resizeForTaskbar
-            ? rawIcon.resize({ width: 16, height: 16 })
-            : rawIcon;
-        const tray = new Electron.Tray(icon);
-        try {
-          tray.setToolTip(config.tooltip);
-          if (typeof Electron.Menu?.buildFromTemplate === "function") {
-            tray.setContextMenu(
-              Electron.Menu.buildFromTemplate(
-                config.menu.map((item) => ({
-                  ...(item.type === undefined ? {} : { type: item.type }),
-                  ...(item.label === undefined ? {} : { label: item.label }),
-                  ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
-                  ...(item.click === undefined ? {} : { click: item.click }),
-                })),
-              ),
-            );
-          }
-          tray.on("click", config.onClick);
-        } catch (error) {
-          if (!tray.isDestroyed()) {
-            tray.destroy();
-          }
-          throw error;
-        }
-        activeTray = tray;
+          config.iconPath === undefined
+            ? Electron.nativeImage.createEmpty()
+            : Electron.nativeImage.createFromPath(config.iconPath);
+        // An .ico carries its own tray size; a full-size PNG overflows the tray.
+        const next = new Electron.Tray(
+          icon.isEmpty() || config.iconPath?.endsWith(".ico")
+            ? icon
+            : icon.resize({ width: 16, height: 16 }),
+        );
+        next.setToolTip(config.tooltip);
+        next.setContextMenu(Electron.Menu.buildFromTemplate([...config.menu]));
+        next.on("click", config.onClick);
+        tray = next;
       },
       catch: (cause) => new ElectronTrayError({ cause }),
     });

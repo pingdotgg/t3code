@@ -5373,11 +5373,6 @@ export const OrchestrationV2PrewarmThreadInput = Schema.Struct({
 });
 export type OrchestrationV2PrewarmThreadInput = typeof OrchestrationV2PrewarmThreadInput.Type;
 
-export const OrchestrationV2PrewarmThreadResult = Schema.Struct({
-  warmed: Schema.Boolean,
-});
-export type OrchestrationV2PrewarmThreadResult = typeof OrchestrationV2PrewarmThreadResult.Type;
-
 export const OrchestrationV2RpcSchemas = {
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
@@ -5433,7 +5428,7 @@ export const OrchestrationV2RpcSchemas = {
   },
   prewarmThread: {
     input: OrchestrationV2PrewarmThreadInput,
-    output: OrchestrationV2PrewarmThreadResult,
+    output: Schema.Void,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

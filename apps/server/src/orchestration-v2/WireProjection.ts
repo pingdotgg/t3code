@@ -19,27 +19,21 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
-import {
-  MCP_APP_OUTPUT_KEY,
-  readMcpAppReference,
-  type McpAppReference,
-} from "@t3tools/shared/mcpApp";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
-  previewRecordingIdFromToolItem,
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import * as Predicate from "effect/Predicate";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
 const MAX_DETAIL_STRING_BYTES = 32_768;
 const MAX_DYNAMIC_VALUE_BYTES = 16_384;
 const MAX_ON_DEMAND_BYTES = 256 * 1024;
-const MAX_PERSISTED_TOOL_OUTPUT_BYTES = 51_200;
-const MAX_TOOL_OUTPUT_WALK_DEPTH = 32;
 const COMPACT_REASONING_THRESHOLD_CHARS = 240;
 const COMPACT_REASONING_PREVIEW_CHARS = 200;
 const COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS = 280;
@@ -353,137 +347,6 @@ export function compactThreadStreamItemForWire(
   }
 }
 
-function utf8Prefix(value: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  // UTF-8 needs at least one byte per UTF-16 unit; encode only a potentially fitting prefix.
-  // Streaming without a flush drops only a split final sequence, not a literal U+FFFD.
-  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
-    Buffer.from(value.slice(0, maxBytes), "utf8").subarray(0, maxBytes),
-    { stream: true },
-  );
-}
-
-function jsonStringCharBytes(
-  value: string,
-  index: number,
-): { readonly bytes: number; readonly units: number } {
-  const code = value.charCodeAt(index);
-  if (code >= 0x20 && code <= 0x7e) {
-    return { bytes: code === 0x22 || code === 0x5c ? 2 : 1, units: 1 };
-  }
-  if (code < 0x20) {
-    if (code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
-      return { bytes: 2, units: 1 };
-    }
-    return { bytes: 6, units: 1 };
-  }
-  if (code < 0x80) return { bytes: 1, units: 1 };
-  if (code < 0x800) return { bytes: 2, units: 1 };
-  if (code >= 0xd800 && code <= 0xdbff) {
-    if (index + 1 < value.length) {
-      const next = value.charCodeAt(index + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        return { bytes: 4, units: 2 };
-      }
-    }
-    return { bytes: 6, units: 1 };
-  }
-  if (code >= 0xdc00 && code <= 0xdfff) {
-    return { bytes: 6, units: 1 };
-  }
-  return { bytes: 3, units: 1 };
-}
-
-function jsonStringCharBytesBackward(
-  value: string,
-  endExclusive: number,
-): { readonly bytes: number; readonly units: number } {
-  const index = endExclusive - 1;
-  const code = value.charCodeAt(index);
-  if (code >= 0xdc00 && code <= 0xdfff && index > 0) {
-    const prev = value.charCodeAt(index - 1);
-    if (prev >= 0xd800 && prev <= 0xdbff) {
-      return { bytes: 4, units: 2 };
-    }
-    return { bytes: 6, units: 1 };
-  }
-  if (code >= 0xd800 && code <= 0xdbff) {
-    return { bytes: 6, units: 1 };
-  }
-  return jsonStringCharBytes(value, index);
-}
-
-/** Exact UTF-8 byte length of a string's JSON-escaped body (excluding outer quotes). */
-function jsonStringContentByteLength(value: string, stopAfter?: number): number {
-  let bytes = 0;
-  for (let index = 0; index < value.length;) {
-    const step = jsonStringCharBytes(value, index);
-    bytes += step.bytes;
-    index += step.units;
-    if (stopAfter !== undefined && bytes > stopAfter) {
-      return bytes;
-    }
-  }
-  return bytes;
-}
-
-function jsonStringPrefix(value: string, maxJsonContentBytes: number): string {
-  if (maxJsonContentBytes <= 0 || value.length === 0) return "";
-  let bytes = 0;
-  let end = 0;
-  while (end < value.length) {
-    const step = jsonStringCharBytes(value, end);
-    if (bytes + step.bytes > maxJsonContentBytes) break;
-    bytes += step.bytes;
-    end += step.units;
-  }
-  return value.slice(0, end);
-}
-
-function jsonStringSuffix(value: string, maxJsonContentBytes: number): string {
-  if (maxJsonContentBytes <= 0 || value.length === 0) return "";
-  let bytes = 0;
-  let start = value.length;
-  while (start > 0) {
-    const step = jsonStringCharBytesBackward(value, start);
-    if (bytes + step.bytes > maxJsonContentBytes) break;
-    bytes += step.bytes;
-    start -= step.units;
-  }
-  return value.slice(start);
-}
-
-function toolOutputTruncationNotice(omittedBytes: number): string {
-  const kb = Math.max(1, Math.round(omittedBytes / 1024));
-  return `\n... [truncated ${kb} KB of output] ...\n`;
-}
-
-/** Cap persisted tool output text within a JSON-encoded byte budget keeping head + tail. */
-function truncateToolOutputTextForJson(
-  value: string,
-  maxJsonContentBytes = MAX_PERSISTED_TOOL_OUTPUT_BYTES - 2,
-): string {
-  if (maxJsonContentBytes <= 0) return "";
-  if (jsonStringContentByteLength(value, maxJsonContentBytes) <= maxJsonContentBytes) {
-    return value;
-  }
-  const totalRawBytes = Buffer.byteLength(value, "utf8");
-  const worstCaseNoticeJsonBytes = jsonStringContentByteLength(
-    toolOutputTruncationNotice(Math.max(1, totalRawBytes)),
-  );
-  if (maxJsonContentBytes <= worstCaseNoticeJsonBytes) {
-    return jsonStringPrefix(value, maxJsonContentBytes);
-  }
-  const contentBudget = maxJsonContentBytes - worstCaseNoticeJsonBytes;
-  const headBudget = Math.floor(contentBudget / 2);
-  const tailBudget = contentBudget - headBudget;
-  const head = jsonStringPrefix(value, headBudget);
-  const tail = jsonStringSuffix(value, tailBudget);
-  const keptRawBytes = Buffer.byteLength(head, "utf8") + Buffer.byteLength(tail, "utf8");
-  const notice = toolOutputTruncationNotice(Math.max(1, totalRawBytes - keptRawBytes));
-  return `${head}${notice}${tail}`;
-}
-
 function truncateDetail(
   value: string | undefined,
   maxBytes = MAX_DETAIL_STRING_BYTES,
@@ -496,566 +359,13 @@ function truncateDetail(
   }
   // The marker counts toward the cap, so projecting truncated text again leaves it unchanged.
   const budget = maxBytes - TRUNCATION_MARKER_BYTES;
-  const prefix = utf8Prefix(value, budget);
+  // UTF-8 needs at least one byte per UTF-16 unit; encode only a potentially fitting prefix.
+  // Streaming without a flush drops only a split final sequence, not a literal U+FFFD.
+  const prefix = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    Buffer.from(value.slice(0, budget), "utf8").subarray(0, budget),
+    { stream: true },
+  );
   return `${prefix}${TRUNCATION_MARKER}`;
-}
-
-function collectServedImageBlocks(value: unknown): ReadonlySet<unknown> {
-  if (typeof value !== "object" || value === null) return new Set();
-  const blocks = toolOutputImageBlocks(value);
-  return blocks.length === 0 ? new Set() : new Set(blocks);
-}
-
-function readImageSourceRecord(
-  record: Record<string, unknown>,
-): Record<string, unknown> | undefined {
-  return typeof record.source === "object" &&
-    record.source !== null &&
-    !Array.isArray(record.source)
-    ? (record.source as Record<string, unknown>)
-    : undefined;
-}
-
-function omitServedImagePayload(block: unknown): unknown {
-  if (typeof block !== "object" || block === null || Array.isArray(block)) return block;
-  const record = block as Record<string, unknown>;
-  const sourceRecord = readImageSourceRecord(record);
-  if (sourceRecord !== undefined) {
-    return typeof sourceRecord.data === "string"
-      ? { ...record, source: { ...sourceRecord, data: "" } }
-      : record;
-  }
-  if (typeof record.data === "string") {
-    return { ...record, data: "" };
-  }
-  return record;
-}
-
-function omitServedImageBlock(block: unknown, servedImages: ReadonlySet<unknown>): unknown {
-  if (!servedImages.has(block)) return block;
-  return omitServedImagePayload(block);
-}
-
-function omitServedImagesForMeasurement(
-  value: unknown,
-  servedImages: ReadonlySet<unknown>,
-): unknown {
-  if (servedImages.size === 0) return value;
-  if (Array.isArray(value)) {
-    return value.map((block) => omitServedImageBlock(block, servedImages));
-  }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    Array.isArray((value as Record<string, unknown>).content)
-  ) {
-    const record = value as Record<string, unknown>;
-    return {
-      ...record,
-      content: (record.content as ReadonlyArray<unknown>).map((block) =>
-        omitServedImageBlock(block, servedImages),
-      ),
-    };
-  }
-  return omitServedImageBlock(value, servedImages);
-}
-
-function trySerializeForMeasurement(
-  value: unknown,
-  servedImages: ReadonlySet<unknown>,
-): { readonly json: string; readonly bytes: number } | undefined {
-  try {
-    const json = JSON.stringify(omitServedImagesForMeasurement(value, servedImages));
-    if (json === undefined) return undefined;
-    return { json, bytes: Buffer.byteLength(json, "utf8") };
-  } catch {
-    return undefined;
-  }
-}
-
-function measureAndCollectLargeStrings(
-  value: unknown,
-  servedImages: ReadonlySet<unknown>,
-  largeStrings: Array<number>,
-  depth: number,
-  budget: number,
-): number {
-  if (value === null || value === undefined) return 4;
-  if (depth > MAX_TOOL_OUTPUT_WALK_DEPTH) return budget + 1;
-  if (typeof value === "string") {
-    const contentBytes = jsonStringContentByteLength(value, budget);
-    if (contentBytes > 512) largeStrings.push(contentBytes);
-    return contentBytes + 2;
-  }
-  if (typeof value === "boolean") return value ? 4 : 5;
-  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4;
-  if (typeof value !== "object") return budget + 1;
-  if (servedImages.has(value)) {
-    return measureAndCollectLargeStrings(
-      omitServedImagePayload(value),
-      new Set(),
-      largeStrings,
-      depth,
-      budget,
-    );
-  }
-  if (typeof (value as { toJSON?: unknown }).toJSON === "function") return budget + 1;
-  if (Array.isArray(value)) {
-    let total = 2;
-    for (let index = 0; index < value.length; index += 1) {
-      if (index > 0) total += 1;
-      const entry = value[index];
-      total +=
-        entry === undefined || typeof entry === "function" || typeof entry === "symbol"
-          ? 4
-          : measureAndCollectLargeStrings(entry, servedImages, largeStrings, depth + 1, budget);
-    }
-    return total;
-  }
-  let total = 2;
-  let count = 0;
-  const record = value as Record<string, unknown>;
-  for (const key in record) {
-    if (!Object.hasOwn(record, key)) continue;
-    const entry = record[key];
-    if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") {
-      continue;
-    }
-    if (count > 0) total += 1;
-    count += 1;
-    total +=
-      jsonStringContentByteLength(key) +
-      3 +
-      measureAndCollectLargeStrings(entry, servedImages, largeStrings, depth + 1, budget);
-  }
-  return total;
-}
-
-function capStringsInToolOutput(
-  value: unknown,
-  servedImages: ReadonlySet<unknown>,
-  perStringBudget: number,
-  depth: number,
-): unknown {
-  if (depth > MAX_TOOL_OUTPUT_WALK_DEPTH || value === null || value === undefined) return value;
-  if (typeof value === "string") {
-    return truncateToolOutputTextForJson(value, perStringBudget);
-  }
-  if (typeof value !== "object") return value;
-  if (servedImages.has(value)) {
-    if (Array.isArray(value)) return value;
-    const record = value as Record<string, unknown>;
-    const sourceRecord = readImageSourceRecord(record);
-    const exemptSourceRecord =
-      sourceRecord !== undefined && typeof sourceRecord.data === "string"
-        ? sourceRecord
-        : undefined;
-    const exemptTopLevelData = sourceRecord === undefined && typeof record.data === "string";
-    let next: Record<string, unknown> | undefined;
-    for (const key in record) {
-      if (!Object.hasOwn(record, key)) continue;
-      if (exemptTopLevelData && key === "data") continue;
-      const entry = record[key];
-      let capped: unknown;
-      if (exemptSourceRecord !== undefined && key === "source") {
-        let nextSource: Record<string, unknown> | undefined;
-        for (const sourceKey in exemptSourceRecord) {
-          if (!Object.hasOwn(exemptSourceRecord, sourceKey) || sourceKey === "data") continue;
-          const sourceEntry = exemptSourceRecord[sourceKey];
-          const cappedSource = capStringsInToolOutput(
-            sourceEntry,
-            servedImages,
-            perStringBudget,
-            depth + 2,
-          );
-          if (cappedSource !== sourceEntry) {
-            nextSource ??= { ...exemptSourceRecord };
-            nextSource[sourceKey] = cappedSource;
-          }
-        }
-        capped = nextSource ?? entry;
-      } else {
-        capped = capStringsInToolOutput(entry, servedImages, perStringBudget, depth + 1);
-      }
-      if (capped !== entry) {
-        next ??= { ...record };
-        next[key] = capped;
-      }
-    }
-    return next ?? record;
-  }
-  if (Array.isArray(value)) {
-    let next: Array<unknown> | undefined;
-    for (let index = 0; index < value.length; index += 1) {
-      const entry = value[index];
-      const capped = capStringsInToolOutput(entry, servedImages, perStringBudget, depth + 1);
-      if (capped !== entry) {
-        next ??= value.slice();
-        next[index] = capped;
-      }
-    }
-    return next ?? value;
-  }
-  const record = value as Record<string, unknown>;
-  let next: Record<string, unknown> | undefined;
-  for (const key in record) {
-    if (!Object.hasOwn(record, key)) continue;
-    const entry = record[key];
-    const capped = capStringsInToolOutput(entry, servedImages, perStringBudget, depth + 1);
-    if (capped !== entry) {
-      next ??= { ...record };
-      next[key] = capped;
-    }
-  }
-  return next ?? record;
-}
-
-function preservedToolOutputMetadata(
-  output: unknown,
-  toolName: string | null | undefined,
-): Record<string, unknown> | undefined {
-  const compact = compactDynamicToolOutput(output, toolName);
-  const recordingId =
-    compact?.isError === true ? undefined : previewRecordingIdFromToolItem({ toolName, output });
-  if (recordingId !== undefined) {
-    return { ...compact, id: recordingId };
-  }
-  return compact === undefined ? undefined : { ...compact };
-}
-
-function samePreservedMetadata(
-  left: Record<string, unknown> | undefined,
-  right: Record<string, unknown> | undefined,
-): boolean {
-  if (left === undefined) return right === undefined;
-  if (right === undefined) return false;
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function isExactStringArray(raw: unknown, expected: ReadonlyArray<string> | undefined): boolean {
-  if (expected === undefined) return raw === undefined;
-  return (
-    Array.isArray(raw) &&
-    raw.length === expected.length &&
-    raw.every((entry, index) => entry === expected[index])
-  );
-}
-
-function isNormalizedMcpAppReference(raw: unknown, normalized: McpAppReference): boolean {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
-  const record = raw as Record<string, unknown>;
-  if (Object.keys(record).length !== Object.keys(normalized).length) return false;
-  if (
-    record.attachmentId !== normalized.attachmentId ||
-    record.server !== normalized.server ||
-    record.tool !== normalized.tool ||
-    record.resourceUri !== normalized.resourceUri ||
-    record.prefersBorder !== normalized.prefersBorder
-  ) {
-    return false;
-  }
-  if (normalized.csp === undefined) {
-    if (record.csp !== undefined) return false;
-  } else {
-    if (typeof record.csp !== "object" || record.csp === null || Array.isArray(record.csp)) {
-      return false;
-    }
-    const rawCsp = record.csp as Record<string, unknown>;
-    if (Object.keys(rawCsp).length !== Object.keys(normalized.csp).length) return false;
-    if (
-      !isExactStringArray(rawCsp.connectDomains, normalized.csp.connectDomains) ||
-      !isExactStringArray(rawCsp.resourceDomains, normalized.csp.resourceDomains) ||
-      !isExactStringArray(rawCsp.frameDomains, normalized.csp.frameDomains) ||
-      !isExactStringArray(rawCsp.baseUriDomains, normalized.csp.baseUriDomains)
-    ) {
-      return false;
-    }
-  }
-  if (normalized.permissions === undefined) {
-    if (record.permissions !== undefined) return false;
-  } else {
-    if (
-      typeof record.permissions !== "object" ||
-      record.permissions === null ||
-      Array.isArray(record.permissions)
-    ) {
-      return false;
-    }
-    const rawPerms = record.permissions as Record<string, unknown>;
-    const permKeys = Object.keys(normalized.permissions);
-    if (Object.keys(rawPerms).length !== permKeys.length) return false;
-    for (const key of permKeys) {
-      const entry = rawPerms[key];
-      if (
-        typeof entry !== "object" ||
-        entry === null ||
-        Array.isArray(entry) ||
-        Object.keys(entry as Record<string, unknown>).length !== 0
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function extractSingleContentBlockText(
-  output: unknown,
-  servedImages: ReadonlySet<unknown>,
-): string | undefined {
-  let blocks: ReadonlyArray<unknown> | undefined;
-  if (Array.isArray(output)) {
-    blocks = output;
-  } else if (typeof output === "object" && output !== null) {
-    const record = output as Record<string, unknown>;
-    const keys = Object.keys(record);
-    if (
-      Array.isArray(record.content) &&
-      keys.every((key) => key === "content" || key === "isError")
-    ) {
-      blocks = record.content;
-    }
-  }
-  if (blocks === undefined) return undefined;
-  let text: string | undefined;
-  for (const block of blocks) {
-    if (servedImages.has(block)) continue;
-    if (
-      text === undefined &&
-      typeof block === "object" &&
-      block !== null &&
-      !Array.isArray(block) &&
-      (block as Record<string, unknown>).type === "text" &&
-      typeof (block as Record<string, unknown>).text === "string" &&
-      Object.keys(block as Record<string, unknown>).length === 2
-    ) {
-      text = (block as Record<string, unknown>).text as string;
-      continue;
-    }
-    return undefined;
-  }
-  return text;
-}
-
-function buildBoundedFallbackOutput(input: {
-  readonly baseText: string;
-  readonly metadata: Record<string, unknown> | undefined;
-  readonly servedImages: ReadonlySet<unknown>;
-  readonly budget: number;
-  readonly mcpAppResult: boolean;
-}): unknown {
-  const { baseText, metadata, servedImages, budget, mcpAppResult } = input;
-  const plainBoundedString = () => truncateToolOutputTextForJson(baseText, Math.max(0, budget - 2));
-
-  if (metadata === undefined) {
-    if (mcpAppResult) {
-      const emptyResult = { content: [{ type: "text", text: "" }, ...servedImages] };
-      const wrapperBytes = trySerializeForMeasurement(emptyResult, servedImages)?.bytes;
-      if (wrapperBytes !== undefined && wrapperBytes <= budget) {
-        const boundedText = truncateToolOutputTextForJson(baseText, budget - wrapperBytes);
-        return { content: [{ type: "text", text: boundedText }, ...servedImages] };
-      }
-      if (servedImages.size > 0) {
-        const textOnlyResult = { content: [{ type: "text", text: "" }] };
-        const textOnlyBytes = trySerializeForMeasurement(textOnlyResult, new Set())?.bytes;
-        if (textOnlyBytes !== undefined && textOnlyBytes <= budget) {
-          const boundedText = truncateToolOutputTextForJson(baseText, budget - textOnlyBytes);
-          return { content: [{ type: "text", text: boundedText }] };
-        }
-      }
-      return plainBoundedString();
-    }
-    if (servedImages.size === 0) {
-      return plainBoundedString();
-    }
-    const emptyArray = [{ type: "text", text: "" }, ...servedImages];
-    const wrapperBytes = trySerializeForMeasurement(emptyArray, servedImages)?.bytes;
-    if (wrapperBytes === undefined || wrapperBytes > budget) {
-      return plainBoundedString();
-    }
-    const boundedText = truncateToolOutputTextForJson(baseText, budget - wrapperBytes);
-    return [{ type: "text", text: boundedText }, ...servedImages];
-  }
-
-  const { isError, ...rest } = metadata;
-  const hasStructuredContent = Object.keys(rest).length > 0;
-  const makeEnvelope = (text: string, includeStructured: boolean, includeImages: boolean) => ({
-    ...(isError === true ? { isError: true as const } : {}),
-    ...(includeStructured && hasStructuredContent ? { structuredContent: rest } : {}),
-    content: [{ type: "text", text }, ...(includeImages ? servedImages : [])],
-  });
-
-  const candidates: Array<{
-    readonly includeStructured: boolean;
-    readonly includeImages: boolean;
-  }> = [];
-  if (hasStructuredContent) {
-    candidates.push({ includeStructured: true, includeImages: servedImages.size > 0 });
-    if (servedImages.size > 0) {
-      candidates.push({ includeStructured: true, includeImages: false });
-    }
-  }
-  if (isError === true) {
-    candidates.push({ includeStructured: false, includeImages: servedImages.size > 0 });
-    if (servedImages.size > 0) {
-      candidates.push({ includeStructured: false, includeImages: false });
-    }
-  }
-
-  for (const { includeStructured, includeImages } of candidates) {
-    const emptyEnvelope = makeEnvelope("", includeStructured, includeImages);
-    const activeImages = includeImages ? servedImages : new Set<unknown>();
-    const wrapperBytes = trySerializeForMeasurement(emptyEnvelope, activeImages)?.bytes;
-    if (wrapperBytes !== undefined && wrapperBytes <= budget) {
-      const boundedText = truncateToolOutputTextForJson(baseText, budget - wrapperBytes);
-      return makeEnvelope(boundedText, includeStructured, includeImages);
-    }
-  }
-
-  if (servedImages.size > 0) {
-    const emptyArray = [{ type: "text", text: "" }, ...servedImages];
-    const wrapperBytes = trySerializeForMeasurement(emptyArray, servedImages)?.bytes;
-    if (wrapperBytes !== undefined && wrapperBytes <= budget) {
-      const boundedText = truncateToolOutputTextForJson(baseText, budget - wrapperBytes);
-      return [{ type: "text", text: boundedText }, ...servedImages];
-    }
-  }
-
-  return plainBoundedString();
-}
-
-function boundDynamicToolResultForStorage(
-  output: unknown,
-  toolName?: string | null,
-  budget = MAX_PERSISTED_TOOL_OUTPUT_BYTES,
-  depth = 0,
-  mcpAppResult = false,
-): unknown {
-  if (output === undefined || output === null) return output;
-  if (typeof output === "string") {
-    const contentBudget = Math.max(0, budget - 2);
-    if (jsonStringContentByteLength(output, contentBudget) <= contentBudget) {
-      return output;
-    }
-    const metadata = preservedToolOutputMetadata(output, toolName);
-    return buildBoundedFallbackOutput({
-      baseText: output,
-      metadata,
-      servedImages: new Set(),
-      budget,
-      mcpAppResult,
-    });
-  }
-  if (typeof output !== "object") return output;
-
-  // Preserve normalized MCP app envelopes while charging their metadata and depth against the shared budget.
-  // Top-level MCP app results use the 256 KiB detail budget so structured app payloads stay intact.
-  if (
-    depth < MAX_TOOL_OUTPUT_WALK_DEPTH &&
-    !Array.isArray(output) &&
-    "result" in output &&
-    MCP_APP_OUTPUT_KEY in output
-  ) {
-    const record = output as Record<string, unknown>;
-    let app = readMcpAppReference(record[MCP_APP_OUTPUT_KEY]);
-    if (app !== undefined) {
-      const effectiveBudget = depth === 0 ? MAX_ON_DEMAND_BYTES : budget;
-      const envelopeOverheadOf = (candidate: McpAppReference) =>
-        Buffer.byteLength(
-          JSON.stringify({ [MCP_APP_OUTPUT_KEY]: candidate, result: null }),
-          "utf8",
-        ) - 4;
-      let envelopeOverhead = envelopeOverheadOf(app);
-      if (effectiveBudget - envelopeOverhead < 64 && app.csp !== undefined) {
-        const { csp: _csp, ...withoutCsp } = app;
-        app = withoutCsp;
-        envelopeOverhead = envelopeOverheadOf(app);
-      }
-      const remainingBudget = effectiveBudget - envelopeOverhead;
-      if (remainingBudget >= 64) {
-        const boundedResult = boundDynamicToolResultForStorage(
-          record.result,
-          toolName,
-          remainingBudget,
-          depth + 1,
-          true,
-        );
-        const alreadyNormalized =
-          Object.keys(record).length === 2 &&
-          isNormalizedMcpAppReference(record[MCP_APP_OUTPUT_KEY], app);
-        return alreadyNormalized && boundedResult === record.result
-          ? output
-          : { [MCP_APP_OUTPUT_KEY]: app, result: boundedResult };
-      }
-    }
-  }
-
-  const servedImages = collectServedImageBlocks(output);
-  const largeStrings: Array<number> = [];
-  const estimatedBytes = measureAndCollectLargeStrings(
-    output,
-    servedImages,
-    largeStrings,
-    depth,
-    budget,
-  );
-  if (estimatedBytes <= budget) {
-    return output;
-  }
-
-  const metadata = preservedToolOutputMetadata(output, toolName);
-  const largeStringSum = largeStrings.reduce((sum, bytes) => sum + bytes, 0);
-  const nonLargeOverhead = Math.max(0, estimatedBytes - largeStringSum);
-  const perStringBudget =
-    largeStrings.length > 0
-      ? Math.max(256, Math.floor((budget - nonLargeOverhead) / largeStrings.length))
-      : budget;
-  const stringCapped = capStringsInToolOutput(output, servedImages, perStringBudget, depth);
-  const cappedServedImages =
-    stringCapped === output ? servedImages : collectServedImageBlocks(stringCapped);
-  const exactCapped = trySerializeForMeasurement(stringCapped, cappedServedImages);
-  if (exactCapped !== undefined && exactCapped.bytes <= budget) {
-    if (
-      stringCapped === output ||
-      samePreservedMetadata(metadata, preservedToolOutputMetadata(stringCapped, toolName))
-    ) {
-      return stringCapped;
-    }
-  }
-
-  // Fallback when an object has many tiny entries, exceeds walk depth, or string capping broke metadata.
-  const baseText =
-    extractSingleContentBlockText(output, servedImages) ??
-    exactCapped?.json ??
-    "Unserializable tool output";
-  return buildBoundedFallbackOutput({
-    baseText,
-    metadata,
-    servedImages: cappedServedImages,
-    budget,
-    mcpAppResult,
-  });
-}
-
-/** Cap persisted command and dynamic tool outputs at 50 KiB (JSON-encoded) in SQLite while preserving head + tail. */
-export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-  if (item.type === "command_execution") {
-    if (item.output === undefined) return item;
-    const output = truncateToolOutputTextForJson(item.output, MAX_PERSISTED_TOOL_OUTPUT_BYTES - 2);
-    if (output === item.output) return item;
-    const failed = item.exitCode === undefined && commandIndicatesFailure(item);
-    return {
-      ...item,
-      output,
-      ...(failed ? { outputIndicatesFailure: true } : {}),
-    };
-  }
-  if (item.type === "dynamic_tool") {
-    if (item.output === undefined || item.output === null) return item;
-    const output = boundDynamicToolResultForStorage(item.output, item.toolName);
-    return output === item.output ? item : { ...item, output };
-  }
-  return item;
 }
 
 /** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */
@@ -1071,6 +381,65 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
   return bounded.diffStr === diffStr && bounded.oldStr === oldStr && bounded.newStr === newStr
     ? item
     : bounded;
+}
+
+/**
+ * Bound stored tool output to what clients can read: command rows show the output's tail, tool
+ * details the first `MAX_ON_DEMAND_BYTES`. Both already mark what they leave out.
+ */
+export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type === "command_execution") {
+    const output = item.output;
+    if (output === undefined || Buffer.byteLength(output, "utf8") <= MAX_ON_DEMAND_BYTES) {
+      return item;
+    }
+    const bytes = Buffer.from(output.slice(-MAX_ON_DEMAND_BYTES), "utf8");
+    const tail = bytes.subarray(bytes.length - MAX_ON_DEMAND_BYTES).toString("utf8");
+    // Start on a whole line, so a split character or escape sequence is not kept.
+    const newline = tail.indexOf("\n");
+    // The cut can drop a leading failure message that the wire projection reads.
+    const failed = commandIndicatesFailure(item);
+    return {
+      ...item,
+      output: newline === -1 ? tail.replace(/^�+/u, "") : tail.slice(newline + 1),
+      ...(failed ? { outputIndicatesFailure: true } : {}),
+    };
+  }
+  if (item.type !== "dynamic_tool") return item;
+  const { output } = item;
+  const app =
+    Predicate.isObject(output) && "result" in output && MCP_APP_OUTPUT_KEY in output
+      ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY])
+      : undefined;
+  const bounded =
+    app === undefined
+      ? boundStoredToolResult(output, item.toolName)
+      : boundStoredMcpAppOutput(output as { readonly result: unknown }, item.toolName);
+  return bounded === output ? item : { ...item, output: bounded };
+}
+
+function boundStoredMcpAppOutput(output: { readonly result: unknown }, toolName?: string | null) {
+  const result = boundStoredToolResult(output.result, toolName);
+  return result === output.result ? output : { ...output, result };
+}
+
+/** Keeps the failure flag, compact metadata, and served images that the timeline reads. */
+function boundStoredToolResult(output: unknown, toolName?: string | null): unknown {
+  const omitted = omitToolOutputImageData(output);
+  const bounded = boundDynamicValue(omitted);
+  if (bounded === omitted || typeof bounded !== "string") return output;
+  const { isError, ...structuredContent } = compactDynamicToolOutput(output, toolName) ?? {};
+  const images = toolOutputImageBlocks(output);
+  if (isError !== true && Object.keys(structuredContent).length === 0 && images.length === 0) {
+    return bounded;
+  }
+  // Half the budget leaves room for re-escaping the text inside the envelope.
+  const text = truncateDetail(bounded, MAX_ON_DEMAND_BYTES / 2);
+  return {
+    ...(isError === true ? { isError } : {}),
+    ...(Object.keys(structuredContent).length === 0 ? {} : { structuredContent }),
+    content: [{ type: "text", text }, ...images],
+  };
 }
 
 function summarizeDynamicValue(value: unknown): unknown {

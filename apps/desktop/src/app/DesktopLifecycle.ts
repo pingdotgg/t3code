@@ -1,8 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Probes read-only SQLite and runtime metadata before quitting on window-all-closed.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-import * as NodeSqlite from "node:sqlite";
-
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Mac from "effect/crypto/Mac";
@@ -29,7 +24,6 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
-import type * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import { m } from "../i18n/messages.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -87,184 +81,41 @@ const {
   logError: logLifecycleError,
 } = makeComponentLogger("desktop-lifecycle");
 
-type ActiveRunsProbeResult = "active" | "idle" | "unknown";
-
-function combineActiveRunsProbeResults(
-  results: ReadonlyArray<ActiveRunsProbeResult>,
-): ActiveRunsProbeResult {
-  if (results.includes("active")) return "active";
-  if (results.includes("unknown")) return "unknown";
-  return "idle";
-}
-
-/**
- * Checks read-only whether the local SQLite database has active agent runs
- * (`preparing`, `starting`, or `running`). Distinguishes missing DB (`idle`) from
- * read/query errors (`unknown`) so transient SQLite failures never force a quit.
- */
-function probeLocalAgentRuns(stateDir: string | undefined): ActiveRunsProbeResult {
-  if (!stateDir) return "unknown";
-  const dbPath = NodePath.join(stateDir, "statev2.sqlite");
-  try {
-    NodeFS.statSync(dbPath);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return "idle";
-    }
-    return "unknown";
-  }
-  try {
-    const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
-    try {
-      db.exec("PRAGMA busy_timeout = 250");
-      const row = db
-        .prepare(
-          // Exact partial-index predicate from RecoveryIndexes.ts so SQLite uses SEARCH instead of SCAN.
-          "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting') AND status IN ('preparing', 'starting', 'running')) AS active",
-        )
-        .get() as { readonly active?: number } | undefined;
-      if (row?.active === 1) return "active";
-      if (row?.active === 0) return "idle";
-      return "unknown";
-    } finally {
-      db.close();
-    }
-  } catch {
-    return "unknown";
-  }
-}
-
-/** True when an independent `t3 service` owns this T3 home, so quitting Desktop leaves agents running. */
-function isServiceManagedHome(stateDir: string | undefined): boolean {
-  if (!stateDir) return false;
-  try {
-    const raw = JSON.parse(
-      NodeFS.readFileSync(NodePath.join(stateDir, "server-runtime.json"), "utf8"),
-    ) as { readonly pid?: unknown; readonly serviceManaged?: unknown };
-    if (
-      raw.serviceManaged !== true ||
-      typeof raw.pid !== "number" ||
-      !Number.isInteger(raw.pid) ||
-      raw.pid <= 0
-    ) {
-      return false;
-    }
-    try {
-      process.kill(raw.pid, 0);
-      return true;
-    } catch (error) {
-      return error instanceof Error && "code" in error && error.code === "EPERM";
-    }
-  } catch {
-    return false;
-  }
-}
-
 const ACTIVE_RUNS_PROBE_TIMEOUT = Duration.seconds(2);
 
 const decodeActiveRunsResponse = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ active: Schema.Boolean })),
 );
 
-function probeLocalHomeActiveRuns(stateDir: string | undefined): ActiveRunsProbeResult {
-  if (isServiceManagedHome(stateDir)) return "idle";
-  return probeLocalAgentRuns(stateDir);
-}
-
-const probeManagedBackendActiveRuns = Effect.fn("desktop.lifecycle.probeManagedBackendActiveRuns")(
+/** Asks one running backend whether an agent run is active. No answer counts as active. */
+const probeBackendActiveRuns = Effect.fn("desktop.lifecycle.probeBackendActiveRuns")(
   function* (
+    instance: DesktopBackendPool.DesktopBackendInstance,
     httpClient: HttpClient.HttpClient,
     mac: Mac.Mac["Service"],
-    config: DesktopBackendManager.DesktopBackendStartConfig,
-  ): Effect.fn.Return<ActiveRunsProbeResult> {
-    const secret = config.bootstrap.desktopBootstrapSecret;
-    if (!secret) return "unknown";
+  ) {
+    const snapshot = yield* instance.snapshot;
+    if (!snapshot.ready && Option.isNone(snapshot.activePid)) return false;
+    const config = yield* instance.currentConfig;
+    const secret = Option.getOrUndefined(config)?.bootstrap.desktopBootstrapSecret;
+    if (Option.isNone(config) || !secret) return true;
     const token = yield* currentDesktopActiveRunsToken(secret, yield* Clock.currentTimeMillis).pipe(
       Effect.provideService(Mac.Mac, mac),
     );
-    const url = new URL(DESKTOP_ACTIVE_RUNS_PATH, config.httpBaseUrl).href;
-    const request = HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(token));
-    return yield* httpClient.execute(request).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200
-          ? response.text.pipe(
-              Effect.flatMap(decodeActiveRunsResponse),
-              Effect.map((payload): ActiveRunsProbeResult => (payload.active ? "active" : "idle")),
-            )
-          : response.text.pipe(Effect.ignore, Effect.as<ActiveRunsProbeResult>("unknown")),
-      ),
-      Effect.timeoutOption(ACTIVE_RUNS_PROBE_TIMEOUT),
-      Effect.map(Option.getOrElse((): ActiveRunsProbeResult => "unknown")),
-      Effect.orElseSucceed((): ActiveRunsProbeResult => "unknown"),
-    );
+    const request = HttpClientRequest.get(
+      new URL(DESKTOP_ACTIVE_RUNS_PATH, config.value.httpBaseUrl).href,
+    ).pipe(HttpClientRequest.bearerToken(token));
+    const response = yield* httpClient.execute(request);
+    if (response.status !== 200) return true;
+    return (yield* decodeActiveRunsResponse(yield* response.text)).active;
   },
+  (effect) =>
+    effect.pipe(
+      Effect.timeoutOption(ACTIVE_RUNS_PROBE_TIMEOUT),
+      Effect.map(Option.getOrElse(() => true)),
+      Effect.orElseSucceed(() => true),
+    ),
 );
-
-const probeManagedBackendsActiveRuns = Effect.fn(
-  "desktop.lifecycle.probeManagedBackendsActiveRuns",
-)(function* (input: {
-  readonly stateDir: string | undefined;
-  readonly baseDir: string | undefined;
-  readonly backendPool: Option.Option<DesktopBackendPool.DesktopBackendPool["Service"]>;
-  readonly httpClient: Option.Option<HttpClient.HttpClient>;
-  readonly mac: Option.Option<Mac.Mac["Service"]>;
-}): Effect.fn.Return<ActiveRunsProbeResult> {
-  if (Option.isNone(input.backendPool)) {
-    return input.stateDir === undefined ? "idle" : probeLocalHomeActiveRuns(input.stateDir);
-  }
-
-  const instances = yield* input.backendPool.value.list;
-  const results: Array<ActiveRunsProbeResult> = [];
-  let hasHostHomeBackend = false;
-  const separateHomeConfigs: Array<DesktopBackendManager.DesktopBackendStartConfig> = [];
-
-  for (const instance of instances) {
-    const [snapshot, configOption] = yield* Effect.all([instance.snapshot, instance.currentConfig]);
-    if (!snapshot.ready && Option.isNone(snapshot.activePid)) continue;
-
-    if (Option.isNone(configOption)) {
-      results.push("unknown");
-      continue;
-    }
-
-    const config = configOption.value;
-    const usesHostHome =
-      config.runningDistro === undefined &&
-      (config.bootstrap.t3Home === undefined || config.bootstrap.t3Home === input.baseDir);
-    if (usesHostHome) {
-      hasHostHomeBackend = true;
-      continue;
-    }
-
-    separateHomeConfigs.push(config);
-  }
-
-  if (separateHomeConfigs.length > 0) {
-    if (hasHostHomeBackend && probeLocalHomeActiveRuns(input.stateDir) === "active") {
-      return "active";
-    }
-    if (Option.isNone(input.httpClient) || Option.isNone(input.mac)) {
-      results.push("unknown");
-    } else {
-      const httpClient = input.httpClient.value;
-      const mac = input.mac.value;
-      const remoteResults = yield* Effect.forEach(
-        separateHomeConfigs,
-        (config) => probeManagedBackendActiveRuns(httpClient, mac, config),
-        { concurrency: "unbounded" },
-      );
-      results.push(...remoteResults);
-    }
-  }
-
-  const combined = combineActiveRunsProbeResults(results);
-  if (combined !== "idle" || !hasHostHomeBackend) {
-    return combined;
-  }
-
-  // Re-probe local state after awaiting remote HTTP probes so runs started during the wait are not missed.
-  return probeLocalHomeActiveRuns(input.stateDir);
-});
 
 function addScopedListener<Args extends ReadonlyArray<unknown>>(
   target: unknown,
@@ -492,7 +343,8 @@ export const make = DesktopLifecycle.of({
         ),
       );
     });
-    const ensureBackgroundTray = Effect.fn("desktop.lifecycle.ensureBackgroundTray")(function* (
+    // Keeps a closed app reachable while its agents run: the tray reopens the window or quits.
+    const showBackgroundTray = Effect.fn("desktop.lifecycle.showBackgroundTray")(function* (
       generation: number,
     ) {
       if (Option.isNone(electronTray)) return;
@@ -505,48 +357,31 @@ export const make = DesktopLifecycle.of({
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
-      if ((yield* Ref.get(state.quitting)) || generation !== windowActivityGeneration) {
-        return;
-      }
+      const stale = Effect.map(
+        Ref.get(state.quitting),
+        (quitting) => quitting || generation !== windowActivityGeneration,
+      );
+      if (yield* stale) return;
       const appName = environment.displayName ?? "T3 Code";
+      const open = () => void runEffect(desktopWindow.activate.pipe(Effect.ignore));
       yield* electronTray.value
         .show({
           iconPath,
-          resizeForTaskbar: environment.platform !== "win32",
           tooltip: appName,
           menu: [
-            {
-              label: appName,
-              click: () => {
-                void runEffect(desktopWindow.activate.pipe(Effect.ignore));
-              },
-            },
+            { label: m(msg`Open ${{ appName }}`), click: open },
             { type: "separator" },
-            {
-              label: m(msg`Quit ${{ appName }}`),
-              click: () => {
-                destroyBackgroundTray();
-                void runEffect(electronApp.quit);
-              },
-            },
+            { label: m(msg`Quit ${{ appName }}`), click: () => void runEffect(electronApp.quit) },
           ],
-          onClick: () => {
-            void runEffect(desktopWindow.activate.pipe(Effect.ignore));
-          },
+          onClick: open,
         })
         .pipe(
+          // Without a tray the closed app would be unreachable, so bring its window back.
           Effect.catchCause((cause) =>
-            logLifecycleWarning(
-              "could not create background tray icon; restoring main window to keep active runs reachable",
-              { cause },
-            ).pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  if ((yield* Ref.get(state.quitting)) || generation !== windowActivityGeneration) {
-                    return;
-                  }
-                  yield* desktopWindow.activate.pipe(Effect.ignore);
-                }),
+            logLifecycleWarning("could not create the background tray icon", { cause }).pipe(
+              Effect.andThen(stale),
+              Effect.flatMap((isStale) =>
+                isStale ? Effect.void : desktopWindow.activate.pipe(Effect.ignore),
               ),
             ),
           ),
@@ -583,23 +418,20 @@ export const make = DesktopLifecycle.of({
           if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) {
             return;
           }
-          const probeResult = yield* probeManagedBackendsActiveRuns({
-            stateDir: environment.stateDir,
-            baseDir: environment.baseDir,
-            backendPool,
-            httpClient,
-            mac,
-          });
+          const active =
+            Option.isSome(backendPool) && Option.isSome(httpClient) && Option.isSome(mac)
+              ? (yield* Effect.forEach(
+                  yield* backendPool.value.list,
+                  (instance) => probeBackendActiveRuns(instance, httpClient.value, mac.value),
+                  { concurrency: "unbounded" },
+                )).some(Boolean)
+              : false;
           if ((yield* Ref.get(state.quitting)) || generation !== windowActivityGeneration) {
             return;
           }
-          if (probeResult !== "idle") {
-            yield* logLifecycleInfo(
-              probeResult === "active"
-                ? "keeping desktop backend alive in background for active agent runs"
-                : "keeping desktop backend alive in background because active agent runs could not be confirmed idle",
-            );
-            yield* ensureBackgroundTray(generation);
+          if (active) {
+            yield* logLifecycleInfo("keeping the app in the tray while agent runs are active");
+            yield* showBackgroundTray(generation);
             return;
           }
           yield* app.quit;

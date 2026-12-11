@@ -1,6 +1,11 @@
+// @effect-diagnostics globalTimers:off globalDate:off - The composer prewarm timer runs in UI clients outside an Effect runtime.
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { AtomRegistry } from "effect/reactivity";
+
+import { runAtomCommand, type AtomCommand } from "./runtime.ts";
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
@@ -74,4 +79,50 @@ export function composerRunsDraftLocally(input: {
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
+}
+
+const COMPOSER_PREWARM_DELAY_MS = 1_500;
+const COMPOSER_PREWARM_COOLDOWN_MS = 60_000;
+
+export interface ComposerPrewarmTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}
+
+/** Asks the server to reopen an idle thread's provider session soon after typing starts. */
+export function createComposerSessionPrewarm(
+  registry: AtomRegistry.AtomRegistry,
+  command: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: { readonly threadId: ThreadId } },
+    void,
+    unknown
+  >,
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last: { readonly key: string; readonly at: number } | null = null;
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    /** Pass null while the thread is busy, a draft, or not operable. */
+    onInput: (target: ComposerPrewarmTarget | null, text: string) => {
+      if (target === null || text.trim().length === 0) return cancel();
+      const key = `${target.environmentId}\u0000${target.threadId}`;
+      if (timer !== null || (last?.key === key && Date.now() - last.at < COMPOSER_PREWARM_COOLDOWN_MS)) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        last = { key, at: Date.now() };
+        void runAtomCommand(
+          registry,
+          command,
+          { environmentId: target.environmentId, input: { threadId: target.threadId } },
+          { reportFailure: false, reportDefect: false },
+        );
+      }, COMPOSER_PREWARM_DELAY_MS);
+    },
+    cancel,
+  };
 }

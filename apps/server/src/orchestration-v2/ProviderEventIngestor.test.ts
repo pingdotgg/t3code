@@ -37,7 +37,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { compactDynamicToolOutput, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -1262,104 +1262,78 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect(
-    "bounds oversized command and dynamic tool outputs in persisted events and projections while keeping head and tail",
-    () =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const threadEvent = yield* threadCreatedEvent(now);
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
+  it.effect("stores no more tool output than a client can read, keeping failure flags", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadEvent = yield* threadCreatedEvent(now);
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: threadEvent.threadId,
+      });
+      const base = {
+        threadId: threadEvent.threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      } as const;
+      const big = "x".repeat(400_000);
+      const command: OrchestrationV2TurnItem = {
+        ...base,
+        id: TurnItemId.make("turn-item:oversized-command"),
+        ordinal: 1,
+        title: "run-log",
+        type: "command_execution",
+        input: "cat big.log",
+        output: `command not found: tsc\n${big}\nTAIL`,
+      };
+      const tool: OrchestrationV2TurnItem = {
+        ...base,
+        id: TurnItemId.make("turn-item:oversized-dynamic"),
+        ordinal: 2,
+        title: "mcp__logs__read",
+        type: "dynamic_tool",
+        toolName: "mcp__logs__read",
+        input: {},
+        output: { isError: true, content: [{ type: "text", text: big }] },
+      };
+
+      yield* eventSink.write({ events: [threadEvent] });
+      for (const turnItem of [command, tool]) {
+        yield* ingestor.ingestNormalized({
+          providerSessionId,
           providerInstanceId: modelSelection.instanceId,
           threadId: threadEvent.threadId,
+          event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem },
         });
-        const commandHead = "CMD_HEAD_MARKER\n";
-        const commandTail = "\nCMD_TAIL_MARKER";
-        const oversizedCommand: OrchestrationV2TurnItem = {
-          id: TurnItemId.make("turn-item:oversized-command"),
-          threadId: threadEvent.threadId,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: "completed",
-          title: "run-log",
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "command_execution",
-          input: "cat big.log",
-          output: `${commandHead}${"x".repeat(90_000)}${commandTail}`,
-        };
-        const toolHead = "TOOL_HEAD_MARKER ";
-        const toolTail = " TOOL_TAIL_MARKER";
-        const oversizedDynamic: OrchestrationV2TurnItem = {
-          id: TurnItemId.make("turn-item:oversized-dynamic"),
-          threadId: threadEvent.threadId,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 2,
-          status: "completed",
-          title: "mcp__logs__read",
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "dynamic_tool",
-          toolName: "mcp__logs__read",
-          input: {},
-          output: { text: `${toolHead}${"y".repeat(90_000)}${toolTail}` },
-        };
+      }
 
-        yield* eventSink.write({ events: [threadEvent] });
-        for (const turnItem of [oversizedCommand, oversizedDynamic]) {
-          yield* ingestor.ingestNormalized({
-            providerSessionId,
-            providerInstanceId: modelSelection.instanceId,
-            threadId: threadEvent.threadId,
-            event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem },
-          });
-        }
-
-        const projectedCommand = yield* projectionStore.getTurnItem({
-          threadId: threadEvent.threadId,
-          itemId: oversizedCommand.id,
-        });
-        assert.equal(projectedCommand?.type, "command_execution");
-        if (projectedCommand?.type === "command_execution") {
-          assert.isDefined(projectedCommand.output);
-          assert.isAtMost(
-            Buffer.byteLength(JSON.stringify(projectedCommand.output), "utf8"),
-            51_200,
-          );
-          assert.isTrue(projectedCommand.output?.startsWith(commandHead));
-          assert.isTrue(projectedCommand.output?.endsWith(commandTail));
-        }
-
-        const projectedDynamic = yield* projectionStore.getTurnItem({
-          threadId: threadEvent.threadId,
-          itemId: oversizedDynamic.id,
-        });
-        assert.equal(projectedDynamic?.type, "dynamic_tool");
-        if (projectedDynamic?.type === "dynamic_tool") {
-          assert.isAtMost(
-            Buffer.byteLength(JSON.stringify(projectedDynamic.output), "utf8"),
-            51_200,
-          );
-          const text = (projectedDynamic.output as { readonly text?: string } | undefined)?.text;
-          assert.isTrue(text?.startsWith(toolHead));
-          assert.isTrue(text?.endsWith(toolTail));
-        }
-      }),
+      const read = (itemId: TurnItemId) =>
+        projectionStore.getTurnItem({ threadId: threadEvent.threadId, itemId });
+      const storedCommand = yield* read(command.id);
+      assert.equal(storedCommand?.type, "command_execution");
+      if (storedCommand?.type === "command_execution") {
+        assert.isTrue(storedCommand.output?.endsWith("\nTAIL"));
+        assert.isAtMost(Buffer.byteLength(storedCommand.output ?? "", "utf8"), 256 * 1024);
+        assert.isTrue(storedCommand.outputIndicatesFailure);
+      }
+      const storedTool = yield* read(tool.id);
+      assert.equal(storedTool?.type, "dynamic_tool");
+      if (storedTool?.type === "dynamic_tool") {
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(storedTool.output), "utf8"), 256 * 1024);
+        assert.isTrue(compactDynamicToolOutput(storedTool.output)?.isError);
+      }
+    }),
   );
 
   it.effect.each([false, true])("orders a pending steer when read (%s)", (atPromptStart) =>

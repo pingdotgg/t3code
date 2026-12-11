@@ -11167,6 +11167,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const hasActiveRuns: ProjectionStoreV2Shape["hasActiveRuns"] = sql<{
       readonly active: number;
     }>`
+      -- The first IN repeats the recovery partial index predicate so SQLite searches that index.
       SELECT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')

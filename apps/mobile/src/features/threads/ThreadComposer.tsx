@@ -101,8 +101,11 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
+  createComposerSessionPrewarm,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
@@ -113,7 +116,6 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
-import { useComposerSessionPrewarm } from "./useComposerSessionPrewarm";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -559,17 +561,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const onEditorFocusChange = props.onEditorFocusChange;
-  const { onTypingChange: onSessionPrewarmTypingChange, cancel: cancelSessionPrewarm } =
-    useComposerSessionPrewarm({
-      environmentId: props.environmentId,
-      threadId: props.isDraft ? null : props.selectedThread.id,
-      latestRunId: props.selectedThread.latestRun?.runId ?? null,
-      eligible:
-        props.canOperateThread &&
-        props.isDraft !== true &&
-        !props.activeThreadBusy &&
-        !isSubmissionLocked,
-    });
+  const [sessionPrewarm] = useState(() =>
+    createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
+  );
+  const prewarmTarget =
+    props.canOperateThread && props.isDraft !== true && !props.activeThreadBusy && !isSubmissionLocked
+      ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
+      : null;
   const handleFocus = () => {
     setIsFocused(true);
     settingsSheetPresentation.onEditorFocusChange(true);
@@ -583,7 +581,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
-    cancelSessionPrewarm();
+    sessionPrewarm.cancel();
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
@@ -945,7 +943,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onChangeText={(text) => {
                     perfProbe?.key();
                     if (!isSubmissionLocked) {
-                      onSessionPrewarmTypingChange(text);
+                      sessionPrewarm.onInput(prewarmTarget, text);
                       props.onChangeDraftMessage(text);
                     }
                   }}

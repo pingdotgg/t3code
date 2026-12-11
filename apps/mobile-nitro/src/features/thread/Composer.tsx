@@ -7,8 +7,8 @@ import {
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
+  createComposerSessionPrewarm,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { createAtomComposerSessionPrewarmScheduler } from "@t3tools/client-runtime/state/composer-session-prewarm";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
@@ -93,8 +93,8 @@ import {
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -705,40 +705,20 @@ export function Composer(props: {
   });
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
-  const latestRunId = useAtomValue(
-    environmentThreadShells.threadShellAtom(props.threadRef),
-    (shell) => shell?.latestRun?.runId ?? null,
-  );
-  const prewarmPermitted = useAtomValue(
-    orchestrationEnvironment.prewarmThread.permissionAtom(environmentId),
-  );
   const [sessionPrewarm] = useState(() =>
-    createAtomComposerSessionPrewarmScheduler({
-      registry: appAtomRegistry,
-      command: orchestrationEnvironment.prewarmThread,
-    }),
+    createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
   );
-  const prewarmThreadId =
-    props.run !== undefined && props.onSend === undefined ? props.threadRef.threadId : null;
-  const prewarmEligible =
+  const prewarmTarget =
     props.run !== undefined &&
     props.onSend === undefined &&
     connected &&
     canOperate &&
-    prewarmPermitted &&
     controls?.busy !== true &&
     queuedEdit === null &&
     !uploading &&
-    !savingEdit;
-  useEffect(() => {
-    sessionPrewarm.sync({
-      environmentId,
-      threadId: prewarmThreadId,
-      latestRunId,
-      eligible: prewarmEligible,
-    });
-  }, [sessionPrewarm, environmentId, prewarmThreadId, latestRunId, prewarmEligible]);
-  useEffect(() => () => sessionPrewarm.dispose(), [sessionPrewarm]);
+    !savingEdit
+      ? { environmentId, threadId: props.threadRef.threadId }
+      : null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
@@ -1374,12 +1354,7 @@ export function Composer(props: {
                       draftRef.current = state.text;
                       setDraft(state.text);
                       setComposerDraftText(composerKey, state.text);
-                      sessionPrewarm.onTypingChange(state.text, {
-                        environmentId,
-                        threadId: prewarmThreadId,
-                        latestRunId,
-                        eligible: prewarmEligible,
-                      });
+                      sessionPrewarm.onInput(prewarmTarget, state.text);
                       track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                       editor.current?.setChips(state.text, chipsFor(state.text));
                     }}

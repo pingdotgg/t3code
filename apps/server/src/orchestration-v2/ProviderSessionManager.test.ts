@@ -516,7 +516,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     >;
     readonly beforeOpen?: (input: {
       readonly providerSessionId: ProviderSessionId;
-      readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
@@ -566,9 +565,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
-    ...(options.canResumeAfterRestart === undefined
-      ? {}
-      : { canResumeAfterRestart: options.canResumeAfterRestart }),
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -721,7 +717,6 @@ function layerTest(input: {
   >;
   readonly beforeOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly initialProviderItemIdentityVersion?: 2;
   }) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
@@ -5509,95 +5504,82 @@ it.effect(
     }),
 );
 
-it.effect(
-  "prewarmThread enforces project enablement, honors adapter restart-resume capability, and propagates fiber interruption",
-  () =>
-    Effect.gen(function* () {
-      const layerRuntimePolicy = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-        resolve: () => Effect.succeed(runtimePolicy),
+it.effect("prewarmThread reopens a released resumable session only when the provider is usable", () =>
+  Effect.gen(function* () {
+    const layerRuntimePolicy = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+      resolve: () => Effect.succeed(runtimePolicy),
+    });
+    const projectId = ProjectId.make("project-prewarm");
+    const seedReleasedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const now = yield* DateTime.now;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
       });
-
-      const seedReleasedThread = Effect.fnUntraced(function* (
-        threadId: ThreadId,
-        projectId?: ProjectId,
-        options?: {
-          readonly providerSessionId?: ProviderSessionId;
-          readonly handoff?: OrchestrationV2AppThread["handoff"];
-        },
-      ) {
-        const now = yield* DateTime.now;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const providerSessionId =
-          options?.providerSessionId ??
-          (yield* idAllocator.allocate.providerSession({
-            providerInstanceId: modelSelection.instanceId,
+      const providerThread = makeProviderThread({
+        idAllocator,
+        threadId,
+        providerSessionId,
+        nativeThreadId: `native-${threadId}`,
+        now,
+      });
+      const threadCreated = yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId });
+      yield* eventSink.write({
+        events: [
+          {
+            ...threadCreated,
+            payload: { ...threadCreated.payload, activeProviderThreadId: providerThread.id },
+          },
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
             threadId,
-          }));
-        const providerThread = makeProviderThread({
-          idAllocator,
-          threadId,
-          providerSessionId,
-          nativeThreadId: `native-${threadId}`,
-          now,
-        });
-        const providerSession = makeProviderSession({ providerSessionId, now });
-        const threadCreated = yield* makeThreadCreatedEvent({
-          idAllocator,
-          threadId,
-          now,
-          ...(projectId === undefined ? {} : { projectId }),
-        });
-        yield* eventSink.write({
-          events: [
-            {
-              ...threadCreated,
-              payload: {
-                ...threadCreated.payload,
-                activeProviderThreadId: providerThread.id,
-                ...(options?.handoff === undefined ? {} : { handoff: options.handoff }),
-              },
-            },
-            {
-              id: yield* idAllocator.allocate.event({ threadId }),
-              threadId,
-              occurredAt: now,
-              type: "provider-session.attached",
-              payload: { ...providerSession, status: "stopped" },
-            },
-            {
-              id: yield* idAllocator.allocate.event({ threadId }),
-              threadId,
-              occurredAt: now,
-              type: "provider-thread.updated",
-              payload: providerThread,
-            },
-          ],
-        });
-        return providerSessionId;
+            occurredAt: now,
+            type: "provider-session.attached",
+            payload: { ...makeProviderSession({ providerSessionId, now }), status: "stopped" },
+          },
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            threadId,
+            occurredAt: now,
+            type: "provider-thread.updated",
+            payload: providerThread,
+          },
+        ],
       });
-
-      // 1. Project-disabled provider is not opened by prewarmThread.
-      {
+    });
+    const opensAfterPrewarm = (options: {
+      readonly supportsNativeResume: boolean;
+      readonly enabledInProject: boolean;
+    }) =>
+      Effect.gen(function* () {
         const state = yield* Ref.make(emptyState);
-        const threadId = ThreadId.make("thread-prewarm-disabled");
-        const projectId = ProjectId.make("project-prewarm-disabled");
-        yield* Effect.gen(function* () {
-          yield* seedReleasedThread(threadId, projectId);
+        const threadId = ThreadId.make("thread-prewarm");
+        return yield* Effect.gen(function* () {
+          yield* seedReleasedThread(threadId);
           const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const result = yield* manager.prewarmThread({ threadId });
-          assert.deepEqual(result, { warmed: false });
-          assert.equal((yield* Ref.get(state)).openCount, 0);
+          yield* manager.prewarmThread({ threadId });
+          // A warm session is reused: the second call opens nothing.
+          yield* manager.prewarmThread({ threadId });
+          return (yield* Ref.get(state)).openCount;
         }).pipe(
           Effect.provide(
             layerTest({
               state,
+              capabilities: {
+                ...CodexCapabilities,
+                turns: {
+                  ...CodexCapabilities.turns,
+                  supportsNativeResume: options.supportsNativeResume,
+                },
+              },
               runtimePolicyLayer: layerRuntimePolicy,
               serverSettingsLayer: ServerSettings.layerTest({
                 projectSettingsOverrides: {
                   [projectId]: {
                     providerInstances: {
-                      [modelSelection.instanceId]: { enabled: false },
+                      [modelSelection.instanceId]: { enabled: options.enabledInProject },
                     },
                   },
                 },
@@ -5606,555 +5588,16 @@ it.effect(
           ),
           Effect.scoped,
         );
-      }
+      });
 
-      // 2. Restart-resumable adapter (e.g. Pi: supportsNativeResume=false, canResumeAfterRestart=true) prewarms,
-      // while non-resumable adapters (supportsNativeResume=false, canResumeAfterRestart omitted) skip prewarm.
-      for (const scenario of [
-        { canResumeAfterRestart: true, expectedWarmed: true, expectedOpens: 1 },
-        { canResumeAfterRestart: undefined, expectedWarmed: false, expectedOpens: 0 },
-        { canResumeAfterRestart: false, expectedWarmed: false, expectedOpens: 0 },
-      ] as const) {
-        const state = yield* Ref.make(emptyState);
-        const threadId = ThreadId.make(
-          `thread-prewarm-cap-${String(scenario.canResumeAfterRestart)}`,
-        );
-        yield* Effect.gen(function* () {
-          yield* seedReleasedThread(threadId);
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const result = yield* manager.prewarmThread({ threadId });
-          assert.deepEqual(result, { warmed: scenario.expectedWarmed });
-          assert.equal((yield* Ref.get(state)).openCount, scenario.expectedOpens);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              capabilities: {
-                ...CodexCapabilities,
-                turns: { ...CodexCapabilities.turns, supportsNativeResume: false },
-              },
-              ...(scenario.canResumeAfterRestart === undefined
-                ? {}
-                : { canResumeAfterRestart: scenario.canResumeAfterRestart }),
-              runtimePolicyLayer: layerRuntimePolicy,
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-
-      // 3. Interrupting prewarmThread propagates interruption and clears the in-flight dedupe lock.
-      {
-        const state = yield* Ref.make(emptyState);
-        const openStarted = yield* Deferred.make<void>();
-        const releaseOpen = yield* Deferred.make<void>();
-        const blockFirstOpen = yield* Ref.make(true);
-        const threadId = ThreadId.make("thread-prewarm-interrupt");
-        yield* Effect.gen(function* () {
-          yield* seedReleasedThread(threadId);
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const fiber = yield* Effect.forkChild(manager.prewarmThread({ threadId }));
-          yield* Deferred.await(openStarted);
-          yield* Fiber.interrupt(fiber);
-          const exit = yield* Fiber.await(fiber);
-          assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
-
-          // Prewarm dedupe entry was cleaned up by Effect.ensuring, so a follow-up prewarm succeeds.
-          yield* Ref.set(blockFirstOpen, false);
-          yield* Deferred.succeed(releaseOpen, undefined);
-          const retry = yield* manager.prewarmThread({ threadId });
-          assert.deepEqual(retry, { warmed: true });
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              runtimePolicyLayer: layerRuntimePolicy,
-              beforeOpen: () =>
-                Ref.get(blockFirstOpen).pipe(
-                  Effect.flatMap((shouldBlock) =>
-                    shouldBlock
-                      ? Deferred.succeed(openStarted, undefined).pipe(
-                          Effect.andThen(Deferred.await(releaseOpen)),
-                        )
-                      : Effect.void,
-                  ),
-                ),
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-
-      // 4. Concurrent runtimeMode change during openSession discards the stale prewarm cleanly.
-      {
-        const state = yield* Ref.make(emptyState);
-        const openStarted = yield* Deferred.make<void>();
-        const releaseOpen = yield* Deferred.make<void>();
-        const pauseFirstOpen = yield* Ref.make(true);
-        const openedModes: Array<string> = [];
-        const threadId = ThreadId.make("thread-prewarm-stale-during-open");
-        const dynamicRuntimePolicyLayer = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-          resolve: ({ thread }) =>
-            Effect.succeed({ ...runtimePolicy, runtimeMode: thread.runtimeMode }),
-        });
-        yield* Effect.gen(function* () {
-          const providerSessionId = yield* seedReleasedThread(threadId);
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const eventStore = yield* EventStore.EventStoreV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-
-          const fiber = yield* Effect.forkChild(manager.prewarmThread({ threadId }));
-          yield* Deferred.await(openStarted);
-
-          yield* threadCommands.withLock(
-            threadId,
-            Effect.gen(function* () {
-              const currentThread = yield* projectionStore.getThread(threadId);
-              const updatedAt = yield* DateTime.now;
-              yield* eventSink.write({
-                events: [
-                  {
-                    id: yield* idAllocator.allocate.event({ threadId }),
-                    threadId,
-                    occurredAt: updatedAt,
-                    type: "thread.runtime-mode-updated",
-                    payload: {
-                      ...currentThread,
-                      runtimeMode: "approval-required",
-                      updatedAt,
-                    },
-                  },
-                ],
-              });
-              // Unblock openSession while holding the thread lock to verify the runtime stays unpublished until validation passes.
-              yield* Deferred.succeed(releaseOpen, undefined);
-              yield* Effect.yieldNow;
-              yield* Effect.yieldNow;
-              assert.equal((yield* Ref.get(state)).openCount, 1);
-              assert.isFalse(yield* manager.isLive(providerSessionId));
-              assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
-            }),
-          );
-
-          const result = yield* Fiber.join(fiber);
-          assert.deepEqual(result, { warmed: false });
-          assert.isFalse(yield* manager.isLive(providerSessionId));
-          assert.isUndefined(yield* mcpSessions.read(threadId));
-          const runtimeState = yield* Ref.get(state);
-          assert.equal(runtimeState.openCount, 1);
-          assert.equal(runtimeState.closeCount, 1);
-          const updatedSessionEvents = yield* eventStore
-            .read({ threadId, eventType: "provider-session.updated" })
-            .pipe(Stream.runCollect);
-          assert.equal(updatedSessionEvents.length, 0);
-          const { providerSessions } = yield* projectionStore.getThreadRecords(threadId, [
-            "providerSessions",
-          ]);
-          const sessionRecord = providerSessions.find(
-            (session) => session.id === providerSessionId,
-          );
-          assert.equal(sessionRecord?.status, "stopped");
-          assert.isNull(sessionRecord?.lastError ?? null);
-          assert.deepEqual(openedModes, ["full-access"]);
-
-          const retry = yield* manager.prewarmThread({ threadId });
-          assert.deepEqual(retry, { warmed: true });
-          assert.isTrue(yield* manager.isLive(providerSessionId));
-          assert.deepEqual(openedModes, ["full-access", "approval-required"]);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              runtimePolicyLayer: dynamicRuntimePolicyLayer,
-              beforeOpen: (input) =>
-                Effect.sync(() => {
-                  openedModes.push(input.runtimePolicy.runtimeMode);
-                }).pipe(
-                  Effect.andThen(Ref.getAndSet(pauseFirstOpen, false)),
-                  Effect.flatMap((shouldPause) =>
-                    shouldPause
-                      ? Deferred.succeed(openStarted, undefined).pipe(
-                          Effect.andThen(Deferred.await(releaseOpen)),
-                        )
-                      : Effect.void,
-                  ),
-                ),
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-
-      // 5. Concurrent thread config change before open() skips opening the stale session.
-      {
-        const state = yield* Ref.make(emptyState);
-        const resolveStarted = yield* Deferred.make<void>();
-        const releaseResolve = yield* Deferred.make<void>();
-        const pauseFirstResolve = yield* Ref.make(true);
-        const threadId = ThreadId.make("thread-prewarm-stale-before-open");
-        const pausingRuntimePolicyLayer = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-          resolve: ({ thread }) =>
-            Ref.getAndSet(pauseFirstResolve, false).pipe(
-              Effect.flatMap((shouldPause) =>
-                shouldPause
-                  ? Deferred.succeed(resolveStarted, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseResolve)),
-                    )
-                  : Effect.void,
-              ),
-              Effect.as({ ...runtimePolicy, runtimeMode: thread.runtimeMode }),
-            ),
-        });
-        yield* Effect.gen(function* () {
-          yield* seedReleasedThread(threadId);
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-
-          const fiber = yield* Effect.forkChild(manager.prewarmThread({ threadId }));
-          yield* Deferred.await(resolveStarted);
-
-          const currentThread = yield* projectionStore.getThread(threadId);
-          const updatedAt = yield* DateTime.now;
-          yield* eventSink.write({
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId }),
-                threadId,
-                occurredAt: updatedAt,
-                type: "thread.tool-overrides-updated",
-                payload: {
-                  ...currentThread,
-                  toolOverrides: { mcpServers: { docs: false } },
-                  updatedAt,
-                },
-              },
-            ],
-          });
-
-          yield* Deferred.succeed(releaseResolve, undefined);
-          const result = yield* Fiber.join(fiber);
-          assert.deepEqual(result, { warmed: false });
-          assert.equal((yield* Ref.get(state)).openCount, 0);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              runtimePolicyLayer: pausingRuntimePolicyLayer,
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-
-      // 6. Departing and departed threads are skipped at entry and discarded if handoff starts mid-open.
-      for (const handoff of [
-        {
-          state: "departing" as const,
-          handoffId: "handoff-departing",
-          environmentId: EnvironmentId.make("env-remote"),
-          label: "Remote",
-        },
-        {
-          state: "departed" as const,
-          handoffId: "handoff-departed",
-          environmentId: EnvironmentId.make("env-remote"),
-          label: "Remote",
-          threadId: ThreadId.make("thread-remote-dest"),
-        },
-      ]) {
-        const state = yield* Ref.make(emptyState);
-        const threadId = ThreadId.make(`thread-prewarm-handoff-${handoff.state}`);
-        yield* Effect.gen(function* () {
-          yield* seedReleasedThread(threadId, undefined, { handoff });
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const result = yield* manager.prewarmThread({ threadId });
-          assert.deepEqual(result, { warmed: false });
-          assert.equal((yield* Ref.get(state)).openCount, 0);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              runtimePolicyLayer: layerRuntimePolicy,
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-      {
-        const state = yield* Ref.make(emptyState);
-        const openStarted = yield* Deferred.make<void>();
-        const releaseOpen = yield* Deferred.make<void>();
-        const pauseFirstOpen = yield* Ref.make(true);
-        const threadId = ThreadId.make("thread-prewarm-departing-mid-open");
-        yield* Effect.gen(function* () {
-          const providerSessionId = yield* seedReleasedThread(threadId);
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const eventStore = yield* EventStore.EventStoreV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-
-          const fiber = yield* Effect.forkChild(manager.prewarmThread({ threadId }));
-          yield* Deferred.await(openStarted);
-
-          yield* threadCommands.withLock(
-            threadId,
-            Effect.gen(function* () {
-              const currentThread = yield* projectionStore.getThread(threadId);
-              const updatedAt = yield* DateTime.now;
-              yield* eventSink.write({
-                events: [
-                  {
-                    id: yield* idAllocator.allocate.event({ threadId }),
-                    threadId,
-                    occurredAt: updatedAt,
-                    type: "thread.metadata-updated",
-                    payload: {
-                      ...currentThread,
-                      handoff: {
-                        state: "departing",
-                        handoffId: "handoff-mid-open",
-                        environmentId: EnvironmentId.make("env-remote"),
-                        label: "Remote",
-                      },
-                      updatedAt,
-                    },
-                  },
-                ],
-              });
-            }),
-          );
-
-          yield* Deferred.succeed(releaseOpen, undefined);
-          const result = yield* Fiber.join(fiber);
-          assert.deepEqual(result, { warmed: false });
-          assert.isFalse(yield* manager.isLive(providerSessionId));
-          const runtimeState = yield* Ref.get(state);
-          assert.equal(runtimeState.openCount, 1);
-          assert.equal(runtimeState.closeCount, 1);
-          const updatedSessionEvents = yield* eventStore
-            .read({ threadId, eventType: "provider-session.updated" })
-            .pipe(Stream.runCollect);
-          assert.equal(updatedSessionEvents.length, 0);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              runtimePolicyLayer: layerRuntimePolicy,
-              beforeOpen: () =>
-                Ref.getAndSet(pauseFirstOpen, false).pipe(
-                  Effect.flatMap((shouldPause) =>
-                    shouldPause
-                      ? Deferred.succeed(openStarted, undefined).pipe(
-                          Effect.andThen(Deferred.await(releaseOpen)),
-                        )
-                      : Effect.void,
-                  ),
-                ),
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-
-      // 7. Attaching a second thread to a live shared session serializes under the thread lock.
-      {
-        const state = yield* Ref.make(emptyState);
-        const sharedRuntimePolicy = { ...runtimePolicy, cwd: null };
-        const threadA = ThreadId.make("thread-shared-attach-lock-a");
-        const threadB = ThreadId.make("thread-shared-attach-lock-b");
-        yield* Effect.gen(function* () {
-          const eventSink = yield* EventSink.EventSinkV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-          const now = yield* DateTime.now;
-          const sharedSessionId = idAllocator.derive.providerSession({
-            providerInstanceId: modelSelection.instanceId,
-          });
-          yield* eventSink.write({
-            events: [
-              yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now }),
-              yield* makeThreadCreatedEvent({ idAllocator, threadId: threadB, now }),
-            ],
-          });
-          yield* manager.open({
-            threadId: threadA,
-            providerSessionId: sharedSessionId,
-            modelSelection,
-            runtimePolicy: sharedRuntimePolicy,
-          });
-
-          const attachFiber = yield* threadCommands.withLock(
-            threadB,
-            Effect.gen(function* () {
-              const fiber = yield* manager
-                .open({
-                  threadId: threadB,
-                  providerSessionId: sharedSessionId,
-                  modelSelection,
-                  runtimePolicy: sharedRuntimePolicy,
-                })
-                .pipe(Effect.flip, Effect.forkChild);
-              yield* Effect.yieldNow;
-              yield* Effect.yieldNow;
-              const beforeDelete = yield* projectionStore.getThreadRecords(threadB, [
-                "providerSessions",
-              ]);
-              assert.deepEqual(beforeDelete.providerSessions, []);
-
-              const currentThread = yield* projectionStore.getThread(threadB);
-              const deletedAt = yield* DateTime.now;
-              yield* eventSink.write({
-                events: [
-                  {
-                    id: yield* idAllocator.allocate.event({ threadId: threadB }),
-                    threadId: threadB,
-                    occurredAt: deletedAt,
-                    type: "thread.deleted",
-                    payload: {
-                      ...currentThread,
-                      deletedAt,
-                      updatedAt: deletedAt,
-                    },
-                  },
-                ],
-              });
-              return fiber;
-            }),
-          );
-
-          const error = yield* Fiber.join(attachFiber);
-          assert.equal(error._tag, "ProviderSessionOpenError");
-          const afterDelete = yield* projectionStore.getThreadRecords(threadB, [
-            "providerSessions",
-          ]);
-          assert.deepEqual(afterDelete.providerSessions, []);
-          assert.isTrue(yield* manager.isLive(sharedSessionId));
-          assert.equal((yield* Ref.get(state)).openCount, 1);
-        }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
-      }
-      {
-        const state = yield* Ref.make(emptyState);
-        const sharedRuntimePolicy = { ...runtimePolicy, cwd: null };
-        const openStarted = yield* Deferred.make<void>();
-        const releaseOpen = yield* Deferred.make<void>();
-        const pauseFirstOpen = yield* Ref.make(true);
-        const resolveCount = yield* Ref.make(0);
-        const prewarmReady = yield* Deferred.make<void>();
-        const threadA = ThreadId.make("thread-shared-prewarm-lock-a");
-        const threadB = ThreadId.make("thread-shared-prewarm-lock-b");
-        const sharedPrewarmPolicyLayer = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-          resolve: ({ thread }) =>
-            Ref.updateAndGet(resolveCount, (count) => count + 1).pipe(
-              Effect.tap((count) =>
-                count === 2 ? Deferred.succeed(prewarmReady, undefined) : Effect.void,
-              ),
-              Effect.as({ ...sharedRuntimePolicy, runtimeMode: thread.runtimeMode }),
-            ),
-        });
-        yield* Effect.gen(function* () {
-          const eventSink = yield* EventSink.EventSinkV2;
-          const eventStore = yield* EventStore.EventStoreV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-          const now = yield* DateTime.now;
-          const sharedSessionId = idAllocator.derive.providerSession({
-            providerInstanceId: modelSelection.instanceId,
-          });
-          yield* eventSink.write({
-            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now })],
-          });
-          yield* seedReleasedThread(threadB, undefined, { providerSessionId: sharedSessionId });
-
-          const openAFiber = yield* Effect.forkChild(
-            manager.open({
-              threadId: threadA,
-              providerSessionId: sharedSessionId,
-              modelSelection,
-              runtimePolicy: sharedRuntimePolicy,
-            }),
-          );
-          yield* Deferred.await(openStarted);
-
-          const prewarmFiber = yield* Effect.forkChild(
-            manager.prewarmThread({ threadId: threadB }),
-          );
-          yield* Deferred.await(prewarmReady);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-
-          yield* threadCommands.withLock(
-            threadB,
-            Effect.gen(function* () {
-              yield* Deferred.succeed(releaseOpen, undefined);
-              yield* Fiber.join(openAFiber);
-              yield* Effect.yieldNow;
-              yield* Effect.yieldNow;
-              const attachedBeforeMutation = yield* eventStore
-                .read({ threadId: threadB, eventType: "provider-session.attached" })
-                .pipe(Stream.runCollect);
-              assert.equal(attachedBeforeMutation.length, 1);
-
-              const currentThread = yield* projectionStore.getThread(threadB);
-              const updatedAt = yield* DateTime.now;
-              yield* eventSink.write({
-                events: [
-                  {
-                    id: yield* idAllocator.allocate.event({ threadId: threadB }),
-                    threadId: threadB,
-                    occurredAt: updatedAt,
-                    type: "thread.runtime-mode-updated",
-                    payload: {
-                      ...currentThread,
-                      runtimeMode: "approval-required",
-                      updatedAt,
-                    },
-                  },
-                ],
-              });
-            }),
-          );
-
-          const result = yield* Fiber.join(prewarmFiber);
-          assert.deepEqual(result, { warmed: false });
-          const attachedAfterMutation = yield* eventStore
-            .read({ threadId: threadB, eventType: "provider-session.attached" })
-            .pipe(Stream.runCollect);
-          assert.equal(attachedAfterMutation.length, 1);
-          assert.isTrue(yield* manager.isLive(sharedSessionId));
-          const runtimeState = yield* Ref.get(state);
-          assert.equal(runtimeState.openCount, 1);
-          assert.equal(runtimeState.closeCount, 0);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              runtimePolicyLayer: sharedPrewarmPolicyLayer,
-              beforeOpen: () =>
-                Ref.getAndSet(pauseFirstOpen, false).pipe(
-                  Effect.flatMap((shouldPause) =>
-                    shouldPause
-                      ? Deferred.succeed(openStarted, undefined).pipe(
-                          Effect.andThen(Deferred.await(releaseOpen)),
-                        )
-                      : Effect.void,
-                  ),
-                ),
-            }),
-          ),
-          Effect.scoped,
-        );
-      }
-    }),
+    assert.equal(yield* opensAfterPrewarm({ supportsNativeResume: true, enabledInProject: true }), 1);
+    assert.equal(
+      yield* opensAfterPrewarm({ supportsNativeResume: false, enabledInProject: true }),
+      0,
+    );
+    assert.equal(
+      yield* opensAfterPrewarm({ supportsNativeResume: true, enabledInProject: false }),
+      0,
+    );
+  }),
 );

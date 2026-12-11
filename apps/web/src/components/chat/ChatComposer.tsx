@@ -1,7 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
-import { useComposerSessionPrewarm } from "./useComposerSessionPrewarm";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
@@ -16,6 +15,8 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -302,6 +303,7 @@ import { usePendingUserInputDraft } from "./usePendingThreadRequests";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import {
   composerRunsDraftLocally,
+  createComposerSessionPrewarm,
   resolveComposerDispatchMode,
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -791,19 +793,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ...pendingApprovals.map((request) => request.requestId),
     ...incomingPendingUserInputs.map((request) => request.requestId),
   ]);
-  const { onTypingChange: onSessionPrewarmTypingChange, cancel: cancelSessionPrewarm } =
-    useComposerSessionPrewarm({
-      environmentId,
-      threadId: routeKind === "draft" ? null : activeThreadId,
-      latestRunId: activeThread?.latestRun?.runId ?? null,
-      eligible:
-        canOperateThread &&
-        routeKind !== "draft" &&
-        phase !== "running" &&
-        phase !== "connecting" &&
-        !isSendBusy &&
-        environmentUnavailable === null,
-    });
+  const [sessionPrewarm] = useState(() =>
+    createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
+  );
+  const prewarmTarget =
+    canOperateThread &&
+    routeKind !== "draft" &&
+    activeThreadId !== null &&
+    phase !== "running" &&
+    phase !== "connecting" &&
+    !isSendBusy &&
+    environmentUnavailable === null
+      ? { environmentId, threadId: activeThreadId }
+      : null;
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
   useLayoutEffect(() => {
@@ -1949,7 +1951,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     onTypingGuardDraftChange();
     if (textChanged) {
-      onSessionPrewarmTypingChange(nextPrompt);
+      sessionPrewarm.onInput(prewarmTarget, nextPrompt);
       pendingPromptHistoryRef.current = null;
     }
     promptRef.current = nextPrompt;
@@ -2765,7 +2767,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
     onTypingGuardSend();
-    cancelSessionPrewarm();
+    sessionPrewarm.cancel();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
     }
