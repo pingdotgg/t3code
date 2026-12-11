@@ -10,9 +10,8 @@ import { sourceControlIcon } from "../../sourceControlPresentation";
 // Inline-level and selectable: triple-click selection stops at block-level and select-none boxes.
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
 
-const failedFaviconHosts = new Set<string>();
-// The candidate that worked, so a remounted link skips the ones that already failed.
-const resolvedFaviconIndexByHost = new Map<string, number>();
+// Per origin, so a remounted link skips the candidates that already failed.
+const failedFaviconCountByOrigin = new Map<string, number>();
 
 function sourceControlHostIcon(host: string): ReactNode {
   const definition = sourceControlClients.findByPublicDomain(host);
@@ -21,29 +20,16 @@ function sourceControlHostIcon(host: string): ReactNode {
   return <Icon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />;
 }
 
-const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({
-  host,
-  origin,
-}: {
-  host: string;
-  origin?: string | undefined;
-}) {
-  const [faviconStage, setFaviconStage] = useState<{ host: string; index: number } | null>(null);
-  const brandIcon = sourceControlHostIcon(host);
-  // The link's own scheme and port: a candidate built from the bare host could
-  // reach a different service than the one linked to.
-  const faviconOrigin = origin ?? `https://${host}`;
-  const faviconUrls = brandIcon ? [] : faviconUrlsForOrigin(faviconOrigin);
-  const faviconIndex =
-    faviconStage?.host === faviconOrigin
-      ? faviconStage.index
-      : (resolvedFaviconIndexByHost.get(faviconOrigin) ?? 0);
-  const faviconUrl = faviconUrls[faviconIndex] ?? null;
+const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ origin }: { origin: string }) {
+  const failedCount = failedFaviconCountByOrigin.get(origin) ?? 0;
+  const [, setFailedCount] = useState(failedCount);
+  const brandIcon = sourceControlHostIcon(new URL(origin).hostname);
+  const faviconUrl = brandIcon ? null : (faviconUrlsForOrigin(origin)[failedCount] ?? null);
   return (
     <span className="ms-[0.25em] me-[0.2em]" aria-hidden>
       {brandIcon ? (
         brandIcon
-      ) : faviconUrl === null || failedFaviconHosts.has(faviconOrigin) ? (
+      ) : faviconUrl === null ? (
         <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : (
         <img
@@ -53,13 +39,8 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({
           draggable={false}
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
           onError={() => {
-            const nextIndex = faviconIndex + 1;
-            if (nextIndex < faviconUrls.length) {
-              resolvedFaviconIndexByHost.set(faviconOrigin, nextIndex);
-            } else {
-              failedFaviconHosts.add(faviconOrigin);
-            }
-            setFaviconStage({ host: faviconOrigin, index: nextIndex });
+            failedFaviconCountByOrigin.set(origin, failedCount + 1);
+            setFailedCount(failedCount + 1);
           }}
         />
       )}
@@ -88,14 +69,12 @@ function breakableExternalLinkText(text: string): ReactNode[] {
 }
 
 export function MarkdownExternalLinkContent({
-  host,
   origin,
   plainText,
   children,
 }: {
-  host: string;
-  /** The link's scheme, host and port; the host alone loses the first and last. */
-  origin?: string | undefined;
+  /** The link's scheme, host and port, so the favicon comes from the service linked to. */
+  origin: string;
   plainText: string | null;
   children: ReactNode;
 }) {
@@ -104,7 +83,7 @@ export function MarkdownExternalLinkContent({
     return (
       <>
         <span className="whitespace-nowrap">
-          <MarkdownLinkFavicon host={host} origin={origin} />
+          <MarkdownLinkFavicon origin={origin} />
           {plainText.slice(0, leadingLength)}
         </span>
         {breakableExternalLinkText(plainText.slice(leadingLength))}
@@ -120,7 +99,7 @@ export function MarkdownExternalLinkContent({
     return (
       <>
         <span className="whitespace-nowrap">
-          <MarkdownLinkFavicon host={host} origin={origin} />
+          <MarkdownLinkFavicon origin={origin} />
           {firstChild.slice(0, leadingLength)}
         </span>
         {breakableExternalLinkText(firstChild.slice(leadingLength))}
@@ -132,7 +111,7 @@ export function MarkdownExternalLinkContent({
   return (
     <>
       <span className="[overflow-wrap:anywhere]">
-        <MarkdownLinkFavicon host={host} origin={origin} />
+        <MarkdownLinkFavicon origin={origin} />
         {firstChild}
       </span>
       {childNodes.slice(1)}

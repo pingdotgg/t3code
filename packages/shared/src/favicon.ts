@@ -73,20 +73,13 @@ export function toolActivityFaviconUrl(
 
 /**
  * Favicon candidates for a page origin, best first: the site's own `/favicon.ico`,
- * then Google's service, which answers unindexed sites with its own placeholder
- * globe instead of failing, so it can never be the fallback that discovers the
- * site's real icon. Empty for non-public hosts, which get no remote icon at all.
+ * then Google's service, which answers sites it has not indexed with its own
+ * placeholder globe instead of failing. Empty for non-public hosts.
  */
 export function faviconUrlsForOrigin(rawUrl: string | null | undefined, size = 32): string[] {
-  if (!rawUrl) return [];
   const googleUrl = faviconUrlForOrigin(rawUrl, size);
-  if (googleUrl === null) return [];
-  try {
-    const originFaviconUrl = new URL("/favicon.ico", new URL(rawUrl).origin).href;
-    return originFaviconUrl === googleUrl ? [googleUrl] : [originFaviconUrl, googleUrl];
-  } catch {
-    return [googleUrl];
-  }
+  if (!rawUrl || googleUrl === null) return [];
+  return [new URL("/favicon.ico", rawUrl).href, googleUrl];
 }
 
 export function faviconUrlForOrigin(rawUrl: string | null | undefined, size = 32): string | null {

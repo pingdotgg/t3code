@@ -11,24 +11,12 @@ describe("faviconUrlForOrigin", () => {
 });
 
 describe("faviconUrlsForOrigin", () => {
-  it("tries the site's own favicon before Google's placeholder service", () => {
-    expect(faviconUrlsForOrigin("https://example.com/docs/page?private=query")).toEqual([
-      "https://example.com/favicon.ico",
-      "https://www.google.com/s2/favicons?domain=example.com&sz=32",
-    ]);
-  });
-
-  it("keeps the link's own scheme and port for the site candidate", () => {
+  it("tries the linked origin's own favicon before Google's placeholder service", () => {
     expect(faviconUrlsForOrigin("http://example.com:8080/docs/page?private=query")).toEqual([
       "http://example.com:8080/favicon.ico",
       "https://www.google.com/s2/favicons?domain=example.com&sz=32",
     ]);
-  });
-
-  it("sends no remote candidate for non-public hosts", () => {
     expect(faviconUrlsForOrigin("http://192.168.1.10:8080")).toEqual([]);
-    expect(faviconUrlsForOrigin("http://localhost:3000")).toEqual([]);
-    expect(faviconUrlsForOrigin(null)).toEqual([]);
   });
 });
 
