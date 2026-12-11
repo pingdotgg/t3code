@@ -471,6 +471,7 @@ export function ProviderAuthenticationSection({
               className="min-w-0 flex-1"
               type={provider.driver === "claudeAgent" ? "password" : "url"}
               autoComplete="off"
+              placeholder={provider.driver === "claudeAgent" ? undefined : "http://127.0.0.1:..."}
               value={values.callback ?? ""}
               disabled={disabled}
               maxLength={16_384}
