@@ -304,8 +304,8 @@ it("reads from a clicked block or a selected point only while that reply is read
 
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
   const markdown =
-    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place.\n\n[^1]: The spec.";
-  await using _screen = await render(
+    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
+  await using screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd="/tmp/project" text={markdown} />
     </div>,
@@ -327,6 +327,9 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   expect(await painted("This")).toEqual(["This"]);
   // The mark is not said, so the spoken "1" is the reply's own.
   expect(await painted("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
+  expect(await painted("explains")).toEqual(["explains"]);
+  const spec = screen.getByText("Spec.", { exact: false }).element().firstChild;
+  expect(spec && readAloudSourceAt("reply", markdown, spec, 0)).toBe(markdown.indexOf("Spec."));
   readAloudController.stop();
   await reading;
 });
