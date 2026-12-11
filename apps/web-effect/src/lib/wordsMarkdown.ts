@@ -50,6 +50,7 @@ import {
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { textDirection } from "@t3tools/shared/textDirection";
 
@@ -408,6 +409,16 @@ const INLINE_PARENTS = new Set([
   "VAR",
 ]);
 
+// apps/web's parseChatThreadLinkHref: a thread route on this page's origin or the configured
+// hosted app is a thread link too.
+const CONFIGURED_HOSTED_APP_URL =
+  import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+const parseChatThreadLinkHref = (href: string) =>
+  parseThreadLinkHref(href, [
+    typeof window === "undefined" ? "" : window.location.origin,
+    CONFIGURED_HOSTED_APP_URL,
+  ]);
+
 function renderedText(node: Node): string {
   if (node instanceof Text) return node.data;
   if (!(node instanceof Element)) {
@@ -424,7 +435,7 @@ function renderedText(node: Node): string {
     .map(renderedText)
     .join(INLINE_PARENTS.has(node.tagName) ? "" : " ");
   // A thread autolink's only text is its URL.
-  return node.tagName === "A" && parseThreadLinkHref(text) !== null ? "a thread" : text;
+  return node.tagName === "A" && parseChatThreadLinkHref(text) !== null ? "a thread" : text;
 }
 
 /**
@@ -1249,7 +1260,9 @@ function decorateThreadLink(
 ) {
   const machine = link.environmentId === null ? undefined : labels?.[link.environmentId];
   const written = (anchor.textContent ?? "").trim();
-  const ownText = written.length > 0 && written !== href;
+  // An autolink's text is its own URL, which is no label.
+  const ownText =
+    written.length > 0 && written !== href && parseChatThreadLinkHref(written) === null;
   const title = ownText
     ? written
     : machine !== undefined
@@ -1277,7 +1290,7 @@ function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: M) {
   for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     if (anchor.dataset.fileChip !== undefined) continue;
     const href = anchor.getAttribute("href") ?? "";
-    const threadLink = parseThreadLinkHref(href);
+    const threadLink = parseChatThreadLinkHref(href);
     if (threadLink !== null) {
       const threadPath = threadLinkPath(threadLink);
       decorateThreadLink(anchor, threadLink, href, resolve, input.environmentLabels);

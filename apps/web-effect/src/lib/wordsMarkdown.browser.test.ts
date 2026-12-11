@@ -95,3 +95,32 @@ it("reads inline HTML text run together and a Codex template as its card, as app
     ),
   ).toBe("See app.ts and run vp test. Hello World (Document template)");
 });
+
+it.live(
+  "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
+  () =>
+    Effect.gen(function* () {
+      const origin = window.location.origin;
+      const otherPort = new URL(origin);
+      otherPort.port = String(Number(otherPort.port || 80) + 1);
+      const container = yield* mount(
+        [
+          "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
+          `- [Short](${origin}/env-1/thread-1)`,
+          `- [Canonical](${origin}/threads/env-1/thread-1)`,
+          `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll("li a").length).toBe(4),
+      );
+      expect(
+        Array.from(container.querySelectorAll("a[target=_blank]"), (anchor) => anchor.textContent),
+      ).toEqual(["Elsewhere"]);
+      expect(
+        Array.from(container.querySelectorAll(".t3-chat-thread-link"), (anchor) =>
+          anchor.getAttribute("href"),
+        ),
+      ).toEqual(Array.from({ length: 3 }, () => "/linked/here/env-1/thread-1"));
+    }),
+);
