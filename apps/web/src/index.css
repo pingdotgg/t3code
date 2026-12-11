@@ -5701,7 +5701,9 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
 }
 
 :root[data-surface-style="gradient-rim-everywhere"] .surface-card,
-:root[data-surface-style="gradient-rim-everywhere"] .surface-card-settings {
+:root[data-surface-style="gradient-rim-everywhere"] .surface-card-settings,
+[data-surface-preview="gradient-rim-everywhere"] .surface-card,
+[data-surface-preview="gradient-rim-everywhere"] .surface-card-settings {
   border: 1px solid transparent;
 }
 
