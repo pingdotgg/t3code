@@ -18,6 +18,7 @@ let stream;
 let audio;
 let options;
 let nativeStreaming;
+let lowLatency;
 let useVad;
 let scored;
 let revision;
@@ -36,7 +37,7 @@ const newAudio = (filterSilence) => createSpeechAudio({
 const openAsr = async () => {
   if (nativeStreaming) {
     session = model.createSession(threads);
-    stream = await session.stream(options);
+    stream = await session.stream(lowLatency ? { ...options, family: lowLatency } : options);
   }
 };
 const loadVad = async (vadPath) => {
@@ -160,6 +161,11 @@ process.on("message", async (message) => {
         throw new Error("The selected speech GPU is unavailable.");
       model = await TranscribeModel.load(message.path, device ? { device } : { backend: message.acceleration });
       threads = { nThreads: message.nThreads };
+      // A smaller window finalizes sooner but costs several times the compute, which only a
+      // dedicated GPU absorbs; CPUs and integrated GPUs keep the model's own window.
+      const buffered = { kind: "parakeet_buffered", chunkMs: 560, rightMs: 560 };
+      lowLatency = model.device?.deviceType === "gpu" && model.capabilities.supportsStreaming &&
+        model.accepts?.(buffered) ? buffered : undefined;
       // Loading Silero with the model keeps the first recording from waiting on it.
       if (message.vadPath) await loadVad(message.vadPath).catch(() => undefined);
       process.send({ type: "t3-speech-reply", ok: true, backend: model.backend,
