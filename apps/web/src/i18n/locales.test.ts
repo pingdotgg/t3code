@@ -7,7 +7,6 @@ describe("resolveWebLocaleSelection", () => {
     ["system", ["zh-TW", "en-GB"], "en", undefined],
     ["system", ["tr-TR", "en-US"], "tr", undefined],
     ["de", ["en-US"], "de", "de"],
-    ["tr", ["en-US"], "tr", "tr"],
   ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,

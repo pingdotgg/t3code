@@ -98,7 +98,7 @@ export const tr: Messages = {
     tryOnce: "Veya kurmadan bir kez deneyin:",
     allBuilds: "Tüm derlemeler {link} sayfasında",
     releasesPage: "GitHub sürümleri",
-    builtAgo: "{age} önce derlendi",
+    builtAgo: "{age} derlendi",
     releasesFallback: "Sürümler",
   },
 };

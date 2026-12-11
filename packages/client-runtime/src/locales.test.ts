@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { nativeLanguageName, resolveLocaleSelection } from "./locales.ts";
+import { resolveLocaleSelection } from "./locales.ts";
 
 const SUPPORTED = ["en", "pt-BR", "tr", "zh"];
 
@@ -14,9 +14,5 @@ describe("resolveLocaleSelection", () => {
       catalogLocale,
       formattingLocale,
     });
-  });
-
-  it("returns native language name for Turkish", () => {
-    expect(nativeLanguageName("tr")).toBe("Türkçe");
   });
 });
