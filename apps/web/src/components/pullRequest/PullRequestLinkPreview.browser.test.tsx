@@ -90,3 +90,42 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(page.getByText("Known title").query()).toBeNull();
 });
+
+it("lays a linked right-to-left comment excerpt out right to left, as the comment itself is", async () => {
+  const url = `${known.url}#issuecomment-5`;
+  const body = "يرجى إعادة تسمية `fetchUser` هنا لأن الاسم الحالي لا يصف ما تفعله الدالة.";
+  setup({
+    activity: {
+      comments: [
+        {
+          id: "comment",
+          kind: "issue-comment",
+          author: { login: "reviewer", name: null, avatarUrl: null },
+          body,
+          createdAt: "2026-09-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    },
+  });
+  await using screen = await render(
+    <PullRequestLinkPreview
+      link={<a href={url}>comment</a>}
+      originalUrl={url}
+      target={{
+        environmentId: EnvironmentId.make("environment"),
+        input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
+      }}
+    />,
+  );
+
+  await userEvent.hover(screen.getByRole("link"));
+
+  const excerpt = page.getByText(/^يرجى إعادة تسمية/);
+  await expect.element(excerpt).toBeVisible();
+  await expect.element(excerpt).toHaveAttribute("dir", "rtl");
+});
