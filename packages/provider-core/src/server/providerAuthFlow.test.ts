@@ -409,7 +409,7 @@ it.effect("rebuilding a controller leaves sessions it admitted to their owners",
 );
 
 it.effect(
-  "profile import hands sessions to stopSessions and gates access until credentials are saved",
+  "profile import hands sessions to stopSessions, stops ones still starting, and gates access until credentials are saved",
   () =>
     Effect.gen(function* () {
       const controller = yield* ProviderAuthFlow.make({
@@ -427,6 +427,12 @@ it.effect(
           }),
         ),
       );
+      // A session still starting may read the old credentials, and stopSessions cannot see it.
+      const opening = yield* Deferred.make<void>();
+      const starting = yield* controller.withAccess!(
+        Deferred.succeed(opening, undefined).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(opening);
       const writing = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const imported = yield* controller.adoptCredentials!(
@@ -442,6 +448,8 @@ it.effect(
       assert.strictEqual(denied._tag, "Failure");
       yield* Deferred.succeed(release, undefined);
       assert.strictEqual((yield* Fiber.join(imported)).phase, "succeeded");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
+      assert.isFalse(closed);
       assert.strictEqual(
         yield* controller.withAccess!(Effect.succeed("new credential process")),
         "new credential process",
@@ -687,10 +695,18 @@ it.effect("stops sessions on cancel only when credentials may have changed", () 
       }),
     );
     yield* Deferred.await(waiting);
+    // `codex login` in a terminal meanwhile: the cancelled sign-in stops nothing, so the change
+    // is reported once it settles.
+    const external = yield* cancelBeforeMutation.externalChanges!.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* cancelBeforeMutation.reportExternalChange!;
     const cancelledClean = yield* cancelBeforeMutation.cancel("owner", cleanFlow.flowId!);
     assert.strictEqual(cancelledClean.phase, "cancelled");
     assert.isFalse(stoppedBeforeMutation);
     assert.isFalse(closedBeforeMutation);
+    assert.isTrue(Option.isSome(yield* Fiber.join(external)));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
