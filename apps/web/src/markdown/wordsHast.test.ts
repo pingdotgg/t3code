@@ -138,6 +138,19 @@ describe("wordsHast", () => {
 
   it.each([
     [
+      "<table>\n<thead>\n<tr><th>Name</th><th>Role</th></tr>\n<tbody>\n<tr><td>Ada</td><td>Lead</td></tr>\n</table>",
+      '<table dir="ltr">\n<thead>\n<tr><th>Name</th><th>Role</th></tr>\n</thead><tbody>\n<tr><td>Ada</td><td>Lead</td></tr>\n</tbody></table>',
+    ],
+    [
+      "<table><thead><tr><th>a<th>b<tbody><tr><td>1<td>2<tfoot><tr><td>3<td>4</table>",
+      '<table dir="ltr"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody><tfoot><tr><td>3</td><td>4</td></tr></tfoot></table>',
+    ],
+  ])("closes table sections at the next one in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
+    [
       "<p align=center><img src=https://img.shields.io/badge/ci-passing-green?style=flat alt=CI></p>",
       '<p align="center"><img src="https://img.shields.io/badge/ci-passing-green?style=flat" alt="CI"></p>',
     ],
