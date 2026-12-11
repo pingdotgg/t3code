@@ -8888,6 +8888,46 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         now: reset,
       })).find((row) => row.id === threadId)!;
       assert.deepEqual(due.limitRecovery, recovery);
+      // A workflow step resumes through its workflow: only an explicit choice recovers it.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+        WHERE thread_id = ${threadId}`;
+      const oldRecovery = { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true };
+      const rekeyedId = CommandId.make("command:runtime-reconcile:startup:fixture");
+      for (const [record, shouldResume] of [
+        [recovery, true],
+        [oldRecovery, true],
+        [{ ...recovery, requestId: CommandId.make("limit-arm:legacy") }, false],
+        [{ ...recovery, requestId: rekeyedId }, false],
+        [{ ...recovery, requestId: rekeyedId, requestedBy: "scheduler" }, false],
+        [{ ...recovery, requestId: rekeyedId, requestedBy: "explicit" }, true],
+      ] as const) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(record)}))
+          WHERE thread_id = ${threadId}`;
+        assert.strictEqual(
+          yield* store.getLimitRecoveryWakeAt(now),
+          shouldResume ? DateTime.toEpochMillis(reset) : null,
+        );
+        assert.strictEqual(
+          (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).some(
+            (row) => row.id === threadId,
+          ),
+          shouldResume,
+        );
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.limitRecovery')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: true })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(json_remove(payload_json, '$.lineage.workflowStep'),
+          '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
         (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
         VALUES ('limit-shell:pending-request', ${threadId}, ${original.rootNodeId}, 'approval', 'pending', ${DateTime.formatIso(now)}, '{}')`;
