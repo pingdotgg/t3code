@@ -16,6 +16,8 @@ export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly levels: ReadonlyArray<number>;
+  /** The draft already had text when this recording began. */
+  readonly draftHadText: boolean;
   readonly start: () => void;
   readonly stop: () => void;
   /** A send tapped while dictating waits for the transcript. */
@@ -60,6 +62,7 @@ export function useDictation(draft: {
     state,
     isAvailable,
     levels: isOwner ? global.levels : EMPTY_LEVELS,
+    draftHadText: isOwner && global.draftHadText,
     start: () => {
       const captured = draftRef.current;
       if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
