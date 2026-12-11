@@ -94,6 +94,8 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("what is 10:30")).toBe(
       "https://duckduckgo.com/?q=what%20is%2010%3A30",
     );
+    expect(resolveAddressBarInput("10:30")).toBe("https://duckduckgo.com/?q=10%3A30");
+    expect(resolveAddressBarInput("16:9")).toBe("https://duckduckgo.com/?q=16%3A9");
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
     );
