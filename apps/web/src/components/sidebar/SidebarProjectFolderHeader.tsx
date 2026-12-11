@@ -81,6 +81,7 @@ export function SidebarProjectFolderHeader(props: {
         size="project"
         type="button"
         data-sidebar-row={rowId}
+        data-project-folder={group.projectKey}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {

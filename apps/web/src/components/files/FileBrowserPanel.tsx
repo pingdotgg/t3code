@@ -389,8 +389,9 @@ export default function FileBrowserPanel({
   const allDirectoriesExpanded = useFileTreeSelector(model, (currentModel) =>
     areAllDirectoriesExpanded(currentModel, expandableDirectoryPaths),
   );
+  const collapsesAll = expandAll || allDirectoriesExpanded;
   const toggleAllDirectories = () => {
-    const expanded = !(expandAll || allDirectoriesExpanded);
+    const expanded = !collapsesAll;
     setExpandAll(expanded);
     setAllDirectoriesExpanded(
       model,
@@ -688,21 +689,13 @@ export default function FileBrowserPanel({
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={
-                  expandAll || allDirectoriesExpanded
-                    ? gt`Collapse all folders`
-                    : gt`Expand all folders`
-                }
+                aria-label={collapsesAll ? gt`Collapse all folders` : gt`Expand all folders`}
                 onClick={toggleAllDirectories}
               />
             }
-            label={
-              expandAll || allDirectoriesExpanded
-                ? gt`Collapse all folders`
-                : gt`Expand all folders`
-            }
+            label={collapsesAll ? gt`Collapse all folders` : gt`Expand all folders`}
           >
-            {allDirectoriesExpanded ? (
+            {collapsesAll ? (
               <ChevronsDownUpIcon className="size-3.5" />
             ) : (
               <ChevronsUpDownIcon className="size-3.5" />
