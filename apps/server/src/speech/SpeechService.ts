@@ -9,7 +9,7 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { decodeSpeechPcm16 } from "@t3tools/shared/speech";
+import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -61,7 +61,7 @@ export function decodeSpeechPcm(
         byteLength: pcmBytes.byteLength,
         message: "audio must be 16 kHz mono PCM16",
       });
-    return decodeSpeechPcm16(pcmBytes);
+    return new Float32Array(speechPcm16ToFloat32(pcmBytes).buffer);
   }
   if (pcmBytes.byteLength === 0 || pcmBytes.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0) {
     throw new SpeechInvalidAudioError({
@@ -495,7 +495,7 @@ const make = Effect.gen(function* () {
       supportsStreaming: definition.supportsStreaming,
       supportsBufferedStreaming: true,
       supportsModelLinking: true,
-      supportsPcm16: true,
+      supportsStreamPcm16: true,
       supportsTranslation: definition.supportsTranslation,
       languages: definition.languages,
       supportsLanguageDetection: definition.supportsLanguageDetection,

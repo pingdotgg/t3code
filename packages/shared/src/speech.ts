@@ -2,18 +2,13 @@ import {
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechCustomWords,
   type SpeechBenchmarkTier,
-  SpeechAudioEncoding,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import recommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
 
-const SpeechPcmRequestMetadata = SpeechTranscriptionOptions.mapFields((fields) => ({
-  ...fields,
-  audioEncoding: Schema.optionalKey(SpeechAudioEncoding),
-}));
-const decodeMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechPcmRequestMetadata));
-const encodeMetadata = Schema.encodeSync(Schema.fromJsonString(SpeechPcmRequestMetadata));
+const decodeOptions = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechTranscriptionOptions));
+const encodeOptions = Schema.encodeSync(Schema.fromJsonString(SpeechTranscriptionOptions));
 
 export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
@@ -203,7 +198,7 @@ export function resolveSpeechVocabulary(input: {
   return { speechCustomWords, speechHints };
 }
 
-/** Rounds Float32 samples to PCM16, halving the bytes a recording sends. */
+/** Rounds Float32 samples to the 16-bit PCM a live stream sends, halving its bytes. */
 export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
   const samples = new Int16Array(pcm.length);
   for (let i = 0; i < pcm.length; i++) {
@@ -213,51 +208,53 @@ export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(samples.buffer);
 }
 
-export function decodeSpeechPcm16(bytes: Uint8Array): Float32Array<ArrayBuffer> {
-  if (bytes.byteLength === 0 || bytes.byteLength % 2 !== 0)
-    throw new Error("PCM16 audio must contain whole samples.");
-  const samples =
-    bytes.byteOffset % 2 === 0
-      ? new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2)
-      : new Int16Array(Uint8Array.from(bytes).buffer);
+/** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
+export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
+
+/** Widens 16-bit little-endian samples to the Float32 bytes speech models read. */
+export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
+  // Samples that start on an odd byte are copied, because a typed array view must be aligned.
+  const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
+  const samples = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2);
   const pcm = new Float32Array(samples.length);
   for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
-  return pcm;
+  return new Uint8Array(pcm.buffer);
 }
 
+const PCM16_FLAG = 0x8000_0000;
+
 /**
- * Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM.
- * PCM16 is marked in the options and goes only to servers that advertise `supportsPcm16`.
+ * Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM. The length's
+ * top bit marks 16-bit PCM, so a server that reads only Float32 rejects the request as too long.
  */
 export function encodeSpeechPcmRequest(
-  pcm: Uint8Array,
+  pcm: SpeechPcm,
   options: SpeechTranscriptionOptions,
-  audioEncoding: SpeechAudioEncoding = "float32",
 ): Uint8Array<ArrayBuffer> {
-  const metadata = new TextEncoder().encode(
-    encodeMetadata(audioEncoding === "pcm16" ? { ...options, audioEncoding } : options),
-  );
+  const metadata = new TextEncoder().encode(encodeOptions(options));
   if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
     throw new Error("Speech options are too large.");
-  const body = new Uint8Array(4 + metadata.byteLength + pcm.byteLength);
-  new DataView(body.buffer).setUint32(0, metadata.byteLength, true);
+  const pcm16 = "s16le" in pcm;
+  const audio = pcm16 ? pcm.s16le : pcm;
+  const body = new Uint8Array(4 + metadata.byteLength + audio.byteLength);
+  new DataView(body.buffer).setUint32(0, metadata.byteLength + (pcm16 ? PCM16_FLAG : 0), true);
   body.set(metadata, 4);
-  body.set(pcm, 4 + metadata.byteLength);
+  body.set(audio, 4 + metadata.byteLength);
   return body;
 }
 
-/** Returns Float32 PCM bytes whichever encoding the client sent. */
+/** Returns Float32 PCM, whichever samples the request carried. */
 export function decodeSpeechPcmRequest(body: Uint8Array) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
-  const length = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
+  const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
+  const pcm16 = header >= PCM16_FLAG;
+  const length = pcm16 ? header - PCM16_FLAG : header;
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
-  const { audioEncoding, ...options } = decodeMetadata(
+  const options = decodeOptions(
     new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(4, 4 + length)),
   );
   const audio = body.subarray(4 + length);
-  return {
-    pcm: audioEncoding === "pcm16" ? new Uint8Array(decodeSpeechPcm16(audio).buffer) : audio,
-    options,
-  };
+  return { pcm: pcm16 ? speechPcm16ToFloat32(audio) : audio, options };
 }
