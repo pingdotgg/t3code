@@ -799,9 +799,11 @@ export const reviewOutcomeOf = (state: string | null): ReviewOutcomeOrDismissed 
   }
 };
 
-/** apps/web's latestPullRequestReviewOutcomes merged into the requested reviewers. */
-function reviewerEntries(
-  requested: ReadonlyArray<PullRequestActor>,
+/**
+ * apps/web's latestPullRequestReviewOutcomes: each reviewer's newest verdict by lowercased login,
+ * stale once a newer commit landed. Dismissed verdicts stay, so they hide older ones.
+ */
+export function latestReviewOutcomes(
   comments: ReadonlyArray<PullRequestComment>,
   commits: ReadonlyArray<{ readonly committedDate: string }>,
 ) {
@@ -811,7 +813,12 @@ function reviewerEntries(
   );
   const latest = new Map<
     string,
-    { actor: PullRequestActor | null; outcome: ReviewOutcome | "dismissed"; at: number }
+    {
+      actor: PullRequestActor | null;
+      outcome: ReviewOutcomeOrDismissed;
+      at: number;
+      stale: boolean;
+    }
   >();
   for (const comment of comments) {
     const outcome = reviewOutcomeOf(comment.reviewState);
@@ -820,13 +827,23 @@ function reviewerEntries(
     const at = Date.parse(comment.createdAt);
     const current = latest.get(login);
     if (current !== undefined && current.at > at) continue;
-    latest.set(login, { actor: comment.author, outcome, at });
+    latest.set(login, { actor: comment.author, outcome, at, stale: at < newestCommit });
   }
+  return latest;
+}
+
+/** apps/web's latestPullRequestReviewOutcomes merged into the requested reviewers. */
+function reviewerEntries(
+  requested: ReadonlyArray<PullRequestActor>,
+  comments: ReadonlyArray<PullRequestComment>,
+  commits: ReadonlyArray<{ readonly committedDate: string }>,
+) {
+  const latest = latestReviewOutcomes(comments, commits);
   const verdict = (login: string) => {
     const entry = latest.get(login.toLowerCase());
     return entry === undefined || entry.outcome === "dismissed"
       ? { outcome: null, stale: false }
-      : { outcome: entry.outcome, stale: entry.at < newestCommit };
+      : { outcome: entry.outcome, stale: entry.stale };
   };
   const named = new Set(requested.map((actor) => actor.login.toLowerCase()));
   return [

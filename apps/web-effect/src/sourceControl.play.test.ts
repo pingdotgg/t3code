@@ -213,6 +213,22 @@ it.effect(
     }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: approve from the header in two presses, as apps/web (#53235)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.click(Locator.text("fix(server): retry flaky provider handshakes"));
+    // A draft has no Approve until it is ready for review.
+    yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Ready for review" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
+    yield* play.expect(Locator.text("Pull request approved")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Confirm approve?" }));
+    yield* play.expect(Locator.text("Pull request approved")).toExist();
+    yield* play.expect(HtmlLocator.role("img", { name: "Approved" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: the typed query filters the rows before the hosts answer", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });

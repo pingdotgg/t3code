@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { textDirection } from "@t3tools/shared/textDirection";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -33,6 +34,7 @@ import {
   Link2,
   Lock,
   MessageCircleQuestion,
+  MessageSquare,
   MessagesSquare,
   Pencil,
   RefreshCw,
@@ -74,6 +76,7 @@ import {
   changeRequestTerm,
 } from "./presentation.ts";
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
+import { latestReviewOutcomes } from "./PullRequestConversation.ts";
 import {
   PullRequestDetailPanelMessage as Msg,
   type PullRequestDetailPanelMessage,
@@ -81,6 +84,117 @@ import {
   type DetailState,
 } from "./pullRequestDetailSchema.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
+/** The header Approve's inline confirm, armed apart from the other actions. */
+export const APPROVE_ARM_KEY = "approve-review";
+
+/**
+ * apps/web's resolvePullRequestViewerReview: whether the viewer can approve from the header, or
+ * already has on the current head. Null without the full verdict history, where an existing
+ * approval would read as missing or a stale one as current.
+ */
+function viewerReviewOf(loaded: PullRequestLoaded): "approve" | "approved" | null {
+  const { detail, activity } = loaded;
+  if (activity === null || activity.commentsTruncated) return null;
+  if (sourceControlClients.find(detail.provider)?.omitsReviewVerdicts === true) return null;
+  if (detail.state !== "open" || detail.isDraft) return null;
+  if (
+    !detail.capabilities.review.verdicts.includes("approve") ||
+    !detail.viewerPermissions.verdicts.includes("approve")
+  ) {
+    return null;
+  }
+  // Logins are case-insensitive on every host we support.
+  const viewer = detail.viewer?.toLowerCase();
+  if (viewer === undefined || detail.author?.login.toLowerCase() === viewer) return null;
+  const own = latestReviewOutcomes(activity.comments, activity.commits).get(viewer);
+  return own?.outcome === "approved" && !own.stale ? "approved" : "approve";
+}
+
+/**
+ * apps/web's PullRequestApproveAction: Approve in two presses, Approved once the viewer has, or
+ * Finish review while a review draft is started, so one-press approve never leaves it behind.
+ */
+function ApproveControl(
+  h: DetailH,
+  model: DetailState,
+  m: M,
+  viewerReview: "approve" | "approved",
+  headSha: string | null,
+  emphasized: boolean,
+) {
+  const variant = emphasized ? "default" : "outline";
+  if (model.pendingComments.length > 0 || model.reviewSummary.trim().length > 0) {
+    const label = m(msg("Finish review"));
+    return Tooltip.Trigger(h, {
+      key: "finish-review",
+      label,
+      render: (trigger) =>
+        Button(h, {
+          element: trigger(h.button),
+          variant,
+          size: "xs",
+          onPress: Msg.RequestedFinishReviewFromGuide(),
+        }).children(
+          LucideIcon(h, MessageSquare, { size: 14 }),
+          h.span.class("@max-[30rem]/pr-header:sr-only").children(label),
+        ),
+    });
+  }
+  if (viewerReview === "approved" || model.approvedHead?.sha === headSha) {
+    const label = m(msg({ context: "review outcome" })`Approved`);
+    return Tooltip.Trigger(h, {
+      key: "approved",
+      label,
+      render: (trigger) =>
+        trigger(h.button.attr("type", "button"))
+          .class("inline-flex")
+          .children(
+            Badge(h, { variant: "success", size: "control" })
+              .attr("role", "img")
+              .attr("aria-label", label)
+              .children(
+                LucideIcon(h, Check, { size: 14 }),
+                h.span.class("@max-[30rem]/pr-header:hidden").children(label),
+              ),
+          ),
+    });
+  }
+  const pending = model.pending === "approve";
+  const armed = model.armed === APPROVE_ARM_KEY;
+  const approveLabel = m(msg({ context: "review verdict" })`Approve`);
+  const label = pending
+    ? m(msg("Approving..."))
+    : armed
+      ? m(msg("Confirm approve?"))
+      : approveLabel;
+  return Tooltip.Trigger(h, {
+    key: "approve",
+    label,
+    render: (trigger) =>
+      Button(h, {
+        element: trigger(h.button),
+        variant,
+        size: "xs",
+        disabled: model.pending !== null,
+        onPress: Msg.PressedApprove(),
+      })
+        .on("blur", () => (armed ? Msg.PressedCancelConfirm() : undefined))
+        .attr("aria-label", label)
+        .children(
+          LucideIcon(h, Check, { size: 14 }),
+          h.span
+            .class("grid", armed || pending ? "" : "@max-[30rem]/pr-header:hidden")
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class("invisible col-start-1 row-start-1")
+                .children(approveLabel),
+              h.span.class("col-start-1 row-start-1").children(label),
+            ),
+        ),
+  });
+}
 
 /** Closing the title editor gives focus back to its Edit title button, as apps/web's. */
 export const EditTitleButton = Html.ref("PullRequestEditTitle", "button");
@@ -996,6 +1110,7 @@ export function PullRequestDetailHeader(
       : actions,
     methods.length > 0,
   );
+  const viewerReview = viewerReviewOf(loaded);
   const menuActions = headerActions(
     model,
     detail,
@@ -1262,6 +1377,15 @@ export function PullRequestDetailHeader(
         stack !== null ? StackPopover(h, model, loaded, stack, m) : null,
         stack !== null ? StackPrimary(h, model, loaded, stack, m) : null,
         armedAlongside,
+        viewerReview !== null &&
+          ApproveControl(
+            h,
+            model,
+            m,
+            viewerReview,
+            detail.headSha ?? null,
+            !stackGate.ownsMerge && primaryKind !== "merge" && primaryKind !== "enable-auto-merge",
+          ),
         stackBlocked !== null && (primaryKind === "merge" || primaryKind === "enable-auto-merge")
           ? Tooltip.Trigger(h, {
               key: "merge-blocked",

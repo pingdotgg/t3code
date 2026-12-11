@@ -58,6 +58,7 @@ import {
   PullRequestDetailHeader,
   stackMergePlan,
   StackConfirmDialog,
+  APPROVE_ARM_KEY,
 } from "./PullRequestDetailHeader.ts";
 import { OpenExternal } from "./listShared.ts";
 import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
@@ -326,6 +327,7 @@ export const PullRequestDetailPanel = Html.component({
         pending: null,
         queuedCheckout: null,
         armed: null,
+        approvedHead: null,
         mergeMethod: null,
         stackOpen: false,
         stackConfirm: null,
@@ -493,6 +495,9 @@ export const PullRequestDetailPanel = Html.component({
           reactionPickerFor: null,
           ...(write._tag === "Comment" || write._tag === "CommentThenAction"
             ? { commentDraft: "" }
+            : {}),
+          ...(write._tag === "Review" && write.verdict === "approve"
+            ? { approvedHead: { sha: write.expectedHeadSha } }
             : {}),
           ...(write._tag === "Review"
             ? {
@@ -758,6 +763,22 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedCancelConfirm: ($) => $.evolve({ armed: null }),
+      PressedApprove: ($) => {
+        const detail = readOf($.queries)?.detail;
+        if (!detail || $.model.pending !== null) return $;
+        if ($.model.armed !== APPROVE_ARM_KEY) return $.evolve({ armed: APPROVE_ARM_KEY });
+        return $.evolve({ pending: "approve", armed: null, notice: null, writeError: null }).run(
+          WritePullRequest.make({
+            reference: $.props.reference,
+            write: PullRequestWrite.Review({
+              verdict: "approve",
+              body: "",
+              expectedHeadSha: detail.headSha ?? null,
+              comments: [],
+            }),
+          }),
+        );
+      },
       PressedUpdateBranch: ($, { method }) =>
         $.model.pending !== null
           ? $

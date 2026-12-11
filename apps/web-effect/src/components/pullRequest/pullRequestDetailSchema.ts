@@ -92,6 +92,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   /** A Check out picked while the detail loads, which runs once it arrives. */
   queuedCheckout: Schema.NullOr(Schema.Literals(["worktree", "local"])),
   armed: Schema.NullOr(Schema.String),
+  /** The head the viewer approved from the header, shown as approved until the head moves. */
+  approvedHead: Schema.NullOr(Schema.Struct({ sha: Schema.NullOr(Schema.String) })),
   mergeMethod: Schema.NullOr(PullRequestMergeMethod),
   stackOpen: Schema.Boolean,
   /** The stack action waiting on its confirm dialog, which lists the layers it lands. */
@@ -169,6 +171,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   /** `primary`: the header's main button, which arms apart from the menu's same action. */
   PressedAction: { action: PullRequestAction, primary: Schema.optional(Schema.Boolean) },
   PressedCancelConfirm: {},
+  /** apps/web's header Approve: the first press arms it, the second approves. */
+  PressedApprove: {},
   PressedUpdateBranch: { method: Schema.Literals(["merge", "rebase"]) },
   RequestedOpenHeaderMenu: { menu: Schema.Literals(["actions", "checkout", "freshness"]) },
   RequestedCloseHeaderMenu: {},
