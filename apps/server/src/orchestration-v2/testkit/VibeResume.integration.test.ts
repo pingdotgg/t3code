@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -10,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { runOrchestratorV2Scenario } from "./OrchestratorScenario.ts";
@@ -80,7 +80,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       ).pipe(
         Layer.provide(TestProviderHost.layer()),
         Layer.provide(
-          Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, IdAllocator.layer),
+          Layer.mergeAll(NodeServices.layer, IdAllocator.layer).pipe(
+            Layer.provideMerge(NodeCrypto.layerSecureRandom),
+          ),
         ),
       );
       const result = yield* runOrchestratorV2Scenario({ ...scenario, name }).pipe(
@@ -97,7 +99,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, IdAllocator.layer),
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer).pipe(
+          Layer.provideMerge(NodeCrypto.layerSecureRandom),
+        ),
       ),
     ),
 );
