@@ -157,6 +157,41 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect("stores a tool result owed to a completed root turn without holding focus", () => {
+    const t1 = Thread.ref("owed-tool-result");
+    const exportCall = (output: string) =>
+      Provider.turnItem(t1, {
+        id: "export-call",
+        type: "dynamic_tool",
+        status: "completed",
+        toolName: "mcp__files__export",
+        input: {},
+        output,
+      });
+    return story(
+      Story.runningTurn(t1, "export the files in the background"),
+      Story.emit(exportCall("Running.")),
+      Story.emit(Provider.ingestionHold(t1, "held")),
+      Story.browserFocus(t1, true),
+
+      // The owed result is not agent activity, so the tab is released with the root.
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+      Story.browserFocus(t1, false),
+
+      // The run still reads, so the result lands on the call the root made.
+      Story.emit(exportCall("Exported 8 files.")),
+
+      // Once the result is delivered the run stops reading, so a later update changes nothing.
+      Story.emit(Provider.ingestionHold(t1, "released")),
+      Story.emit(Provider.noWait(exportCall("Exported 9 files."))),
+      Story.projection(t1, (p) => {
+        const call = p.turnItems.find((item) => item.id === "export-call");
+        assert.equal(call?.type === "dynamic_tool" ? call.output : undefined, "Exported 8 files.");
+      }),
+    );
+  });
+
   it.effect("settles a run's native children when a workspace handoff ends its root turn", () => {
     const parent = Thread.ref("handoff-parent");
     const child = Thread.ref("handoff-child");
