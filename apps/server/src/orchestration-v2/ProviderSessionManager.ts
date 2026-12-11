@@ -1,5 +1,7 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -274,7 +276,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
-    readonly prewarmProviderThreadId?: ProviderThreadId;
+    readonly prewarmSnapshot?: OrchestrationV2AppThread;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
@@ -3549,7 +3551,7 @@ export const layerWithOptions = (
           yield* manager.open({
             threadId,
             providerSessionId,
-            prewarmProviderThreadId: providerThread.id,
+            prewarmSnapshot: thread,
             modelSelection: thread.modelSelection,
             runtimePolicy: yield* runtimePolicy.value.resolve({
               thread,
@@ -3582,6 +3584,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const { prewarmSnapshot } = input;
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3603,7 +3606,7 @@ export const layerWithOptions = (
                 expectedDriver: input.expectedDriver,
               };
               if (existing !== undefined) {
-                if (input.prewarmProviderThreadId !== undefined) return existing.exposedRuntime;
+                if (prewarmSnapshot !== undefined) return existing.exposedRuntime;
                 yield* checkDriver(target, existing.runtime.driver);
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
@@ -3634,9 +3637,17 @@ export const layerWithOptions = (
                   });
                 }
                 if (
-                  input.prewarmProviderThreadId !== undefined &&
-                  (thread?.activeProviderThreadId !== input.prewarmProviderThreadId ||
-                    thread.modelSelection.instanceId !== target.instanceId ||
+                  prewarmSnapshot !== undefined &&
+                  (thread?.activeProviderThreadId !== prewarmSnapshot.activeProviderThreadId ||
+                    thread.projectId !== prewarmSnapshot.projectId ||
+                    thread.worktreePath !== prewarmSnapshot.worktreePath ||
+                    thread.runtimeMode !== prewarmSnapshot.runtimeMode ||
+                    thread.interactionMode !== prewarmSnapshot.interactionMode ||
+                    !modelSelectionsEqual(thread.modelSelection, prewarmSnapshot.modelSelection) ||
+                    !threadToolOverridesEqual(
+                      thread.toolOverrides,
+                      prewarmSnapshot.toolOverrides,
+                    ) ||
                     thread.archivedAt !== null ||
                     thread.handoff?.state === "departing" ||
                     thread.handoff?.state === "departed")
@@ -3647,12 +3658,12 @@ export const layerWithOptions = (
                   });
                 }
               });
-              // A provider switch can commit during policy resolution or adapter startup.
+              // Thread settings can change during policy resolution or adapter startup.
               // Guard credential rotation and attachment separately so startup never holds the lock.
               const prepare = prepareMcpSession(input.threadId, target.instanceId).pipe(
                 Effect.tap(() => agentScope.clear(input.threadId)),
               );
-              const prepared = yield* input.prewarmProviderThreadId === undefined
+              const prepared = yield* prewarmSnapshot === undefined
                 ? prepare
                 : withActivityError(
                     input.providerSessionId,
@@ -3787,7 +3798,7 @@ export const layerWithOptions = (
                 // Release on interruption too; no event pump or idle timer exists to clean up yet.
                 Effect.onError((cause) =>
                   releaseEntry(
-                    Cause.hasInterruptsOnly(cause) || input.prewarmProviderThreadId !== undefined
+                    Cause.hasInterruptsOnly(cause) || prewarmSnapshot !== undefined
                       ? {
                           providerSessionId: input.providerSessionId,
                           reason: "manual_shutdown",

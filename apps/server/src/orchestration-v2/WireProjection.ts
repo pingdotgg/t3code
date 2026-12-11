@@ -403,26 +403,32 @@ export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): Orches
     const creates = sourceControlDefinitions.definitions.some((definition) =>
       definition.changeRequestCreateCommand?.test(item.input),
     );
-    const urlBudget = creates ? 8192 : 0;
-    const tailBudget = MAX_ON_DEMAND_BYTES - urlBudget;
+    let urls = "";
+    let tailBudget = MAX_ON_DEMAND_BYTES;
+    if (creates) {
+      for (const match of output.matchAll(CHANGE_REQUEST_URL_LINE)) {
+        const url = match[1]!;
+        if (sourceControlDefinitions.parseChangeRequestUrl(url) === null) continue;
+        if (
+          output.length - match.index <= tailBudget &&
+          Buffer.byteLength(output.slice(match.index)) <= tailBudget
+        ) {
+          break;
+        }
+        const size = Buffer.byteLength(url) + 1;
+        if (MAX_ON_DEMAND_BYTES - tailBudget + size > 8192) break;
+        urls += url + "\n";
+        tailBudget -= size;
+      }
+    }
     const bytes = Buffer.from(output.slice(-tailBudget), "utf8");
     let start = bytes.length - tailBudget;
     // Skip only continuation bytes of a split UTF-8 character, keeping literal replacement characters.
     while ((bytes[start]! & 0xc0) === 0x80) start++;
     const tail = bytes.toString("utf8", start);
-    // Start on a whole line when one is near, so a split character or escape sequence is dropped.
-    const newline = tail.indexOf("\n");
+    // Drop a partial first line only when the next line starts nearby.
+    const newline = output[output.length - tail.length - 1] === "\n" ? -1 : tail.indexOf("\n");
     const lines = newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail;
-    let urls = "";
-    if (creates) {
-      for (const match of output.matchAll(CHANGE_REQUEST_URL_LINE)) {
-        if (match.index >= output.length - lines.length) break;
-        const url = match[1]!;
-        if (sourceControlDefinitions.parseChangeRequestUrl(url) === null) continue;
-        if (Buffer.byteLength(urls) + Buffer.byteLength(url) + 1 > urlBudget) break;
-        urls += url + "\n";
-      }
-    }
     // The cut can drop a leading failure message that the wire projection reads.
     const failed = commandIndicatesFailure(item);
     return {
@@ -440,7 +446,12 @@ export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): Orches
     MCP_APP_OUTPUT_KEY in output &&
     readMcpAppReference(output[MCP_APP_OUTPUT_KEY])
   ) {
-    const result = boundStoredToolResult(output.result, item.toolName);
+    const overhead = Buffer.byteLength(JSON.stringify({ ...output, result: "" })) - 2;
+    const result = boundStoredToolResult(
+      output.result,
+      item.toolName,
+      MAX_ON_DEMAND_BYTES - overhead,
+    );
     return result === output.result ? item : { ...item, output: { ...output, result } };
   }
   const bounded = boundStoredToolResult(output, item.toolName);
@@ -448,9 +459,13 @@ export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): Orches
 }
 
 /** Keeps the failure flag, compact metadata, and served images that the timeline reads. */
-function boundStoredToolResult(output: unknown, toolName?: string | null): unknown {
+function boundStoredToolResult(
+  output: unknown,
+  toolName?: string | null,
+  maxBytes = MAX_ON_DEMAND_BYTES,
+): unknown {
   const omitted = omitToolOutputImageData(output);
-  const bounded = boundDynamicValue(omitted);
+  const bounded = boundDynamicValue(omitted, maxBytes);
   if (bounded === omitted || typeof bounded !== "string") return output;
   const { isError, ...structuredContent } = compactDynamicToolOutput(output, toolName) ?? {};
   const images = toolOutputImageBlocks(output);
@@ -466,7 +481,7 @@ function boundStoredToolResult(output: unknown, toolName?: string | null): unkno
   };
   // The empty text field already accounts for the quotes. Image bytes are served separately.
   const overhead = Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result))) - 2;
-  block.text = boundJsonText(bounded, MAX_ON_DEMAND_BYTES - overhead);
+  block.text = boundJsonText(bounded, maxBytes - overhead);
   return result;
 }
 
@@ -643,16 +658,16 @@ function boundJsonText(value: string, maxBytes = MAX_ON_DEMAND_BYTES): string {
   return "";
 }
 
-function boundDynamicValue(value: unknown): unknown {
+function boundDynamicValue(value: unknown, maxBytes = MAX_ON_DEMAND_BYTES): unknown {
   if (value === undefined) return value;
-  if (typeof value === "string") return boundJsonText(value);
+  if (typeof value === "string") return boundJsonText(value, maxBytes);
   let json: string;
   try {
     json = JSON.stringify(value) ?? String(value);
   } catch {
     return "Unserializable tool value";
   }
-  return Buffer.byteLength(json, "utf8") <= MAX_ON_DEMAND_BYTES ? value : boundJsonText(json);
+  return Buffer.byteLength(json, "utf8") <= maxBytes ? value : boundJsonText(json, maxBytes);
 }
 
 /** Preserve ordered image markers in truncated output so clients can load images by index. */
