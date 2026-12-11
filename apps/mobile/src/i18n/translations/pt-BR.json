@@ -76,6 +76,11 @@
   "d203713c8ff65b1e": "PRs",
   "307416b42698c471": "Issues",
   "9549028c19657d3b": "Workflow",
+  "875130258f1dc96e": [
+    "Não foi possível enviar '",
+    ["name"],
+    "'. Verifique a conexão e tente novamente."
+  ],
   "f080d6e3b4b5fd44": ["Remova anexos até restarem no máximo ", ["max"], "."],
   "35325225704f953e": "Tente novamente ou remova o anexo com falha",
   "3b7e9f240a52a34f": "Este servidor não aceita envio de imagens.",
@@ -2412,8 +2417,6 @@
   "7649181bd2173f19": "Automático",
   "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
-  "1c1929d5704758d3": "Ambientes vinculados",
-  "c7bf5f50c9f01bd4": "Permite que os agentes de uma máquina trabalhem nas suas outras máquinas, e os delas nela. Ative em cada máquina. Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
@@ -2477,6 +2480,7 @@
   ],
   "63b1d0d5fac389c6": "Live Activities indisponíveis",
   "afe11ecd36dac56f": "Não foi possível ativar as atualizações de atividade dos agentes.",
+  "d54834c9ff78cc32": "Não foi possível desativar as atualizações de atividade dos agentes.",
   "8550992440d452e9": "Live Updates dos agentes",
   "6d63f6013a39f986": "Atividade dos agentes em andamento",
   "776b65760a83bf16": "Atualizações de Live Activity",
@@ -3155,7 +3159,6 @@
   "a30f97d7f85ecb99": "Selected",
   "de8c535b20542f32": "Esquecer",
   "c067130b3f0daf9d": ["Esquecer ", ["title"]],
-  "4c038f36c3acf7ca": ["Método em ", ["environment"]],
   "7fd64dbb5d3ef423": "Provedor na nuvem",
   "bd9f90b23eb90dc2": "Usar sua própria chave de API",
   "f524249a7d244eac": "Transcrever em",
@@ -3173,7 +3176,18 @@
     " nos Ajustes para usar a entrada de voz."
   ],
   "71ed2e273170fb9a": "Permitir acesso ao microfone",
-  "8826d571202a4a94": "Ordem de preferência",
+  "caba0d2991f8a230": "Avançado",
+  "9915f362476c5c3d": ["Pronto em ", ["environment"]],
+  "44393bcb4395f090": ["Recomendado para ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modelos",
+  "bc80ec6e30170e5f": "Transcrição no dispositivo",
+  "5d91deb6e6c5cb88": "Pronto",
+  "b4239818d2052662": "Indisponível neste dispositivo",
+  "e88db7d860006478": "Modelos, provedores na nuvem e microfones",
+  "514df1d43762b1f4": "Escolha um ambiente em Transcrever em para gerenciar os modelos e o provedor na nuvem dele.",
+  "5e35e364facce359": "Microfones",
+  "19263db00cd9f2e1": "Modelos, provedores na nuvem, microfones e leitura em voz alta",
+  "488fc9e2bd5323f0": ["Baixar ", ["model"]],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
   "9eb02ae37e08e478": [
@@ -3471,6 +3485,7 @@
   "13f7bdd4cffdd47c": "Modelo indisponível. Abra as configurações de modelo.",
   "d718fdf33b5ef28a": "Sua próxima mensagem inicia uma sessão nova. O agente não verá as mensagens anteriores desta thread.",
   "4fd2650e76e97386": "Transcrevendo",
+  "771962ef67527f6f": "Espaço para usar",
   "59d08d0655f9c685": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
   "0fd616f271df36e3": "aberto",
   "d373676784a91203": "fechado",
@@ -3594,6 +3609,11 @@
   "46537f0d9f731ba8": "Não foi possível abrir a página de login.",
   "26b95e1b582381ed": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "08ace06c89b1257e": "Concluir login",
+  "702686f194689cec": "Não perguntar novamente",
+  "688280f8a1e75025": "Desativar",
+  "6a8ce5846e51d3bd": ["Desativar ", ["server"], " para os agentes no T3 Code"],
+  "2f534072153fe558": "Desativado",
+  "a10f79215faceff5": [["preview"], ", desativado"],
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Esta conexão não consegue ler arquivos do host. Pareie novamente com um novo link para vê-lo.",
   "bd07c6957afd1119": "Não foi possível carregar o trabalho do subagente.",
@@ -3669,7 +3689,6 @@
   "dbdf2bf688ab29ef": "Parar",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
-  "db457aeeb32629cc": "Nenhum agente neste turno.",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarefa em segundo plano",
@@ -7291,6 +7310,7 @@
   "52b4d993806cfd39": ["Este navegador não consegue decodificar ", ["codec"], "."],
   "76db937530aeb1a3": ["Decodificador de vídeo: ", ["message"]],
   "9689a1f05388dacc": "Este navegador não consegue reproduzir o stream WebRTC deste dispositivo.",
+  "fb333d76045b519b": "Este dispositivo não está mais disponível. Abra-o novamente para continuar.",
   "a39d28427152ff07": "Este Device Hub não fornece feeds fixos das telas do Duo.",
   "f87190afbed03e8a": "O stream do dispositivo parou de receber vídeo. Reconectando…",
   "734a300760368b8c": [
@@ -8008,7 +8028,6 @@
   "a1dbcb6bfbe48af8": ["Não foi possível enviar o feedback para a OpenAI.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1min",
   "99176868269d7231": "Mais",
-  "d45dc451f6f567a2": "Organizar",
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Reabrir",
   "1fd83569bffef27c": "Cancelar adiamento",
@@ -8260,7 +8279,6 @@
   "8596c2ed86e11334": "Resposta inválida do stream de fala.",
   "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
-  "83d4b58f3b272668": "As gravações de voz são limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
   "35bce3e0c031e2f9": "Falha ao compactar o contexto",
@@ -10061,6 +10079,7 @@
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "min ", ["seconds"], "s"],
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID ou link",
   "b6696b946a92478c": [["name"], " (setup, ao concluir)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -12098,6 +12117,8 @@
   "0a70d902051d79b2": "Limpar pesquisa de modelos",
   "e72fc91d7b66d8a9": "Nenhum modelo corresponde",
   "855412abbed9880e": "Nenhum modelo de transcrição",
+  "45ec8af7ad5160ba": "Não foi possível carregar os modelos de transcrição",
+  "7ee572efc5170f66": [["environment"], " não retornou a lista de modelos."],
   "bdd86981622f76e5": "Tente outro nome ou idioma.",
   "53a5d4ef64195bf9": [["environment"], " não tem modelos para listar."],
   "dc16fc958b82f0b8": [
@@ -12185,6 +12206,9 @@
   "5e1c8b8b6c8dc95c": "microfone preferido",
   "344f18b7e0c9de55": "ordem dos microfones",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "ler em voz alta",
+  "546215171deda60b": "texto para fala",
+  "2146c98fa97a90de": "provedor de voz",
   "dc845cca193227bc": "projetos fixados",
   "4152826c1131416d": "tradução",
   "ecda66e1e997fa4d": "inglês",
@@ -12602,7 +12626,6 @@
     "Abre uma visualização somente leitura da thread deste agente em ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Nenhum agente neste turno.",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "667bf02685203ecc": "Fechar organização de threads",
@@ -13275,6 +13298,7 @@
   "e530f384a0d19632": "Cancelar ditado",
   "f03e8cc5b9869a42": "Concluir ditado",
   "27462e1470f4846e": "Preparando a entrada de voz",
+  "af3f008d527296eb": "Parar a entrada de voz",
   "90a904efa41ed1d8": "Abrir configurações do microfone",
   "7b24d6356be51736": "Iniciar ditado",
   "28e0e9951a3121ab": [["status"], ", ditando em ", ["destination"]],
@@ -13569,6 +13593,8 @@
   "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
+  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
+  "2f50aa20dc2b1bf0": "Grupos de threads",
   "d8869422c5aa73ba": "barra lateral sem graça",
   "389e6062b31e2e28": "agrupar por projeto",
   "d9de4536f5f3e2f0": "pastas de projeto",
@@ -13586,6 +13612,73 @@
   "f505b62311ba6476": "Outros ambientes",
   "3b4b7b3a42fdd919": ["Desafixar ", ["title"]],
   "d026e4c5624bd14c": ["Fixar ", ["title"]],
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "2c0262f6931c8c4d": ["O T3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
+  "96b19540d3b0d48b": "O T3 Connect rejeitou a prova de login deste dispositivo",
+  "133b5b6c6db541b9": ["O T3 Code em ", ["host"], " rejeitou a prova de login deste dispositivo"],
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
+  "f121312ffb55e385": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Tente novamente ou aprove este dispositivo novamente em ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Tente novamente. Se continuar falhando, saia do T3 Connect e faça login novamente.",
+  "f6b8265f592c9ff9": [
+    "Tente novamente. Se continuar falhando, verifique qualquer proxy entre este dispositivo e ",
+    ["host"],
+    " ou pareie este dispositivo novamente."
+  ],
+  "cfce15ec99663778": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
+  ],
+  "a424fe10a4cfed9d": [
+    "O T3 Code em ",
+    ["host"],
+    " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "efe351f7ec99eea8": "Não foi possível ler esta resposta.",
   "15dd6ee655517763": "Não foi possível retomar a leitura.",
   "a64fc1719e73c34e": "Ler a partir daqui",
@@ -13891,5 +13984,145 @@
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
+  "a00650204a67f954": "Só é possível parear diretamente um endereço encontrado pelo T3 Connect.",
+  "3706b4712aa54731": "Conecte-se a este ambiente antes de parear diretamente.",
+  "19ec7f443ee94399": "Atualize o T3 Code neste ambiente para parear diretamente.",
+  "2f27f3ecb9bf8c15": ["O ambiente não conseguiu emitir um código de pareamento: ", ["cause"]],
+  "fdf05ae83a79abfe": "Este ambiente não está mais salvo.",
+  "515cd49a93147b17": "Este dispositivo não conseguiu assinar a solicitação de pareamento.",
+  "e0714695efb14842": "encontrado automaticamente",
+  "ef47854ab3206640": "Pareando…",
+  "38d7dab5d4d934bd": "Parear diretamente",
+  "4d46008614db6682": "Conecte-se a este ambiente pelo T3 Connect antes de parear diretamente.",
+  "392aee0f679754d8": "Você saiu do T3 Connect durante o pareamento.",
+  "7277ba8fdbec9bf4": "pareado diretamente",
+  "e5b172ccc7d67441": "Pareado diretamente",
+  "58e50732a57c3e94": "Removido quando você sai do T3 Connect ou troca de conta.",
+  "5a6ecd53c23f1ef1": [["address"], " · pareado diretamente"],
+  "d26940b4c84bc412": "Não foi possível parear diretamente",
+  "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
+  "20102b1884591f73": "Nenhum agente ainda",
+  "c3a48b9bbe9004ae": "Mostrar uso consumido",
+  "9fb5b0ab2b41bf4d": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "usado"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado"
+  ],
+  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], "% usado"],
+  "97ae0f5d60afd341": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["timeLeft"],
+    "% da janela restante"
+  ],
+  "9bf9b364249a5911": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de redefinição guardado"],
+        "other": [["credits"], " créditos de redefinição guardados"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de redefinição guardado"],
+        "other": [["credits"], " créditos de redefinição guardados"]
+      }
+    ]
+  ],
+  "1eeeba74738311e6": "mostrar uso consumido",
+  "772245fdd12318ab": "barras de uso",
+  "71c594e13438765f": "direção da barra",
+  "24c14f913d529100": "usado",
+  "5850f79d2878dffd": "restante",
+  "60c30249e2f08911": "cota",
+  "d3763974939986f2": "porcentagem",
+  "0f31682a17c49180": [["used"], "% usado"],
+  "c7f781342da64658": ["Ritmo constante: ", ["elapsed"], "% usado até agora"],
+  "7a394a97cf7b831e": "usado",
+  "e38451cf750023a4": [
+    "Ritmo uniforme: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado até agora"
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+    ]
+  ],
+  "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
+  "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
+  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desativado neste app."],
+  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
+  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
+  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "c582e63ceef6b938": "Script de verificação (opcional)",
+  "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }

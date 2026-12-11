@@ -79,6 +79,11 @@
   "d203713c8ff65b1e": "PRs",
   "307416b42698c471": "Issues",
   "9549028c19657d3b": "Workflow",
+  "875130258f1dc96e": [
+    "„",
+    ["name"],
+    "“ konnte nicht hochgeladen werden. Prüfe die Verbindung und versuche es erneut."
+  ],
   "f080d6e3b4b5fd44": ["Entferne Anhänge, bis es höchstens ", ["max"], " sind."],
   "35325225704f953e": "Fehlgeschlagenen Anhang erneut versuchen oder entfernen",
   "3b7e9f240a52a34f": "Dieser Server unterstützt keine Bild-Uploads.",
@@ -2378,8 +2383,6 @@
   "7649181bd2173f19": "Automatisch",
   "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
-  "1c1929d5704758d3": "Verknüpfte Umgebungen",
-  "c7bf5f50c9f01bd4": "Lass Agenten auf einem Rechner auf deinen anderen Rechnern arbeiten und deren Agenten auf ihm. Schalte es für jeden Rechner ein. Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
@@ -2443,6 +2446,7 @@
   ],
   "63b1d0d5fac389c6": "Live-Aktivitäten nicht verfügbar",
   "afe11ecd36dac56f": "Updates zur Agentenaktivität konnten nicht aktiviert werden.",
+  "d54834c9ff78cc32": "Updates zur Agentenaktivität konnten nicht deaktiviert werden.",
   "8550992440d452e9": "Live-Updates der Agenten",
   "6d63f6013a39f986": "Laufende Agentenaktivität",
   "776b65760a83bf16": "Live-Aktivitäten-Updates",
@@ -3133,7 +3137,6 @@
   "a30f97d7f85ecb99": "Selected",
   "de8c535b20542f32": "Vergessen",
   "c067130b3f0daf9d": [["title"], " vergessen"],
-  "4c038f36c3acf7ca": ["Methode auf ", ["environment"]],
   "7fd64dbb5d3ef423": "Cloud-Anbieter",
   "bd9f90b23eb90dc2": "Eigenen API-Schlüssel verwenden",
   "f524249a7d244eac": "Transkribieren auf",
@@ -3151,7 +3154,18 @@
     " in den Einstellungen ein, um die Spracheingabe zu nutzen."
   ],
   "71ed2e273170fb9a": "Mikrofonzugriff erlauben",
-  "8826d571202a4a94": "Bevorzugte Reihenfolge",
+  "caba0d2991f8a230": "Erweitert",
+  "9915f362476c5c3d": ["Bereit auf ", ["environment"]],
+  "44393bcb4395f090": ["Empfohlen für ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modelle",
+  "bc80ec6e30170e5f": "Transkription auf dem Gerät",
+  "5d91deb6e6c5cb88": "Bereit",
+  "b4239818d2052662": "Auf diesem Gerät nicht verfügbar",
+  "e88db7d860006478": "Modelle, Cloud-Anbieter und Mikrofone",
+  "514df1d43762b1f4": "Wähle unter „Transkribieren auf“ eine Umgebung, um ihre Modelle und ihren Cloud-Anbieter zu verwalten.",
+  "5e35e364facce359": "Mikrofone",
+  "19263db00cd9f2e1": "Modelle, Cloud-Anbieter, Mikrofone und Vorlesen",
+  "488fc9e2bd5323f0": [["model"], " herunterladen"],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
   "9eb02ae37e08e478": [
@@ -3452,6 +3466,7 @@
   "13f7bdd4cffdd47c": "Modell nicht verfügbar. Modelleinstellungen öffnen.",
   "d718fdf33b5ef28a": "Deine nächste Nachricht startet eine neue Sitzung. Der Agent sieht frühere Nachrichten in diesem Thread nicht.",
   "4fd2650e76e97386": "Wird transkribiert",
+  "771962ef67527f6f": "Leertaste zum Übernehmen",
   "59d08d0655f9c685": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
   "0fd616f271df36e3": "offen",
   "d373676784a91203": "geschlossen",
@@ -3575,6 +3590,11 @@
   "46537f0d9f731ba8": "Die Anmeldeseite konnte nicht geöffnet werden.",
   "26b95e1b582381ed": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "08ace06c89b1257e": "Anmeldung abschließen",
+  "702686f194689cec": "Nicht mehr fragen",
+  "688280f8a1e75025": "Deaktivieren",
+  "6a8ce5846e51d3bd": [["server"], " für Agenten in T3 Code deaktivieren"],
+  "2f534072153fe558": "Deaktiviert",
+  "a10f79215faceff5": [["preview"], ", deaktiviert"],
   "9fe86c1eda93d28b": ["Bild nicht verfügbar. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Diese Verbindung kann keine Dateien des Hosts lesen. Kopple erneut mit einem neuen Link, um sie anzuzeigen.",
   "bd07c6957afd1119": "Arbeit des Subagenten konnte nicht geladen werden.",
@@ -3650,7 +3670,6 @@
   "dbdf2bf688ab29ef": "Stoppen",
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
-  "db457aeeb32629cc": "Keine Agenten in dieser Runde.",
   "c0ba1ec68e4e3faf": "Befehl",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Hintergrundaufgabe",
@@ -7303,6 +7322,7 @@
   "52b4d993806cfd39": ["Dieser Browser kann ", ["codec"], " nicht decodieren."],
   "76db937530aeb1a3": ["Videodecoder: ", ["message"]],
   "9689a1f05388dacc": "Dieser Browser kann den WebRTC-Stream dieses Geräts nicht abspielen.",
+  "fb333d76045b519b": "Dieses Gerät ist nicht mehr verfügbar. Öffne es erneut, um fortzufahren.",
   "a39d28427152ff07": "Dieser Device Hub stellt keine festen Duo-Display-Feeds bereit.",
   "f87190afbed03e8a": "Der Gerätestream empfängt kein Video mehr. Verbinde neu…",
   "734a300760368b8c": [
@@ -8027,7 +8047,6 @@
   "a1dbcb6bfbe48af8": ["Feedback konnte nicht an OpenAI gesendet werden.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1 Min.",
   "99176868269d7231": "Mehr",
-  "d45dc451f6f567a2": "Anordnen",
   "9d8419ae066f8832": "Neu anordnen",
   "912fa18b4e5bb780": "Erledigt aufheben",
   "1fd83569bffef27c": "Zurückstellen aufheben",
@@ -8275,7 +8294,6 @@
   "8596c2ed86e11334": "Ungültige Antwort des Sprachstreams.",
   "f821e2d5a7b9f13b": "Die Sprachverbindung wurde getrennt. Bitte nimm erneut auf.",
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
-  "83d4b58f3b272668": "Sprachaufnahmen sind auf fünf Minuten begrenzt.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
@@ -10100,6 +10118,7 @@
   "69643c4709fff61e": [["hours"], " Std. ", ["minutes"], " Min. ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID oder Link",
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
@@ -12140,6 +12159,8 @@
   "0a70d902051d79b2": "Modellsuche leeren",
   "e72fc91d7b66d8a9": "Keine passenden Modelle",
   "855412abbed9880e": "Keine Transkriptionsmodelle",
+  "45ec8af7ad5160ba": "Transkriptionsmodelle konnten nicht geladen werden",
+  "7ee572efc5170f66": [["environment"], " hat seine Modellliste nicht zurückgegeben."],
   "bdd86981622f76e5": "Versuch einen anderen Namen oder eine andere Sprache.",
   "53a5d4ef64195bf9": [["environment"], " hat keine Modelle zum Auflisten."],
   "dc16fc958b82f0b8": [
@@ -12227,6 +12248,9 @@
   "5e1c8b8b6c8dc95c": "bevorzugtes mikrofon",
   "344f18b7e0c9de55": "mikrofonreihenfolge",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "vorlesen",
+  "546215171deda60b": "sprachausgabe",
+  "2146c98fa97a90de": "sprachanbieter",
   "dc845cca193227bc": "angeheftete projekte",
   "4152826c1131416d": "übersetzung",
   "ecda66e1e997fa4d": "englisch",
@@ -12644,7 +12668,6 @@
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Keine Agenten in dieser Runde.",
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",
@@ -13322,6 +13345,7 @@
   "e530f384a0d19632": "Diktieren abbrechen",
   "f03e8cc5b9869a42": "Diktieren beenden",
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
+  "af3f008d527296eb": "Spracheingabe stoppen",
   "90a904efa41ed1d8": "Mikrofoneinstellungen öffnen",
   "7b24d6356be51736": "Diktieren starten",
   "28e0e9951a3121ab": [["status"], ", Diktieren in ", ["destination"]],
@@ -13619,6 +13643,8 @@
   "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
+  "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d8869422c5aa73ba": "schlichte Seitenleiste",
   "389e6062b31e2e28": "nach Projekt gruppieren",
   "d9de4536f5f3e2f0": "Projektordner",
@@ -13636,6 +13662,77 @@
   "f505b62311ba6476": "Andere Umgebungen",
   "3b4b7b3a42fdd919": [["title"], " loslösen"],
   "d026e4c5624bd14c": [["title"], " anheften"],
+  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
+  "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
+  "133b5b6c6db541b9": [
+    "T3 Code auf ",
+    ["host"],
+    " hat den Anmeldenachweis dieses Geräts abgelehnt"
+  ],
+  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
+  "f121312ffb55e385": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "296de0abdaad2844": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Versuche es erneut oder genehmige dieses Gerät auf ",
+    ["host"],
+    " erneut."
+  ],
+  "f74bda2f439dc17e": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Prüfe, ob ein Reverse-Proxy vor ",
+    ["host"],
+    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Versuche es erneut. Wenn es weiterhin fehlschlägt, melde dich bei T3 Connect ab und wieder an.",
+  "f6b8265f592c9ff9": [
+    "Versuche es erneut. Wenn es weiterhin fehlschlägt, prüfe eventuelle Proxys zwischen diesem Gerät und ",
+    ["host"],
+    " oder kopple dieses Gerät erneut."
+  ],
+  "cfce15ec99663778": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "be9c037310085460": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
+    ["host"],
+    ", der die benötigten Berechtigungen enthält."
+  ],
+  "a424fe10a4cfed9d": [
+    "T3 Code auf ",
+    ["host"],
+    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
+  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
+  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
+  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
+  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
   "15dd6ee655517763": "Wiedergabe konnte nicht fortgesetzt werden.",
   "a64fc1719e73c34e": "Ab hier vorlesen",
@@ -13941,5 +14038,145 @@
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "a00650204a67f954": "Nur eine Adresse, die T3 Connect gefunden hat, kann direkt gekoppelt werden.",
+  "3706b4712aa54731": "Verbinde dich mit dieser Umgebung, bevor du direkt koppelst.",
+  "19ec7f443ee94399": "Aktualisiere T3 Code in dieser Umgebung, um direkt zu koppeln.",
+  "2f27f3ecb9bf8c15": ["Die Umgebung konnte keinen Kopplungscode ausstellen: ", ["cause"]],
+  "fdf05ae83a79abfe": "Diese Umgebung ist nicht mehr gespeichert.",
+  "515cd49a93147b17": "Dieses Gerät konnte die Kopplungsanfrage nicht signieren.",
+  "e0714695efb14842": "automatisch gefunden",
+  "ef47854ab3206640": "Wird gekoppelt…",
+  "38d7dab5d4d934bd": "Direkt koppeln",
+  "4d46008614db6682": "Verbinde dich über T3 Connect mit dieser Umgebung, bevor du direkt koppelst.",
+  "392aee0f679754d8": "Du hast dich während der Kopplung von T3 Connect abgemeldet.",
+  "7277ba8fdbec9bf4": "direkt gekoppelt",
+  "e5b172ccc7d67441": "Direkt gekoppelt",
+  "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
+  "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
+  "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
+  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
+  "20102b1884591f73": "Noch keine Agenten",
+  "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
+  "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "verbraucht"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% verbraucht"
+  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % verbraucht"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
+  "1eeeba74738311e6": "verbrauchte nutzung anzeigen",
+  "772245fdd12318ab": "nutzungsbalken",
+  "71c594e13438765f": "balkenrichtung",
+  "24c14f913d529100": "verbraucht",
+  "5850f79d2878dffd": "übrig",
+  "60c30249e2f08911": "kontingent",
+  "d3763974939986f2": "prozent",
+  "0f31682a17c49180": [["used"], " % verbraucht"],
+  "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
+  "7a394a97cf7b831e": "verbraucht",
+  "e38451cf750023a4": [
+    "Gleichmäßiges Tempo: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % sollten jetzt verbraucht sein"
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
+  ],
+  "ed38905fcb789a13": [
+    "Deine Sitzung auf ",
+    ["targetName"],
+    " kann keine Kopplungscodes erstellen."
+  ],
+  "1ea17acfdb86b419": "Stattdessen einen Kopplungscode verwenden",
+  "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
+  "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
+  "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
+  "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
+  "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
+  "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
+  "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "c582e63ceef6b938": "Gate-Skript (optional)",
+  "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "41c31c6ea26aba37": "Organisieren",
+  "cdba86ce40c29852": "Übergeben"
 }

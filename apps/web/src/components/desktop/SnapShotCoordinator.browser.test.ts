@@ -1,8 +1,27 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type DesktopBridge, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type DesktopBridge,
+  type DesktopSnapShotEvent,
+  type DesktopSnapShotId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { hydrateImagesFromPersisted, useComposerDraftStore } from "../../composerDraftStore";
+import { act, render, stubGlobal } from "../../../test/render";
+import {
+  DraftId,
+  hydrateImagesFromPersisted,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../../hooks/useSettings";
 import {
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
@@ -11,6 +30,7 @@ import {
   deliverSnapShot,
   resolveSnapShotAttachmentTarget,
   resolveSnapShotDeliveryTarget,
+  SnapShotCoordinator,
 } from "./SnapShotCoordinator";
 import {
   beginSnapShotAnimation,
@@ -71,8 +91,9 @@ describe("open question delivery", () => {
     id: "12345678-1234-1234-1234-123456789abc",
     name: "window.png",
     mimeType: "image/png" as const,
-    sizeBytes: 3,
-    dataUrl: "data:image/png;base64,AQID",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
     source: {
       kind: "snap-shot" as const,
       capturedAt: "2026-09-01T00:00:00.000Z",
@@ -118,8 +139,9 @@ describe("durable snapshot delivery", () => {
         id: "12345678-1234-1234-1234-123456789abc",
         name: "window.png",
         mimeType: "image/png" as const,
-        sizeBytes: 3,
-        dataUrl: "data:image/png;base64,AQID",
+        sizeBytes: 68,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
         source: {
           kind: "snap-shot" as const,
           capturedAt: "2026-09-01T00:00:00.000Z",
@@ -192,6 +214,75 @@ describe("snapshot destination ownership", () => {
     );
     expect(await resolveSnapShotDeliveryTarget(targets, "later-capture", resolveTarget)).toEqual(
       next,
+    );
+  });
+
+  it("keeps a pending capture with its conversation after the first message is sent", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("snapshot-project"));
+    const draftId = DraftId.make("snapshot-draft");
+    const threadId = ThreadId.make("snapshot-thread");
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abc" as DesktopSnapShotId,
+      name: "window.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    let routeIsDraft = true;
+    vi.mocked(useHandleNewThread).mockImplementation(() => ({
+      activeDraftThread: routeIsDraft ? store.getDraftSession(draftId) : null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: routeIsDraft ? draftId : null,
+      routeThreadRef: routeIsDraft ? null : threadRef,
+    }));
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot: async () => {
+        pending = false;
+      },
+    });
+    await using screen = await render(createElement(SnapShotCoordinator));
+    await act(async () => receive?.({ type: "requested", id: capture.id }));
+
+    store.clearComposerContent(draftId);
+    store.markDraftThreadPromoting(draftId, threadRef);
+    store.finalizePromotedDraftThread(draftId);
+    routeIsDraft = false;
+    await screen.rerender(createElement(SnapShotCoordinator));
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+
+    await vi.waitFor(() =>
+      expect(store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? []).toEqual([
+        "window.png",
+      ]),
     );
   });
 });

@@ -4,7 +4,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -14,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as Unify from "effect/Unify";
 import * as Etag from "effect/http/Etag";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -77,6 +77,7 @@ import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
+import * as DatabaseHealth from "./databaseHealth.ts";
 import * as AccountDeletion from "./accounts/AccountDeletion.ts";
 import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
@@ -192,13 +193,31 @@ export const layer = Api.make(
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
-    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(yield* RelayDb.RelayHyperdrive);
+    const relayHyperdrive = yield* RelayDb.RelayHyperdrive;
+    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(relayHyperdrive);
     // Named statements collide behind Hyperdrive transaction pooling (Effect-TS/effect#8320); use unnamed statements.
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
     });
 
     const managedEndpointTunnelBinding = yield* ManagedTunnelBinding.ManagedTunnel();
+    const analyticsAccountId = yield* observability.analyticsToken.accountId;
+    const analyticsTokenValue = yield* observability.analyticsToken.value;
+    const hyperdriveId = yield* relayHyperdrive.hyperdriveId;
+    const { database: planetscaleDatabase, branch: planetscaleBranch } =
+      yield* RelayDb.PlanetscaleDatabase;
+    const planetscaleOrganization = yield* planetscaleDatabase.organization;
+    const planetscaleDatabaseName = yield* planetscaleDatabase.name;
+    const planetscaleBranchName = planetscaleBranch
+      ? yield* planetscaleBranch.name
+      : yield* planetscaleDatabase.defaultBranch;
+    // A read-only service token; stages without one skip the CPU reading.
+    const planetscaleMetricsTokenId = yield* Config.option(
+      Config.String("PLANETSCALE_METRICS_TOKEN_ID"),
+    );
+    const planetscaleMetricsToken = yield* Config.option(
+      Config.Redacted("PLANETSCALE_METRICS_TOKEN"),
+    );
     // Keep Worker custom-domain reconciliation ordered after API zone provisioning.
     yield* yield* relayApiZone.zoneId;
     const managedEndpointDnsBinding = yield* Cloudflare.DNS.ReadWriteDns(managedEndpointZone);
@@ -562,24 +581,28 @@ export const layer = Api.make(
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
         [
-          DpopProofs.DpopProofReplay.pipe(
-            Effect.flatMap((dpopProofs) => dpopProofs.pruneExpired),
-            Effect.andThen(
-              Effect.all([AgentActivityRows.AgentActivityRows, DateTime.now]).pipe(
-                Effect.flatMap(([activityRows, now]) =>
-                  activityRows.pruneTerminal({
-                    updatedBefore: DateTime.formatIso(DateTime.subtract(now, { minutes: 30 })),
-                  }),
-                ),
+          Effect.partition(
+            [
+              DpopProofs.DpopProofReplay.use((proofs) => proofs.pruneExpired),
+              AgentActivityRows.AgentActivityRows.use((rows) => rows.prune),
+              DeliveryAttempts.DeliveryAttempts.use((attempts) => attempts.pruneExpired),
+              HostRequests.HostRequests.use((requests) => requests.pruneExpired),
+              LiveActivities.LiveActivities.use((activities) => activities.clearExpiredAggregates),
+              Devices.Devices.use((devices) => devices.pruneTokenless),
+              EnvironmentLinks.EnvironmentLinks.use((links) => links.pruneRevoked),
+              EnvironmentCredentials.EnvironmentCredentials.use(
+                (credentials) => credentials.pruneRevoked,
               ),
-            ),
-            Effect.andThen(
-              DeliveryAttempts.DeliveryAttempts.pipe(
-                Effect.flatMap((attempts) => attempts.pruneExpired),
-              ),
-            ),
-            Effect.andThen(
-              HostRequests.HostRequests.pipe(Effect.flatMap((requests) => requests.pruneExpired)),
+            ],
+            (cleanup) => Unify.unify(cleanup),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.flatMap(([, failures]) =>
+              failures.length > 0
+                ? Effect.logWarning("Failed to prune expired relay state", {
+                    failures: failures.map((failure) => failure._tag),
+                  })
+                : Effect.void,
             ),
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
@@ -613,6 +636,26 @@ export const layer = Api.make(
                 : Effect.logWarning("Failed to clean up inactive managed tunnels", { cause }),
             ),
           ),
+          Effect.gen(function* () {
+            const planetscale =
+              Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)
+                ? {
+                    organization: yield* planetscaleOrganization,
+                    database: yield* planetscaleDatabaseName,
+                    branch: yield* planetscaleBranchName,
+                    tokenId: planetscaleMetricsTokenId.value,
+                    token: planetscaleMetricsToken.value,
+                  }
+                : undefined;
+            yield* DatabaseHealth.sample({
+              planetscale,
+              hyperdrive: Effect.all({
+                accountId: analyticsAccountId,
+                apiToken: analyticsTokenValue,
+                configId: hyperdriveId,
+              }),
+            });
+          }).pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext)),
           AgentActivityPublisher.AgentActivityPublisher.pipe(
             Effect.flatMap((publisher) => publisher.endIdleLiveActivities),
             Effect.catchCause((cause) =>
@@ -622,7 +665,7 @@ export const layer = Api.make(
             ),
           ),
         ],
-        { concurrency: 4, discard: true },
+        { concurrency: 5, discard: true },
       ).pipe(
         Effect.withSpan("relay.cron.prune_expired_state"),
         Observability.withSchemaErrorSpanAttributes,

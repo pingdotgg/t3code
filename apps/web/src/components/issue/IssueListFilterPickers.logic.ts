@@ -1,3 +1,5 @@
+import { foldSearchText } from "@t3tools/shared/path";
+
 const VISIBLE_CHOICES = 30;
 
 export interface IssueLabelChoice {
@@ -15,7 +17,9 @@ export function matchesIssueFilterQuery(
   needle: string,
   ...fields: ReadonlyArray<string | null | undefined>
 ): boolean {
-  return needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+  if (needle.length === 0) return true;
+  const folded = foldSearchText(needle);
+  return fields.some((field) => field != null && foldSearchText(field).includes(folded));
 }
 
 export function issueFilterLabelChoices(
