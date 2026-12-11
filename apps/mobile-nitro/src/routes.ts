@@ -46,6 +46,8 @@ export type AddProjectRoutes = {
     };
     /** Prompt from a prompt-prefill link, carried into the new chat once the clone starts. */
     readonly prompt?: string;
+    /** Folder below the repository root the cloned project opens at. */
+    readonly subdirectory?: string;
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
@@ -320,6 +322,7 @@ export type SettingsRoutes = {
   Chat: undefined;
   Keyboard: undefined;
   Voice: undefined;
+  VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;

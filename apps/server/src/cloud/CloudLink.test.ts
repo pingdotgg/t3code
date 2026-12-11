@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
@@ -141,7 +141,7 @@ const withService = <A, E>(
       }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
-        latest: Effect.succeedNone,
+        latest: () => Effect.succeedNone,
       }),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({
         issueConnectCredential: (input) =>

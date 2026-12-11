@@ -7,6 +7,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
@@ -96,7 +97,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
           className="size-4 shrink-0"
         />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
+        <span
+          className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
+          dir={textDirection(group.displayName)}
+        >
           {group.displayName}
         </span>
         {dot ? (

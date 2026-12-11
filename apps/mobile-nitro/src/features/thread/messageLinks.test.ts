@@ -19,6 +19,16 @@ const known = (...refs: ReadonlyArray<ScopedThreadRef>) => ({
 });
 
 describe("messageLinkTarget", () => {
+  it("opens a thread route on the environment's own server as a thread", () => {
+    const origins = ["https://t3.example.com:8443/"];
+    expect(
+      messageLinkTarget("https://t3.example.com:8443/env-there/thread-1", false, origins),
+    ).toMatchObject({ kind: "thread", link: { environmentId: there } });
+    expect(
+      messageLinkTarget("https://t3.example.com:8443/api/environment", false, origins).kind,
+    ).toBe("web");
+  });
+
   it("routes each kind of link a message can hold", () => {
     expect(
       [

@@ -8,6 +8,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -192,13 +193,13 @@ function workflowMembersToRuntime(
 
 export function promptTitle(prompt: string): string {
   if (prompt.length <= 80) return prompt;
-  let end = 77;
-  const previous = prompt.charCodeAt(end - 1);
-  const next = prompt.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  // The limit counts UTF-16 units, so find the last code point that fits.
+  const characters = Array.from(prompt);
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= 77; end++) {
+    units += characters[end]!.length;
   }
-  return `${prompt.slice(0, end)}...`;
+  return `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}...`;
 }
 
 export function workflowMemberModelSelection(

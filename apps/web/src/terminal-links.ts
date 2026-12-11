@@ -16,6 +16,13 @@ export interface TerminalLinkMatch {
    * holds those characters, so this stands in when `text` as a whole is not a file.
    */
   fallback?: { text: string; end: number };
+  /**
+   * The paths inside a quoted candidate whose first segment holds `,`, `&` or `!`. Only the
+   * filesystem can tell the name `'Q&A notes/file.md'` from the sentence
+   * `"Bad config, config/app.yaml:12"`, so the one under the pointer stands in when `text` is
+   * not a file.
+   */
+  inner?: TerminalLinkMatch[];
 }
 
 export interface TerminalBufferLineLike {
@@ -35,18 +42,35 @@ export interface WrappedTerminalLinkLine {
   segments: ReadonlyArray<WrappedTerminalLinkLineSegment>;
 }
 
-const URL_PATTERN = /https?:\/\/[^\s"'`<>]+/giu;
+// Typographic quotes delimit links, except for ’ between letters or digits.
+const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
+const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
+// The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
+const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
+// A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
+const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // Parenthesized path segments need a following slash to distinguish compiler locations.
 // A bare `name.ext` needs `:line:col`, a TS location, or a line-start Bash `: line N:` after it.
-const FILE_PATH_PATTERN =
-  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
+const FILE_PATH_PATTERN = new RegExp(
+  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)`,
+  "gu",
+);
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
-const QUOTED_PATH_CONTENT_PATTERN =
-  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$/u;
+// Its first segment keeps ' or ’ between letters or digits, as a bare path does, and `,&!` as in
+// `'Smith, John.pdf'` or `'Q&A notes/file.md'`. A name or first folder may end in the `(1)` or
+// `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
+const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ ,&!-]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
+const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])/u.source;
+const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
+  String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}?[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
+  "u",
+);
+// A first segment with `,&!` may as well be prose, as in `"cd app && ./run.sh"`.
+const QUOTED_PROSE_PATTERN = /^[^\\/]*[,&!]/u;
 const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
 const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
 // The prefix of a string literal, as in Python's `b'my dir/a.txt'`.
@@ -70,53 +94,66 @@ const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
-const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
-// Paths also drop a trailing colon: compilers end `file:line:col:` with one.
-const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
+// Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
+// filesystem can tell that from a name such as `draft—final.md`.
+const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
+// A trailing colon goes too: compilers end `file:line:col:` with one, and logs `GET <url>: 404`.
+const TRAILING_PUNCTUATION_PATTERN = /(?<![.,;:!?…])[.,;:!?…]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
 const REQUEST_ROUTE_PATTERN =
   /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
 // The tail of `redis://host/0` or `file:///a.mjs` is not a path. One-letter schemes stay drives,
 // a diff's `+` or `-` may lead, and the lookbehind keeps runs from being rescanned at every suffix.
-const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^\s"'`<>]+/gu;
+const SCHEME_URL_PATTERN = new RegExp(
+  String.raw`(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
+  "gu",
+);
 // Nor is the tail of an SCP-style Git remote such as `git@github.com:acme/widgets.git`. Only a
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
+const OPENER_BY_CLOSER = new Map([
+  [")", "("],
+  ["]", "["],
+  ["}", "{"],
+]);
+const OPENERS = new Set(OPENER_BY_CLOSER.values());
+
+function trimClosingDelimiters(rawValue: string, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
-  const trailingPunctuation =
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
-  const unpunctuated = value.replace(trailingPunctuation, "");
+  const unpunctuated = value.replace(TRAILING_PUNCTUATION_PATTERN, "");
   // Only the marks that close `**https://example.com**` go; `https://example.com/?q=*` keeps its own.
   const closesEmphasis = emphasis.length > 0 && unpunctuated.endsWith(emphasis);
   const output = closesEmphasis
-    ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+    ? unpunctuated.slice(0, -emphasis.length).replace(TRAILING_PUNCTUATION_PATTERN, "")
     : unpunctuated;
   if (output.length === 0) return output;
-  const excess = new Map<string, number>(
-    (
-      [
-        ["(", ")"],
-        ["[", "]"],
-        ["{", "}"],
-      ] as const
-    ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
-  );
-  let end = output.length;
-  // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
-  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
-    excess.set(close, (excess.get(close) ?? 0) - 1);
-    end -= 1;
-    close = output.charAt(end - 1);
+  // A closer with no opener before it belongs to a wrapper, so `a)b(c)` keeps its balanced `(c)`.
+  const depth = new Map<string, number>();
+  const unmatched = new Set<number>();
+  for (let index = 0; index < output.length; index += 1) {
+    const char = output.charAt(index);
+    const open = OPENER_BY_CLOSER.get(char);
+    if (open === undefined) {
+      if (OPENERS.has(char)) depth.set(char, (depth.get(char) ?? 0) + 1);
+    } else if ((depth.get(open) ?? 0) > 0) depth.set(open, (depth.get(open) ?? 0) - 1);
+    else unmatched.add(index);
   }
-  // Peeling a closer can expose sentence punctuation, as in `(see https://example.com/docs.)`.
-  const peeled = output.slice(0, end).replace(trailingPunctuation, "");
+  let end = output.length;
+  // Walk the suffix so mixed wrappers such as `[(url)]` peel from the outside in. Peeling a
+  // closer can expose sentence punctuation, as in `(see (https://example.com/docs).)`.
+  while (
+    end > 0 &&
+    (unmatched.has(end - 1) || TRAILING_PUNCTUATION_PATTERN.test(output.charAt(end - 1)))
+  ) {
+    end -= 1;
+  }
+  const peeled = output.slice(0, end);
   // It can also expose the closing marks, as in `(**https://example.com**)`, if none went yet.
   return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
-    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), kind, "")
+    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), "")
     : peeled;
 }
 
@@ -186,6 +223,27 @@ function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
   }
 }
 
+// Blanks the `](` that ends a Markdown label so a URL in the label stops there. Same length, so
+// match offsets still index `line`; a `[` inside a URL (`?q[0]=1`) does not open a label.
+function separateMarkdownLinkDestinations(line: string): string {
+  if (!line.includes("](")) return line;
+  const labelOpeners: boolean[] = [];
+  let inUrl = false;
+  return line.replace(/\\[\\[\]]|\[|\]\(?|(?:https?|file):\/\/|[\s"'`<>]+/giu, (token) => {
+    if (token === "[") {
+      labelOpeners.push(!inUrl);
+    } else if (token.startsWith("]")) {
+      if (labelOpeners.pop() && token === "](") {
+        inUrl = false;
+        return "  ";
+      }
+    } else if (!token.startsWith("\\")) {
+      inUrl = token.includes("://");
+    }
+    return token;
+  });
+}
+
 function collectMatches(
   line: string,
   kind: TerminalLinkKind,
@@ -208,7 +266,6 @@ function collectMatches(
       quotedPath === undefined
         ? trimClosingDelimiters(
             raw,
-            kind,
             emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
           )
         : raw;
@@ -221,9 +278,12 @@ function collectMatches(
         : undefined;
     // What follows `main.c:10` in `main.c:10:5` is its column, not text.
     const fallback =
-      cut !== undefined && !POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length))
+      (kind === "path" && quotedPath === undefined
+        ? FILE_BEFORE_DASH_PATTERN.exec(trimmed)?.[1]
+        : undefined) ??
+      (cut !== undefined && !POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length))
         ? cut
-        : undefined;
+        : undefined);
     const text =
       kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
         ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
@@ -277,36 +337,112 @@ function collectMatches(
   return matches;
 }
 
-export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
+// Ends a path at the `](` that closes a Markdown label opened before it, which `separated` (the
+// same span of the line with label ends blanked) marks. Brackets opened within the path, as in
+// `foo[bar](baz).ts`, and a `]` no label opened are part of its name.
+function endAtMarkdownLabel(path: string, separated: string): string {
+  let depth = 0;
+  for (const { 0: bracket, index } of path.matchAll(/[[\]]/gu)) {
+    depth += bracket === "[" ? 1 : -1;
+    if (depth < 0 && separated.startsWith("  ", index)) return path.slice(0, index);
+  }
+  return path;
+}
+
+// A folder whose name has a space would end at it, so an unquoted path under the terminal's own
+// folder is read from that folder on. Each match starts where a bare path could and runs to the
+// next space, as other paths do.
+function* spacedFolderCandidates(line: string, separatedLine: string, folder: string) {
+  // Windows tools may print the folder with either separator, as in `C:/My App` for `C:\My App`.
+  const separatorsAsEither = folder
+    .replace(/[\\/]+$/u, "")
+    .split(/[\\/]/u)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("[\\\\/]");
+  for (const { 0: root, index } of line.matchAll(new RegExp(separatorsAsEither, "gu"))) {
+    if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
+    const start = index + root.length;
+    const tail = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(start))?.[0] ?? "";
+    const unlabelled = endAtMarkdownLabel(tail, separatedLine.slice(start, start + tail.length));
+    // A path that is ASCII up to a full-width mark ends there, as other paths do; the folder's
+    // space is ASCII too, and a mark in the folder's own name stays.
+    const stop = scriptPunctuationAfterAscii((root + unlabelled).replaceAll(" ", "_"));
+    const rest = stop > root.length ? unlabelled.slice(0, stop - root.length) : unlabelled;
+    const after = line.slice(start + rest.length);
+    // `/my app2` and `/my app.bak` are other folders; `/my app.` ends a sentence.
+    if (rest === "" && !/^(?:$|[\s"'`<>)\]}*]|[:,.;](?:$|\s))/u.test(after)) continue;
+    yield { 0: root + rest, index };
+  }
+}
+
+export function extractTerminalLinks(line: string, folder?: string): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
     : [];
+  const separatedLine = separateMarkdownLinkDestinations(line);
+  const schemes = [...separatedLine.matchAll(SCHEME_URL_PATTERN)];
   const nonPathRanges = Array.from(
-    [...line.matchAll(REQUEST_ROUTE_PATTERN), ...line.matchAll(SCHEME_URL_PATTERN)],
+    [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
   const remoteTails = Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-  const urlMatches = collectMatches(line, "url", line.matchAll(URL_PATTERN), promptMatches);
+  const fileMatches = schemes.flatMap(({ 0: raw, index: start }): TerminalLinkMatch[] => {
+    if (!/^file:\/\/(?:localhost)?\/(?![\\/])/iu.test(raw)) return [];
+    const emphasis = raw.includes("*")
+      ? (/(?<!\*)\*+$/u.exec(line.slice(0, start))?.[0] ?? openingEmphasisBefore(line, start))
+      : "";
+    const text = trimClosingDelimiters(raw, emphasis);
+    const uri = new URL(text);
+    const position = /:(\d+)(?::(\d+))?$/u.exec(uri.pathname + uri.search + uri.hash);
+    const filename = uri.pathname.slice(0, position?.index).replace(/^\/([a-z])%3a\//iu, "/$1:/");
+    if (filename === "/" || /%00|^\/(?:\/|%2f|%5c)/iu.test(filename)) return [];
+    const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
+    return [{ kind: "path", text: `file://${filename}${hash}`, start, end: start + text.length }];
+  });
+  const urlMatches = collectMatches(
+    line,
+    "url",
+    separatedLine.matchAll(URL_PATTERN),
+    promptMatches,
+  );
+  const isPath = (match: TerminalLinkMatch) =>
+    !nonPathRanges.some((range) => overlaps(match, range)) &&
+    !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
+  const isProse = (match: TerminalLinkMatch) => QUOTED_PROSE_PATTERN.test(match.text);
+  // Prose that cannot be a path leaves the paths inside it to link on their own.
   const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
     ...promptMatches,
     ...urlMatches,
-  ]);
-  const pathMatches = collectMatches(line, "path", line.matchAll(FILE_PATH_PATTERN), [
+  ]).filter((match) => !isProse(match) || isPath(match));
+  const folderMatches =
+    folder !== undefined && /\s/u.test(folder)
+      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
+          ...promptMatches,
+          ...urlMatches,
+        ])
+      : [];
+  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
     ...promptMatches,
     ...urlMatches,
-    ...quotedMatches,
+    ...folderMatches,
   ]);
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...pathMatches]
+  const unquotedMatches: TerminalLinkMatch[] = [];
+  for (const match of [...folderMatches, ...bareMatches]) {
+    const quoted = quotedMatches.find((other) => overlaps(match, other));
+    if (!quoted) unquotedMatches.push(match);
+    else if (isProse(quoted) && isPath(match)) (quoted.inner ??= []).push(match);
+  }
+  return [...promptMatches, ...urlMatches, ...quotedMatches, ...unquotedMatches]
     .filter(
       (match) =>
-        match.kind === "url" ||
-        (!nonPathRanges.some((range) => overlaps(match, range)) &&
-          !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end)),
+        (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
+        isPath(match),
     )
+    .concat(fileMatches)
     .toSorted((a, b) => a.start - b.start);
 }
 

@@ -403,7 +403,7 @@ function ProviderAccountSummary(props: {
   const [revealed, setRevealed] = useState(false);
   const content = (
     <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-      <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+      <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
         {props.name}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>

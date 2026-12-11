@@ -87,6 +87,7 @@ export function FilterMenuChip(props: {
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
+        iosRenderer="core-text"
       >
         {props.label}
       </Text>
@@ -147,6 +148,7 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
+        iosRenderer="core-text"
       >
         {props.chip.label}
       </Text>

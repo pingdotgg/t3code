@@ -889,8 +889,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   }),
                 ]).flat()
               : stop === "unicode"
-                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"]
-                    .map((output, page) => [
+                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"].flatMap(
+                    (output, page) => [
                       out("shell.output", { cursor: String(9 + page * 65536) }),
                       reply("shell.output", {
                         location: { directory: WORK },
@@ -901,8 +901,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                           truncated: false,
                         },
                       }),
-                    ])
-                    .flat()
+                    ],
+                  )
                 : [
                     out("shell.output", "<any>"),
                     reply("shell.output", {
@@ -2083,22 +2083,35 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("ends the turn when an answer to its request cannot be delivered", () =>
+  it.effect.each([
+    {
+      name: "approval",
+      request: shellAskEvent,
+      method: "permission.reply",
+      body: { sessionID: SESSION, requestID: shellAsk.data.id, decision: "once" },
+      response: { decision: "accept" },
+      outcome: "Success",
+    },
+    {
+      name: "form",
+      request: event("form.created", { form: colorForm }),
+      method: "session.form.reply",
+      body: { sessionID: SESSION, formID: colorForm.id, answer: { q0: "Red" } },
+      response: { answers: { q0: "Red" } },
+      outcome: "Failure",
+    },
+  ] as const)("ends the turn when the $name response cannot be delivered", (sample) =>
     Effect.gen(function* () {
-      const failedReply = reply("permission.reply", {
+      const failedReply = reply(sample.method, {
         status: 500,
         body: { _tag: "UnknownError", message: "reply failed" },
       });
-      const replyOut = out("permission.reply", {
-        sessionID: SESSION,
-        requestID: shellAsk.data.id,
-        decision: "once",
-      });
+      const replyOut = out(sample.method, sample.body);
       const { runtime, thread } = yield* resumed(
         [
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
-          shellAskEvent,
+          sample.request,
           replyOut,
           failedReply,
           replyOut,
@@ -2112,13 +2125,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
       yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
       const request = yield* Fiber.join(requested);
-      yield* runtime.respondToRuntimeRequest({ requestId: request!.id, decision: "accept" });
+      const response = yield* runtime
+        .respondToRuntimeRequest({ requestId: request!.id, ...sample.response })
+        .pipe(Effect.result);
       const ended = yield* Fiber.join(terminal);
       assert.equal(ended?.status, "failed");
       assert.equal(
         ended?.status === "failed" ? ended.failure.message : undefined,
         "OpenCode is waiting on a request T3 Code couldn't answer.",
       );
+      assert.equal(response._tag, sample.outcome);
     }),
   );
 
@@ -4129,6 +4145,104 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         },
       );
     }),
+  );
+
+  const partialCatalog = {
+    location: { directory: WORK },
+    data: [{ ...modelCatalog.data[0]!, id: "other-model", modelID: "other-model" }],
+  };
+  const coldStartStepEnded = event("session.step.ended", {
+    sessionID: SESSION,
+    assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+    finish: "stop",
+    cost: 0,
+    tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 0 } },
+  });
+  const runColdStartTurn = (entries: ReadonlyArray<ProviderReplayEntry>) =>
+    Effect.gen(function* () {
+      const runtime = yield* openCode2ReplayRuntime(entries);
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const turn = yield* runtime.events.pipe(
+        Stream.filter(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.completedAt !== null,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const settled = Option.getOrUndefined(yield* Fiber.join(turn));
+      assert.equal(
+        settled?.type === "provider_turn.updated"
+          ? settled.providerTurn.tokenUsage?.maxTokens
+          : null,
+        160_000,
+      );
+      assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 160_000);
+    });
+
+  it.effect(
+    "refreshes context windows on model.updated after an unsettled cold-start catalog",
+    () => {
+      const modelUpdated = (directory: string): ProviderReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          type: "sdk.event",
+          event: {
+            id: `evt_modelupdated_${directory.replaceAll(/[^a-z0-9]/gi, "")}`,
+            created: 1,
+            type: "model.updated",
+            location: { directory },
+            data: {},
+          },
+        },
+      });
+      return runColdStartTurn([
+        out("event.subscribe"),
+        out("model.list", "<any>"),
+        reply("model.list", partialCatalog),
+        out("session.get", { sessionID: SESSION }),
+        replyData("session.get", sessionInfo()),
+        ...noOpenRequests,
+        ...withInstructions([
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          modelUpdated(WORK),
+          out("model.list", { "location[directory]": WORK }),
+          reply("model.list", modelCatalog),
+          // Unrelated directory updates must not trigger an additional model.list call.
+          modelUpdated("/work/unrelated"),
+          coldStartStepEnded,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ]),
+      ]);
+    },
+  );
+
+  it.effect("refreshes an unknown context window before settling a turn after a cold start", () =>
+    runColdStartTurn([
+      out("event.subscribe"),
+      out("model.list", "<any>"),
+      reply("model.list", { location: { directory: WORK }, data: [] }),
+      // Empty initial snapshots do not poison readModelsOnce on resumeThread.
+      out("model.list", { "location[directory]": WORK }),
+      reply("model.list", partialCatalog),
+      out("session.get", { sessionID: SESSION }),
+      replyData("session.get", sessionInfo()),
+      ...noOpenRequests,
+      ...withInstructions([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        coldStartStepEnded,
+        out("model.list", { "location[directory]": WORK }),
+        reply("model.list", modelCatalog),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]),
+    ]),
   );
 
   const ASSISTANT = "msg_0eb735d5b001oAFVeY5jz3WD4Z";

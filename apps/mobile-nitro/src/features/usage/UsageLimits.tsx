@@ -10,6 +10,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -28,6 +29,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -163,6 +165,7 @@ function PoolWindowCard(props: {
   readonly description?: string;
 }) {
   const { pool, now } = props;
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
@@ -192,10 +195,12 @@ function PoolWindowCard(props: {
           )}
           <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-              {`${pool.remainingPercent}%`}
+              {`${usageLimitDisplayPercent(pool.remainingPercent, showUsed)}%`}
             </Text>
             <Text fontSize={14} color={theme.secondary}>
-              {m(msg({ context: "follows a bold percentage, as in 40% left" })`left`)}
+              {showUsed
+                ? m(msg({ context: "follows a bold percentage, as in 40% used" })`used`)
+                : m(msg({ context: "follows a bold percentage, as in 40% left" })`left`)}
             </Text>
           </View>
         </View>
@@ -222,10 +227,12 @@ function PoolWindowCard(props: {
           }
           const { account, window } = member;
           const remaining = remainingPercent(window);
+          const displayed = usageLimitDisplayPercent(remaining, showUsed);
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
           const refillPercent = window.resetsAt
             ? Math.min(100 - remaining, member.refillPercent)
             : 0;
+          const timeLeft = paceRemainingPercent(window, now);
           return (
             <Pressable
               key={account.key}
@@ -234,14 +241,34 @@ function PoolWindowCard(props: {
               style={{ background: theme.subtle, cornerRadius: 6 }}
             >
               <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-                <View layout={{ flex: remaining }} style={{ background: color, opacity: 0.35 }} />
-                <View layout={{ flex: 100 - remaining - refillPercent }} />
-                <View
-                  layout={{ flex: refillPercent }}
-                  style={{ background: color, opacity: 0.12 }}
-                />
+                <View layout={{ flex: displayed }} style={{ background: color, opacity: 0.35 }} />
+                <View layout={{ flex: 100 - displayed }} />
               </View>
-              <PaceTick timeLeft={paceRemainingPercent(window, now)} />
+              {refillPercent > 0 ? (
+                <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+                  {showUsed ? (
+                    <>
+                      <View layout={{ flex: Math.max(0, displayed - refillPercent) }} />
+                      <View
+                        layout={{ flex: refillPercent }}
+                        style={{ background: color, opacity: 0.12 }}
+                      />
+                      <View layout={{ flex: 100 - displayed }} />
+                    </>
+                  ) : (
+                    <>
+                      <View layout={{ flex: 100 - refillPercent }} />
+                      <View
+                        layout={{ flex: refillPercent }}
+                        style={{ background: color, opacity: 0.12 }}
+                      />
+                    </>
+                  )}
+                </View>
+              ) : null}
+              <PaceTick
+                timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+              />
               <View
                 layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
                 isUserInteractionEnabled={false}
@@ -287,12 +314,13 @@ function PoolWindowCard(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="label"
                 layout={{ flex: 1 }}
               >
                 {accountName(account, m)}
               </Text>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {`${remainingPercent(window)}%`}
+                {`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
               </Text>
               {reset ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -339,6 +367,7 @@ export function UsageLimitsSection(props: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
 }) {
   const { now, failedLabels, selectedEnvironmentIds } = props;
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const colors = useProviderColors();
   const m = useMessages();
@@ -385,6 +414,7 @@ export function UsageLimitsSection(props: {
                 {account.label}
               </Text>
               {account.windows.map((window) => {
+                const remaining = remainingPercent(window);
                 const reset = resetLabels(window, now, m);
                 return (
                   <View
@@ -395,7 +425,11 @@ export function UsageLimitsSection(props: {
                       {window.label}
                     </Text>
                     <Text fontSize={14} color={theme.secondary}>
-                      {`${m(msg`${{ remaining: remainingPercent(window) }}% left`)}${reset ? ` · ${reset.compact}` : ""}`}
+                      {`${
+                        showUsed
+                          ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
+                          : m(msg`${{ remaining }}% left`)
+                      }${reset ? ` · ${reset.compact}` : ""}`}
                     </Text>
                   </View>
                 );
@@ -433,7 +467,7 @@ export function UsageLimitsSection(props: {
       ))}
       {externalLinks.map((link) => (
         <View
-          key={link.url}
+          key={`${link.driver}:${link.url}`}
           layout={{ gap: 8, padding: 16, borderWidth: 1 }}
           style={{ borderColor: theme.border, cornerRadius: 12 }}
         >

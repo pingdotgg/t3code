@@ -20,7 +20,7 @@ interface Call {
 }
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) => {
+const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -40,7 +40,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
           }),
       }),
     ),
-    Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
+    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
   );
   return { calls, layer };
 };
@@ -162,16 +162,16 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
-it.effect("does not start anything while linked environments is off", () =>
+it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
-    const there = peer({}, false);
+    const there = peer({}, "Example Corp turned linked environments off.");
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
       ),
       there.layer,
     ).pipe(Effect.flip);
-    assert.match(error.reason, /Linked environments is off/);
+    assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
 );

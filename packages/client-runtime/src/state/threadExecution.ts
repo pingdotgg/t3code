@@ -31,6 +31,7 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -815,6 +816,38 @@ export interface PendingBackgroundWorkPresentation {
 function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
   if (parts.length <= 1) return parts.join("");
   return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }} and ${{ last: parts.at(-1)! }}`);
+}
+
+export function compactBackgroundWorkLabels<Label>(
+  items: ReadonlyArray<{
+    readonly taskId: string;
+    readonly kind: BackgroundWorkKind;
+    readonly label: Label;
+  }>,
+  resolve: M = mFallback,
+) {
+  if (items.length < 2) return items;
+
+  const watches = new Map<string, string>();
+  for (const item of items) {
+    if (item.kind !== "monitor" || !isPullRequestWatchTask(item)) continue;
+    const reference = /#\d+$/u.exec(item.taskId)?.[0];
+    if (reference !== undefined) watches.set(item.taskId, reference);
+  }
+  if (watches.size < 2) return items;
+
+  const numbers = [...watches.values()];
+  const references =
+    new Set(numbers).size === numbers.length
+      ? numbers
+      : [...watches.keys()].map((taskId) => taskId.slice(taskId.indexOf(":") + 1));
+  const list = joinWithAnd(references, resolve);
+  const label = resolve(msg`Watching pull requests ${{ references: list }}`);
+  const first = watches.keys().next().value;
+  return items.flatMap<{ readonly taskId: string; readonly label: Label | string }>((item) => {
+    if (item.taskId === first) return [{ taskId: item.taskId, label }];
+    return watches.has(item.taskId) ? [] : [item];
+  });
 }
 
 // The Claude adapter forces a stuck query closed after 10 seconds.

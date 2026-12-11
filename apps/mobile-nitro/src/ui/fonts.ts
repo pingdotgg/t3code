@@ -103,7 +103,7 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
   const fontId = resolveMobileFontId(preferences.fontId, Platform.OS);
   const monoFontId = preferences.monoFontId;
   ensureFontsRegistered(fontId, monoFontId);
-  const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
+  const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.isCodeFontSizeCustom ? 1 : 0}${appearance.isTerminalFontSizeCustom ? 1 : 0}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
   return {
     appearance,
     fontId,

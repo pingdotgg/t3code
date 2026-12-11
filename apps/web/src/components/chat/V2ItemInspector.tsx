@@ -454,11 +454,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           {showFileChangeCounts || props.onOpenToolDiff ? (
             <div className="flex items-center gap-2">
               {showFileChangeCounts ? (
-                <span>
-                  <span className="text-diff-addition">
+                <span
+                  role="group"
+                  aria-label={gt`${{ additions: item.additions ?? 0 }} additions, ${{ deletions: item.deletions ?? 0 }} deletions`}
+                >
+                  <span aria-hidden="true" className="text-diff-addition">
                     +{formatDiffCount(item.additions ?? 0)}
                   </span>{" "}
-                  <span className="text-diff-deletion">
+                  <span aria-hidden="true" className="text-diff-deletion">
                     -{formatDiffCount(item.deletions ?? 0)}
                   </span>
                 </span>

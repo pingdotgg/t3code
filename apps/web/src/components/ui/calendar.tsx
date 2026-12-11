@@ -79,6 +79,7 @@ export function Calendar({
     caption_label: "text-base sm:text-sm font-medium flex items-center gap-2 h-full",
     day: "size-(--cell-size) text-sm py-px",
     day_button: cn(
+      "forced-colors:in-data-selected:bg-[Highlight]! forced-colors:in-data-selected:text-[HighlightText]! forced-colors:in-data-selected:forced-color-adjust-none",
       buttonClassNames,
       "in-data-disabled:pointer-events-none in-[.range-middle]:rounded-none in-[.range-end:not(.range-start)]:rounded-s-none in-[.range-start:not(.range-end)]:rounded-e-none in-[.range-middle]:in-data-selected:bg-accent in-data-selected:bg-primary in-[.range-middle]:in-data-selected:text-foreground in-data-disabled:text-muted-foreground/72 in-data-outside:text-muted-foreground/72 in-data-selected:in-data-outside:text-primary-foreground in-data-selected:text-primary-foreground in-data-disabled:line-through outline-none in-[[data-selected]:not(.range-middle)]:transition-[border-radius,box-shadow] focus-visible:z-1 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50",
     ),
@@ -104,6 +105,7 @@ export function Calendar({
   };
   const mergedClassNames: typeof defaultClassNames = Object.keys(defaultClassNames).reduce(
     (acc, key) => {
+      // oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- key comes from defaultClassNames, whose keys are react-day-picker's class-name enum values as strings
       const userClass = classNames?.[key as keyof typeof classNames];
       const baseClass = defaultClassNames[key as keyof typeof defaultClassNames];
 

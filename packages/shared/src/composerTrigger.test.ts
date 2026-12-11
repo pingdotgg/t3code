@@ -67,7 +67,12 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["https://example.com/review"])("does not trigger for %j", (text) =>
+  it.each([
+    "https://example.com/review",
+    "@app/_components/table.tsx:266-271???",
+    "Check @terminal-1:12",
+    "See @app.ts:42.",
+  ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
@@ -101,7 +106,43 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["budget $9.99"])("does not open the skill menu for the amount in %j", (text) =>
+  it("detects a skill right after full-width punctuation", () => {
+    const text = "请用，$review";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: "请用，".length,
+      rangeEnd: text.length,
+    });
+    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
+  });
+
+  it("detects a path right after full-width punctuation", () => {
+    const text = "请看，@src";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "src",
+      rangeStart: "请看，".length,
+      rangeEnd: text.length,
+    });
+  });
+
+  it.each([
+    "budget $9.99",
+    "*about $20/month*",
+    "**Total: $5**",
+    "~~was $10~~",
+    'it costs "around $5k"',
+    "it costs “around $5k”",
+    "budget $5k…",
+    "es kostet „rund €50“",
+    "es kostet »rund €50«",
+    "a £1.2bn",
+    "about $40mn",
+    "worth $3tn.",
+    "only $5+tax",
+    "£20+VAT/month",
+  ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 

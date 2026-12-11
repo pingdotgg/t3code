@@ -80,6 +80,21 @@ export function assertKiroSupervisedWriteOutput(
     ["resolved", "resolved"],
     "the write and the review of changes both reach the user",
   );
+  const approvals = projection.turnItems.flatMap((item) =>
+    item.type === "approval_request" ? [item] : [],
+  );
+  assert.deepEqual(
+    approvals.map((item) => item.requestKind),
+    ["file-change", "file-change"],
+    "both the write and Kiro's end-of-turn review show as file-change approvals",
+  );
+  for (const approval of approvals) {
+    assert.include(
+      approval.prompt ?? "",
+      "kiro-permission-probe.txt",
+      "each Kiro file approval names the changed file",
+    );
+  }
 }
 
 /**

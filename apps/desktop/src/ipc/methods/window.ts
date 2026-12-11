@@ -32,6 +32,8 @@ import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfig
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import * as DesktopClockFormat from "../../app/DesktopClockFormat.ts";
+import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
@@ -46,11 +48,13 @@ import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
+import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
@@ -83,6 +87,37 @@ export const getDatabaseMigrationProgress = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getDatabaseMigrationProgress")(function* () {
     const state = yield* DesktopState.DesktopState;
     return yield* Ref.get(state.databaseMigrationProgress);
+  }),
+});
+
+export const isCustomFrontend = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.isCustomFrontend")(function* () {
+    return (yield* DesktopCustomFrontend.DesktopCustomFrontend).current() !== undefined;
+  }),
+});
+
+export const restoreBundledFrontend = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.restoreBundledFrontend")(function* () {
+    yield* (yield* DesktopCustomFrontend.DesktopCustomFrontend).restore;
+  }),
+});
+
+export const chooseCustomFrontend = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.chooseCustomFrontend")(function* () {
+    const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    yield* pickCustomFrontend(
+      settings.get.pipe(Effect.map((current) => current.customFrontend)),
+      frontend.choose,
+    );
   }),
 });
 
@@ -129,7 +164,11 @@ export const getSystemLocale = DesktopIpc.makeSyncIpcMethod({
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.window.getSystemLocale")(function* () {
     const electronApp = yield* ElectronApp.ElectronApp;
-    return yield* electronApp.systemLocale;
+    const clockFormat = yield* DesktopClockFormat.DesktopClockFormat;
+    const locale = yield* electronApp.systemLocale;
+    return clockFormat.hourCycle
+      ? ElectronApp.toSystemLocaleTag(locale, clockFormat.hourCycle)
+      : locale;
   }),
 });
 
@@ -459,6 +498,21 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const writeClipboardPng = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
+  payload: Schema.Uint8Array,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
+    yield* Effect.promise(() =>
+      Electron.clipboard.write([
+        new Electron.ClipboardItem({
+          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+        }),
+      ]),
+    );
+  }),
+});
+
 export const openSystemSettings = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL,
   payload: SystemSettingsPaneSchema,
@@ -541,6 +595,24 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
       return;
     }
     yield* electronWindow.reveal(window.value);
+  }),
+});
+
+export const allowThreadPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* (name) {
+    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(name);
+  }),
+});
+
+export const revealThreadPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name) {
+    yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(name);
   }),
 });
 

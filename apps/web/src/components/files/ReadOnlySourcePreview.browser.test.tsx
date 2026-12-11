@@ -141,6 +141,11 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(rows()[0]!)).toBe(text);
     expect(copiedText(document.activeElement!)).toBe(text);
 
+    // One click inside the selection clears it, as it does anywhere else.
+    await userEvent.click(rows()[2]!);
+    expect(document.getSelection()?.isCollapsed).toBe(true);
+    expect(copiedText(rows()[0]!)).toBeNull();
+
     document.getSelection()!.removeAllRanges();
     await userEvent.click(rows()[0]!);
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");

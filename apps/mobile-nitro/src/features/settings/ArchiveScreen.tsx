@@ -284,12 +284,7 @@ export function ArchiveScreen() {
         {archive.error === null ? null : (
           <GroupedSection key="error" title={m(msg("Could not load every archive"))}>
             <GroupedRow title={archive.error} tint={theme.danger} />
-            <GroupedRow
-              icon="arrow.clockwise"
-              title={m(msg("Try again"))}
-              tint={theme.primary}
-              onPress={refresh}
-            />
+            <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
           </GroupedSection>
         )}
         {groups.length === 0 ? (

@@ -1,10 +1,11 @@
-// @effect-diagnostics globalTimers:off - The release timer runs in web and native clients, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The release timer runs in web and native clients, outside an Effect runtime.
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
   ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -26,6 +27,11 @@ const STEADY_SHELL_RELEASE_WINDOW_MS = 3_000;
  * than the others. Rows that miss this update too show like any reconnect's.
  */
 const STEADY_SHELL_TRAILING_WINDOW_MS = 5_000;
+/**
+ * How long rows must stay uncertain before they show as syncing. A resume whose socket answers
+ * at once shows nothing.
+ */
+export const SYNCING_SHOW_DELAY_MS = 180;
 
 export interface SteadyShellInput {
   readonly environmentId: EnvironmentId;
@@ -60,6 +66,8 @@ export interface SteadyShellSignals {
   /** A list shows the rows. While none does, the rows show as they come. */
   readonly onScreen: boolean;
 }
+
+const NO_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
 
 const DEFAULT_SIGNALS: SteadyShellSignals = { foreground: 0, requests: 0, onScreen: true };
 
@@ -300,7 +308,12 @@ export function stepSteadyShells(
       owed ||= mode === "waiting" && catchingUp(input, releaseBy);
       put(
         input.environmentId,
-        show(input, { mode, caughtUp: false, unconfirmed: false, rowActions: input.rowActions }),
+        show(input, {
+          mode,
+          caughtUp: false,
+          unconfirmed: false,
+          rowActions: input.rowActions,
+        }),
       );
       continue;
     }
@@ -399,7 +412,11 @@ export function stepSteadyShells(
       // Set once: a later update does not move the trailing one.
       if (mode === "parked") trailingAt = trailingBy ?? now + STEADY_SHELL_TRAILING_WINDOW_MS;
       // A socket that has still not shown it works stays unconfirmed, so it parks until it does.
-      const rest = { mode, caughtUp: shell.caughtUp, unconfirmed: shell.unconfirmed };
+      const rest = {
+        mode,
+        caughtUp: shell.caughtUp,
+        unconfirmed: shell.unconfirmed,
+      };
       const complete = isReady || input.status !== "synchronizing";
       put(
         input.environmentId,
@@ -438,6 +455,32 @@ function activeConnection(connection: SupervisorConnectionState, alwaysOn: boole
   return connection.phase === "connected" || (connection.phase === "connecting" && alwaysOn);
 }
 
+/**
+ * The connection is checking in: connected, or on its first attempt since it last worked, which
+ * includes replacing a socket that missed its probe. Later retries are not, so a machine that is
+ * down shows only the reconnect and error statuses in the header.
+ */
+function checkingIn(connection: SupervisorConnectionState): boolean {
+  return (
+    connection.phase === "connected" ||
+    (connection.phase === "connecting" &&
+      connection.attempt <= 1 &&
+      connection.lastFailure?.reason !== "approval-pending")
+  );
+}
+
+/**
+ * The connection is checking in or retrying, so rows it has not refreshed can be out of date.
+ * Offline, blocked and approval-pending hosts keep their own statuses.
+ */
+function refreshing(connection: SupervisorConnectionState): boolean {
+  return (
+    connection.phase === "connected" ||
+    ((connection.phase === "connecting" || connection.phase === "backoff") &&
+      connection.lastFailure?.reason !== "approval-pending")
+  );
+}
+
 /** When a retry that waits out its delay connects again. Not for a host that must approve it. */
 function retryingAt(connection: SupervisorConnectionState): number | null {
   return connection.phase === "backoff" && connection.lastFailure?.reason !== "approval-pending"
@@ -471,7 +514,7 @@ export function createSteadyShellAtoms<E>(input: {
     Atom.make((get) => get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn),
   );
   const now = () => {
-    // @effect-diagnostics-next-line globalDate:off - The release window is wall-clock time.
+    // oxlint-disable-next-line effecttsgo/global-date -- The release window is wall-clock time.
     return Date.now();
   };
   const latestRequestsAtom = Atom.make(0).pipe(
@@ -524,20 +567,135 @@ export function createSteadyShellAtoms<E>(input: {
   );
 
   // Reads the live snapshots too, so it is current when a handler reads it once.
-  const holdingAtom = Atom.make((get) => {
+  const holdingEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
     const { shells } = get(stateAtom);
+    const ids = new Set<EnvironmentId>();
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId))) return true;
+      if (shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId))) {
+        ids.add(environmentId);
+      }
     }
-    return false;
-  }).pipe(Atom.withLabel("steady-shells-holding"));
+    // Keeps the previous set while its members are the same, so views do not redraw.
+    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+    return previous !== null &&
+      previous.size === ids.size &&
+      [...ids].every((id) => previous.has(id))
+      ? previous
+      : ids;
+  }).pipe(Atom.withLabel("steady-shells-holding-environments"));
+  const holdingAtom = Atom.make((get) => get(holdingEnvironmentIdsAtom).size > 0).pipe(
+    Atom.withLabel("steady-shells-holding"),
+  );
+  const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
+      ),
+    ),
+  );
+  const checkingInAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => checkingIn(get(connectionAtom(environmentId)))),
+  );
+
+  /** Whether the environment shows rows that this connection has not refreshed yet. */
+  const staleRows = (get: Atom.AtomContext, environmentId: EnvironmentId): boolean => {
+    const shell = get(stateAtom).shells.get(environmentId);
+    if (shell === undefined || shell.shown === null) return false;
+    const { status, error } = get(input.shellStateAtom(environmentId));
+    // `cached` without an error: the rows came from the device cache or a dropped socket, and
+    // this connection has not synchronized them yet, as on a cold start or a missed probe.
+    return (
+      (status === "cached" && Option.isNone(error)) ||
+      shell.unconfirmed ||
+      (status === "synchronizing" && !shell.caughtUp) ||
+      shell.shown !== get(input.snapshotAtom(environmentId))
+    );
+  };
+
+  /**
+   * The enabled environments `matches` picks, each once it has matched for
+   * `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
+   */
+  const delayedEnvironmentIdsAtom = (
+    label: string,
+    matches: (get: Atom.AtomContext, environmentId: EnvironmentId) => boolean,
+  ) => {
+    // Kept outside the atom, like `state`: when each environment's current run of matches began.
+    const since = new Map<EnvironmentId, number>();
+    return Atom.make((get): ReadonlySet<EnvironmentId> => {
+      const at = now();
+      const matched = new Set<EnvironmentId>();
+      const ids = new Set<EnvironmentId>();
+      let wakeAt = Infinity;
+      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        if (!matches(get, environmentId)) continue;
+        matched.add(environmentId);
+        const start = since.get(environmentId) ?? at;
+        since.set(environmentId, start);
+        const showAt = start + SYNCING_SHOW_DELAY_MS;
+        if (at >= showAt) ids.add(environmentId);
+        else wakeAt = Math.min(wakeAt, showAt);
+      }
+      for (const environmentId of since.keys()) {
+        if (!matched.has(environmentId)) since.delete(environmentId);
+      }
+      if (wakeAt !== Infinity) {
+        const timer = setTimeout(() => get.refreshSelf(), wakeAt - at);
+        get.addFinalizer(() => clearTimeout(timer));
+      }
+      if (ids.size === 0) return NO_ENVIRONMENTS;
+      const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+      return previous !== null &&
+        previous.size === ids.size &&
+        [...ids].every((id) => previous.has(id))
+        ? previous
+        : ids;
+    }).pipe(Atom.withLabel(label));
+  };
+
+  const staleRowEnvironmentIdsAtom = delayedEnvironmentIdsAtom(
+    "steady-shells-stale-row-environments",
+    (get, environmentId) =>
+      refreshing(get(connectionAtom(environmentId))) && staleRows(get, environmentId),
+  );
+  const syncingEnvironmentIdsAtom = delayedEnvironmentIdsAtom(
+    "steady-shells-syncing-environments",
+    (get, environmentId) => get(checkingInAtom(environmentId)) && staleRows(get, environmentId),
+  );
+
+  const unconfirmedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(stateAtom).shells.get(environmentId)?.unconfirmed === true &&
+        get(checkingInAtom(environmentId)),
+    ).pipe(Atom.withLabel(`steady-shells-unconfirmed:${environmentId}`)),
+  );
 
   return {
     /** The snapshot a thread list shows for an environment. */
     snapshotAtom,
     /** True while a list shows rows older than the server data the client holds. */
     holdingAtom,
+    /** The environments whose list rows are older than the server data the client holds. */
+    holdingEnvironmentIdsAtom,
     /** Add one to show every environment's latest rows now, for an action that plans from them. */
     latestRequestsAtom,
+    /**
+     * Environments whose listed rows may be out of date while the host checks in or retries. A
+     * shell error, offline, blocked or approval-pending host ends it. Empty until that lasts
+     * `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing. Rows read this.
+     */
+    staleRowEnvironmentIdsAtom,
+    /**
+     * The same, limited to hosts that are checking in rather than retrying, so a host that stays
+     * down falls back to the reconnect statuses. The header reads this.
+     */
+    syncingEnvironmentIdsAtom,
+    /**
+     * The environment's socket read live when the app came back and has not answered since, so
+     * a thread it shows can be out of date even though its state reads live.
+     */
+    unconfirmedAtom,
   };
 }

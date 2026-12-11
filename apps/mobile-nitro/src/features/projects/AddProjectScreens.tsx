@@ -60,7 +60,7 @@ import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
-import { projectCloneAtom, type ProjectCloneState } from "../../state/projectClones.ts";
+import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
@@ -152,7 +152,7 @@ function EnvironmentChoices(props: {
           disabled={props.disabled === true || environment.status !== null}
           accessory={
             environment.environmentId === props.selected ? (
-              <Icon name="checkmark" size={17} color={theme.primary} />
+              <Icon name="checkmark" size={17} color={theme.icon} />
             ) : undefined
           }
           onPress={() => props.onSelect(environment.environmentId)}
@@ -720,30 +720,6 @@ export function AddProjectDestinationScreen() {
   const [error, setError] = useState<string | null>(null);
   const handoff = params.handoff;
 
-  const waitForHandoffClone = (envId: EnvironmentId, projId: ProjectId) =>
-    new Promise<import("@t3tools/contracts").ProjectCloneSnapshot | null>((resolve) => {
-      const atom = projectCloneAtom(envId, projId);
-      const done = (
-        state: ProjectCloneState,
-      ): state is import("@t3tools/contracts").ProjectCloneSnapshot =>
-        state !== null && state !== "pending" && state.phase !== "running";
-      const current = appAtomRegistry.get(atom);
-      if (done(current)) {
-        resolve(current);
-        return;
-      }
-      const timer = setTimeout(() => {
-        unsubscribe();
-        resolve(null);
-      }, 300_000);
-      const unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
-        if (!done(next)) return;
-        clearTimeout(timer);
-        unsubscribe();
-        resolve(next);
-      });
-    });
-
   const submit = async () => {
     if (environment === null || submitting) return;
     if (
@@ -808,6 +784,8 @@ export function AddProjectDestinationScreen() {
       setSubmitting(false);
       return;
     }
+    // The server can reuse a project whose earlier clone is still listed when the reply arrives.
+    const earlierStarts = listedCloneStarts(environment.environmentId);
     const started = await runAtomCommand(
       appAtomRegistry,
       sourceControlEnvironment.startProjectClone,
@@ -819,6 +797,7 @@ export function AddProjectDestinationScreen() {
           createdAt: new Date().toISOString(),
           remoteUrl,
           destinationPath: resolved.path,
+          ...(params.subdirectory ? { subdirectory: params.subdirectory } : {}),
         },
       },
       { reportFailure: false },
@@ -831,7 +810,7 @@ export function AddProjectDestinationScreen() {
     void suggestAppAccessForRemote(environment.environmentId, remoteUrl);
     const { projectId } = started.value;
     if (handoff) {
-      const clone = await waitForHandoffClone(environment.environmentId, projectId);
+      const clone = await waitForProjectClone(environment.environmentId, projectId, earlierStarts);
       if (clone?.phase === "done") {
         setClonedProject(projectId);
         await finishHandoff(projectId);
@@ -866,7 +845,13 @@ export function AddProjectDestinationScreen() {
         <View
           layout={{ gap: 2, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
         >
-          <Text fontSize={17} fontWeight="semibold" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={17}
+            fontWeight="semibold"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {params.repositoryTitle}
           </Text>
           <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
@@ -1074,7 +1059,7 @@ export function AddProjectNewScreen() {
                       disabled={submitting}
                       accessory={
                         target.definition.kind === publishTarget.definition.kind ? (
-                          <Icon name="checkmark" size={17} color={theme.primary} />
+                          <Icon name="checkmark" size={17} color={theme.icon} />
                         ) : undefined
                       }
                       onPress={() => setPublishKind(target.definition.kind)}

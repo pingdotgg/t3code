@@ -236,11 +236,12 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
             {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
           </Text>
         </View>
@@ -399,7 +400,7 @@ function ReviewersRow(props: {
                 size={18}
                 color={
                   review.reviewState === "APPROVED" && !review.outdated
-                    ? theme.done
+                    ? theme.online
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? theme.danger
                       : theme.iconMuted
@@ -411,6 +412,7 @@ function ReviewersRow(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 layout={{ flex: 1 }}
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
@@ -448,6 +450,7 @@ function ReviewersRow(props: {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                   layout={{ flex: 1 }}
                 >
                   {reviewer.login}
@@ -497,7 +500,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
         icon={
           conflicting ? "exclamationmark.triangle" : clean ? "checkmark.circle" : "arrow.branch"
         }
-        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.done } : {})}
+        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.online } : {})}
         {...(conflicting || (clean && pr.baseComparison !== "behind" && !action.busy)
           ? {}
           : { value: summary })}
@@ -1022,7 +1025,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {label.name}
             </Text>
           </View>
@@ -1187,7 +1190,7 @@ export function PullRequestOverviewLoading(props: {
               }
               tint={
                 summary.checksState === "passing"
-                  ? theme.done
+                  ? theme.online
                   : summary.checksState === "failing"
                     ? theme.danger
                     : theme.iconMuted
@@ -1219,7 +1222,7 @@ export function PullRequestOverviewLoading(props: {
                     ? "checkmark.circle"
                     : "arrow.branch"
               }
-              tint={conflicting ? theme.danger : clean ? theme.done : theme.iconMuted}
+              tint={conflicting ? theme.danger : clean ? theme.online : theme.iconMuted}
             />
             <View key="merge" layout={{ padding: 12 }}>
               <View

@@ -132,6 +132,17 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* provide(installCli());
       assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
+      // install.sh can have written the script through a symlinked T3CODE_HOME.
+      yield* fs.makeDirectory(path.dirname(older));
+      yield* fs.writeFileString(older, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(root, ".t3"), alias);
+      yield* fs.writeFileString(
+        link,
+        posixLauncherScript(path.join(alias, "runtime/versions/0.0.1/t3")),
+      );
+      yield* provide(installCli());
+      assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+
       // An empty spot is created exclusively: a file that appears first is kept.
       yield* fs.remove(link);
       const racing = installCli().pipe(

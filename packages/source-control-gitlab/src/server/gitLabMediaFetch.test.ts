@@ -1,10 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCredentials from "./GitLabCredentials.ts";
 import * as GitLabMediaFetch from "./gitLabMediaFetch.ts";
 
@@ -12,19 +11,29 @@ const SECRET = "66dbcd21ec5d24ed6ea225176098d52b";
 const UPLOAD = `https://gitlab.example.com/group/app/uploads/${SECRET}/shot.png`;
 const API = `https://gitlab.example.com/api/v4/projects/group%2Fapp/uploads/${SECRET}/shot.png`;
 
-/** A GitLab that answers `respond`, with `token` as the stored `glab` login. */
+/** A GitLab that answers `respond`, with `token` as glab's stored login for gitlab.example.com. */
 function fetchWith(
   token: string | null,
   respond: (url: string, authorization: string | undefined) => Response,
   url = UPLOAD,
+  times = 1,
 ) {
   const requests: Array<[string, string | undefined]> = [];
-  const invalidated: Array<string> = [];
+  let lookups = 0;
+  const glab = TestSourceControlHost.layer({
+    process: {
+      run: (input) =>
+        Effect.sync(() => {
+          const [command, , key] = input.args;
+          if (command === "config" && key === "is_oauth2") lookups++;
+          if (command !== "config" || key !== "token" || token === null)
+            return TestSourceControlHost.processOutput("");
+          return TestSourceControlHost.processOutput(`${token}\n`);
+        }),
+    },
+  });
   const layer = Layer.merge(
-    Layer.mock(GitLabCredentials.GitLabCredentials)({
-      get: () => Effect.succeed(Option.fromNullishOr(token).pipe(Option.map(Redacted.make))),
-      invalidate: (host) => Effect.sync(() => void invalidated.push(host)),
-    }),
+    GitLabCredentials.layer.pipe(Layer.provide(glab)),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) => {
@@ -37,9 +46,11 @@ function fetchWith(
   );
   const status = Effect.gen(function* () {
     const fetchMedia = yield* GitLabMediaFetch.make;
-    return (yield* fetchMedia({ url, headers: {} }))?.status;
+    let status: number | undefined;
+    for (let i = 0; i < times; i++) status = (yield* fetchMedia({ url, headers: {} }))?.status;
+    return status;
   }).pipe(Effect.provide(layer), Effect.scoped);
-  return { status, requests, invalidated };
+  return { status, requests, lookups: () => lookups };
 }
 
 describe("GitLabMediaFetch", () => {
@@ -79,17 +90,20 @@ describe("GitLabMediaFetch", () => {
   });
 
   it.effect("drops a refused token and falls back to the upload itself", () => {
-    const { status, requests, invalidated } = fetchWith(
+    const { status, requests, lookups } = fetchWith(
       "revoked",
       (url) => new Response(null, { status: url === API ? 401 : 200 }),
+      UPLOAD,
+      2,
     );
     return Effect.gen(function* () {
       expect(yield* status).toBe(200);
-      expect(requests).toEqual([
+      expect(requests.slice(0, 2)).toEqual([
         [API, "Bearer revoked"],
         [UPLOAD, undefined],
       ]);
-      expect(invalidated).toEqual(["gitlab.example.com"]);
+      // The refused token is not reused: the next load asks glab again.
+      expect(lookups()).toBe(2);
     });
   });
 });

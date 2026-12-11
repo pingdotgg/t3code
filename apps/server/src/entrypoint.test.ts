@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - entrypoint detection is a Node filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- entrypoint detection is a Node filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -96,6 +96,28 @@ describe("isEntrypoint", () => {
       expect(proc.comm).toBe("t3");
       expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
       expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("t3 CLI", () => {
+  it("reports an unexpected failure on stderr, so --json stdout stays empty", () => {
+    const dir = makeTempDir();
+    try {
+      const baseDir = NodePath.join(dir, "not-a-directory");
+      NodeFS.writeFileSync(baseDir, "");
+
+      const result = NodeChildProcess.spawnSync(
+        process.execPath,
+        [binPath, "thread", "list", "--json", "--base-dir", baseDir],
+        { encoding: "utf8" },
+      );
+
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("ERROR");
     } finally {
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }

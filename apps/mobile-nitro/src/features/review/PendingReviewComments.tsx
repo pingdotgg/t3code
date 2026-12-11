@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Text, View } from "nitro-ui-renderer";
 
 import { pendingReviewCommentsAtom, removeReviewComment } from "../../state/reviewComments.ts";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -18,17 +19,23 @@ export function PendingReviewComments(props: {
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {comments.map(({ record }) => (
-        <View
+        <GlassSurface
           key={record.contextId}
-          layout={{ flexDirection: "row", alignItems: "center", height: 36, borderWidth: 1 }}
-          style={{ background: theme.glassFallback, cornerRadius: 18, borderColor: theme.border }}
+          cornerRadius={18}
+          layout={{ flexDirection: "row", alignItems: "center", height: 36 }}
         >
           <Pressable
             onPress={props.onOpenReview}
             layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12 }}
           >
             <Icon name="text.bubble" size={12} color={theme.foreground} />
-            <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            <Text
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
               {record.label}
             </Text>
           </Pressable>
@@ -38,7 +45,7 @@ export function PendingReviewComments(props: {
           >
             <Icon name="xmark" size={10} color={theme.secondary} />
           </Pressable>
-        </View>
+        </GlassSurface>
       ))}
     </View>
   );

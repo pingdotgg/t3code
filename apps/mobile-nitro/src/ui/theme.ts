@@ -29,6 +29,7 @@ const FIXED = {
     composerSendDisabled: "rgba(0, 0, 0, 0.09)",
     done: "#007a55",
     working: "#0084d1",
+    workingHalo: "rgba(0, 166, 244, 0.25)",
     warning: "#bb4d00",
     online: "#009966",
     merged: "#7f22fe",
@@ -54,6 +55,7 @@ const FIXED = {
     composerSendDisabled: "rgba(255, 255, 255, 0.14)",
     done: "#5ee9b5",
     working: "#00bcff",
+    workingHalo: "rgba(0, 188, 255, 0.25)",
     warning: "#ffb86a",
     online: "#00d492",
     merged: "#a684ff",
@@ -212,6 +214,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     secondaryFill: v["--color-secondary"],
     secondaryFillForeground: v["--color-secondary-foreground"],
     separator: v["--color-separator"],
+    dotSeparator: v["--color-dot-separator"],
     subtle: v["--color-subtle"],
     warningBackground: v["--color-warning"],
     warningBorder: v["--color-warning-border"],
@@ -430,6 +433,8 @@ export function buildAndroidChromeConfigJson(input: {
     inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
     inputCursor: flattenThemeColor(v["--color-focus"], screen),
     searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
+    prominentAction: v["--color-prominent-action"],
+    prominentActionFg: v["--color-prominent-action-foreground"],
     hasConnections,
   });
 }

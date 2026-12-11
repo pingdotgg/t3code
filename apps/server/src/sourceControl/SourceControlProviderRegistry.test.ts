@@ -184,6 +184,41 @@ it.effect("routes an unknown remote to the integration that claims its server", 
   }),
 );
 
+it.effect("asks only the host that claims a remote to place it", () =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const remoteUrl = "https://codeberg.org/team/project.git";
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        claimingCli("gitlab"),
+        managedCli("forgejo", ({ context }) =>
+          Effect.sync(() => {
+            asked.push("forgejo");
+            return { kind: kind("forgejo"), name: "Codeberg", baseUrl: context.provider.baseUrl };
+          }),
+        ),
+      ],
+      run: (input) => {
+        asked.push(input.command);
+        return signedIn("codeberg.org")();
+      },
+    });
+
+    const handle = yield* registry.resolveHandle({
+      cwd: "/repo",
+      context: {
+        provider: { kind: kind("unknown"), name: "codeberg.org", baseUrl: "https://codeberg.org" },
+        remoteName: "origin",
+        remoteUrl,
+      },
+    });
+
+    assert.strictEqual(handle.provider.kind, "forgejo");
+    assert.deepStrictEqual(asked, ["forgejo"]);
+  }),
+);
+
 it.effect("leaves a remote no integration claims unknown, with its server's address", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({
@@ -231,7 +266,7 @@ it.effect(
         ["https://github.com/team/project/issues/1", "github"],
         ["https://gitlab.com/team/sub/project/-/merge_requests/2", "gitlab"],
       ] as const) {
-        const lookup = registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
+        const lookup = yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
         assert.ok(lookup);
         assert.deepStrictEqual(yield* lookup, { title: `${host} subject`, body: null });
       }
@@ -244,7 +279,7 @@ it.effect(
         "https://user:secret@github.com/team/project/issues/1",
       ]) {
         assert.strictEqual(
-          registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
+          yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
           undefined,
           url,
         );
