@@ -76,6 +76,11 @@
   "d203713c8ff65b1e": "PR",
   "307416b42698c471": "Ärenden",
   "9549028c19657d3b": "Arbetsflöde",
+  "875130258f1dc96e": [
+    "Det gick inte att ladda upp ”",
+    ["name"],
+    "”. Kontrollera anslutningen och försök igen."
+  ],
   "f080d6e3b4b5fd44": ["Ta bort bilagor tills det finns högst ", ["max"], "."],
   "35325225704f953e": "Försök igen eller ta bort den misslyckade bilagan",
   "3b7e9f240a52a34f": "Servern stöder inte bilduppladdning.",

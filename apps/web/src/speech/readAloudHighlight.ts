@@ -249,8 +249,14 @@ function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
       best = { element, start };
   }
   if (!best) return blockElementByText(root, highlight);
-  // Only a loose list item wraps its own words in paragraphs; a tight one shows them bare.
-  if (!best.element.querySelector(":scope > p")) return best.element;
+  // Only a loose list item wraps its own words in paragraphs; a tight one shows them bare, on its
+  // first line, and a block on a later line, such as a quote, has its own element.
+  const markdown = readAloudController.getReadingMarkdown(highlight.id);
+  if (
+    !best.element.querySelector(":scope > p") &&
+    !markdown?.slice(best.start, block.start).includes("\n")
+  )
+    return best.element;
   return blockElementByText(root, highlight, best.element) ?? best.element;
 }
 
