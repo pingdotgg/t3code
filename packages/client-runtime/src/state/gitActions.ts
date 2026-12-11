@@ -237,7 +237,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || !hasDefaultBranchDelta) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: false,
@@ -271,7 +271,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || !hasDefaultBranchDelta) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: false,

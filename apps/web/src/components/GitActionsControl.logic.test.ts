@@ -56,6 +56,24 @@ describe("when: ref is clean, ahead, and has an open PR", () => {
   });
 });
 
+describe("when: ref is ahead of upstream but not of the default ref", () => {
+  it.each([true, false])(
+    "resolveQuickAction pushes instead of creating an empty PR (upstream: %s)",
+    (hasUpstream) => {
+      const fastForwarded = status({ hasUpstream, aheadCount: 1, aheadOfDefaultCount: 0 });
+      assert.deepInclude(resolveQuickAction(fastForwarded, false), {
+        kind: "run_action",
+        action: "push",
+        label: "Push",
+      });
+      assert.equal(
+        buildMenuItems(fastForwarded, false).find((item) => item.id === "pr")?.disabled,
+        true,
+      );
+    },
+  );
+});
+
 describe("when: ref is clean, up to date, and has no open PR", () => {
   it("enables create PR when synced with upstream but ahead of default, even with local changes", () => {
     const syncedFeature = status({

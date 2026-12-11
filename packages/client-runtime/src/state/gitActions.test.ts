@@ -29,6 +29,17 @@ describe("git action copy", () => {
     expect(resolveQuickAction({ ...pushed, isDefaultRef: true }, false, true).disabled).toBe(true);
   });
 
+  it.each([true, false])(
+    "pushes instead of creating a PR when the default branch already has every commit (upstream: %s)",
+    (hasUpstream) => {
+      const gitStatus = status({ hasUpstream, aheadCount: 1, aheadOfDefaultCount: 0 });
+      expect(resolveQuickAction(gitStatus, false)).toMatchObject({
+        kind: "run_action",
+        action: "push",
+      });
+    },
+  );
+
   it.each([
     { tracking: "with an upstream", hasUpstream: true },
     { tracking: "without an upstream", hasUpstream: false },
