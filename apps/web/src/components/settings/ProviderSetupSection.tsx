@@ -370,8 +370,8 @@ function ProviderSetupActions({
             role={installation.phase === "failed" ? "alert" : "status"}
             className="my-2"
           >
-            <AlertDescription className="[overflow-wrap:anywhere]">
-              {installation.message}
+            <AlertDescription>
+              <span className="[overflow-wrap:anywhere]">{installation.message}</span>
             </AlertDescription>
           </Alert>
         ) : null}
