@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
@@ -373,6 +374,7 @@ const LinkedThreadViewBase = Html.component({
               }),
             h.h2
               .class("min-w-0 flex-1 truncate text-xs font-medium text-foreground")
+              .attr("dir", textDirection(title))
               .children(title),
             h.span
               .class("shrink-0 text-2xs text-muted-foreground")

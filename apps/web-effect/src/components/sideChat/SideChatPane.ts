@@ -9,6 +9,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { readableReplies } from "../thread/ReadAloud.ts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -964,6 +965,7 @@ const SideChatPaneBase = Html.component({
           subagentAvatar(h, { id: "pane", status: pane.status }, driverBrand(pane.driver), true),
         h.h2
           .class("min-w-0 flex-1 truncate text-xs font-medium text-foreground")
+          .attr("dir", textDirection(detail?.title ?? m(msg("Subagent"))))
           .children(detail?.title ?? m(msg("Subagent"))),
         pane !== null &&
           h.span
@@ -1024,6 +1026,7 @@ const SideChatPaneBase = Html.component({
       .children(
         h.h2
           .class("min-w-0 flex-1 truncate text-xs font-medium")
+          .attr("dir", textDirection(detail?.title ?? m(msg("Side chat"))))
           .children(detail?.title ?? m(msg("Side chat"))),
         WithTooltip(h, tips, {
           id: "add-to-chat",
