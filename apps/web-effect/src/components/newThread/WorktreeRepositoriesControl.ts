@@ -2,6 +2,7 @@ import type { WorktreeRepositorySelection } from "@t3tools/client-runtime/state/
 import type { Html } from "effect/ui/html";
 import { FolderGit2, Search } from "lucide";
 import { msg, type M } from "gt-i18n";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import type { WorktreeRepositoryChoice } from "../../queries/LiveWorktreeRepositories.ts";
 import { LucideIcon, PlainButton, Popover } from "../../ui/index.ts";
@@ -68,9 +69,20 @@ function menuSearchInput<Msg>(
 /** A checklist this long gets a filter. */
 const FILTER_ABOVE_CHOICES = 8;
 
-const matchesFilter = (choice: WorktreeRepositoryChoice, filter: string) =>
-  choice.name.toLowerCase().includes(filter) ||
-  (choice.relativePath ?? choice.repositoryPath).toLowerCase().includes(filter);
+/** The choices the filter finds by name or path, accents and case aside, as apps/web. */
+export const filteredRepositories = (
+  choices: ReadonlyArray<WorktreeRepositoryChoice>,
+  filter: string,
+) => {
+  const folded = foldSearchText(filter.trim());
+  return folded === ""
+    ? choices
+    : choices.filter(
+        (choice) =>
+          foldSearchText(choice.name).includes(folded) ||
+          foldSearchText(choice.relativePath ?? choice.repositoryPath).includes(folded),
+      );
+};
 
 /** The selection with `path` turned on or off, in the choices' order. */
 export const toggledRepositories = (
@@ -111,8 +123,7 @@ export const WorktreeRepositoriesControl = <Msg>(
 ) => {
   const { m, choices, selection } = options;
   const selected = selection.selected;
-  const filter = options.filter.trim().toLowerCase();
-  const visible = filter === "" ? choices : choices.filter((c) => matchesFilter(c, filter));
+  const visible = filteredRepositories(choices, options.filter);
   return Popover.Root(h, {
     key: "worktree-repositories",
     props: { open: options.open, side: "top", align: "start" },
