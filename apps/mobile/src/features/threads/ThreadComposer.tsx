@@ -67,6 +67,7 @@ import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
 } from "../../components/ComposerAttachmentStrip";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import {
@@ -183,7 +184,10 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
+  readonly onPickDraftMedia: (
+    source: ComposerMediaSource,
+    onPending?: (delta: number) => void,
+  ) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
@@ -489,6 +493,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
+  // Keep a spinner in view while picked or pasted images are prepared, even when the row is full.
+  const compactPendingCount = Math.min(pendingNativeImageCount, compactAttachmentLimit);
+  const compactAttachmentCount = stripAttachments.length + pendingNativeImageCount;
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
@@ -874,7 +881,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
-                onPickMedia={props.onPickDraftMedia}
+                onPickMedia={(source) =>
+                  props.onPickDraftMedia(source, (delta) =>
+                    setPendingNativeImageCount((count) => count + delta),
+                  )
+                }
                 onPickFiles={props.onPickDraftFiles}
               />
               <Animated.View
@@ -885,6 +896,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     minWidth:
                       compactEditor.isExpanded ||
                       stripAttachments.length > 0 ||
+                      pendingNativeImageCount > 0 ||
                       compactControl !== null
                         ? 0
                         : INLINE_EDITOR_MIN_WIDTH,
@@ -1051,24 +1063,35 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                 />
               </Animated.View>
-              {!isExpanded && stripAttachments.length > 0 ? (
+              {!isExpanded && (stripAttachments.length > 0 || pendingNativeImageCount > 0) ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
-                  {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
-                    <ComposerAttachmentThumbnail
-                      environmentId={props.environmentId}
-                      key={attachment.id}
-                      attachment={attachment}
-                      size={30}
-                      borderRadius={8}
-                      compact
-                      onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
-                      onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
-                    />
+                  {stripAttachments
+                    .slice(0, compactAttachmentLimit - compactPendingCount)
+                    .map((attachment) => (
+                      <ComposerAttachmentThumbnail
+                        environmentId={props.environmentId}
+                        key={attachment.id}
+                        attachment={attachment}
+                        size={30}
+                        borderRadius={8}
+                        compact
+                        onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
+                        onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
+                      />
+                    ))}
+                  {Array.from({ length: compactPendingCount }, (_, index) => (
+                    <View
+                      key={`pending-${index}`}
+                      accessibilityLabel={gt`Preparing pasted image`}
+                      className="size-[30px] items-center justify-center rounded-lg bg-subtle"
+                    >
+                      <AppActivityIndicator size="small" />
+                    </View>
                   ))}
-                  {stripAttachments.length > compactAttachmentLimit ? (
+                  {compactAttachmentCount > compactAttachmentLimit ? (
                     <View className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong">
                       <Text className="text-foreground-muted text-2xs font-t3-bold">
-                        +{stripAttachments.length - compactAttachmentLimit}
+                        +{compactAttachmentCount - compactAttachmentLimit}
                       </Text>
                     </View>
                   ) : null}

@@ -5,6 +5,7 @@ import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-rende
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { t3Platform } from "../../platform/native.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import {
@@ -271,8 +272,13 @@ export function AttachmentStrip(props: {
   /** A tapped tile previews its attachment, like apps/mobile's draft strip. */
   readonly onPreview: (id: string) => void;
   readonly onPreviewQueued: (attachment: ChatAttachment) => void;
+  /** Picked photos still being prepared, shown as spinner tiles. */
+  readonly preparing: number;
 }) {
-  if (props.attachments.length === 0 && props.queued.length === 0) return null;
+  const theme = useTheme();
+  if (props.attachments.length === 0 && props.queued.length === 0 && props.preparing === 0) {
+    return null;
+  }
   return (
     <ScrollView layout={{ flex: undefined, flexDirection: "row", height: TILE }}>
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
@@ -293,6 +299,15 @@ export function AttachmentStrip(props: {
             </Pressable>
             <UploadBadge environmentId={props.environmentId} attachment={attachment} />
             {props.enabled ? <RemoveButton onPress={() => props.onRemove(attachment.id)} /> : null}
+          </View>
+        ))}
+        {Array.from({ length: props.preparing }, (_, index) => (
+          <View
+            key={`preparing-${index}`}
+            layout={{ width: TILE, height: TILE, justifyContent: "center", alignItems: "center" }}
+            style={{ background: theme.subtle, cornerRadius: RADIUS }}
+          >
+            <ActivityIndicator />
           </View>
         ))}
       </ScrollViewContent>
@@ -340,14 +355,17 @@ export function CompactAttachments(props: {
   readonly onRemove?: (id: string) => void;
   readonly limit: number;
   readonly onPreview: (id: string) => void;
+  readonly preparing: number;
 }) {
   const theme = useTheme();
-  const rest = props.attachments.length - props.limit;
+  // Keep a spinner in view while picked photos are prepared, even when the row is full.
+  const preparingShown = Math.min(props.preparing, props.limit);
+  const rest = props.attachments.length + props.preparing - props.limit;
   return (
     <View
       layout={{ height: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 4 }}
     >
-      {props.attachments.slice(0, props.limit).map((attachment) => {
+      {props.attachments.slice(0, props.limit - preparingShown).map((attachment) => {
         const preview =
           attachment.thumbnailPath || (attachment.kind === "image" ? attachment.path : "");
         return (
@@ -398,6 +416,20 @@ export function CompactAttachments(props: {
           </View>
         );
       })}
+      {Array.from({ length: preparingShown }, (_, index) => (
+        <View
+          key={`preparing-${index}`}
+          layout={{
+            width: COMPACT_TILE,
+            height: COMPACT_TILE,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+          style={{ background: theme.subtle, cornerRadius: 8 }}
+        >
+          <ActivityIndicator layout={{ width: 16, height: 16 }} />
+        </View>
+      ))}
       {rest > 0 ? (
         <View
           layout={{

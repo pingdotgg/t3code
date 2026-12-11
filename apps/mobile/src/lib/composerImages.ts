@@ -474,6 +474,8 @@ export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
+  /** Called once the picker returns, before the selected assets are read and converted. */
+  readonly onAssetsSelected?: (count: number) => void;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
@@ -546,6 +548,7 @@ export async function pickComposerMedia(input: {
       error: null,
     };
   }
+  input.onAssetsSelected?.(Math.min(result.assets.length, remainingSlots));
 
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;

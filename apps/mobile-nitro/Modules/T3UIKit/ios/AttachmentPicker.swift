@@ -7,16 +7,22 @@ internal import UIKit
 internal import UniformTypeIdentifiers
 
 extension HybridT3UIKit {
-  func pickMedia(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func pickMedia(
+    options: AttachmentPickerOptions, onSelected: any Callback<(Double), Void>
+  ) throws -> any Promise<AttachmentPickResult> {
     return .async {
       let picked = await AttachmentPicker.presentPhotos(options)
+      if !picked.isEmpty { onSelected.callAndForget(Double(picked.count)) }
       return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
     }
   }
 
-  func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func takePhoto(
+    options: AttachmentPickerOptions, onSelected: any Callback<(Double), Void>
+  ) throws -> any Promise<AttachmentPickResult> {
     return .async {
       let picked = try await AttachmentPicker.presentCamera()
+      if !picked.isEmpty { onSelected.callAndForget(Double(picked.count)) }
       return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
     }
   }
