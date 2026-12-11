@@ -982,6 +982,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       lastError: null,
     };
     const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
+    const freshModelDirectories = new Set<string>();
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
     const runModelRefresh = Effect.fn("OpenCode2Adapter.readModels")(function* (
@@ -992,6 +993,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A model.updated during a list means the reply may predate discovery; list again.
       while (true) {
         modelStale.delete(key);
+        freshModelDirectories.delete(key);
         yield* client.model.list({ location: { directory } }).pipe(
           Effect.timeout("5 seconds"),
           Effect.tap((models) =>
@@ -1014,6 +1016,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               contextWindows.set(key, windows);
               modelVariants.set(key, variants);
+              freshModelDirectories.add(key);
             }),
           ),
           Effect.ignore({ log: true }),
@@ -3620,7 +3623,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const directory = directoryOf(cwd);
       const key = directoryKey(directory);
       const wait = mode === "initialize";
-      if (!modelDirectories.has(key) || !contextWindows.has(key)) {
+      if (!freshModelDirectories.has(key)) {
         const done = yield* startModelRefresh(directory);
         if (wait && !contextWindows.has(key)) yield* Deferred.await(done);
       }
@@ -4203,6 +4206,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       connection = next;
       client = next.client;
       modelDirectories.clear();
+      freshModelDirectories.clear();
       modelRefreshes.clear();
       modelStale.clear();
       compactionReads.clear();

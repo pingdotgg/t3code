@@ -2349,7 +2349,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     ended?: "succeeded",
     assistant: Record<string, unknown> = {},
     deliveredSteer?: string,
-    catalog = modelCatalog,
+    modelReply = reply("model.list", modelCatalog),
   ) => [
     { type: "runtime_exit", status: "success" } as const,
     out("event.subscribe"),
@@ -2357,7 +2357,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     replyData("session.active", active),
     out("model.list", { "location[directory]": WORK }),
     out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
-    reply("model.list", catalog),
+    modelReply,
     reply("message.list", {
       data: [
         ...(ended === undefined
@@ -4600,8 +4600,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         let buffer = 8000;
         const releaseConfig = yield* Deferred.make<void>();
         const configReadsEnded = yield* Queue.unbounded<void>();
-        let heldModelResponse = false;
-        const releaseOlderModel = yield* Deferred.make<void>();
+        let holdNextModelResponse = false;
+        const releaseModel = yield* Deferred.make<void>();
         const modelReadsEnded = yield* Queue.unbounded<void>();
         const milestones = new Map([
           ["OpenCode2Adapter.readCompaction", configReadsEnded],
@@ -4660,9 +4660,20 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             replyData("session.create", sessionInfo()),
             ...prompt,
             ...(change === "reconnect"
-              ? reconnected({}, "succeeded", {}, undefined, updatedCatalog)
-              : [event("session.execution.succeeded", { sessionID: SESSION })]),
-            ...prompt,
+              ? [
+                  ...reconnected(
+                    {},
+                    "succeeded",
+                    {},
+                    undefined,
+                    reply("model.list", { status: 503, body: {} }),
+                  ),
+                  out("model.list", { "location[directory]": WORK }),
+                  out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+                  reply("model.list", updatedCatalog),
+                  promptAccepted,
+                ]
+              : [event("session.execution.succeeded", { sessionID: SESSION }), ...prompt]),
             step,
             ...(change === "config update"
               ? [event("config.updated", {}), ...directoryModels(WORK), event("config.updated", {})]
@@ -4682,9 +4693,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           {
             beforeResponse: (path) => {
               if (path === "/api/config" && buffer !== 8000) return Deferred.await(releaseConfig);
-              if (path === "/api/model" && buffer === 0 && !heldModelResponse) {
-                heldModelResponse = true;
-                return Deferred.await(releaseOlderModel);
+              if (path === "/api/model" && holdNextModelResponse) {
+                holdNextModelResponse = false;
+                return Deferred.await(releaseModel);
               }
               return Effect.void;
             },
@@ -4708,7 +4719,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             Stream.runCollect,
             Effect.forkScoped,
           );
-          yield* runtime.startTurn({ ...input, message: { ...input.message, text } });
+          yield* runtime
+            .startTurn({ ...input, message: { ...input.message, text } })
+            .pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
           const completed = (yield* Fiber.join(events)).find(
             (event) =>
               event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
@@ -4717,9 +4730,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           return completed.providerTurn.tokenUsage?.autoCompactThreshold;
         });
         if (change === "reconnect") yield* Queue.take(modelReadsEnded);
+        holdNextModelResponse = true;
         const threshold = yield* completeTurn();
         if (change === "config update") {
-          yield* Deferred.succeed(releaseOlderModel, undefined);
+          yield* Deferred.succeed(releaseModel, undefined);
           yield* Queue.take(modelReadsEnded);
           assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 96000);
           assert.equal(yield* completeTurn("$unlisted"), 88000);
@@ -4727,7 +4741,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           yield* Queue.take(configReadsEnded);
           yield* Queue.take(configReadsEnded);
         } else {
-          assert.equal(threshold, 88000);
+          assert.equal(threshold, 152000);
+          yield* Deferred.succeed(releaseModel, undefined);
+          yield* Queue.take(modelReadsEnded);
+          assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 96000);
           assert.equal(yield* Queue.size(configReadsEnded), 0);
           yield* Deferred.succeed(releaseConfig, undefined);
           yield* Queue.take(configReadsEnded);
