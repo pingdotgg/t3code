@@ -491,6 +491,9 @@ export interface ChatComposerProps {
   bannerItems: readonly ComposerBannerStackItem[];
   /** The Scroll to end button is showing just above the composer, where the level pill floats. */
   scrollToEndShown?: boolean;
+  /** Holds a card slot under the notices for the thread's queued messages, which ChatView portals in. */
+  showQueue: boolean;
+  onQueueHostChange: (host: HTMLDivElement | null) => void;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -691,6 +694,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     composerDraftTarget,
     environmentId,
+    showQueue,
+    onQueueHostChange,
     canOperateThread,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
@@ -4554,6 +4559,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
               </ComposerBanner.Root>
             </ComposerBanner.Attachment>
+          ) : null}
+          {showQueue ? (
+            <ComposerBanner.Attachment ref={onQueueHostChange} data-chat-composer-queue="true" />
           ) : null}
         </ComposerBanner.Column>
         <ComposerStashBadge
