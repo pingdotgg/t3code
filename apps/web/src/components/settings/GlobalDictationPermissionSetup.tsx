@@ -29,8 +29,10 @@ export function GlobalDictationPermissionSetup() {
       </p>
       <p className="text-sm text-muted-foreground">
         <T>
-          Allow T3 in the settings below, then return here. If macOS asks you to quit and reopen T3,
-          do so to apply the change.
+          Open each missing permission below. In System Settings, turn on T3 Code. If it is missing,
+          drag the T3 Code icon from the guide into the list, or use the + button to add your
+          running copy from Applications. If macOS asks you to quit and reopen T3, follow its
+          prompt.
         </T>
       </p>
       <div className="flex flex-wrap gap-2">

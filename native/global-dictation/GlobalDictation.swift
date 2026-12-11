@@ -81,10 +81,23 @@ private final class Helper {
     }
 
     static func main() {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        switch arguments {
+        case [], ["--start"], ["--check-permissions"]:
+            break
+        case ["--request-permission", "accessibility"]:
+            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        case ["--request-permission", "inputMonitoring"]:
+            _ = CGRequestListenEventAccess()
+        default:
+            emit(["type": "error", "message": "Expected --start, --check-permissions or --request-permission accessibility|inputMonitoring."])
+            exit(64)
+        }
         let accessibility = AXIsProcessTrusted()
         let inputMonitoring = CGPreflightListenEventAccess()
         emit(["type": "permissions", "accessibility": accessibility, "inputMonitoring": inputMonitoring])
-        guard accessibility && inputMonitoring else { return }
+        guard (arguments.isEmpty || arguments == ["--start"]), accessibility, inputMonitoring else { return }
         _ = NSApplication.shared
         let helper = Helper()
         guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: helper.changed) else {

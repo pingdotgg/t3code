@@ -1,6 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the native helper is tied to the Electron renderer lifecycle and terminated synchronously on reload
 import * as NodeChildProcess from "node:child_process";
+import * as NodeUtil from "node:util";
 import { shell } from "electron";
+import { MacPermissions } from "../../permissions/MacPermissions.ts";
+import { requestDictationPermission } from "./requestDictationPermission.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../../permissions/MacPermission.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -22,6 +25,18 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
   const app = yield* ElectronApp;
   const windows = yield* ElectronWindow;
   const env = yield* DesktopEnvironment;
+  const permissions = yield* MacPermissions;
+  const helper = env.isPackaged
+    ? env.path.join(env.resourcesPath, "t3-global-dictation")
+    : env.path.join(
+        env.rootDir,
+        "native",
+        "global-dictation",
+        "build",
+        env.processArch,
+        "t3-global-dictation",
+      );
+  const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
   let session: ReturnType<typeof bindGlobalDictationHelper> | undefined;
   const stop = () => session?.stop();
   yield* app.on("before-quit", stop);
@@ -47,16 +62,6 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
             channel: Channels.GLOBAL_DICTATION_ENABLE,
           });
         }
-        const helper = env.isPackaged
-          ? env.path.join(env.resourcesPath, "t3-global-dictation")
-          : env.path.join(
-              env.rootDir,
-              "native",
-              "global-dictation",
-              "build",
-              env.processArch,
-              "t3-global-dictation",
-            );
         session ??= bindGlobalDictationHelper(
           NodeChildProcess.spawn(helper, [], { stdio: ["pipe", "pipe", "ignore"] }),
           main.value.webContents,
@@ -82,11 +87,21 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
           return yield* new GlobalDictationUnavailable({
             message: "Global dictation requires macOS.",
           });
-        const url =
-          permission === "accessibility"
-            ? MAC_PERMISSION_SETTINGS_URLS.accessibility
-            : "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
-        yield* Effect.promise(() => shell.openExternal(url));
+        const owner = main.value;
+        const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+        const pane = permission === "accessibility" ? permission : "input-monitoring";
+        yield* Effect.tryPromise({
+          try: () =>
+            requestDictationPermission(
+              permission,
+              async (args) => (await execFile(helper, args)).stdout,
+              async (isGranted) => {
+                await shell.openExternal(MAC_PERMISSION_SETTINGS_URLS[pane]);
+                await runPromise(permissions.showHelper(pane, owner, isGranted));
+              },
+            ),
+          catch: (cause) => new GlobalDictationUnavailable({ message: String(cause) }),
+        });
       }),
     }),
   );
