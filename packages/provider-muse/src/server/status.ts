@@ -38,7 +38,9 @@ const MUSE_PRESENTATION = {
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();
 
-const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const decodeMuseUsageReason = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ reason: Schema.NullOr(Schema.String) })),
+);
 
 export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(function* (
   settings: MuseSettings,
@@ -173,15 +175,12 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
         ...(cwd ? { cwd } : {}),
       }),
     );
-    if (output.code !== 0) return false;
-    const parsed = decodeJsonOption(output.stdout);
-    if (Option.isNone(parsed)) return false;
-    const value = parsed.value;
     return (
-      typeof value === "object" &&
-      value !== null &&
-      "reason" in value &&
-      value.reason === "no_allowance"
+      output.code === 0 &&
+      Option.exists(
+        decodeMuseUsageReason(output.stdout),
+        (usage) => usage.reason === "no_allowance",
+      )
     );
   }).pipe(
     Effect.timeoutOption(
