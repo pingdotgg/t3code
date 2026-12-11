@@ -534,9 +534,11 @@ function claudeTitle(title: string | undefined): string | undefined {
 // envelope; title them after the prompt inside it.
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
-// Claude Desktop project context can precede the actual request.
-const CLAUDE_PROJECT_TITLE_PREAMBLE =
-  /^<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>\s*|$)/;
+// Claude records injected reminders and Claude Desktop project context as user
+// text ahead of the real request. Skip these leading blocks when deriving a
+// title; imported messages keep them, since a user can quote a reminder too.
+const CLAUDE_TITLE_PREAMBLE =
+  /^(?:\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -545,7 +547,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
     source === "codex"
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
       : source === "claudeAgent"
-        ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "")
+        ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
         : text
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
