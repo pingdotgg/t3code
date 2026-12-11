@@ -48,6 +48,7 @@ export const loadMcpConfigCommand = Effect.fn("Cursor.loadMcpConfigCommand")(fun
     const child = yield* spawner.spawn(
       ChildProcess.make(executable, argv.slice(1), {
         cwd: input.cwd ?? undefined,
+        forceKillAfter: "2 seconds",
         env: { ...input.environment, T3CODE_THREAD_ID: input.threadId },
       }),
     );
@@ -77,7 +78,8 @@ export const loadMcpConfigCommand = Effect.fn("Cursor.loadMcpConfigCommand")(fun
   });
   return yield* resolve.pipe(
     Effect.scoped,
-    Effect.timeout("30 seconds"),
+    // Reserve two seconds of the 30-second budget for scoped process cleanup.
+    Effect.timeout("28 seconds"),
     // oxlint-disable-next-line t3code/require-error-cause -- raw command/parse failures can contain MCP credentials
     Effect.mapError(() => new McpConfigCommandError({})),
   );
