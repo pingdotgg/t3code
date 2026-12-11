@@ -4357,7 +4357,7 @@ export default function ChatView(props: ChatViewProps) {
                                             ? gt`Sending feedback`
                                             : threadDetailLoading
                                               ? gt`Messages loading`
-                                              : worktreeSetupBlocksSend
+                                              : worktreeSetupBlocksSend || isPromotingToWorktree
                                                 ? gt`Preparing worktree`
                                                 : projectCloneSendBlockReason))
                                 }
