@@ -97,6 +97,9 @@ const settledThreadWakeTrigger = (event: OrchestrationV2DomainEvent) => {
       return event.payload.status === "completed" || event.payload.status === "failed"
         ? { key: event.payload.id, at: event.payload.requestedAt, runId: event.payload.id }
         : undefined;
+    // A quiet run can get its result after it completes; the event id keeps this wake apart.
+    case "run.output-submitted":
+      return { key: event.id, at: event.occurredAt, runId: event.payload.runId };
     case "runtime-request.updated":
       return event.payload.status === "pending"
         ? { key: event.payload.id, at: event.payload.createdAt }

@@ -2194,9 +2194,14 @@ export function threadShellFromProjection(
     (latestRun == null || newestSilentRun.ordinal > latestRun.ordinal)
       ? newestSilentRun
       : latestRun;
+  // The projection also loads provider threads its child nodes own. Shell reads from SQL group
+  // provider threads by appThreadId, so only this thread's own count here too.
+  const ownProviderThreads = projection.providerThreads.filter(
+    (thread) => thread.appThreadId === projection.thread.id,
+  );
   const pendingBackgroundTasks = derivePendingBackgroundWork({
     latestRun: backgroundRun,
-    providerThreads: projection.providerThreads,
+    providerThreads: ownProviderThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
@@ -2208,7 +2213,7 @@ export function threadShellFromProjection(
   });
   const runningSubagentCount = deriveRunningSubagentCount({
     latestRun: backgroundRun,
-    providerThreads: projection.providerThreads,
+    providerThreads: ownProviderThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
