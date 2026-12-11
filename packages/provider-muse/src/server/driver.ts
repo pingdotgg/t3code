@@ -95,6 +95,7 @@ export const MuseDriver: ProviderDriver<
       environment,
       makeMuseEnvironment(hostEnvironment),
     );
+    const canAuthenticate = !processEnvironment.META_API_KEY?.trim();
     const effectiveConfig = {
       ...config,
       enabled,
@@ -115,7 +116,7 @@ export const MuseDriver: ProviderDriver<
       const provider = withIdentity(draft);
       return {
         ...provider,
-        setup: { canInstall: false, ...provider.setup, canAuthenticate: true },
+        setup: { canInstall: false, ...provider.setup, canAuthenticate },
       };
     };
     // Only a running CLI reports usage; status probes cannot fetch it.
@@ -236,17 +237,19 @@ export const MuseDriver: ProviderDriver<
       environment: processEnvironment,
       modelCatalog,
     });
-    const auth = yield* makeMuseAuth({
-      instanceId,
-      binaryPath: effectiveConfig.binaryPath,
-      cwd,
-      environment: processEnvironment,
-      // The last usage report belongs to the account that was signed in before.
-      onChanged: Ref.set(latestUsage, undefined).pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignore,
-      ),
-    });
+    const auth = canAuthenticate
+      ? yield* makeMuseAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          cwd,
+          environment: processEnvironment,
+          // The last usage report belongs to the account that was signed in before.
+          onChanged: Ref.set(latestUsage, undefined).pipe(
+            Effect.andThen(snapshot.refresh),
+            Effect.ignore,
+          ),
+        })
+      : undefined;
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -257,7 +260,7 @@ export const MuseDriver: ProviderDriver<
       snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
       orchestrationAdapter,
       textGeneration,
-      auth,
+      ...(auth && { auth }),
     } satisfies ProviderInstance;
   }),
 };

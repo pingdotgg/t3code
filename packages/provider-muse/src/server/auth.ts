@@ -23,7 +23,7 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
   );
   // Instances share `muse login` unless their environment points it at another credential file.
   const authPath = museAuthFile(options.environment, path);
-  return yield* CliLogin.makeCliLoginAuth({
+  const auth = yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
     credentialKey: `muse:${authPath ?? "default"}`,
     runtime: Effect.succeed({ binaryPath: options.binaryPath, environment: options.environment }),
@@ -33,4 +33,8 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
     logout: (run) => run(["logout"], "Muse Code could not sign out."),
     onChanged: options.onChanged,
   });
+  return {
+    ...auth,
+    invalidate: Effect.andThen(auth.invalidate ?? Effect.void, options.onChanged),
+  };
 });

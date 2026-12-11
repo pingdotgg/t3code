@@ -9,7 +9,7 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
 
 **Sign out** signs out of each account fx is signed in to; saved API keys stay.
 
-All fx instances on a machine share that machine's fx login, unless an instance sets its own `FX_HOME`. On macOS, Vercel and Google sign-ins stay shared through the Keychain.
+Instances share a login when they use the same fx profile (`FX_HOME`, which defaults to `$HOME/.fx`). On macOS, Vercel and Google sign-ins stay shared through the Keychain.
 
 - **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 

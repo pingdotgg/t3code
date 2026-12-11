@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Sink from "effect/Sink";
@@ -35,7 +34,6 @@ const layerTest = TestProviderHost.layer({
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(ProviderLatestVersions.layer),
-  Layer.provideMerge(SecureRandom.layerWebCrypto),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,
@@ -140,15 +138,26 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
           .mockImplementation((options) => original(options, createHost));
         using _host = vi.spyOn(sdk, "createMuseSdkHost").mockImplementation(createHost);
         const instanceId = ProviderInstanceId.make("muse-test");
-        const instance = yield* MuseDriver.create({
+        const options = {
           instanceId,
           displayName: "Muse test",
           enabled: true,
-          environment: [{ name: "META_API_KEY", value: "test-key", sensitive: true }],
           config: { ...MuseDriver.defaultConfig(), binaryPath: process.execPath },
+        };
+        const keyed = yield* MuseDriver.create({
+          ...options,
+          environment: [{ name: "META_API_KEY", value: "test-key", sensitive: true }],
+        });
+        const keyedSnapshot = yield* keyed.snapshot.refresh;
+        expect(keyedSnapshot.status).toBe("ready");
+        expect(keyedSnapshot.setup?.canAuthenticate).toBe(false);
+        expect(keyed.auth).toBeUndefined();
+        const instance = yield* MuseDriver.create({
+          ...options,
+          environment: [{ name: "MUSE_AUTH_PATH", value: "/missing/auth.json", sensitive: false }],
         });
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
-        expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
+        expect((yield* instance.snapshot.getSnapshot).setup?.canAuthenticate).toBe(true);
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
         const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
@@ -216,11 +225,14 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const refreshed = yield* instance.snapshot.refresh;
         expect(refreshed.usageLimits).toEqual(latest.usageLimits);
         expect(refreshed.auth.label).toBe("tier-2");
-        // The next account must not inherit the last one's quota and plan.
+        yield* instance.auth!.invalidate!;
+        expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect((yield* instance.snapshot.getSnapshot).auth.label).toBeUndefined();
+        yield* publish(1, reading(1791447763610, 30, "tier-1"));
         yield* instance.auth!.logout(Effect.void);
         const signedOut = yield* instance.snapshot.getSnapshot;
         expect(signedOut.usageLimits).toBeUndefined();
-        expect(signedOut.auth.label).toBe("META_API_KEY");
+        expect(signedOut.auth.label).toBeUndefined();
       }),
   );
 });

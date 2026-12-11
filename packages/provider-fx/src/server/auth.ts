@@ -22,12 +22,13 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
   const path = yield* Path.Path;
   // fx keeps sign-ins in its profile (`FX_HOME`, else `~/.fx`), except that macOS keeps Vercel and
   // Google sign-ins in the Keychain every profile shares.
-  const fxHome = options.environment.FX_HOME?.trim();
+  const home = options.environment.HOME?.trim() || (yield* HostProcess.HomeDirectory);
+  const fxHome = options.environment.FX_HOME?.trim() || path.join(home, ".fx");
   const keychain =
     (yield* HostProcess.Platform) === "darwin" && options.environment.FX_DISABLE_KEYCHAIN !== "1";
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
-    credentialKey: fxHome && !keychain ? `fx:${path.resolve(fxHome)}` : "fx",
+    credentialKey: keychain ? "fx" : `fx:${path.resolve(fxHome)}`,
     runtime: options.runtime,
     cwd: options.cwd,
     methods: FX_BUILT_IN_BACKENDS.map((backend) => ({

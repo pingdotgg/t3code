@@ -244,7 +244,10 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       cwd: host.paths.cwd,
       environment: processEnv,
       runtime: acquireSettings.pipe(
-        Effect.map(({ binaryPath }) => ({ binaryPath: binaryPath || "fx", environment: processEnv })),
+        Effect.map(({ binaryPath }) => ({
+          binaryPath: binaryPath || "fx",
+          environment: processEnv,
+        })),
       ),
       onChanged: snapshot.refresh.pipe(Effect.ignore),
     });

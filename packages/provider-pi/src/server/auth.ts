@@ -7,7 +7,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { piHome, piLaunchAgentDir } from "./usage.ts";
+import { resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { piHome } from "./usage.ts";
 
 /** Pi's account sign-ins (docs/subscriptions.md); API keys stay in Pi's own `/login`. */
 const PI_ACCOUNT_LOGINS = [
@@ -46,49 +47,52 @@ export const checkPiAuth = Effect.fn("PiAuth.check")(function* (
   return Option.flatMap(result, (output) => decodePiAuthCheck(output.stdout));
 });
 
+export const piAuthAgentDir = Effect.fn("PiAuth.agentDir")(function* (
+  launchArgs: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const args = resolvePiLaunchArgs(launchArgs);
+  if (!args.ok) return;
+  const path = yield* Path.Path;
+  const home = piHome(environment, yield* HostProcess.HomeDirectory, yield* HostProcess.Platform);
+  const flag = args.args.lastIndexOf("--agent-dir");
+  const dir = flag < 0 ? environment.PI_CODING_AGENT_DIR || "~/.pi/agent" : args.args[flag + 1];
+  if (!dir) return;
+  // Relative profiles follow each turn's workspace. Settings has no workspace to resolve them in.
+  const expanded = expandHomePath(dir, home);
+  return path.isAbsolute(expanded) ? path.resolve(expanded) : undefined;
+});
+
 export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly binaryPath: string;
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
-  readonly launchArgs: string;
-  readonly home: string;
+  readonly agentDir: string;
   readonly onChanged: Effect.Effect<void>;
 }) {
-  const path = yield* Path.Path;
   const command = options.binaryPath || "pi";
-  const home = piHome(options.environment, options.home, yield* HostProcess.Platform);
-  // `--agent-dir` in launch args moves Pi's profile, auth.json included.
-  const launchAgentDir = piLaunchAgentDir(options.launchArgs);
-  const environment =
-    launchAgentDir === undefined
-      ? options.environment
-      : {
-          ...options.environment,
-          PI_CODING_AGENT_DIR: path.resolve(options.cwd, expandHomePath(launchAgentDir, home)),
-        };
-  const configuredAgentDir = environment.PI_CODING_AGENT_DIR?.trim();
-  const agentDir = configuredAgentDir
-    ? path.resolve(expandHomePath(configuredAgentDir, home))
-    : path.join(home, ".pi", "agent");
+  const environment = { ...options.environment, PI_CODING_AGENT_DIR: options.agentDir };
   // Pi before 1.5.1 has auth check but only supports interactive /login and /logout.
   const hasShellLogin = CliLogin.runCliCommand(command, ["auth", "--help"], environment).pipe(
     Effect.map((help) => Option.exists(help, (output) => /\bauth login\b/.test(output.stdout))),
   );
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
-    credentialKey: `pi:${agentDir}`,
+    credentialKey: `pi:${options.agentDir}`,
     runtime: Effect.succeed({ binaryPath: command, environment }),
     cwd: options.cwd,
     methods: PI_ACCOUNT_LOGINS.map(({ id, name }) => ({
       id,
       name,
-      description: `If Pi opens its terminal, type /login ${id}, finish signing in, then type /quit.`,
       login: hasShellLogin.pipe(
         Effect.map((supported) =>
           supported
             ? { args: ["auth", "login", id] }
-            : { args: ["--no-session"], detectSignIn: false },
+            : {
+                args: ["--no-session"],
+                terminalInstructions: `Type /login ${id}, finish signing in, then type /quit.`,
+              },
         ),
       ),
     })),

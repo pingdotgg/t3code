@@ -6,7 +6,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -32,7 +31,6 @@ const layerTest = Layer.mergeAll(
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
-  SecureRandom.layerWebCrypto,
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make(() => Effect.die("Unexpected HTTP")),
@@ -347,10 +345,11 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
-      assert.include(
-        waiting.methods?.find((method) => method.id === "openai-codex")?.description ?? "",
-        "/login openai-codex",
-      );
+      const terminal = waiting.interaction;
+      assert(terminal?.type === "terminal");
+      assert.include(terminal.output, "/login openai-codex");
+      assert.include(terminal.output, "/quit");
+      assert.equal(terminal.outputOffset, terminal.output.length);
       assert.deepEqual(spawned, [["--no-session"]]);
     }),
   );

@@ -90,6 +90,7 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
   readonly login: CliLoginCommand;
   readonly context: ProviderAuthFlow.ProviderAuthFlowContext;
   readonly detectSignIn: boolean;
+  readonly terminalInstructions?: string | undefined;
   /** Opt in only for terminal diagnostics. OAuth output can contain callback URLs and codes. */
   readonly appendFailureDetail?: (detail: string, reason: string) => string;
 }) {
@@ -150,8 +151,8 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
           detail: "The provider sign-in terminal is no longer available.",
         }),
     });
-  let transcript = "";
-  let outputOffset = 0;
+  let transcript = input.terminalInstructions ? input.terminalInstructions + "\r\n" : "";
+  let outputOffset = transcript.length;
   let shown: ReturnType<typeof detectCliSignIn>;
   let pressedEnter = false;
   // Runs for each PTY chunk inside the login span.
@@ -233,10 +234,9 @@ export type CliRuntime = { readonly binaryPath: string; readonly environment: No
 interface CliLoginMethod {
   readonly id: string;
   readonly name: string;
-  readonly description?: string;
   /** Resolve CLI capabilities only when starting this sign-in. */
   readonly login: Effect.Effect<
-    { readonly args: ReadonlyArray<string>; readonly detectSignIn?: boolean },
+    { readonly args: ReadonlyArray<string>; readonly terminalInstructions?: string },
     never,
     ChildProcessSpawner.ChildProcessSpawner
   >;
@@ -265,10 +265,10 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const withSpawner = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
-  const methods = options.methods.map(({ id, name, description }): ProviderAuthMethod => ({
+  const methods = options.methods.map(({ id, name }): ProviderAuthMethod => ({
     id,
     name,
-    description: description ?? null,
+    description: null,
     type: "terminal",
   }));
   return yield* ProviderAuthFlow.make({
@@ -303,7 +303,8 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
           env: runtime.environment,
         },
         context,
-        detectSignIn: login.detectSignIn ?? true,
+        detectSignIn: login.terminalInstructions === undefined,
+        terminalInstructions: login.terminalInstructions,
       }).pipe(Effect.scoped);
       yield* context.verifying;
       const signedIn = yield* options
