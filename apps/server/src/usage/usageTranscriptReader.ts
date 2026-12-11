@@ -83,13 +83,14 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   root: string,
   sinceMs: number,
-  options?: { readonly fileName?: string },
+  options?: { readonly fileName?: string; readonly filePattern?: RegExp },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
 }> {
   const fileName = options?.fileName;
+  const filePattern = options?.filePattern;
   let failedPaths = 0;
   let reading = 0;
   const waiting: Array<() => void> = [];
@@ -116,7 +117,9 @@ export async function listTranscriptFiles(
         return (
           fileName !== undefined
             ? entry.name === fileName
-            : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
+            : filePattern !== undefined
+              ? filePattern.test(entry.name)
+              : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
         )
           ? [child]
           : [];

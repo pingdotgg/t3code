@@ -1,7 +1,13 @@
 import type { CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+
+import {
+  discoverCliproxySessionDirs,
+  isWithinCliproxyDataDir,
+} from "@t3tools/provider-core/server/cliproxySessionDirs";
 
 import {
   parseTimestampMs,
@@ -523,9 +529,11 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
   sharedSessionsAcrossFiles: true,
 };
 
+const CLIPROXY_FILE_PATTERN = /^rollout-.*\.jsonl(?:\.zst)?$/;
+
 export const codexUsageReader: ProviderUsageReader<
   CodexSettings,
-  Path.Path | CodexUsageHistory.CodexUsageHistory
+  Path.Path | FileSystem.FileSystem | CodexUsageHistory.CodexUsageHistory
 > = {
   kind: "transcripts",
   provider: "codex",
@@ -566,6 +574,24 @@ export const codexUsageReader: ProviderUsageReader<
         ? { ...config, homePath: environmentHome }
         : config,
     );
-    return [{ dir: path.resolve(layout.sharedHomePath, "sessions") }];
+    const sessionsDir = path.resolve(layout.sharedHomePath, "sessions");
+    // A CLIProxyAPI-managed account can put its Codex home inside the proxy's data dir.
+    const cliproxyDirs = yield* discoverCliproxySessionDirs({
+      environment,
+      leafName: "sessions",
+      filePattern: CLIPROXY_FILE_PATTERN,
+      exclude: [sessionsDir],
+    });
+    const configuredFileNamePattern = (yield* isWithinCliproxyDataDir(environment, sessionsDir))
+      ? { fileNamePattern: CLIPROXY_FILE_PATTERN.source }
+      : {};
+    return [
+      { dir: sessionsDir, ...configuredFileNamePattern },
+      ...cliproxyDirs.map((dir) => ({
+        dir,
+        cliproxy: true as const,
+        fileNamePattern: CLIPROXY_FILE_PATTERN.source,
+      })),
+    ];
   }),
 };

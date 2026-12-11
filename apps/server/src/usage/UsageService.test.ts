@@ -1794,6 +1794,273 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("keeps Codex and Pi usage separate in a shared CLIProxyAPI sessions directory", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const proxyRoot = NodePath.join(home, "proxy-mixed");
+      const sessions = NodePath.join(proxyRoot, "sessions");
+      const codexRollout =
+        [
+          { type: "session_meta", payload: { id: "shared-codex" } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          {
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:00Z",
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 10, output_tokens: 17 } },
+            },
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      const piTranscript =
+        [
+          { type: "session", id: "shared-pi" },
+          {
+            type: "message",
+            id: "a123abcd",
+            parentId: null,
+            timestamp: "2026-08-01T10:00:00Z",
+            message: {
+              role: "assistant",
+              provider: "anthropic",
+              model: "requested-model",
+              responseModel: "actual-model",
+              usage: {
+                input: 10,
+                output: 5,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0,
+                totalTokens: 15,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+            },
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(sessions, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(sessions, "rollout-shared.jsonl"), codexRollout);
+        await NodeFSP.writeFile(NodePath.join(sessions, "pi-shared.jsonl"), piTranscript);
+      });
+      const assertSharedUsage = (summary: UsageSummary) => {
+        assert.strictEqual(totalOutputTokens(summary), 22);
+        assert.isTrue(summary.buckets.some((bucket) => bucket.provider === "codex"));
+        assert.isTrue(summary.buckets.some((bucket) => bucket.provider === "pi"));
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assertSharedUsage(yield* service.readSummary(WINDOW));
+        yield* service.awaitPersisted;
+
+        // Retention uses the cached per-provider parses after transcript cleanup. Provider
+        // filename filters must survive discovery, or either parser can overwrite the other's cache entry.
+        yield* Effect.promise(() => NodeFSP.rm(sessions, { recursive: true, force: true }));
+        const restarted = yield* UsageService.make;
+        assertSharedUsage(yield* restarted.readSummary(WINDOW));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-mixed-test",
+            home,
+            environment: { CLIPROXY_HOME: proxyRoot },
+            settings: withDefaultInstances(settings, "pi"),
+          }),
+        ),
+      );
+
+      // The same separation applies when Codex explicitly configures a home inside the proxy
+      // root: Pi can discover that configured sessions leaf even though Codex did not.
+      const configuredProxyRoot = NodePath.join(home, "proxy-configured-mixed");
+      const configuredSessions = NodePath.join(configuredProxyRoot, "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(configuredSessions, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(configuredSessions, "rollout-shared.jsonl"),
+          codexRollout,
+        );
+        await NodeFSP.writeFile(NodePath.join(configuredSessions, "pi-shared.jsonl"), piTranscript);
+      });
+      const mixedSettings = withDefaultInstances(settings, "pi");
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assertSharedUsage(yield* service.readSummary(WINDOW));
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(() =>
+          NodeFSP.rm(configuredSessions, { recursive: true, force: true }),
+        );
+        const restarted = yield* UsageService.make;
+        assertSharedUsage(yield* restarted.readSummary(WINDOW));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-configured-mixed-test",
+            home,
+            environment: { CLIPROXY_HOME: configuredProxyRoot },
+            settings: {
+              ...mixedSettings,
+              providerInstances: {
+                ...mixedSettings.providerInstances,
+                [ProviderInstanceId.make("codex")]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  config: { homePath: configuredProxyRoot },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("reads legacy Grok transcripts discovered under CLIProxyAPI data dirs", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const actualProxyRoot = NodePath.join(home, "actual-proxy");
+      const proxyRoot = NodePath.join(home, "linked-proxy");
+      const proxySessions = NodePath.join(proxyRoot, "grok-home", "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(actualProxyRoot, { recursive: true });
+        await NodeFSP.symlink(actualProxyRoot, proxyRoot, "junction");
+        await NodeFSP.mkdir(NodePath.join(proxySessions, "session"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(proxySessions, "session", "updates.jsonl"),
+          encodeUnknownJsonString({
+            timestamp: Date.parse("2026-08-01T10:00:00Z") / 1000,
+            method: "_x.ai/session/update",
+            params: {
+              sessionId: "cliproxy-grok-session",
+              update: {
+                sessionUpdate: "turn_completed",
+                prompt_id: "prompt-1",
+                usage: { inputTokens: 10, outputTokens: 13 },
+              },
+            },
+          }) + "\n",
+        );
+      });
+      const canonicalProxySessions = yield* Effect.promise(() => NodeFSP.realpath(proxySessions));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(summary), 13);
+        assert.isTrue(
+          summary.sources.some(
+            (source) => source.fingerprint.resolvedHomePath === canonicalProxySessions,
+          ),
+        );
+        yield* service.awaitPersisted;
+
+        // Cleanup can remove the whole proxy root before retention expires. The cached source still
+        // counts while the same configured root remains in place, even when that root was a
+        // symlink whose target can no longer be canonicalized from disk.
+        yield* Effect.promise(() => NodeFSP.rm(actualProxyRoot, { recursive: true, force: true }));
+        const restarted = yield* UsageService.make;
+        const retained = yield* restarted.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(retained), 13);
+        assert.isTrue(
+          retained.sources.some(
+            (source) => source.fingerprint.resolvedHomePath === canonicalProxySessions,
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-grok-test",
+            home,
+            environment: { CLIPROXY_HOME: proxyRoot },
+            settings: {
+              ...settings,
+              providerInstances: {
+                [ProviderInstanceId.make("grok")]: { driver: ProviderDriverKind.make("grok") },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("restores CLIProxyAPI usage through any surviving configured root alias", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const actualProxyRoot = NodePath.join(home, "actual-aliased-proxy");
+      const firstAlias = NodePath.join(home, "proxy-alias-a");
+      const secondAlias = NodePath.join(home, "proxy-alias-b");
+      const proxySessions = NodePath.join(firstAlias, "grok-home", "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(actualProxyRoot, { recursive: true });
+        await NodeFSP.symlink(actualProxyRoot, firstAlias, "junction");
+        await NodeFSP.symlink(actualProxyRoot, secondAlias, "junction");
+        await NodeFSP.mkdir(NodePath.join(proxySessions, "session"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(proxySessions, "session", "updates.jsonl"),
+          encodeUnknownJsonString({
+            timestamp: Date.parse("2026-08-01T10:00:00Z") / 1000,
+            method: "_x.ai/session/update",
+            params: {
+              sessionId: "cliproxy-grok-alias-session",
+              update: {
+                sessionUpdate: "turn_completed",
+                prompt_id: "prompt-1",
+                usage: { inputTokens: 10, outputTokens: 13 },
+              },
+            },
+          }) + "\n",
+        );
+      });
+      const grokSettings = {
+        ...settings,
+        providerInstances: {
+          [ProviderInstanceId.make("grok")]: { driver: ProviderDriverKind.make("grok") },
+        },
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 13);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-alias-test",
+            home,
+            environment: {
+              CLIPROXY_API_AUTH_DIR: firstAlias,
+              CLIPROXY_AUTH_DIR: secondAlias,
+            },
+            settings: grokSettings,
+          }),
+        ),
+      );
+
+      // The first alias was the first root identity, but only the second remains configured. A
+      // single saved configured/canonical pair cannot restore the shared canonical root here.
+      yield* Effect.promise(() => NodeFSP.rm(actualProxyRoot, { recursive: true, force: true }));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 13);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-alias-test",
+            home,
+            environment: { CLIPROXY_AUTH_DIR: secondAlias },
+            settings: grokSettings,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "answers a provisional read from the last scan, then the exact read adds what changed",
     () =>
@@ -2865,6 +3132,11 @@ describe("UsageService", () => {
                   value: NodePath.join(home, "claude"),
                   sensitive: false,
                 },
+                {
+                  name: "CLIPROXY_HOME",
+                  value: NodePath.join(home, "proxy-a"),
+                  sensitive: false,
+                },
               ],
             },
             [ProviderInstanceId.make("pi")]: {
@@ -2893,6 +3165,7 @@ describe("UsageService", () => {
         const serviceLayer = layerService({
           prefix: "usage-service-persisted-summary",
           home,
+          environment: { CLIPROXY_HOME: NodePath.join(home, "proxy-host") },
           settings: settingsWithSecrets,
           ratesDocument: {
             "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
@@ -2916,6 +3189,8 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
+          assert.include(persistedText, NodePath.join(home, "proxy-a"));
+          assert.include(persistedText, NodePath.join(home, "proxy-host"));
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.

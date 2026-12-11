@@ -1,8 +1,13 @@
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import {
+  discoverCliproxySessionDirs,
+  isWithinCliproxyDataDir,
+} from "@t3tools/provider-core/server/cliproxySessionDirs";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   parseTimestampMs,
@@ -125,7 +130,12 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
   state: { initial: () => ({ sessionId: "" }), schema: PiScanState },
 };
 
-export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
+export type PiUsageReaderEnv = FileSystem.FileSystem | Path.Path;
+
+const CLIPROXY_FILE_PATTERN =
+  /^(?!rollout-|updates\.|session\.|chat_history\.|events\.).*\.jsonl(?:\.zst)?$/;
+
+export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = {
   kind: "transcripts",
   provider: "pi",
   format: piUsageFormat,
@@ -139,12 +149,36 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
     const sessionDirArg = config === undefined ? undefined : piLaunchSessionDir(config.launchArgs);
     const launchDir =
       sessionDirArg === undefined ? undefined : expandHomePath(sessionDirArg, launchHome);
+    const sessionsDir = resolvePiSessionsDir(environment, launchHome, path);
+    // A CLIProxyAPI-managed account can put its Pi home inside the proxy's data dir. Pi nests
+    // transcripts one level down in workspace dirs; the name guards keep the other providers'
+    // same-named "sessions" dirs (Codex rollouts, Grok updates and logs, Muse session files) out.
+    const cliproxyDirs = yield* discoverCliproxySessionDirs({
+      environment,
+      leafName: "sessions",
+      filePattern: CLIPROXY_FILE_PATTERN,
+      fileProbeDepth: 1,
+      exclude: [sessionsDir, ...(launchDir === undefined ? [] : [launchDir])],
+    });
+    // Configured homes normally retain their broad legacy scan. Inside CLIProxyAPI roots they
+    // need the same provider guard as discoveries because another provider can share the leaf.
+    const patternFor = (dir: string) =>
+      Effect.map(isWithinCliproxyDataDir(environment, dir), (insideCliproxy) =>
+        insideCliproxy ? { fileNamePattern: CLIPROXY_FILE_PATTERN.source } : {},
+      );
+    const resolvedLaunchDir =
+      launchDir !== undefined && path.isAbsolute(launchDir) ? path.resolve(launchDir) : undefined;
     // --session-dir moves only T3-launched sessions; terminal sessions stay in Pi's own directory.
     return [
-      ...(launchDir !== undefined && path.isAbsolute(launchDir)
-        ? [{ dir: path.resolve(launchDir) }]
+      ...(resolvedLaunchDir !== undefined
+        ? [{ dir: resolvedLaunchDir, ...(yield* patternFor(resolvedLaunchDir)) }]
         : []),
-      { dir: resolvePiSessionsDir(environment, launchHome, path) },
+      { dir: sessionsDir, ...(yield* patternFor(sessionsDir)) },
+      ...cliproxyDirs.map((dir) => ({
+        dir,
+        cliproxy: true as const,
+        fileNamePattern: CLIPROXY_FILE_PATTERN.source,
+      })),
     ];
   }),
 };
