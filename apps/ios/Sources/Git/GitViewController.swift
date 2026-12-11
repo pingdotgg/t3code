@@ -24,7 +24,7 @@ final class GitViewController: UITableViewController {
     private var statusError: String?
     private var activity: String?
     private var result: String?
-    private var savedCommit: String?
+    private var savedCommit: (sha: String, stopped: Bool)?
     private var failedCommit: (target: JSON, draft: GitCommitDraft)?
     private var summary: [Row] = []
     private var pendingWorkingTree = false {
@@ -37,7 +37,7 @@ final class GitViewController: UITableViewController {
     private var visible = false
 
     private struct Row {
-        enum Style { case standard, path, toggle }
+        enum Style { case standard, path, toggle, warning }
 
         var title: String
         var detail: String?
@@ -143,6 +143,7 @@ final class GitViewController: UITableViewController {
                 let updates = try await rpc.stream("subscribeVcsStatus", ["cwd": .string(cwd)])
                 for try await event in updates {
                     guard let self, !Task.isCancelled else { return }
+                    let previousHold = heldCommit
                     switch event["_tag"].string {
                     case "snapshot":
                         local = event["local"]
@@ -150,6 +151,10 @@ final class GitViewController: UITableViewController {
                     case "localUpdated": local = event["local"]
                     case "remoteUpdated": remote = event["remote"]
                     default: continue
+                    }
+                    if let previousHold, heldCommit != previousHold, savedCommit?.sha == previousHold {
+                        savedCommit = nil
+                        result = nil
                     }
                     statusError = nil
                     render()
@@ -209,6 +214,8 @@ final class GitViewController: UITableViewController {
     }
 
     private var branch: String? { local["refName"].string }
+    private var heldCommit: String? { local["workingTree"]["heldCommit"].string }
+    private var upstream: String? { remote["upstreamRef"].string }
     private var detachedAt: String? { local["workingTree"]["detachedAt"].string }
     private var commitTarget: JSON {
         if let branch { return .string(branch) }
@@ -261,12 +268,21 @@ final class GitViewController: UITableViewController {
                         symbol: "plus", action: activity == nil ? { [weak self] in self?.initializeRepository() } : nil))
             }
         } else {
-            if permissions.contains("filesystem:read") {
-                if let savedCommit {
-                    summary.append(review(.commit(savedCommit), String(localized: "Review local commit"), "t3-history", String(savedCommit.prefix(8))))
-                }
-                addWorkingTree()
+            let canRead = permissions.contains("filesystem:read")
+            let localCommit = heldCommit ?? savedCommit?.sha
+            if let localCommit {
+                let stopped = heldCommit != nil || savedCommit?.stopped == true
+                let review = String(localized: "Review local commit")
+                let hash = String(localCommit.prefix(8))
+                let detail = stopped ? String(localized: "The commit or staging changed after approval.") : result
+                summary.append(Row(
+                    title: stopped ? String(localized: "Committed locally. Push stopped.") : String(localized: "Committed locally as \(hash)."),
+                    detail: [stopped ? (canRead ? review + " · " + hash : hash) : nil, detail].compactMap { $0 }.joined(separator: "\n"),
+                    symbol: stopped ? "exclamationmark.triangle" : "t3-history",
+                    style: stopped ? .warning : .standard,
+                    action: canRead ? { [weak self] in self?.openReview(.commit(localCommit), review) } : nil))
             }
+            if canRead { addWorkingTree() }
             var branchRow = Row(title: branch ?? String(localized: "Detached HEAD"),
                                 detail: detachedAt.map { String($0.prefix(8)) } ?? trackingStatus, symbol: "t3-git-branch")
             if canSwitch && activity == nil { branchRow.action = { [weak self] in self?.chooseBranch() } }
@@ -274,7 +290,7 @@ final class GitViewController: UITableViewController {
             if canWrite {
                 summary.append(
                     Row(
-                        title: activity ?? String(localized: "Git actions"), detail: result,
+                        title: activity ?? String(localized: "Git actions"), detail: savedCommit == nil ? result : nil,
                         symbol: "ellipsis.circle", action: activity == nil ? { [weak self] in self?.showActions() } : nil))
             }
             let request = remote["pr"]
@@ -410,8 +426,9 @@ final class GitViewController: UITableViewController {
         guard remote["hasUpstream"].bool == true else { return String(localized: "No upstream") }
         let ahead = remote["aheadCount"].int ?? 0
         let behind = remote["behindCount"].int ?? 0
-        return ahead == 0 && behind == 0
+        let counts = ahead == 0 && behind == 0
             ? String(localized: "Up to date") : String(localized: "\(ahead) ahead, \(behind) behind")
+        return upstream.map { visibleApprovalText($0) + " · " + counts } ?? counts
     }
 
     private func review(_ page: GitReviewViewController.Page, _ title: String, _ symbol: String, _ detail: String? = nil)
@@ -575,7 +592,11 @@ final class GitViewController: UITableViewController {
         let row = row(at: indexPath)
         var config = UIListContentConfiguration.subtitleCell()
         config.image = UIImage.workspaceIcon(row.symbol)
-        config.imageProperties.tintColor = .secondaryLabel
+        config.imageProperties.tintColor = row.style == .warning ? .warningInk : .secondaryLabel
+        if row.style == .warning {
+            config.textProperties.color = .warningInk
+            config.textProperties.numberOfLines = 0
+        }
         config.imageProperties.reservedLayoutSize = CGSize(width: 26, height: 0)
         config.text = row.title
         if row.style == .path {
@@ -640,15 +661,19 @@ extension GitViewController {
                 }
                 let guarded = workspace.catalog?.supportsGuardedPull == true
                 let message = guarded ? self.cwd : String(localized: "This host pulls into the current branch even if it changes after confirmation.")
-                self.confirm(String(localized: "Pull into \(branch)?"), message) { [cwd = self.cwd] in
-                    guard self.branch?.utf8.elementsEqual(branch.utf8) == true, self.cwd.utf8.elementsEqual(cwd.utf8) else {
+                let source = self.upstream
+                let prompt = source.map { String(localized: "Pull from \(visibleApprovalText($0)) into \(visibleApprovalText(branch))?") }
+                    ?? String(localized: "Pull into \(visibleApprovalText(branch))?")
+                self.confirm(prompt, message, button: String(localized: "Pull")) { [cwd = self.cwd] in
+                    guard self.branch?.utf8.elementsEqual(branch.utf8) == true, self.cwd.utf8.elementsEqual(cwd.utf8),
+                          self.upstream.map({ Data($0.utf8) }) == source.map({ Data($0.utf8) }) else {
                         self.reportFailure(RPCError(String(localized: "The checkout changed. Reopen Changes to check the branch.")))
                         return
                     }
                     self.run(String(localized: "Pulling…")) {
-                        let response = try await self.rpc.call("vcs.pull", [
-                            "cwd": .string(cwd), "expectedBranch": .string(branch),
-                        ], on: socket)
+                        var input: JSON = ["cwd": .string(cwd), "expectedBranch": .string(branch)]
+                        if let source { input["expectedUpstream"] = .string(source) }
+                        let response = try await self.rpc.call("vcs.pull", input, on: socket)
                         return response["status"].string == "pulled"
                             ? String(localized: "Pulled changes") : String(localized: "Up to date")
                     }
@@ -680,8 +705,9 @@ extension GitViewController {
         let title = request ? String(localized: "Create a pull request for \(branch)?") : String(localized: "Push \(branch)?")
         let warning = request ? String(localized: "T3 Code will push the branch if needed and generate the description.")
             : local["isDefaultRef"] == true ? String(localized: "This updates the default branch on the remote.") : nil
+        let button = request ? String(localized: "Create pull request") : String(localized: "Push")
         guard workspace.catalog?.supportsCheckedPush == true else {
-            confirm(title, [warning, GitCommitReview.olderHost].compactMap { $0 }.joined(separator: "\n")) {
+            confirm(title, [warning, GitCommitReview.olderHost].compactMap { $0 }.joined(separator: "\n"), button: button) {
                 self.runGitAction(action, branch: branch, socket: socket)
             }
             return
@@ -717,7 +743,7 @@ extension GitViewController {
                     page?.navigationController?.pushViewController(next, animated: true)
                 },
             ]
-            page.setAction(String(localized: "Continue"), enabled: true) { [weak self, weak page] in
+            page.setAction(button, enabled: true) { [weak self, weak page] in
                 guard let self, let page, self.cwd.utf8.elementsEqual(cwd.utf8), canWrite else { return }
                 page.dismiss(animated: true)
                 runGitAction(action, branch: branch, socket: socket, pushVersion: preview.version)
@@ -731,10 +757,10 @@ extension GitViewController {
                                 cwd: directory, page: .commit(sha), title: title, quote: nil)
     }
 
-    private func confirm(_ title: String, _ message: String, action: @escaping () -> Void) {
+    private func confirm(_ title: String, _ message: String, button: String = String(localized: "Continue"), action: @escaping () -> Void) {
         let alert = paneConfirmation(title: title, message: destination + "\n" + message)
         alert.addAction(
-            UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self, cwd] _ in
+            UIAlertAction(title: button, style: .default) { [weak self, cwd] _ in
                 if self?.cwd == cwd { action() }
             })
         present(alert, animated: true)
@@ -884,8 +910,9 @@ extension GitViewController {
         }
         if action.operation != .commit, enclosingWorkspace?.catalog?.supportsCheckedPush == true {
             let canRead = permissions.contains("filesystem:read")
-            picker.loadPush = { [rpc, cwd] draft in
-                try await GitPushPreview(rpc: rpc, cwd: cwd, socket: socket, canRead: canRead, draft: draft)
+            picker.loadPush = { [rpc, cwd, branch, projectID = project?.id] draft in
+                try await GitPushPreview(rpc: rpc, cwd: cwd, socket: socket, canRead: canRead, draft: draft,
+                                         branch: branch, projectID: projectID)
             }
             picker.showCommit = { [rpc, cwd] sha, title in
                 Self.outgoingCommit(sha, title, rpc: rpc, directory: cwd, socket: socket)
@@ -938,6 +965,7 @@ extension GitViewController {
         if let threadID { input["threadId"] = .string(threadID) }
         if let draft {
             input["featureBranch"] = .bool(draft.newBranch)
+            if let name = draft.suggestedBranch { input["featureBranchName"] = .string(name) }
             guard !draft.files.isEmpty else { return }
             input["filePaths"] = draft.filePaths
             if draft.allFilesListed { input["allFilesListed"] = true }
@@ -949,6 +977,7 @@ extension GitViewController {
             // The server links the pull request to the thread after the final progress event.
             var outcome: String?
             var localCommit: String?
+            var stoppedBeforePush = false
             do {
                 for try await event in progress {
                     switch event["kind"].string {
@@ -959,6 +988,7 @@ extension GitViewController {
                     case "action_failed":
                         outcome = event["message"].string ?? String(localized: "Git action failed")
                         localCommit = event["createdCommit"].string
+                        stoppedBeforePush = action != "commit" && event["phase"].string == "commit"
                         if self.cwd == cwd, let name = event["createdBranch"].string, var draft {
                             draft.newBranch = false
                             picker?.createdBranch(name)
@@ -981,9 +1011,8 @@ extension GitViewController {
             }
             if let localCommit, self.cwd.utf8.elementsEqual(cwd.utf8) {
                 self.failedCommit = nil
-                self.savedCommit = localCommit
-                let hash = String(localCommit.prefix(8))
-                return [String(localized: "Committed locally as \(hash)."), outcome].compactMap { $0 }.joined(separator: "\n")
+                self.savedCommit = (localCommit, stoppedBeforePush)
+                return outcome ?? String(localized: "Connection closed. Check the repository before trying again.")
             }
             return outcome ?? String(localized: "Connection closed. Check the repository before trying again.")
         }
@@ -1009,6 +1038,9 @@ extension GitViewController {
             } catch { result = (error as? RPCError)?.detail["detail"].string ?? error.localizedDescription }
             activity = nil
             render()
+            if savedCommit != nil, !summary.isEmpty, !pendingWorkingTree {
+                tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+            }
             refresh()
             if stale { picker?.selectionChanged(pushChanged: pushChanged) }
             else { picker?.dismiss(animated: true) }

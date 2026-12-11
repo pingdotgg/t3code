@@ -77,6 +77,8 @@
 "Could not read %@." = "Could not read %@.";
 "Could not update threads (%lld)" = "Could not update threads (%lld)";
 "Could not upload %@." = "Could not upload %@.";
+"Create %@ from %@." = "Create %@ from %@.";
+"Pull from %@ into %@?" = "Pull from %@ into %@?";
 "Create a branch from %@." = "Create a branch from %@.";
 "Create a pull request for %@?" = "Create a pull request for %@?";
 "Creates a project in %@" = "Creates a project in %@";

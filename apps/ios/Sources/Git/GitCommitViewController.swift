@@ -80,12 +80,15 @@ struct GitCommitDraft {
     var stagedOnly = false
     var replaceStaged = false
     var pushVersion: String?
+    var suggestedBranch: String?
 
-    var filePaths: JSON {
+    var filePaths: JSON { selection(includeStagedDifferences: replaceStaged) }
+
+    fileprivate func selection(includeStagedDifferences: Bool) -> JSON {
         if !stagedOnly && files.allSatisfy({ $0.version == nil }) { return .array(files.map { .string($0.path) }) }
         return [stagedOnly ? "staged" : "reviewed": .array(files.map { file in
             var item: JSON = ["path": .string(file.path), "version": file.version.map(JSON.string) ?? .null]
-            if replaceStaged, file.replacesStaged == true { item["replacesStaged"] = true }
+            if includeStagedDifferences, file.replacesStaged == true { item["replacesStaged"] = true }
             return item
         })]
     }
@@ -96,15 +99,33 @@ struct GitPushPreview {
     let branch: String
     let target: String
     let count: Int?
+    let generatedMessage: String?
     let commits: [(sha: String, subject: String)]
 
-    init(rpc: RPCClient, cwd: String, socket: Int, canRead: Bool, draft: GitCommitDraft? = nil) async throws {
+    init(rpc: RPCClient, cwd: String, socket: Int, canRead: Bool, draft: GitCommitDraft? = nil,
+         branch: String? = nil, projectID: String? = nil) async throws {
         var input: JSON = ["cwd": .string(cwd), "includeSubjects": .bool(canRead)]
         if let draft, draft.newBranch {
             input["featureBranch"] = true
-            if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
+            if draft.message.isEmpty {
+                guard canRead, let branch else {
+                    throw RPCError(String(localized: "Enter a commit message to name the new branch."))
+                }
+                // The writer reads the selected files only. Replacing any staged edits still
+                // requires separate approval on the final review.
+                var request: JSON = ["expectedBranch": .string(branch),
+                                     "filePaths": draft.selection(includeStagedDifferences: true)]
+                if let projectID { request["projectId"] = .string(projectID) }
+                input["generateFor"] = request
+            } else {
+                input["commitMessage"] = .string(draft.message)
+                if let name = draft.suggestedBranch { input["featureBranchName"] = .string(name) }
+            }
         }
         try self.init(await rpc.call("git.previewPush", input, on: socket))
+        if input["generateFor"] != .null, generatedMessage == nil {
+            throw RPCError(String(localized: "Enter a commit message to name the new branch."))
+        }
     }
 
     init(_ result: JSON) throws {
@@ -115,6 +136,7 @@ struct GitPushPreview {
               let name = result["branchName"].string, !name.isEmpty,
               let list = result["commits"].array else { throw badTarget }
         self.version = version
+        generatedMessage = result["generatedMessage"].string
         self.branch = branch
         target = visibleApprovalText(remote + "/" + name)
         count = result["outgoingCount"].int
@@ -128,7 +150,7 @@ struct GitPushPreview {
     @MainActor func section(open: @escaping (String, String) -> Void) -> SettingsList.Section {
         let note: String
         if let count {
-            note = String(localized: "Existing commits since the last fetch") + " · " + count.formatted()
+            note = String(localized: "Outgoing commits since last fetch") + " · " + count.formatted()
         } else {
             note = String(localized: "No saved remote tip. This can publish the full branch history.")
         }
@@ -227,6 +249,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
     var loadPush: ((GitCommitDraft) async throws -> GitPushPreview)?
     var showCommit: ((String, String) -> UIViewController)?
     private var pushPreview: GitPushPreview?
+    private var suggestedBranch: String?
     private var pushChanged = false
     private let action: GitCommitAction
     private let canCreateBranch: Bool
@@ -255,6 +278,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         super.init(style: .insetGrouped)
         restoreSelection(draft)
         message.text = draft?.message
+        suggestedBranch = draft?.suggestedBranch
         let needsBranch = isDefault && action.operation == .request
         createBranch.isOn = canCreateBranch && (needsBranch || (draft?.newBranch ?? isDefault))
         createBranch.isEnabled = !needsBranch
@@ -287,6 +311,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
             })
+        createBranch.addAction(UIAction { [weak self] _ in self?.updateNextButton() }, for: .valueChanged)
         updateNextButton()
         tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
@@ -299,6 +324,11 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         message.smartDashesType = .no
         message.translatesAutoresizingMaskIntoConstraints = false
         message.heightAnchor.constraint(equalToConstant: 88).isActive = true
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        suggestedBranch = nil
+        updateNextButton()
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
@@ -392,6 +422,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
                 message.becomeFirstResponder()
             } else if createBranch.isEnabled {
                 createBranch.setOn(!createBranch.isOn, animated: true)
+                updateNextButton()
             }
             return
         }
@@ -411,7 +442,8 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         GitCommitDraft(
             message: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
             files: included.map { files[$0] }, allFilesListed: included.count == files.count,
-            newBranch: createBranch.isOn, stagedOnly: action.stagedOnly)
+            newBranch: createBranch.isOn, stagedOnly: action.stagedOnly,
+            suggestedBranch: createBranch.isOn ? suggestedBranch : nil)
     }
 
     // Branch creation can finish before a concurrent edit stops the commit.
@@ -424,8 +456,12 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
     }
 
     private func updateNextButton() {
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            primaryAction: UIAction(title: String(localized: "Next")) { [weak self] _ in self?.confirm() })
+        let generate = loadPush != nil && createBranch.isOn && message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let label = generate ? String(localized: "Generate") : String(localized: "Next")
+        if navigationItem.rightBarButtonItem?.title != label {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                primaryAction: UIAction(title: label) { [weak self] _ in self?.confirm() })
+        }
         navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
     }
 
@@ -451,6 +487,11 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             updateNextButton()
             switch result {
             case .success(let preview):
+                if let generated = preview.generatedMessage {
+                    message.text = generated
+                    suggestedBranch = preview.branch
+                    updateNextButton()
+                }
                 pushPreview = preview
                 presentReview(in: nav)
             case .failure(let error): reportFailure(error)
@@ -490,7 +531,8 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         else { page.navigationItem.prompt = context }
         let target =
             draft.newBranch
-            ? String(localized: "Create a branch from \(name).")
+            ? pushPreview.map { String(localized: "Create \(visibleApprovalText($0.branch)) from \(name).") }
+                ?? String(localized: "Create a branch from \(name).")
             : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
         let summary = draft.message.isEmpty ? String(localized: "Generate a message with your configured model.") : visibleApprovalText(draft.message)
         let details = SettingsList.Section(nil, [.init(summary, detail: destination + " · " + target)])
