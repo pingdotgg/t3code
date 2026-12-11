@@ -2989,6 +2989,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
+  const canShowDefaultPlaceholder =
+    !isComposerApprovalState &&
+    !activePendingProgress &&
+    !projectSelectionRequired &&
+    !showProviderUnavailable;
   // Offered only where the default placeholder would show, so it never hides a pending question.
   const offeredPromptSuggestion =
     phase !== "running" &&
@@ -2996,10 +3001,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !freshSessionArmed &&
     !speechInput.freezesEditor &&
     composerContextRecords.size === 0 &&
-    !isComposerApprovalState &&
-    !activePendingProgress &&
-    !projectSelectionRequired &&
-    !showProviderUnavailable
+    canShowDefaultPlaceholder
       ? promptSuggestion
       : null;
 
@@ -4439,6 +4441,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const hideFooterForAnswer = showMobilePendingAnswerActions && speechInput.state.phase === "idle";
   const showExpandedControls = !isComposerCollapsedMobile && !hideFooterForAnswer;
+  // Voice status and setup must stay available even when the phone keyboard closes.
+  const showPromptActions =
+    !isComposerCollapsedMobile ||
+    speechInput.state.phase !== "idle" ||
+    speechDownload !== null ||
+    speechInput.setup.open;
   const composerForm = (
     <form
       ref={composerFormRef}
@@ -4664,9 +4672,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               }}
               data-chat-composer-body="true"
               className={cn(
-                "relative px-4 pb-2",
-                "pt-3.5 sm:pt-4",
-                isComposerCollapsedMobile && "hidden",
+                "relative grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-1.5 py-2 ps-3.5 pe-2",
+                !showPromptActions && "hidden",
               )}
             >
               {isStashMenuOpen && !composerMenuOpen && (
@@ -4716,22 +4723,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              {!isComposerCollapsedMobile &&
-                activeEditingQueuedAttachments !== null &&
-                activeEditingQueuedAttachments.length > 0 && (
-                  <ComposerQueuedAttachmentRow
-                    attachments={activeEditingQueuedAttachments}
-                    onRemove={onRemoveEditingQueuedAttachment}
-                  />
-                )}
-
-              {composerAttachmentMediaRow}
-
-              {composerAttachmentFileList}
+              <div className="col-span-full min-w-0 empty:hidden">
+                {!isComposerCollapsedMobile &&
+                  activeEditingQueuedAttachments !== null &&
+                  activeEditingQueuedAttachments.length > 0 && (
+                    <ComposerQueuedAttachmentRow
+                      attachments={activeEditingQueuedAttachments}
+                      onRemove={onRemoveEditingQueuedAttachment}
+                    />
+                  )}
+                {composerAttachmentMediaRow}
+                {composerAttachmentFileList}
+              </div>
 
               <div
                 className={cn(
-                  "relative transition-opacity duration-150",
+                  "relative min-w-0 py-1.5 transition-opacity duration-150",
+                  isComposerCollapsedMobile && "hidden",
+                  hideFooterForAnswer && "col-span-full",
                   composerSendHeld && "opacity-65",
                 )}
               >
@@ -4745,8 +4754,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"
-                    // Reaches past the editor's inset to the footer's, so the row lines up with attach and send.
-                    className="pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center sm:-inset-x-2"
+                    className="pointer-events-none absolute inset-0 z-10 flex items-center"
                   >
                     <ComposerDictationLevel
                       ownerKey={dictationOwnerKey}
@@ -4786,7 +4794,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       buildContextClipboardFragment={buildContextClipboardFragmentStable}
                       importContextFragment={importContextFragmentStable}
                       skills={selectedProviderSkills}
-                      className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                      className={cn(
+                        "min-h-[round(up,calc(1lh+--spacing(2)),1px)]",
+                        showMobilePendingAnswerActions && "max-sm:pb-12",
+                      )}
+                      placeholderClassName={
+                        canShowDefaultPlaceholder && offeredPromptSuggestion === null
+                          ? "truncate"
+                          : ""
+                      }
                       onChange={onPromptChangeStable}
                       onCommandKeyDown={onComposerCommandKeyStable}
                       onPageScrollKeyDown={onPageScrollKeyDown}
@@ -4877,34 +4893,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   </div>
                 ) : null}
               </div>
-            </div>
-
-            <ComposerPromptLengthValidation
-              message={providerInputSubmissionError?.message ?? composerSubmissionError}
-            />
-
-            {isComposerCollapsedMobile &&
-            speechInput.state.phase === "idle" &&
-            // A model download reports in this footer, and its failure opens the setup dialog from it.
-            speechDownload === null &&
-            !speechInput.setup.open ? null : (
-              <div
-                data-chat-composer-footer="true"
-                className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
-                  pendingUserInputs.length > 0 && "pt-2",
-                  hideFooterForAnswer && "hidden sm:flex",
-                )}
-              >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+              {showPromptActions ? (
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className={cn(
+                    "col-start-2 flex items-center justify-end gap-1.5",
+                    hideFooterForAnswer && "hidden sm:flex",
+                  )}
                 >
+                  {composerAttachButton}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
@@ -4961,8 +4962,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   </ComposerFooterPrimaryActions>
                 </div>
-              </div>
-            )}
+              ) : null}
+            </div>
+
+            <ComposerPromptLengthValidation
+              message={providerInputSubmissionError?.message ?? composerSubmissionError}
+            />
+
             {showInlineRestingControls ? (
               <div className="h-8">
                 <div
