@@ -595,33 +595,26 @@ function findProcessRootInTable(
 }
 
 /**
- * Selects macOS processes carrying `marker` in `ps -E` output, excluding LaunchServices-launched
+ * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
  * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`.
+ * descendants in `rows`. A launchd root whose executable is unknown is spared too.
  */
-export function selectMarkedMacOsDescendants<E = never, R = never>(
+export function selectMarkedMacOsDescendants(
   rows: ReadonlyArray<ClaudeProcessRow>,
   psEnvOutput: string,
-  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string, E, R>,
   marker: string,
-): Effect.Effect<ReadonlyArray<ClaudeProcessRow>, never, R> {
+  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
   const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
-  if (marked.size === 0) return Effect.succeed([]);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
-  const candidates: Array<{ readonly row: ClaudeProcessRow; readonly root: ClaudeProcessRow }> = [];
-  const launchdRoots = new Set<number>();
-  for (const row of rows) {
-    if (!marked.has(row.pid)) continue;
-    const root = findProcessRootInTable(row, byPid);
-    candidates.push({ row, root });
-    if (root.ppid === 1) launchdRoots.add(root.pid);
-  }
-  if (launchdRoots.size === 0) {
-    return Effect.succeed(candidates.map(({ row }) => row));
-  }
-  // `comm` reports only the executable path, never argv or env, so a CLI job passing
-  // a `.app` path as an argument is still stopped while LaunchServices apps are spared.
-  // If lookup fails, still stop non-launchd children while sparing unverified launchd roots.
+  const candidates = rows.flatMap((row) =>
+    marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
+  );
+  const launchdRoots = new Set(
+    candidates.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : [])),
+  );
+  if (launchdRoots.size === 0) return Effect.succeed(candidates.map(({ row }) => row));
+  // `comm` is the executable path, never argv, so a CLI job passing a `.app` path is still stopped.
   return readExecutables([...launchdRoots]).pipe(
     Effect.map((psCommOutput) => {
       const executables = parsePsExecutablePaths(psCommOutput);
@@ -633,9 +626,6 @@ export function selectMarkedMacOsDescendants<E = never, R = never>(
           : [row];
       });
     }),
-    Effect.orElseSucceed(() =>
-      candidates.flatMap(({ row, root }) => (root.ppid !== 1 ? [row] : [])),
-    ),
   );
 }
 
@@ -1895,23 +1885,18 @@ export const layerQueryRunner: Layer.Layer<
         })
         .pipe(
           Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(
-              rows,
-              result.stdout,
-              (pids) =>
-                processRunner
-                  .run({
-                    command: "ps",
-                    args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                    timeout: "5 seconds",
-                    maxOutputBytes: 8 * 1024 * 1024,
-                  })
-                  .pipe(
-                    Effect.flatMap((comm) =>
-                      comm.code === 0 ? Effect.succeed(comm.stdout) : Effect.fail(comm.code),
-                    ),
-                  ),
-              marker,
+            selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
+              processRunner
+                .run({
+                  command: "ps",
+                  args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+                  timeout: "5 seconds",
+                })
+                // `ps -p` exits 1 when any pid has exited but still lists the rest.
+                .pipe(
+                  Effect.map((comm) => comm.stdout),
+                  Effect.orElseSucceed(() => ""),
+                ),
             ),
           ),
           Effect.orElseSucceed(() => []),

@@ -534,72 +534,42 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     });
   });
 
-  it.effect(
-    "excludes LaunchServices macOS .app bundles while keeping detached CLI jobs and non-launchd children",
-    () =>
-      Effect.gen(function* () {
-        const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
-        const rows = [
-          processRow(4728, 1, 10),
-          processRow(4729, 4728, 11),
-          processRow(5100, 1, 10),
-          processRow(5101, 1, 10),
-          processRow(6001, 6000, 10),
-          processRow(7000, 1, 10),
-        ];
-        const psEnvOutput = [
-          ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
-          ` 4729 /Applications/My App.app/Contents/Frameworks/My App Helper.app/Contents/MacOS/My App Helper ${marker}`,
-          ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-          ` 5101 /bin/sh -c sleep 600 ${marker}`,
-          ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-          " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
-        ].join("\n");
-        const queriedPids: Array<ReadonlyArray<number>> = [];
-        const selected = yield* selectMarkedMacOsDescendants(
-          rows,
-          psEnvOutput,
-          (pids) => {
-            queriedPids.push(pids);
-            return Effect.succeed(
-              [
-                " 4728 /Applications/My App.app/Contents/MacOS/My App",
-                " 5100 /usr/local/bin/node",
-                " 5101 /bin/sh",
-              ].join("\n"),
-            );
-          },
-          marker,
-        );
+  it.effect("spares LaunchServices .app bundles but still stops other marked macOS jobs", () =>
+    Effect.gen(function* () {
+      const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
+      const rows = [
+        processRow(4728, 1, 10),
+        processRow(4729, 4728, 11),
+        processRow(5100, 1, 10),
+        processRow(6001, 6000, 10),
+        processRow(7000, 1, 10),
+      ];
+      const psEnvOutput = [
+        ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
+        ` 4729 /Applications/My App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${marker}`,
+        ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
+        ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
+        " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
+      ].join("\n");
+      const select = (comm: string) =>
+        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
 
-        assert.deepStrictEqual(queriedPids, [[4728, 5100, 5101]]);
-        assert.deepStrictEqual(
-          selected.map((row) => row.pid),
-          [5100, 5101, 6001],
-        );
-
-        const partial = yield* selectMarkedMacOsDescendants(
-          rows,
-          psEnvOutput,
-          () => Effect.succeed([" 5100 /usr/local/bin/node", " 5101 /bin/sh"].join("\n")),
-          marker,
-        );
-        assert.deepStrictEqual(
-          partial.map((row) => row.pid),
-          [5100, 5101, 6001],
-        );
-
-        const fallback = yield* selectMarkedMacOsDescendants(
-          rows,
-          psEnvOutput,
-          () => Effect.fail("ps-timeout"),
-          marker,
-        );
-        assert.deepStrictEqual(
-          fallback.map((row) => row.pid),
-          [6001],
-        );
-      }),
+      const selected = yield* select(
+        [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
+          "\n",
+        ),
+      );
+      assert.deepStrictEqual(
+        selected.map((row) => row.pid),
+        [5100, 6001],
+      );
+      // An unknown executable spares the launchd root, never a job under a live parent.
+      const unknown = yield* select("");
+      assert.deepStrictEqual(
+        unknown.map((row) => row.pid),
+        [6001],
+      );
+    }),
   );
 
   const rootRefusal =
