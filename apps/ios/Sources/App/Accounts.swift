@@ -328,10 +328,8 @@ final class AccountsViewController: UITableViewController {
     }
 
     private func confirmRemoval(_ env: SavedEnvironment) {
-        let alert = UIAlertController(title: String(localized: "Remove \(machineName(env))?"),
-            message: String(localized: "This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server."),
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Remove \(machineName(env))?"),
+            message: String(localized: "This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server."))
         alert.addAction(UIAlertAction(title: String(localized: "Review local work"), style: .default) { [weak self] _ in
             self?.reviewLocalWork(on: env)
         })
@@ -455,11 +453,9 @@ private final class RoutesViewController: SettingsList {
         guard navigationController?.topViewController === self, checking == nil, presentedViewController == nil else { return }
         guard let origin = route.settingsOrigin else { throw EnvironmentAuthError.invalidLink }
         let warning = String(localized: "Removing this address may disconnect you from this machine.")
-        let alert = UIAlertController(title: String(localized: "Remove \(route.settingsRoute)?"),
-                                      message: confirmation.inUse ? origin + "\n\n" + warning : origin, preferredStyle: .alert)
-        let cancel = UIAlertAction(title: String(localized: "Cancel"), style: .cancel)
-        alert.addAction(cancel)
-        alert.preferredAction = cancel
+        let alert = paneConfirmation(title: String(localized: "Remove \(route.settingsRoute)?"),
+                                     message: confirmation.inUse ? origin + "\n\n" + warning : origin)
+        if alert.preferredStyle == .alert { alert.preferredAction = alert.actions.first }
         alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
             self?.performAction {
                 try await EnvironmentAuth.shared.removeInactiveRoute(route, confirmation: confirmation)

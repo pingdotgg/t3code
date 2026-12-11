@@ -350,8 +350,7 @@ final class DevicePreviewViewController: UIViewController {
         let message = device.target.simlock && !device.physical
             ? String(localized: "This ends all sessions and erases \(device.name).")
             : String(localized: "This ends all sessions for \(device.name).")
-        let alert = UIAlertController(title: label, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: label, message: message)
         alert.addAction(UIAlertAction(title: label, style: .destructive) { [weak self] _ in
             guard let self, selected?.target == device.target, environment.permissions.contains("orchestration:operate") else { return }
             run("device.shutdown", device.target.shutdown)
@@ -391,7 +390,7 @@ final class DevicePreviewViewController: UIViewController {
         }
         if lines.isEmpty { lines.append(String(localized: "Device tool versions have not been checked.")) }
         if let detail = host["toolInspectionError"].string ?? state.statuses[id]["detail"].string { lines.append(detail) }
-        let alert = UIAlertController(title: host["label"].string, message: lines.joined(separator: "\n\n"), preferredStyle: .alert)
+        let alert = paneAlert(title: host["label"].string, message: lines.joined(separator: "\n\n"))
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, animated: true)
     }

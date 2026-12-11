@@ -605,15 +605,12 @@ final class GitDiffViewController: UITableViewController {
         guard let onQuote else { return }
         let message = preview.prefix(441).count > 440
             ? String(preview.prefix(215)) + "\n…\n" + preview.suffix(215) : preview
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addTextField { $0.placeholder = String(localized: "Comment") }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(
-            UIAlertAction(title: String(localized: "Add to message"), style: .default) { [weak alert] _ in
-                let note = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                onQuote(quote + (note.isEmpty ? "" : note + "\n\n"))
-            })
-        present(alert, animated: true)
+        let form = PaneTextForm(title, message: message, placeholder: String(localized: "Comment"),
+                                action: String(localized: "Add to message")) { note in
+            onQuote(quote + (note.isEmpty ? "" : note + "\n\n"))
+        }
+        form.isValid = { _ in true }
+        presentWorkspaceSheet(form)
     }
 
     override func tableView(

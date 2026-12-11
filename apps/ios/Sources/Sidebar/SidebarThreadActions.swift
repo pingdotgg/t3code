@@ -92,17 +92,11 @@ extension WorkspaceController {
 
     func renameThread(_ thread: ThreadSummary, from presenter: UIViewController) {
         guard sidebar.canWrite else { return }
-        let alert = UIAlertController(title: String(localized: "Rename thread"), message: nil, preferredStyle: .alert)
-        alert.addTextField { $0.text = thread.title; $0.clearButtonMode = .whileEditing }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        let save = UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert, weak presenter] _ in
-            guard let self, sidebar.canWrite, let presenter,
-                  let title = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty, title != thread.title else { return }
+        let form = PaneTextForm(String(localized: "Rename thread"), message: environment.name, value: thread.title,
+                                action: String(localized: "Save")) { [weak self, weak presenter] title in
+            guard let self, sidebar.canWrite, let presenter, title != thread.title else { return }
             presenter.performAction { [commands] in try await commands.rename(threadID: thread.id, title: title) }
         }
-        alert.addAction(save)
-        alert.preferredAction = save
-        presenter.present(alert, animated: true)
+        presenter.presentWorkspaceSheet(form)
     }
 }

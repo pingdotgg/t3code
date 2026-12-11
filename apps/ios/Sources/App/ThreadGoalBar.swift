@@ -94,9 +94,10 @@ final class ThreadGoalBar: UIStackView {
 
     private func showObjective() {
         guard let goal = current?.goal else { return }
-        let alert = UIAlertController(title: goal.status.title, message: goal.objective, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
-        chat?.present(alert, animated: true)
+        guard let chat else { return }
+        let alert = chat.paneAlert(title: goal.status.title, message: goal.objective)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        chat.present(alert, animated: true)
     }
 
     private func send(_ command: ThreadGoal.Command) {

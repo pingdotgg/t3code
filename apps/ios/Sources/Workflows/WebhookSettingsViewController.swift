@@ -105,28 +105,18 @@ final class WebhookSettingsViewController: SettingsList {
 
     private func field(_ title: String, hint: String, value: String, number: Bool = false, invalid: Bool = false, apply: @escaping (String) -> Bool) {
         let message = invalid ? String(localized: "Check the value and try again.") + "\n" + hint : hint
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = value
-            field.accessibilityLabel = title
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.smartDashesType = .no
-            field.smartQuotesType = .no
-            if number { field.keyboardType = .numberPad }
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Done"), style: .default) { [weak self, weak alert] _ in
+        let form = PaneTextForm(title, message: message, value: value) { [weak self] text in
             guard let self else { return }
-            let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard apply(text) else {
                 field(title, hint: hint, value: text, number: number, invalid: true, apply: apply)
                 return
             }
             onChange(schedule)
             render()
-        })
-        present(alert, animated: true)
+        }
+        if number { form.field.keyboardType = .numberPad }
+        form.isValid = { _ in true }
+        presentWorkspaceSheet(form)
     }
 }
 

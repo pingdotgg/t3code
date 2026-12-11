@@ -301,22 +301,11 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
 
     private func choosePlanPath(markdown: String) {
         guard let savePlan else { return }
-        let alert = UIAlertController(
-            title: String(localized: "Save plan to workspace"),
-            message: String(localized: "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share."),
-            preferredStyle: .alert
-        )
-        alert.addTextField { field in
-            field.text = "plan.md"
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.accessibilityLabel = String(localized: "File path")
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
-            guard let self, let path = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !path.isEmpty else { return }
-            self.setSubmitting(true, message: String(localized: "Saving…"))
+        let hint = String(localized: "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share.")
+        let form = PaneTextForm(String(localized: "Save plan to workspace"), message: hint, value: "plan.md",
+                                placeholder: String(localized: "File path"), action: String(localized: "Save")) { [weak self] path in
+            guard let self else { return }
+            setSubmitting(true, message: String(localized: "Saving…"))
             Task {
                 do {
                     try await savePlan(path, markdown)
@@ -326,8 +315,8 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
                     self.showError(error)
                 }
             }
-        })
-        present(alert, animated: true)
+        }
+        presentWorkspaceSheet(form)
     }
 
     override func viewDidLayoutSubviews() {
@@ -378,9 +367,8 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     func showError(_ error: Error) {
         let safe = (error as? PrivateRequestFailure) ?? .answer
         let message = prompt.kind == .secret || prompt.kind == .link ? safe.localizedDescription : error.localizedDescription
-        let alert = UIAlertController(title: String(localized: "Could not complete request"),
-                                      message: message,
-                                      preferredStyle: .alert)
+        let alert = paneAlert(title: String(localized: "Could not complete request"),
+                                      message: message)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, animated: true)
     }

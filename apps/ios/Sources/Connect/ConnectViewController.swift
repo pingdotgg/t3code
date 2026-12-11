@@ -237,12 +237,9 @@ final class ConnectViewController: UITableViewController {
 
     private func confirmSignOut() {
         guard let session = acceptedSession else { return }
-        let alert = UIAlertController(
+        let alert = paneConfirmation(
             title: String(localized: "Sign out of T3 Connect?"),
-            message: String(localized: "Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies."),
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            message: String(localized: "Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, messages queued on this device, unsaved file edits and recovery copies."))
         alert.addAction(UIAlertAction(title: String(localized: "Review local work"), style: .default) { [weak self] _ in
             guard let self else { return }
             navigationController?.pushViewController(accounts.localWork(session: session), animated: true)

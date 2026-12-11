@@ -156,8 +156,7 @@ final class LocalSettingsViewController: SettingsList {
         let title = environment.map { String(localized: "Clear previews for \($0.name)?") }
             ?? String(localized: "Clear all previews?")
         let message = String(localized: "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact.")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Clear previews"), style: .destructive) { [weak self] _ in
             self?.updateStorage(.clear(environmentID: environment?.id))
         })

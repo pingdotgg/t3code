@@ -97,8 +97,8 @@ enum AttachmentPreview {
         _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, machine: String, from source: UIViewController
     ) {
         guard let item = Item(attachment) else {
-            let message = UIAlertController(
-                title: String(localized: "This attachment is unavailable"), message: nil, preferredStyle: .alert)
+            let message = source.paneAlert(
+                title: String(localized: "This attachment is unavailable"), message: nil)
             message.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
             source.present(message, animated: true)
             return

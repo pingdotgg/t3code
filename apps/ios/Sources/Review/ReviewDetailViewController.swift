@@ -897,8 +897,8 @@ private extension ReviewDetailViewController {
                 _ = try await rpc.call(request.method, request.payload)
                 savedReactions[updated.subjectID] = updated
             } catch {
-                let alert = UIAlertController(title: String(localized: "Couldn’t save reaction"),
-                                              message: error.localizedDescription, preferredStyle: .alert)
+                let alert = paneAlert(title: String(localized: "Couldn’t save reaction"),
+                                              message: error.localizedDescription)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 present(alert, animated: true)
             }

@@ -119,7 +119,10 @@
 "System voices" = "시스템 음성";
 "Table" = "표";
 "The connection or checkout changed. Review your draft before committing." = "연결 또는 체크아웃이 변경되었습니다. 커밋하기 전에 초안을 검토하세요.";
-"The file changed. Open Changes to review it again." = "파일이 변경되었습니다. 변경 사항을 열어 다시 검토하세요.";
+"Selected files changed" = "선택한 파일이 변경됨";
+"Nothing was committed. Your message and selection are saved." = "커밋을 만들지 않았습니다. 메시지와 선택 내용은 저장되었습니다.";
+"Review updated files" = "업데이트된 파일 검토";
+"The checkout changed. Reopen Changes to check the branch." = "체크아웃이 변경되었습니다. 변경 사항을 다시 열어 브랜치를 확인하세요.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "선택한 파일이 변경되어 커밋하지 않았습니다. 변경 사항을 검토하고 다시 시도하세요.";
 "The tool settings changed. Review them and try again." = "도구 설정이 변경되었습니다. 설정을 확인한 후 다시 시도하세요.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "이 대화에서는 제공업체를 바꿀 수 없습니다. 현재 제공업체의 모델을 선택하세요.";

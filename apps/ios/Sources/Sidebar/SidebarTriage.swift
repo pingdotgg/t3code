@@ -263,9 +263,10 @@ extension SidebarTriage {
 
     func report(_ failures: [String]) {
         guard let first = failures.first, let presenter else { return }
-        let alert = UIAlertController(title: String(localized: "Could not update threads (\(failures.count))"),
-                                      message: first, preferredStyle: .alert)
+        let page = (presenter.splitViewController ?? presenter).frontController
+        let alert = page.paneAlert(title: String(localized: "Could not update threads (\(failures.count))"),
+                                      message: first)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-        (presenter.splitViewController ?? presenter).frontController.present(alert, animated: true)
+        page.present(alert, animated: true)
     }
 }

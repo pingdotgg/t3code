@@ -298,24 +298,16 @@ final class ProjectSettingsViewController: UITableViewController {
             refreshFolders()
             return
         }
-        let alert = UIAlertController(title: String(localized: "Add folder by path"),
-                                      message: String(localized: "Enter the absolute path of a folder on the host."), preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = String(localized: "Folder path")
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.smartQuotesType = .no
-            field.smartDashesType = .no
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Add"), style: .default) { [weak self, weak alert] _ in
-            guard let self, let path = alert?.textFields?.first?.text else { return }
+        let form = PaneTextForm(String(localized: "Add folder by path"),
+                                message: String(localized: "Enter the absolute path of a folder on the host."),
+                                placeholder: String(localized: "Folder path"), action: String(localized: "Add")) { [weak self] path in
+            guard let self, canEdit, !saving, folderLoad == nil else { return }
             guard folders.include(path: path) else {
                 return reportFailure(RPCError(String(localized: "Enter an absolute folder path.")))
             }
             refreshFolders()
-        })
-        present(alert, animated: true)
+        }
+        presentWorkspaceSheet(form)
     }
 }
 
@@ -534,9 +526,8 @@ final class ProjectTrackersPage: SettingsList {
             return "→ " + name + " · " + link.scopes.joined(separator: ", ")
         }
         let detail = [machine, project.title, project.workspaceRoot, target].compactMap { $0 }.joined(separator: "\n")
-        let alert = UIAlertController(title: String(localized: "Remove link to \(removal)?"),
-                                      message: visibleApprovalText(detail), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Remove link to \(removal)?"),
+                                      message: visibleApprovalText(detail))
         let action = directory.pick == nil ? String(localized: "Remove link") : String(localized: "Save")
         alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self] _ in
             guard let self, self.directory?.pick == directory.pick, self.directory?.saved == saved else { return }

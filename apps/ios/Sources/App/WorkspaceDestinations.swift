@@ -372,9 +372,8 @@ extension WorkspaceController {
         let folder = context.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? context.directory
         let detail = [title, "\(source.machineName(for: environment)) · \(folder)", editor.recentFilePath]
             .compactMap { $0 }.joined(separator: "\n")
-        let alert = UIAlertController(title: String(localized: "This file is already open for editing."),
-                                      message: detail, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = reader.paneConfirmation(title: String(localized: "This file is already open for editing."),
+                                      message: detail)
         alert.addAction(UIAlertAction(title: String(localized: "Open thread"), style: .default) { [weak alert] _ in
             let resume = {
                 guard let current = destination(), current.matches(row) else {
@@ -521,26 +520,15 @@ extension WorkspaceController {
     }
 
     private func enterLink() {
-        let alert = UIAlertController(title: String(localized: "Open T3 Code link"), message: nil, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = String(localized: "Thread or prompt link")
-            field.keyboardType = .URL
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
+        let form = PaneTextForm(String(localized: "Open T3 Code link"), placeholder: String(localized: "Thread or prompt link"),
+                                action: String(localized: "Open")) { [weak self] text in
+            do {
+                guard let url = URL(string: text), let link = try ConversationLink(url) else { throw ConversationLink.Problem.malformed }
+                self?.follow(.link(link))
+            } catch { self?.reportFailure(error) }
         }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak alert] _ in
-            let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let open = {
-                do {
-                    guard let url = URL(string: text), let link = try ConversationLink(url) else { throw ConversationLink.Problem.malformed }
-                    self?.follow(.link(link))
-                } catch { self?.reportFailure(error) }
-            }
-            if let coordinator = alert?.transitionCoordinator, coordinator.animate(alongsideTransition: nil, completion: { _ in open() }) { return }
-            DispatchQueue.main.async(execute: open)
-        })
-        present(alert, animated: true)
+        form.field.keyboardType = .URL
+        presentWorkspaceSheet(form)
     }
 
     func workflows(across machines: [WorkspaceController]? = nil) -> WorkflowsViewController {
@@ -713,9 +701,8 @@ extension WorkspaceController {
             try chat.composer.prefill(text, selection: selection)
             chat.composer.focus()
         } catch {
-            let alert = UIAlertController(title: String(localized: "Keep the current draft?"),
-                                          message: error.localizedDescription, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            let alert = chat.paneConfirmation(title: String(localized: "Keep the current draft?"),
+                                          message: error.localizedDescription)
             alert.addAction(UIAlertAction(title: String(localized: "Append to draft"), style: .default) { [weak chat] _ in
                 do { try chat?.composer.appendContext(text); chat?.composer.focus() }
                 catch { chat?.reportFailure(error) }

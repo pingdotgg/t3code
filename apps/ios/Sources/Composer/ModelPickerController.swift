@@ -285,8 +285,8 @@ final class ModelPickerController: UITableViewController {
                 favorites = (settings["favorites"].array ?? []).compactMap(ComposerModelKey.init)
             } catch {
                 favorites = prior
-                let alert = UIAlertController(title: String(localized: "Couldn’t update favorites"),
-                                              message: error.localizedDescription, preferredStyle: .alert)
+                let alert = paneAlert(title: String(localized: "Couldn’t update favorites"),
+                                              message: error.localizedDescription)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 (presentedViewController ?? self).present(alert, animated: true)
             }
@@ -307,8 +307,8 @@ final class ModelPickerController: UITableViewController {
             navigationController?.presentingViewController?.dismiss(animated: true)
         } catch {
             tableView.deselectRow(at: indexPath, animated: true)
-            let alert = UIAlertController(title: String(localized: "Select model"),
-                                          message: error.localizedDescription, preferredStyle: .alert)
+            let alert = paneAlert(title: String(localized: "Select model"),
+                                          message: error.localizedDescription)
             alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
             (presentedViewController ?? self).present(alert, animated: true)
         }

@@ -240,13 +240,11 @@ final class PromptBar: UIView {
         let title = feedback ? String(localized: "Decline with this feedback?")
             : String(localized: "Decline pending approvals and send this message?")
         let summary = ([host.machineName] + declining.compactMap(\.summary)).joined(separator: "\n\n")
-        let alert = UIAlertController(title: title, message: summary, preferredStyle: .alert)
-        let confirmed = await withCheckedContinuation { continuation in
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in continuation.resume(returning: false) })
-            alert.addAction(UIAlertAction(title: String(localized: "Decline and send"), style: .default) { _ in continuation.resume(returning: true) })
-            host.present(alert, animated: true)
+        do {
+            try await OutputActions(host).confirm(title, detail: summary, action: String(localized: "Decline and send"))
+        } catch is CancellationError {
+            throw RPCError(String(localized: "Message kept as a draft."))
         }
-        guard confirmed else { throw RPCError(String(localized: "Message kept as a draft.")) }
         for approval in declining {
             guard canOperate, isCurrent(approval) else { throw CancellationError() }
             try await commands.respond(threadID: approval.threadID, requestID: approval.id, decision: "decline",

@@ -215,9 +215,8 @@ final class MachineCompose: UITableViewController {
             if copying.source !== machine, refs.contains(where: \.isMachineMention) {
                 let destination = visibleApprovalText(section.name + " · " + project.title)
                 let note = String(localized: "The new draft will show names without links. The original draft keeps its links.")
-                let alert = UIAlertController(title: String(localized: "Copy mentions as text?") + "\n" + destination,
-                                              message: note, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                let alert = paneConfirmation(title: String(localized: "Copy mentions as text?") + "\n" + destination,
+                                              message: note)
                 alert.addAction(UIAlertAction(title: String(localized: "Copy"), style: .default) { _ in copy(mentionsAsText: true) })
                 present(alert, animated: true)
             } else {

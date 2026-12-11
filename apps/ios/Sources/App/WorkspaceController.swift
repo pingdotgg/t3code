@@ -12,11 +12,17 @@ extension UIViewController {
     }
 
     func presentWorkspaceSheet(_ root: UIViewController, completion: (() -> Void)? = nil) {
-        let navigation = UINavigationController(rootViewController: root)
+        let navigation = HorizontalNavigation(rootViewController: root)
+        if root is PaneTextForm { navigation.sheetPresentationController?.detents = [.medium(), .large()] }
         if let workspace = enclosingWorkspace {
             // The conversation moves to the leading side when a tool opens beside it.
             let fromChat = self is ChatController || parent is ChatController
-            let fromTool = navigationController.map(workspace.ownsInspector) == true
+            var fromTool = navigationController.map(workspace.ownsInspector) == true
+            #if canImport(UIKit, _version: 9127.0.85)
+            if #available(iOS 27.1, *), navigationController?.sheetPresentationController?.preferredPlacement == .trailing {
+                fromTool = true
+            }
+            #endif
             workspace.placeSheet(navigation, leading: fromChat ? workspace.hasInspector : !fromTool)
         }
         present(navigation, animated: true, completion: completion)
@@ -29,10 +35,11 @@ extension UIViewController {
         return alert
     }
 
-    func paneAlert(title: String, message: String? = nil) -> UIAlertController {
+    func paneAlert(title: String?, message: String? = nil) -> UIAlertController {
         // Anchor on the cover too. A centered alert stays across the hinge after unfolding.
+        let navigation = self as? UINavigationController ?? navigationController ?? (self as? WorkspaceController)?.chat?.navigationController
         guard enclosingWorkspace?.hasHinge == true,
-              let bar = (self as? UINavigationController ?? navigationController)?.navigationBar, bar.window != nil else {
+              let bar = navigation?.navigationBar, bar.window != nil else {
             return UIAlertController(title: title, message: message, preferredStyle: .alert)
         }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
@@ -213,7 +220,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
               let sheet = page.sheetPresentationController else { return }
         sheet.preferredPlacement = leading ? .leading : .trailing
         sheet.prefersPageSizing = false
-        page.preferredContentSize = CGSize(width: 400, height: 720)
+        page.preferredContentSize = CGSize(width: 448, height: 720)
         #endif
     }
 

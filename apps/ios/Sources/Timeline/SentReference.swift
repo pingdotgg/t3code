@@ -181,7 +181,7 @@ extension ChatController {
             present(nav, animated: true)
             return
         }
-        let alert = UIAlertController(title: reference.label, message: details.message, preferredStyle: .alert)
+        let alert = paneConfirmation(title: reference.label, message: details.message)
         func action(_ title: String, _ key: KeyPath<ReferenceDetails, (() -> Void)?>) {
             guard details[keyPath: key] != nil else { return }
             alert.addAction(UIAlertAction(title: title, style: .default) { [weak self, weak alert, message = details.message] _ in
@@ -205,7 +205,6 @@ extension ChatController {
             UIPasteboard.general.string = reference.label
         })
         action(String(localized: "Copy link"), \.copyLink)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 

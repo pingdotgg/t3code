@@ -87,27 +87,17 @@ final class ThreadSettingsViewController: SettingsList {
     }
 
     private func addTag() {
-        let alert = UIAlertController(title: String(localized: "Add tag"),
-                                      message: String(localized: "Use up to 64 characters. Tags are case-sensitive."),
-                                      preferredStyle: .alert)
-        let add = UIAlertAction(title: String(localized: "Add"), style: .default) { [weak self, weak alert] _ in
-            guard let name = ThreadPreferences.tag(alert?.textFields?.first?.text ?? "") else { return }
+        let form = PaneTextForm(String(localized: "Add tag"),
+                                message: String(localized: "Use up to 64 characters. Tags are case-sensitive."),
+                                placeholder: String(localized: "Tag name"), action: String(localized: "Add")) { [weak self] text in
+            guard let name = ThreadPreferences.tag(text), self?.preferences.contains(name) == false else { return }
             self?.send(.tag(name, true))
         }
-        add.isEnabled = false
-        alert.addTextField { [weak self, weak add] field in
-            field.placeholder = String(localized: "Tag name")
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.addAction(UIAction { [weak self, weak field, weak add] _ in
-                let name = ThreadPreferences.tag(field?.text ?? "")
-                add?.isEnabled = name.map { self?.preferences.contains($0) == false } ?? false
-            }, for: .editingChanged)
+        form.isValid = { [weak self] in
+            guard let name = ThreadPreferences.tag($0) else { return false }
+            return self?.preferences.contains(name) == false
         }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(add)
-        alert.preferredAction = add
-        present(alert, animated: true)
+        presentWorkspaceSheet(form)
     }
 
     private func send(_ change: ThreadPreferences.Change) {

@@ -119,7 +119,10 @@
 "System voices" = "Systemstimmen";
 "Table" = "Tabelle";
 "The connection or checkout changed. Review your draft before committing." = "Die Verbindung oder der Checkout hat sich geändert. Prüfe deinen Entwurf vor dem Commit.";
-"The file changed. Open Changes to review it again." = "Die Datei wurde geändert. Öffne „Änderungen“, um sie erneut zu prüfen.";
+"Selected files changed" = "Ausgewählte Dateien wurden geändert";
+"Nothing was committed. Your message and selection are saved." = "Es wurde kein Commit erstellt. Deine Nachricht und deine Auswahl sind gespeichert.";
+"Review updated files" = "Geänderte Dateien prüfen";
+"The checkout changed. Reopen Changes to check the branch." = "Der Checkout hat sich geändert. Öffne „Änderungen“ erneut, um den Branch zu prüfen.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Die ausgewählten Dateien haben sich geändert. Es wurde kein Commit erstellt. Prüfe die Änderungen und versuche es erneut.";
 "The tool settings changed. Review them and try again." = "Die Werkzeugeinstellungen wurden geändert. Prüfe sie und versuche es erneut.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "In diesem Chat kannst du den Anbieter nicht wechseln. Wähle ein Modell des aktuellen Anbieters.";

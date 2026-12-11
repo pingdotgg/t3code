@@ -256,8 +256,7 @@ extension PromptSheet {
             ?? String(localized: "Link from \(source)?")
         let message = [origin.absoluteString, access.title, access.detail,
                        String(localized: "Revoke this link in Sharing & access on the other machine.")].joined(separator: "\n\n")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Link"), style: access == .full ? .destructive : .default) {
             _ in confirm()
         })

@@ -419,8 +419,8 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func invalidAddress() {
-        let alert = UIAlertController(title: String(localized: "Enter an HTTP or HTTPS address."), message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+        let alert = paneAlert(title: String(localized: "Enter an HTTP or HTTPS address."), message: nil)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, animated: true)
     }
 
@@ -442,18 +442,12 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func askForAddress() {
-        let alert = UIAlertController(title: String(localized: "New browser tab"), message: nil, preferredStyle: .alert)
-        alert.addTextField {
-            $0.placeholder = String(localized: "URL or localhost:port")
-            $0.keyboardType = .URL
-            $0.autocorrectionType = .no
-            $0.autocapitalizationType = .none
+        let form = PaneTextForm(String(localized: "New browser tab"), message: environment.name,
+                                placeholder: String(localized: "URL or localhost:port"), action: String(localized: "Open")) {
+            [weak self] in self?.openTab($0)
         }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak alert] _ in
-            self?.openTab(alert?.textFields?.first?.text ?? "")
-        })
-        present(alert, animated: true)
+        form.field.keyboardType = .URL
+        presentWorkspaceSheet(form)
     }
 
     private func preview(_ target: LocalPreviewTarget) {
@@ -471,23 +465,17 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func askForPreview() {
-        let alert = UIAlertController(title: String(localized: "Preview local server"), message: environment.name, preferredStyle: .alert)
-        alert.addTextField { [weak self] field in
-            field.placeholder = "localhost:3000"
-            field.keyboardType = .URL
-            field.autocorrectionType = .no
-            field.autocapitalizationType = .none
-            if let current = self?.tabs.current?.url, LocalPreviewTarget(current) != nil { field.text = current }
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak alert] _ in
-            guard let target = LocalPreviewTarget(alert?.textFields?.first?.text ?? "") else {
+        let current = (tabs.current?.url).flatMap { LocalPreviewTarget($0) == nil ? nil : $0 }
+        let form = PaneTextForm(String(localized: "Preview local server"), message: environment.name, value: current,
+                                placeholder: "localhost:3000", action: String(localized: "Open")) { [weak self] text in
+            guard let target = LocalPreviewTarget(text) else {
                 self?.reportFailure(RPCError(String(localized: "Enter a local HTTP address with a port, such as localhost:3000.")))
                 return
             }
             self?.preview(target)
-        })
-        present(alert, animated: true)
+        }
+        form.field.keyboardType = .URL
+        presentWorkspaceSheet(form)
     }
 
     private func menu() -> [UIMenuElement] {
@@ -663,8 +651,7 @@ private extension BrowserViewController {
             let message = kind == "cookies"
                 ? String(localized: "This can sign you out of websites in other tabs on the host.")
                 : String(localized: "This can clear cached files for other tabs on the host.")
-            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            let alert = paneConfirmation(title: title, message: message)
             alert.addAction(UIAlertAction(title: title, style: .destructive) { [weak self] _ in
                 self?.adjust(id, ["clear": .string(kind)])
             })

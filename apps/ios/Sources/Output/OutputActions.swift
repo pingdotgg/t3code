@@ -65,9 +65,10 @@ final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresent
     }
 
     func confirm(_ title: String, detail: String, action: String = String(localized: "Allow")) async throws {
-        let alert = UIAlertController(title: title, message: detail, preferredStyle: .alert)
+        guard let presenter else { throw CancellationError() }
+        let alert = presenter.paneAlert(title: title, message: detail)
         alert.addAction(
-            UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self, weak alert] _ in
+            UIAlertAction(title: String(localized: "Cancel"), style: alert.preferredStyle == .actionSheet ? .default : .cancel) { [weak self, weak alert] _ in
                 if let alert, self?.prompt === alert { self?.finish(.cancel) }
             })
         alert.addAction(

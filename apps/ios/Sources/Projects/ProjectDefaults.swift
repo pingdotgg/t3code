@@ -282,8 +282,7 @@ final class ProjectDefaultsPage: SettingsList {
         }
         let message = visibleApprovalText(project.title + " · " + machine) + "\n\n"
             + String(localized: "Agents can interact with the browser on this environment.")
-        let alert = UIAlertController(title: field.title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: field.title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Turn on"), style: .default) { [weak self] _ in
             self?.choose(value, for: field)
         })
@@ -351,42 +350,21 @@ final class ProjectDefaultsPage: SettingsList {
 
 extension SettingsList {
     func editSettleDays(_ days: Int?, apply: @escaping (Int) -> Void) {
-        let alert = UIAlertController(title: ProjectThreadDefaults.Field.settleDays.title,
-                                      message: String(localized: "Enter a number from 1 to 90."), preferredStyle: .alert)
-        alert.addTextField { field in
-            field.keyboardType = .numberPad
-            field.text = days.map(String.init)
-            field.accessibilityLabel = alert.title
+        let form = PaneTextForm(ProjectThreadDefaults.Field.settleDays.title,
+                                message: String(localized: "Enter a number from 1 to 90."), value: days.map(String.init)) {
+            if let number = Int($0), (1...90).contains(number) { apply(number) }
         }
-        let done = UIAlertAction(title: String(localized: "Done"), style: .default) { [weak alert] _ in
-            if let number = Int(alert?.textFields?.first?.text ?? ""), (1...90).contains(number) { apply(number) }
-        }
-        done.isEnabled = (1...90).contains(days ?? 0)
-        alert.textFields?.first?.addAction(UIAction { action in
-            done.isEnabled = (1...90).contains(Int((action.sender as? UITextField)?.text ?? "") ?? 0)
-        }, for: .editingChanged)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(done)
-        present(alert, animated: true)
+        form.field.keyboardType = .numberPad
+        form.isValid = { (1...90).contains(Int($0) ?? 0) }
+        presentWorkspaceSheet(form)
     }
 
     func editBranchSetting(_ field: ProjectThreadDefaults.Field, value: String, apply: @escaping (String) -> Void) {
         if field == .prefix {
-            let alert = UIAlertController(title: field.title, message: nil, preferredStyle: .alert)
-            alert.addTextField { input in
-                input.autocapitalizationType = .none
-                input.autocorrectionType = .no
-                input.smartDashesType = .no
-                input.smartQuotesType = .no
-                input.placeholder = String(localized: "No prefix")
-                input.text = value
-                input.accessibilityLabel = field.title
-            }
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            alert.addAction(UIAlertAction(title: String(localized: "Done"), style: .default) { [weak alert] _ in
-                apply(alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
-            })
-            present(alert, animated: true)
+            let form = PaneTextForm(field.title, value: value, placeholder: String(localized: "No prefix"), submit: apply)
+            form.field.accessibilityLabel = field.title
+            form.isValid = { _ in true }
+            presentWorkspaceSheet(form)
             return
         }
         editMultiline(field.title, value: value) { apply($0.trimmingCharacters(in: .whitespacesAndNewlines)) }

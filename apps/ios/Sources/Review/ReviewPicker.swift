@@ -180,7 +180,7 @@ final class ReviewPicker: UITableViewController, UISearchResultsUpdating {
                 navigationController?.isModalInPresentation = false
                 onChange?()
                 filter()
-                let alert = UIAlertController(title: String(localized: "Couldn’t save"), message: error.localizedDescription, preferredStyle: .alert)
+                let alert = paneAlert(title: String(localized: "Couldn’t save"), message: error.localizedDescription)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 present(alert, animated: true)
             }

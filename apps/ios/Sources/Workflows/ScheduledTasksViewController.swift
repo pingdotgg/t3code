@@ -350,8 +350,7 @@ private final class ScheduledTaskViewController: SettingsList {
 
     private func leave() {
         guard !busy else { return }
-        let alert = UIAlertController(title: String(localized: "Discard changes?"), message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Keep editing"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Discard changes?"), message: nil, cancel: String(localized: "Keep editing"))
         alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in
             self?.navigationController?.popViewController(animated: true)
         })
@@ -363,18 +362,13 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func field(_ title: String, text: String, number: Bool = false, save: @escaping (String) -> Void) {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = text
-            field.accessibilityLabel = title
-            if number { field.keyboardType = .decimalPad }
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Done"), style: .default) { [weak self, weak alert] _ in
-            save(alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        let form = PaneTextForm(title, value: text) { [weak self] value in
+            save(value)
             self?.render()
-        })
-        present(alert, animated: true)
+        }
+        if number { form.field.keyboardType = .decimalPad }
+        form.isValid = { _ in true }
+        presentWorkspaceSheet(form)
     }
 
     private func editPrompt() {
@@ -630,9 +624,8 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func confirmRotation(_ hook: WebhookAddress) {
-        let alert = UIAlertController(title: String(localized: "Rotate webhook URL?"),
-                                      message: String(localized: "The current URL stops working immediately."), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Rotate webhook URL?"),
+                                      message: String(localized: "The current URL stops working immediately."))
         alert.addAction(UIAlertAction(title: String(localized: "Rotate"), style: .destructive) { [weak self] _ in
             guard let self, !busy, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
             guard webhook == hook else { webhookFailure(); return }
@@ -712,12 +705,12 @@ private final class ScheduledTaskViewController: SettingsList {
                 })
             }
             rows.append(Row(String(localized: "Delete task"), symbol: "trash", color: .systemRed) { [weak self] in
-                let alert = UIAlertController(title: String(localized: "Delete task?"), message: task["title"].string, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                guard let self else { return }
+                let alert = self.paneConfirmation(title: String(localized: "Delete task?"), message: task["title"].string)
                 alert.addAction(UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self] _ in
                     self?.mutate("scheduledTasks.delete", ["id": task["id"]], close: true)
                 })
-                self?.present(alert, animated: true)
+                self.present(alert, animated: true)
             })
         }
         return Section(nil, rows)
@@ -736,9 +729,8 @@ private final class ScheduledTaskViewController: SettingsList {
         }
         if draft.original == nil { payload["commandId"] = .string(commandID) }
         if draft.original?["schedule"]["type"] == "webhook", draft.schedule["type"] != "webhook" {
-            let alert = UIAlertController(title: String(localized: "Replace the webhook?"),
-                                          message: String(localized: "Requests to this webhook will no longer run the task."), preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            let alert = paneConfirmation(title: String(localized: "Replace the webhook?"),
+                                          message: String(localized: "Requests to this webhook will no longer run the task."))
             alert.addAction(UIAlertAction(title: String(localized: "Replace"), style: .destructive) { [weak self] _ in
                 self?.mutate("scheduledTasks.upsert", payload, close: true)
             })

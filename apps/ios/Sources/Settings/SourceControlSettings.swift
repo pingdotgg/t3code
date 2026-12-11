@@ -178,23 +178,17 @@ final class SourceControlSettings: SettingsList {
     // Enter the host separately. A name and a secure field together trigger a password-save prompt.
     private func addHost(_ provider: SourceControlProvider, on source: RPCSubscription) {
         guard let settings, writable("sourceControlHosts.\(provider.kind).tokens", on: source) else { return }
-        let dialog = UIAlertController(title: String(localized: "Add host"), message: settings.updateMachine, preferredStyle: .alert)
-        dialog.addTextField { input in
-            input.placeholder = String(localized: "Host name")
-            input.autocapitalizationType = .none
-            input.autocorrectionType = .no
-            input.keyboardType = .URL
-        }
-        dialog.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        dialog.addAction(UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self, weak dialog] _ in
+        let form = PaneTextForm(String(localized: "Add host"), message: settings.updateMachine,
+                                placeholder: String(localized: "Host name"), action: String(localized: "Continue")) { [weak self] input in
             guard let self, let settings = self.settings, let page = settings.active as? SettingsPane else { return }
-            guard let host = SourceControlProvider.host(dialog?.textFields?.first?.text ?? "") else {
+            guard let host = SourceControlProvider.host(input) else {
                 return page.failure(String(localized: "Enter a valid host name."))
             }
             let saved = settings.config["settings"]["sourceControlHosts"][provider.kind]["tokens"][host]
             edit(provider, key: "tokens", title: host, value: saved, host: host, on: source)
-        })
-        settings.active.present(dialog, animated: true)
+        }
+        form.field.keyboardType = .URL
+        settings.active.presentWorkspaceSheet(form)
     }
 
     private func edit(_ provider: SourceControlProvider, key: String, title: String, value: JSON,

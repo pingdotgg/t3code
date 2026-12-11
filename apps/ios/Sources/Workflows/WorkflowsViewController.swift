@@ -555,23 +555,10 @@ private final class WorkflowRunViewController: WorkflowDetailList {
             send("workflows.answer", input)
         }
         guard WorkflowContent.answer(question, choice: choice, reason: "") == nil else { submit(""); return }
-        let alert = UIAlertController(title: choice, message: String(localized: "Why did you choose this answer?"), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        let sendAction = UIAlertAction(title: String(localized: "Send"), style: .default) { [weak alert] _ in
-            submit(alert?.textFields?.first?.text ?? "")
-        }
         let previous = pendingReason.flatMap { $0.question == question && $0.choice == choice ? $0.text : nil }
-        sendAction.isEnabled = previous?.isEmpty == false
-        alert.addAction(sendAction)
-        alert.addTextField { [weak sendAction] field in
-            field.placeholder = String(localized: "Reason")
-            field.accessibilityLabel = field.placeholder
-            field.text = previous
-            field.addAction(UIAction { [weak field, weak sendAction] _ in
-                sendAction?.isEnabled = field?.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            }, for: .editingChanged)
-        }
-        navigationController?.present(alert, animated: true)
+        let form = PaneTextForm(choice, message: String(localized: "Why did you choose this answer?"), value: previous,
+                                placeholder: String(localized: "Reason"), action: String(localized: "Send"), submit: submit)
+        presentWorkspaceSheet(form)
     }
 
     private func confirmCancellation() {

@@ -114,8 +114,7 @@ final class BrowserTransfers: NSObject, UIDocumentPickerDelegate {
         downloads.insert(item, at: 0)
         downloads = Array(downloads.prefix(20))
         guard let host, host.presentedViewController == nil else { return }
-        let alert = UIAlertController(title: String(localized: "Download ready"), message: name, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Not now"), style: .cancel))
+        let alert = host.paneConfirmation(title: String(localized: "Download ready"), message: name, cancel: String(localized: "Not now"))
         alert.addAction(UIAlertAction(title: String(localized: "Save or share"), style: .default) { [weak self] _ in self?.share(item) })
         host.present(alert, animated: true)
     }

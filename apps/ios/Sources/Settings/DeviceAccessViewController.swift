@@ -292,8 +292,7 @@ final class DeviceAccessViewController: SettingsList {
             : String(localized: "This ends the agent’s session on \(host).")
         let route = item.outgoing ? [environment.address, item.address] : [item.address, environment.address]
         let message = [route.compactMap { $0 }.joined(separator: " → "), item.access, warning].joined(separator: "\n\n")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = inspection.paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self, weak inspection] _ in
             guard let self, let inspection, navigationController?.topViewController === inspection, !removing else { return }
             guard canEdit, self.source == source, current(item) != nil else {
@@ -351,9 +350,8 @@ final class DeviceAccessViewController: SettingsList {
         guard canEdit else { return Row(title, detail: detail, symbol: symbol) }
         return Row(title, detail: detail, symbol: symbol, accessory: .disclosure) { [weak self] in
             guard let self else { return }
-            let alert = UIAlertController(title: String(localized: "Revoke access for \(title)?"),
-                message: [detail, warning].compactMap { $0 }.joined(separator: "\n\n"), preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            let alert = paneConfirmation(title: String(localized: "Revoke access for \(title)?"),
+                message: [detail, warning].compactMap { $0 }.joined(separator: "\n\n"))
             alert.addAction(UIAlertAction(title: String(localized: "Revoke"), style: .destructive) { _ in
                 self.respond(path, body)
             })
@@ -362,10 +360,8 @@ final class DeviceAccessViewController: SettingsList {
     }
 
     private func review(_ id: String, label: String, code: String) {
-        let alert = UIAlertController(title: String(localized: "Trust \(label) on \(environment.name)?"),
-            message: String(localized: "Approve only if the device you are connecting shows this code.\n\n\(code)"),
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Trust \(label) on \(environment.name)?"),
+            message: String(localized: "Approve only if the device you are connecting shows this code.\n\n\(code)"))
         alert.addAction(UIAlertAction(title: String(localized: "Deny"), style: .destructive) { _ in
             self.respond("pairing-links/revoke", ["id": .string(id)])
         })

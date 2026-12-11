@@ -262,14 +262,7 @@ extension ChatController {
     }
 
     private func rename(_ thread: ThreadSummary) {
-        let alert = UIAlertController(title: String(localized: "Rename thread"), message: nil, preferredStyle: .alert)
-        alert.addTextField { $0.text = thread.title; $0.clearButtonMode = .always }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert, commands] _ in
-            guard let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-            self?.performAction { try await commands.rename(threadID: thread.id, title: text) }
-        })
-        present(alert, animated: true)
+        workspace?.renameThread(thread, from: self)
     }
 
     private func family(_ id: String) async throws -> [ThreadSummary] {
@@ -483,14 +476,14 @@ extension ChatController {
         let message = [folder, moved, restore].compactMap { $0 }.joined(separator: "\n\n")
         let inspect = canInspect(self)
         let canOpen = inspect && workspace?.availableActions(for: self).contains(.changes) == true
-        let alert = UIAlertController(title: title + "\n" + required, message: message, preferredStyle: .alert)
+        let alert = paneConfirmation(title: title + "\n" + required, message: message,
+                                     cancel: canOpen ? String(localized: "Cancel") : String(localized: "OK"))
         if canOpen {
             alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self] _ in
                 guard let self, canInspect(self), workspace?.availableActions(for: self).contains(.changes) == true else { return }
                 workspace?.runTool(.changes, from: self)
             })
         }
-        alert.addAction(UIAlertAction(title: canOpen ? String(localized: "Cancel") : String(localized: "OK"), style: .cancel))
         present(alert, animated: true)
         guard inspect else { return }
         // Thread metadata can change with the branch. Read Git independently of both snapshots.
@@ -499,7 +492,7 @@ extension ChatController {
                                                        whileActive: subscription)
             guard let self, let alert else { return }
             let available = canInspect(self)
-            alert.actions.first(where: { $0.style == .default })?.isEnabled = available
+            if canOpen { alert.actions.last?.isEnabled = available }
             var current: String?
             if available, let status {
                 if let branch = status["refName"].string {

@@ -427,8 +427,7 @@ extension SavedDraft {
                         completion: @escaping () -> Void = {}) {
         let machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])
         let title = messages.count > 1 ? String(localized: "Discard all messages in this draft?") : String(localized: "Discard draft?")
-        let alert = UIAlertController(title: title, message: machine + "\n" + preview.title, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = presenter.frontController.paneConfirmation(title: title, message: machine + "\n" + preview.title)
         alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak presenter, weak workspace] _ in
             guard let workspace, workspace.draftRoute(preview.id) != nil, discard(open: workspace.openDraftIDs) else {
                 presenter?.reportFailure(ComposerProblem("Couldn’t discard this draft."))

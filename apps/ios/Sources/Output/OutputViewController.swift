@@ -551,9 +551,8 @@ private final class OutputViewController: UIViewController {
                 guard view.window != nil else { return }
                 present(UIDocumentPickerViewController(forExporting: [local.url], asCopy: true), animated: true)
             } catch {
-                let alert = UIAlertController(
-                    title: String(localized: "Couldn’t save file"), message: error.localizedDescription,
-                    preferredStyle: .alert)
+                let alert = paneAlert(
+                    title: String(localized: "Couldn’t save file"), message: error.localizedDescription)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 present(alert, animated: true)
             }

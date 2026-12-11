@@ -218,7 +218,7 @@ private final class SecretRequestForm: UIStackView, UITextFieldDelegate {
             let path = inputs[0].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard SecretSource.accepts(path) else {
                 let title = String(localized: "Use a 1Password reference like op://vault/item/field.")
-                let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+                let alert = sheet.paneAlert(title: title, message: nil)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 sheet.present(alert, animated: true)
                 return

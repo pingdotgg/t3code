@@ -511,7 +511,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             guard let self, viewIfLoaded?.window != nil else { return }
             try await OutputActions(self).save(draft.exportFiles(path: path)) { message in
                 guard self.viewIfLoaded?.window != nil else { return }
-                let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+                let alert = self.paneAlert(title: message, message: nil)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 self.present(alert, animated: true)
             }

@@ -498,8 +498,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
 
     private func offerRetry(_ clone: ProjectClone) {
         let warning = String(localized: "Retrying clears the unfinished checkout at \(clone.path).")
-        let alert = UIAlertController(title: String(localized: "Retry clone?"), message: clone.status + "\n\n" + warning, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Retry clone?"), message: clone.status + "\n\n" + warning)
         alert.addAction(UIAlertAction(title: String(localized: "Retry"), style: .destructive) { [weak self] _ in
             self?.retryClone(clone)
         })
@@ -527,9 +526,8 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
             submission?.cancel()
             return dismiss(animated: true)
         }
-        let alert = UIAlertController(title: String(localized: "Cancel clone?"),
-                                      message: String(localized: "This removes the unfinished checkout on the host."), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Keep cloning"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Cancel clone?"),
+                                      message: String(localized: "This removes the unfinished checkout on the host."), cancel: String(localized: "Keep cloning"))
         alert.addAction(UIAlertAction(title: String(localized: "Cancel clone"), style: .destructive) { [weak self] _ in
             self?.cancelClone(id)
         })

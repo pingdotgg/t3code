@@ -138,9 +138,10 @@ final class LocalWorkViewController: SettingsList {
                 let copies = try await files()
                 guard try await machines().contains(target) else { throw WorkspaceError.unavailable }
                 try await OutputActions(self).save(copies) { [weak self] message in
-                    let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+                    guard let self else { return }
+                    let alert = self.paneAlert(title: message)
                     alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                    self?.present(alert, animated: true)
+                    self.present(alert, animated: true)
                 }
             }
         }

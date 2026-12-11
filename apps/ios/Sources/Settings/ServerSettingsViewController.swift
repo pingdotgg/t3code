@@ -492,8 +492,7 @@ final class ServerSettingsViewController: SettingsList {
     }
 
     func confirm(_ title: String, message: String? = nil, action: String, destructive: Bool = false, perform: @escaping () -> Void) {
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = active.paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: action, style: destructive ? .destructive : .default) { _ in perform() })
         active.present(alert, animated: true)
     }

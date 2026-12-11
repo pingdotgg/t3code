@@ -218,17 +218,13 @@ extension ServerSettingsViewController {
     }
 
     private func rename(_ id: String, current: String?) {
-        let alert = UIAlertController(title: String(localized: "Display name"), message: nil, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = current
-            field.placeholder = String(localized: "Use default")
+        let form = PaneTextForm(String(localized: "Display name"), value: current, placeholder: String(localized: "Use default"),
+                                action: String(localized: "Save")) { [weak self] name in
+            guard let self else { return }
+            write(preferences.updateProvider(id, .name(name)))
         }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
-            guard let self, let name = alert?.textFields?.first?.text else { return }
-            write(preferences.updateProvider(id, .name(name.trimmingCharacters(in: .whitespacesAndNewlines))))
-        })
-        active.present(alert, animated: true)
+        form.isValid = { _ in true }
+        active.presentWorkspaceSheet(form)
     }
 
     private func modelRows(_ id: String, query: String) -> [Section] {
@@ -331,7 +327,7 @@ extension ServerSettingsViewController {
                 case "alreadyRedeemed": String(localized: "This credit was already used.")
                 default: String(localized: "Check the latest limits.")
                 }
-                let alert = UIAlertController(title: message, message: result["warning"].string, preferredStyle: .alert)
+                let alert = active.paneAlert(title: message, message: result["warning"].string)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 active.present(alert, animated: true)
                 refreshProviders()

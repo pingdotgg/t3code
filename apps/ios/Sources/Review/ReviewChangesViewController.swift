@@ -147,7 +147,7 @@ final class ReviewChangesViewController: UITableViewController, UISearchResultsU
                     empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.load() }
                     contentUnavailableConfiguration = empty
                 } else {
-                    let alert = UIAlertController(title: String(localized: "Couldn’t load files"), message: error.localizedDescription, preferredStyle: .alert)
+                    let alert = paneAlert(title: String(localized: "Couldn’t load files"), message: error.localizedDescription)
                     alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                     present(alert, animated: true)
                 }
@@ -178,8 +178,8 @@ final class ReviewChangesViewController: UITableViewController, UISearchResultsU
 
     private func showViewedError(_ error: Error) {
         guard let presenter = navigationController?.topViewController else { return }
-        let alert = UIAlertController(title: String(localized: "Couldn’t sync viewed files"),
-                                      message: error.localizedDescription, preferredStyle: .alert)
+        let alert = presenter.paneAlert(title: String(localized: "Couldn’t sync viewed files"),
+                                      message: error.localizedDescription)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         presenter.present(alert, animated: true)
     }

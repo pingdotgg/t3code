@@ -125,7 +125,7 @@ final class CitationViewController: UIViewController, UITextViewDelegate {
                 try saveComment(note)
                 dismiss(animated: true, completion: didSave)
             } catch {
-                let alert = UIAlertController(title: String(localized: "Couldn’t save"), message: error.localizedDescription, preferredStyle: .alert)
+                let alert = paneAlert(title: String(localized: "Couldn’t save"), message: error.localizedDescription)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 present(alert, animated: true)
             }

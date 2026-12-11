@@ -331,12 +331,13 @@ extension UIViewController {
 
     func reportFailure(_ error: Error, retry: (() -> Void)? = nil) {
         guard !(error is CancellationError), !Task.isCancelled else { return }
-        let alert = UIAlertController(title: String(localized: "Something went wrong"), message: error.localizedDescription, preferredStyle: .alert)
+        let presenter = frontController
+        let alert = presenter.paneConfirmation(title: String(localized: "Something went wrong"), message: error.localizedDescription,
+                                                cancel: retry == nil ? String(localized: "OK") : String(localized: "Cancel"))
         if let retry {
             alert.addAction(UIAlertAction(title: String(localized: "Try again"), style: .default) { _ in retry() })
         }
-        alert.addAction(UIAlertAction(title: retry == nil ? String(localized: "OK") : String(localized: "Cancel"), style: .cancel))
-        frontController.present(alert, animated: true)
+        presenter.present(alert, animated: true)
     }
 
     func performAction(_ action: @escaping @MainActor () async throws -> Void) {

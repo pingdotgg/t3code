@@ -135,7 +135,7 @@ import UIKit
 
     private func show(_ title: String, _ message: String, from host: UIViewController?) {
         guard let host, host.viewIfLoaded?.window != nil else { return }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let alert = host.paneAlert(title: title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         if let presented = host.presentedViewController, presented.isBeingDismissed,
            let transition = presented.transitionCoordinator {

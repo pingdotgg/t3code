@@ -27,8 +27,8 @@ struct ForceStop: Equatable, Sendable {
         alert.addAction(UIAlertAction(title: String(localized: "Force stop"), style: .destructive) { [weak host, weak page] _ in
             guard let host, let page else { return }
             guard current() == self else {
-                let note = UIAlertController(title: String(localized: "Force stop cancelled"),
-                    message: String(localized: "The machine status changed. Check the thread before trying again."), preferredStyle: .alert)
+                let note = page.paneAlert(title: String(localized: "Force stop cancelled"),
+                    message: String(localized: "The machine status changed. Check the thread before trying again."))
                 note.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 page.present(note, animated: true)
                 return
@@ -49,9 +49,10 @@ struct ForceStop: Equatable, Sendable {
                     case "shared": note = String(localized: "The turn stopped. Other threads still use this agent process.")
                     default: throw RPCError(String(localized: "The server did not confirm that the agent stopped."))
                     }
-                    let info = UIAlertController(title: note, message: nil, preferredStyle: .alert)
+                    guard let page else { return }
+                    let info = page.paneAlert(title: note, message: nil)
                     info.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                    page?.present(info, animated: true)
+                    page.present(info, animated: true)
                 } catch { page?.reportFailure(error) }
             }
         })

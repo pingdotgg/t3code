@@ -190,41 +190,26 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
 
     private func nameBranch(from ref: JSON) {
         guard let base = ref["name"].string else { return }
-        let alert = UIAlertController(title: String(localized: "New worktree from \(base)"), message: nil, preferredStyle: .alert)
         let previous = selection["baseRef"] == ref["name"] ? selection["branch"].string : nil
-        alert.addTextField { field in
-            field.placeholder = String(localized: "Automatic branch name")
-            field.accessibilityLabel = String(localized: "New branch name")
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.smartDashesType = .no
-            field.smartQuotesType = .no
-            field.text = previous
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        let field = alert.textFields?.first
-        func action(_ title: String, fetch: Bool) -> UIAlertAction {
-            UIAlertAction(title: title, style: .default) { [weak self] _ in
+        func use(fetch: Bool) -> (String) -> Void {
+            { [weak self] name in
                 var workspace: JSON = ["type": "worktree", "baseRef": .string(base), "startFromOrigin": .bool(fetch)]
-                if let name = field?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-                    workspace["branch"] = .string(name)
-                }
+                if !name.isEmpty { workspace["branch"] = .string(name) }
                 self?.choose(workspace)
             }
         }
         let chooseBase = hasRemote && ref["isRemote"].bool != true
-        let use = action(chooseBase ? String(localized: "Use local branch") : String(localized: "Use worktree"),
-                         fetch: ref["isRemote"].bool == true)
-        alert.addAction(use)
-        alert.preferredAction = use
-        if chooseBase {
-            let remote = action(String(localized: "Fetch latest from remote"), fetch: true)
-            alert.addAction(remote)
-            if selection["baseRef"] == ref["name"], selection["startFromOrigin"].bool == true {
-                alert.preferredAction = remote
-            }
-        }
-        present(alert, animated: true)
+        let fetchFirst = chooseBase && selection["baseRef"] == ref["name"] && selection["startFromOrigin"].bool == true
+        let local = String(localized: "Use local branch")
+        let remote = String(localized: "Fetch latest from remote")
+        let action = chooseBase ? (fetchFirst ? remote : local) : String(localized: "Use worktree")
+        let form = PaneTextForm(String(localized: "New worktree"), message: String(localized: "New worktree from \(base)"),
+                                value: previous, placeholder: String(localized: "Automatic branch name"), action: action,
+                                submit: use(fetch: fetchFirst || ref["isRemote"].bool == true))
+        form.field.accessibilityLabel = String(localized: "New branch name")
+        form.isValid = { _ in true }
+        if chooseBase { form.alternative = (fetchFirst ? local : remote, use(fetch: !fetchFirst)) }
+        presentWorkspaceSheet(form)
     }
 
     private func choose(_ workspace: JSON) {

@@ -176,9 +176,8 @@ private final class MCPSignInViewController: UIViewController {
 
     private func confirmDismissal() {
         guard let chat else { return }
-        let question = UIAlertController(title: String(localized: "Stop sign-in reminders for \(target.name)?"),
-                                         message: chat.machineName, preferredStyle: .alert)
-        question.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let question = paneConfirmation(title: String(localized: "Stop sign-in reminders for \(target.name)?"),
+                                         message: chat.machineName)
         question.addAction(UIAlertAction(title: String(localized: "Don’t ask again"), style: .default) {
             [weak self] _ in self?.submit(.silence)
         })

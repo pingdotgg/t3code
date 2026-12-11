@@ -1274,14 +1274,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         guard content.next(from: offset) != nil else {
             let code = skipCode && SpokenText(text.string, skipCode: false).next(from: offset) != nil
             let title = code ? String(localized: "Read code blocks in this reply?") : String(localized: "Could not read this response.")
-            let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+            let alert = paneConfirmation(title: title, cancel: code ? String(localized: "Cancel") : String(localized: "OK"))
             if code {
                 alert.addAction(UIAlertAction(title: String(localized: "Read aloud"), style: .default) { [weak self] _ in
                     self?.readAloud(item, from: offset, includeCode: true)
                 })
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            } else {
-                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
             }
             present(alert, animated: true)
             return

@@ -345,29 +345,19 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
 
     private func nameView(renaming: Bool) {
         let title = renaming ? String(localized: "Rename view") : String(localized: "Save current view")
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-        alert.addTextField { [self] field in
-            field.placeholder = String(localized: "View name")
-            if renaming { field.text = saved.selected?.name }
-            else if saved.current.involvement == "reviewing" { field.text = String(localized: "PRs Requesting My Review") }
-            else if saved.current.involvement == "assigned" { field.text = String(localized: "Issues Assigned to Me") }
-        }
-        let save = UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
-            guard let self, let name = alert?.textFields?.first?.text else { return }
+        let value: String?
+        if renaming { value = saved.selected?.name }
+        else if saved.current.involvement == "reviewing" { value = String(localized: "PRs Requesting My Review") }
+        else if saved.current.involvement == "assigned" { value = String(localized: "Issues Assigned to Me") }
+        else { value = nil }
+        let form = PaneTextForm(title, value: value, placeholder: String(localized: "View name"),
+                                action: String(localized: "Save")) { [weak self] name in
+            guard let self else { return }
             saved.save(name, renaming: renaming)
             saveViews()
         }
-        guard let field = alert.textFields?.first else { return }
-        save.isEnabled = saved.nameError(field.text ?? "", renaming: renaming) == nil
-        field.addAction(UIAction { [weak self, weak alert, weak field] _ in
-            let error = self?.saved.nameError(field?.text ?? "", renaming: renaming)
-            alert?.message = error
-            save.isEnabled = error == nil
-        }, for: .editingChanged)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(save)
-        alert.preferredAction = save
-        presenter.present(alert, animated: true)
+        form.validationError = { [weak self] in self?.saved.nameError($0, renaming: renaming) }
+        presenter.presentWorkspaceSheet(form)
     }
 
     private func pick(_ field: ReviewListPicker.Field) {

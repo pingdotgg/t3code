@@ -172,8 +172,7 @@ final class AgentBar: UIStackView {
             title = String(localized: "Stop agent?")
             message = name
         }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = source.paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, weak source] _ in
             guard let self, let rpc, roster?.permits(target) == true, stopping.insert(target).inserted else { return }
             refreshSheet()
@@ -181,10 +180,11 @@ final class AgentBar: UIStackView {
                 defer { self.stopping.remove(target); self.refreshSheet() }
                 do { try await target.send(using: rpc) }
                 catch {
-                    let failure = UIAlertController(title: String(localized: "Couldn’t stop work"),
-                                                    message: error.localizedDescription, preferredStyle: .alert)
+                    guard let source else { return }
+                    let failure = source.paneAlert(title: String(localized: "Couldn’t stop work"),
+                                                    message: error.localizedDescription)
                     failure.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                    source?.present(failure, animated: true)
+                    source.present(failure, animated: true)
                 }
             }
         })

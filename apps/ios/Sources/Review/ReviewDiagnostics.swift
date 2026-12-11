@@ -47,11 +47,10 @@ extension WorkspaceController {
         guard viewIfLoaded?.window != nil else { return }
         let command = "npx t3 triage"
         let message = String(localized: "\(error.localizedDescription)\n\nRun \(command) in a terminal on \(environment.name).")
-        let alert = UIAlertController(title: String(localized: "Could not start triage"), message: message, preferredStyle: .alert)
+        let alert = paneConfirmation(title: String(localized: "Could not start triage"), message: message, cancel: String(localized: "OK"))
         alert.addAction(UIAlertAction(title: String(localized: "Copy command"), style: .default) { _ in
             UIPasteboard.general.string = command
         })
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
         present(alert, animated: true)
     }
 }

@@ -260,10 +260,8 @@ extension PromptSheet {
 
     private func confirmMove(label: String, project: String?, environment: String, id: String) {
         let destination = project.map { "\(label) · \($0)" } ?? label
-        let alert = UIAlertController(title: String(localized: "Move this thread to \(destination)?"),
-                                      message: String(localized: "The conversation and code will move. This copy will become read-only."),
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Move this thread to \(destination)?"),
+                                      message: String(localized: "The conversation and code will move. This copy will become read-only."))
         alert.addAction(UIAlertAction(title: String(localized: "Move"), style: .default) { [weak self] _ in
             self?.send(.move(environment: environment, project: id))
         })
@@ -280,11 +278,11 @@ extension PromptSheet {
         }
         let action = String(localized: "Make normal")
         stack.addArrangedSubview(promptButton(action) { [weak self] in
-            let alert = UIAlertController(title: String(localized: "Make this a normal thread?"),
-                                          message: warning, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            guard let self else { return }
+            let alert = self.paneConfirmation(title: String(localized: "Make this a normal thread?"),
+                                          message: warning)
             alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self] _ in self?.send(.adopt) })
-            self?.present(alert, animated: true)
+            self.present(alert, animated: true)
         })
     }
 }

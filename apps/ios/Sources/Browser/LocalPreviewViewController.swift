@@ -252,8 +252,8 @@ final class LocalPreviewViewController: UIViewController, WKNavigationDelegate, 
         let next = target.navigationURL(textField.text ?? "")
         textField.resignFirstResponder()
         guard let next else {
-            let alert = UIAlertController(title: String(localized: "Keep the same server and port."), message: nil, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+            let alert = paneAlert(title: String(localized: "Keep the same server and port."), message: nil)
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
             present(alert, animated: true)
             return true
         }
@@ -269,9 +269,9 @@ final class LocalPreviewViewController: UIViewController, WKNavigationDelegate, 
         guard page === webView, action.targetFrame != nil, target.allows(action.request.url), !action.shouldPerformDownload else {
             decisionHandler(.cancel)
             if page === webView, action.targetFrame?.isMainFrame == true {
-                let alert = UIAlertController(title: String(localized: "This page tried to leave the selected server."),
-                                              message: nil, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+                let alert = paneAlert(title: String(localized: "This page tried to leave the selected server."),
+                                              message: nil)
+                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 if view.window != nil, presentedViewController == nil { present(alert, animated: true) }
             }
             return
