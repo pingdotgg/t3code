@@ -1,0 +1,183 @@
+import * as Schema from "effect/Schema";
+
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { PreviewTabId } from "./preview.ts";
+import {
+  PreviewAutomationClientId,
+  PreviewAutomationOperation,
+  PreviewAutomationRequest,
+} from "./previewAutomation.ts";
+
+export const EXTERNAL_BROWSER_PROTOCOL_VERSION = 1;
+export const EXTERNAL_BROWSER_WS_ROUTE = "/api/preview/external/ws";
+/** The `browserHostId` that names T3's own preview instead of a connected browser. */
+export const BUILTIN_BROWSER_HOST_ID = "builtin";
+
+const EXTERNAL_BROWSER_TAB_ID_PREFIX = "ext:";
+
+/** External browsers mint their tab ids under this prefix, so a tab id alone says where it lives. */
+export const isExternalBrowserTabId = (tabId: string): boolean =>
+  tabId.startsWith(EXTERNAL_BROWSER_TAB_ID_PREFIX);
+
+export const ExternalBrowserOriginDecision = Schema.Literals([
+  "allow-thread",
+  "allow-always",
+  "deny",
+]);
+export type ExternalBrowserOriginDecision = typeof ExternalBrowserOriginDecision.Type;
+
+export const ExternalBrowserTabSummary = Schema.Struct({
+  tabId: PreviewTabId,
+  threadId: ThreadId,
+  url: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  active: Schema.Boolean,
+  visible: Schema.Boolean,
+});
+export type ExternalBrowserTabSummary = typeof ExternalBrowserTabSummary.Type;
+
+const originApprovalFields = {
+  approvalId: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  origin: TrimmedNonEmptyString,
+  url: Schema.String,
+  requestedAt: Schema.String,
+};
+
+/** A site the agent wants to reach in the user's browser, waiting for the user's answer. */
+export const ExternalBrowserOriginApproval = Schema.Struct({
+  ...originApprovalFields,
+  clientId: PreviewAutomationClientId,
+});
+export type ExternalBrowserOriginApproval = typeof ExternalBrowserOriginApproval.Type;
+
+export const ExternalBrowserHostSummary = Schema.Struct({
+  clientId: PreviewAutomationClientId,
+  /** The paired session serving this browser; revoking it disconnects the browser. */
+  sessionId: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  browserName: TrimmedNonEmptyString,
+  os: TrimmedNonEmptyString,
+  /** Whether the browser runs on the environment's machine, so `localhost` means the same there. */
+  loopbackShared: Schema.Boolean,
+  paused: Schema.Boolean,
+  connectedAt: Schema.String,
+  tabs: Schema.Array(ExternalBrowserTabSummary),
+  pendingApprovals: Schema.Array(ExternalBrowserOriginApproval),
+});
+export type ExternalBrowserHostSummary = typeof ExternalBrowserHostSummary.Type;
+
+export const ExternalBrowserThreadBinding = Schema.Struct({
+  threadId: ThreadId,
+  clientId: PreviewAutomationClientId,
+});
+export type ExternalBrowserThreadBinding = typeof ExternalBrowserThreadBinding.Type;
+
+export const ExternalBrowserStateSnapshot = Schema.Struct({
+  hosts: Schema.Array(ExternalBrowserHostSummary),
+  /** A binding whose `clientId` is missing from `hosts` names a browser that is offline. */
+  threadBindings: Schema.Array(ExternalBrowserThreadBinding),
+});
+export type ExternalBrowserStateSnapshot = typeof ExternalBrowserStateSnapshot.Type;
+
+export const ExternalBrowserEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    snapshot: ExternalBrowserStateSnapshot,
+  }),
+]);
+export type ExternalBrowserEvent = typeof ExternalBrowserEvent.Type;
+
+export const ExternalBrowserBindThreadInput = Schema.Struct({
+  threadId: ThreadId,
+  /** `null` returns the thread to the built-in preview. */
+  clientId: Schema.NullOr(PreviewAutomationClientId),
+});
+export type ExternalBrowserBindThreadInput = typeof ExternalBrowserBindThreadInput.Type;
+
+export const ExternalBrowserResolveOriginApprovalInput = Schema.Struct({
+  clientId: PreviewAutomationClientId,
+  approvalId: TrimmedNonEmptyString,
+  decision: ExternalBrowserOriginDecision,
+});
+export type ExternalBrowserResolveOriginApprovalInput =
+  typeof ExternalBrowserResolveOriginApprovalInput.Type;
+
+export class ExternalBrowserHostNotConnectedError extends Schema.TaggedError<ExternalBrowserHostNotConnectedError>()(
+  "ExternalBrowserHostNotConnectedError",
+  { clientId: PreviewAutomationClientId },
+) {
+  override get message(): string {
+    return `Browser '${this.clientId}' is not connected.`;
+  }
+}
+
+export const ExternalBrowserWsHelloMessage = Schema.Struct({
+  type: Schema.Literal("hello"),
+  protocolVersion: Schema.Int,
+  /** Chosen by the browser and kept across reconnects, so thread bindings keep naming it. */
+  clientId: PreviewAutomationClientId,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  browserName: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  os: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+  loopbackShared: Schema.optional(Schema.Boolean),
+  supportedOperations: Schema.Array(PreviewAutomationOperation),
+});
+
+/** The browser's whole state; each one replaces the last. */
+export const ExternalBrowserWsStateMessage = Schema.Struct({
+  type: Schema.Literal("state"),
+  paused: Schema.Boolean,
+  tabs: Schema.Array(ExternalBrowserTabSummary),
+  pendingApprovals: Schema.Array(Schema.Struct(originApprovalFields)),
+});
+
+export const ExternalBrowserWsResponseMessage = Schema.Struct({
+  type: Schema.Literal("response"),
+  requestId: TrimmedNonEmptyString,
+  ok: Schema.Boolean,
+  result: Schema.optional(Schema.Unknown),
+  /**
+   * The page the tab is on after the operation, added to an object result that has no `url`.
+   * Leave it out for `evaluate`, whose result is the page's own value.
+   */
+  url: Schema.optional(Schema.String),
+  error: Schema.optional(
+    Schema.Struct({
+      _tag: TrimmedNonEmptyString,
+      message: Schema.String,
+      detail: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});
+
+export const ExternalBrowserWsClientMessage = Schema.Union([
+  ExternalBrowserWsHelloMessage,
+  Schema.Struct({ type: Schema.Literal("ping") }),
+  Schema.Struct({ type: Schema.Literal("pong") }),
+  ExternalBrowserWsStateMessage,
+  ExternalBrowserWsResponseMessage,
+]);
+export type ExternalBrowserWsClientMessage = typeof ExternalBrowserWsClientMessage.Type;
+
+export const ExternalBrowserWsServerMessage = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("welcome"),
+    protocolVersion: Schema.Int,
+    environmentId: EnvironmentId,
+    sessionId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ type: Schema.Literal("ping") }),
+  Schema.Struct({ type: Schema.Literal("pong") }),
+  Schema.Struct({
+    type: Schema.Literal("request"),
+    request: PreviewAutomationRequest,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("originDecision"),
+    approvalId: TrimmedNonEmptyString,
+    decision: ExternalBrowserOriginDecision,
+  }),
+]);
+export type ExternalBrowserWsServerMessage = typeof ExternalBrowserWsServerMessage.Type;
