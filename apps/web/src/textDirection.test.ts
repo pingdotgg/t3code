@@ -23,6 +23,7 @@ describe("textDirection", () => {
       "rtl",
     ],
     ["slash-joined Hebrew words", "English. שלום/עולם", "rtl"],
+    ["Arabic around a path with an Arabic file name", "راجع src/components/ui/forms/زر.tsx", "rtl"],
     [
       "Arabic around a file mention",
       "راجع @apps/web/src/components/ChatView.tsx وأصلح الخطأ",
