@@ -2662,11 +2662,35 @@ index a03842273c6b0e710fd89ac2647969e29fa006e0..c04436a81ae51b2c043adee887fc8e8c
          _tag: "RequestedClose",
          id
        }),
+diff --git a/dist/ui/kit/VirtualList.d.ts b/dist/ui/kit/VirtualList.d.ts
+index 49bd70f5535e609f0b68883e42e517fd69ba650c..b3e1e09eb3bfb64863b99d047fa969d6c8e82386 100644
+--- a/dist/ui/kit/VirtualList.d.ts
++++ b/dist/ui/kit/VirtualList.d.ts
+@@ -159,7 +159,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
 diff --git a/dist/ui/kit/VirtualList.js b/dist/ui/kit/VirtualList.js
-index f04004e02bde30d2c860938e397ecd386f7a4db6..16a7cb705851446fd69c27506920499c48771d1e 100644
+index f04004e02bde30d2c860938e397ecd386f7a4db6..475b16289f8978b58a819893e3bbadba1bbd00ee 100644
 --- a/dist/ui/kit/VirtualList.js
 +++ b/dist/ui/kit/VirtualList.js
-@@ -455,12 +455,19 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+@@ -159,7 +159,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+@@ -455,12 +456,19 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
      const top = scrollTop();
      const max = extent();
      const user = !Virtualizer.same(top, seen) && (max >= range || top > seen || top < max - 1.5);
@@ -2689,6 +2713,26 @@ index f04004e02bde30d2c860938e397ecd386f7a4db6..16a7cb705851446fd69c27506920499c
      return user;
    };
    const toEnd = () => {
+@@ -891,6 +899,19 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+   list.addEventListener("focusin", onFocus, {
+     signal: own.signal
+   });
++  // A transition on an ancestor, such as a popup scaling in, moves and
++  // resizes rows without a change the observers see, so measure and
++  // scroll again once it ends.
++  const settled = event => {
++    if (event.target instanceof Node && event.target.contains(list)) sync();
++  };
++  for (const type of ["transitionend", "animationend"]) {
++    document.addEventListener(type, settled, {
++      capture: true,
++      passive: true,
++      signal: own.signal
++    });
++  }
+   // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
+   list.addEventListener("focusout", () => {
+     clearTimeout(focusTimer);
 diff --git a/src/ai/McpSchema.ts b/src/ai/McpSchema.ts
 index 79f496ca310cc4c5967edc8a1f79d5adc9ab5b3c..d55048518ab7e96affe854479e358137be8e8b20 100644
 --- a/src/ai/McpSchema.ts
@@ -5504,10 +5548,20 @@ index 3b85c4f2041971eba0a0c37f9c99f427c539ba66..8836dd463803a302f0c24ac0501ae3cb
        })
      })
 diff --git a/src/ui/kit/VirtualList.ts b/src/ui/kit/VirtualList.ts
-index a2d6a7c5258790761a3559317e57f20d45ed11b7..c431df466cc653e4c8d9fc40b7e857a1037cd390 100644
+index a2d6a7c5258790761a3559317e57f20d45ed11b7..0609143e00689ea2168586960e5877663e9105cc 100644
 --- a/src/ui/kit/VirtualList.ts
 +++ b/src/ui/kit/VirtualList.ts
-@@ -563,12 +563,20 @@ const TrackVirtualList = Mount.makeStream(
+@@ -159,7 +159,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+@@ -563,12 +564,20 @@ const TrackVirtualList = Mount.makeStream(
            const max = extent()
            const user = !Virtualizer.same(top, seen) &&
              (max >= range || top > seen || top < max - 1.5)
@@ -5531,3 +5585,23 @@ index a2d6a7c5258790761a3559317e57f20d45ed11b7..c431df466cc653e4c8d9fc40b7e857a1
            return user
          }
          const toEnd = () => {
+@@ -1077,6 +1086,19 @@ const TrackVirtualList = Mount.makeStream(
+ 
+         const own = new AbortController()
+         list.addEventListener("focusin", onFocus, { signal: own.signal })
++        // A transition on an ancestor, such as a popup scaling in, moves and
++        // resizes rows without a change the observers see, so measure and
++        // scroll again once it ends.
++        const settled = (event: Event) => {
++          if (event.target instanceof Node && event.target.contains(list)) sync()
++        }
++        for (const type of ["transitionend", "animationend"]) {
++          document.addEventListener(type, settled, {
++            capture: true,
++            passive: true,
++            signal: own.signal
++          })
++        }
+         // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
+         list.addEventListener("focusout", () => {
+           clearTimeout(focusTimer)
