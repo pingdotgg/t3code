@@ -15,13 +15,22 @@ import {
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import {
+  CableIcon,
+  GlobeIcon,
+  LinkIcon,
+  SquareIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Share2Icon,
+} from "lucide-react";
 import { type MouseEvent, useState } from "react";
 
 import {
   resolveExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "../../browser/browserTargetResolver";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
@@ -51,6 +60,17 @@ const SERVER_PAGE_COUNT = 4;
 
 const serverKey = (server: DiscoveredLocalServer) => `${server.pid}:${server.port}`;
 
+// Room for the row's hover actions, so its text never runs under them.
+const ACTION_PADDING = ["", "pe-6", "pe-12", "pe-18", "pe-24"] as const;
+
+const publicHost = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
 interface ThreadServersPanelProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -75,6 +95,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   );
   const environment = useEnvironment(props.environmentId);
   const supportsStop = environment?.serverConfig?.environment.capabilities.localServerStop === true;
+  const canShare =
+    useAtomValue(previewEnvironment.sharePublicly.permissionAtom(props.environmentId)) &&
+    environment?.serverConfig?.environment.capabilities.publicShare === true;
   const forwards = usePortForwards();
   const forwardable =
     useEnvironmentScope(props.environmentId, AuthTerminalOperateScope) &&
@@ -86,6 +109,13 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const stopServer = useAtomCommand(previewEnvironment.stopLocalServer, {
     label: "thread server stop",
   });
+  const sharePublicly = useAtomCommand(previewEnvironment.sharePublicly, {
+    label: "thread server share",
+  });
+  const stopPublicShare = useAtomCommand(previewEnvironment.stopPublicShare, {
+    label: "thread server stop sharing",
+  });
+  const [sharingPort, setSharingPort] = useState<number | null>(null);
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
@@ -162,6 +192,55 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     }
   };
 
+  const copyPublicUrl = async (url: string) => {
+    await writeTextToClipboard(url).then(
+      () =>
+        toastManager.add(
+          stackedThreadToast({ type: "success", title: gt`Public link copied`, description: url }),
+        ),
+      (error: unknown) => reportFailure(gt`Could not copy the public link`, error),
+    );
+  };
+
+  const toggleShare = async (server: DiscoveredLocalServer) => {
+    if (sharingPort !== null) return;
+    setSharingPort(server.port);
+    const input = { environmentId: props.environmentId, input: { port: server.port } };
+    if (server.publicUrl === undefined) {
+      const result = await sharePublicly(input);
+      if (result._tag === "Success") {
+        const url = result.value.url;
+        // Safari and Firefox refuse the copy once the click is seconds old, so it is best-effort.
+        const copied = await writeTextToClipboard(url).then(
+          () => true,
+          () => false,
+        );
+        toastManager.add(
+          stackedThreadToast({
+            type: "success",
+            title: copied
+              ? gt`Public link copied`
+              : gt({
+                  context: "a dev server shared on the internet at this host name",
+                })`Public at ${{ host: publicHost(url) }}`,
+            description: url,
+          }),
+        );
+      } else if (!isAtomCommandInterrupted(result)) {
+        reportFailure(
+          gt`Could not share localhost:${{ port: server.port }}`,
+          squashAtomCommandFailure(result),
+        );
+      }
+    } else {
+      const result = await stopPublicShare(input);
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        reportFailure(gt`Could not stop sharing`, squashAtomCommandFailure(result));
+      }
+    }
+    setSharingPort(null);
+  };
+
   const toggleForward = async (server: DiscoveredLocalServer, forwarded: boolean) => {
     if (forwardingPort !== null) return;
     setForwardingPort(server.port);
@@ -185,7 +264,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
           const key = serverKey(server);
           const stoppable = canStop && supportsStop && server.pid !== null;
           const forward = findPortForward(forwards, props.environmentId, server.port);
-          const actionCount = Number(stoppable) + Number(canForward);
+          const shared = server.publicUrl !== undefined;
+          const actionCount =
+            Number(stoppable) + Number(canForward) + Number(canShare) + Number(canShare && shared);
           return (
             <li
               key={key}
@@ -212,8 +293,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                   <span
                     className={cn(
                       "flex min-w-0 flex-1 flex-col gap-0.5",
-                      actionCount === 1 && "pe-6",
-                      actionCount === 2 && "pe-12",
+                      ACTION_PADDING[actionCount],
                     )}
                   >
                     <span className="truncate text-sm font-medium leading-4 text-foreground/85">
@@ -222,6 +302,11 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                     <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
                       {[
                         // First, so the narrow panel truncates the less useful parts.
+                        server.publicUrl === undefined
+                          ? null
+                          : gt({
+                              context: "a dev server shared on the internet at this host name",
+                            })`Public at ${{ host: publicHost(server.publicUrl) }}`,
                         forward
                           ? gt({
                               context: "a remote dev server reachable on this machine's port",
@@ -247,8 +332,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                 <div
                   className={cn(
                     "absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5",
-                    // A forward stays visible: it holds a port on this machine.
+                    // A forward or share stays visible: each holds something open until stopped.
                     !forward &&
+                      !shared &&
                       "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
                   )}
                 >
@@ -287,6 +373,65 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                         <CableIcon
                           aria-hidden
                           className={cn("size-3.5", forward && "text-primary")}
+                        />
+                      )}
+                    </SharedTooltipTrigger>
+                  ) : null}
+                  {canShare && server.publicUrl !== undefined ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <ThreadDetailsControl
+                          size="icon-xs"
+                          variant="ghost"
+                          part="icon"
+                          aria-label={gt`Copy the public link of localhost:${{ port: server.port }}`}
+                          onClick={() =>
+                            server.publicUrl === undefined
+                              ? undefined
+                              : void copyPublicUrl(server.publicUrl)
+                          }
+                        />
+                      }
+                      label={<T>Copy public link</T>}
+                      side="left"
+                    >
+                      <LinkIcon aria-hidden className="size-3.5" />
+                    </SharedTooltipTrigger>
+                  ) : null}
+                  {canShare ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <ThreadDetailsControl
+                          size="icon-xs"
+                          variant="ghost"
+                          part="icon"
+                          aria-pressed={shared}
+                          aria-label={
+                            shared
+                              ? gt`Stop sharing localhost:${{ port: server.port }}`
+                              : gt`Share localhost:${{ port: server.port }} publicly`
+                          }
+                          disabled={sharingPort !== null}
+                          onClick={() => void toggleShare(server)}
+                        />
+                      }
+                      label={
+                        server.publicUrl === undefined ? (
+                          <T>Share publicly through NetBird, until the server stops</T>
+                        ) : (
+                          <T>
+                            Public at <Var>{server.publicUrl}</Var>. Click to stop sharing.
+                          </T>
+                        )
+                      }
+                      side="left"
+                    >
+                      {sharingPort === server.port ? (
+                        <Spinner aria-hidden size="xs" />
+                      ) : (
+                        <Share2Icon
+                          aria-hidden
+                          className={cn("size-3.5", shared && "text-primary")}
                         />
                       )}
                     </SharedTooltipTrigger>

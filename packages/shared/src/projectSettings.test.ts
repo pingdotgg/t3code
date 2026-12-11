@@ -1,11 +1,13 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  PLACEMENT_INSTANCE_ID,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
+import { withPlacementInstanceSetting } from "./placement.ts";
 import {
   clearProjectSettingsOverrides,
   hasProjectSettingsOverrides,
@@ -141,6 +143,45 @@ describe("resolveProjectSettings", () => {
     expect(
       resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
     ).toEqual(settings.textGenerationModelSelection);
+  });
+
+  it("keeps a placement profile for text generation across project overrides until removed", () => {
+    const work = createModelSelection(PLACEMENT_INSTANCE_ID, "work");
+    const backup = createModelSelection(PLACEMENT_INSTANCE_ID, "backup");
+    const base = {
+      ...DEFAULT_SERVER_SETTINGS,
+      placementProfiles: {
+        work: { label: "Work", entries: [] },
+        backup: { label: "Backup", entries: [] },
+      },
+      textGenerationModelSelection: work,
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: true },
+        [otherProjectId]: { textGenerationModelSelection: backup },
+      },
+    };
+    expect(resolveProjectSettings(base, projectId).settings.textGenerationModelSelection).toEqual(
+      work,
+    );
+    const overridden = resolveProjectSettings(base, otherProjectId);
+    expect(overridden.settings.textGenerationModelSelection).toEqual(backup);
+    expect(overridden.sources.textGenerationModelSelection).toBe("project");
+
+    // Removing the overridden profile ignores the stale override even when another profile keeps
+    // the synthetic placement provider instance in client settings.
+    const withoutBackup = withPlacementInstanceSetting({
+      ...base,
+      placementProfiles: { work: { label: "Work", entries: [] } },
+    });
+    const staleOverride = resolveProjectSettings(withoutBackup, otherProjectId);
+    expect(staleOverride.settings.textGenerationModelSelection).toEqual(work);
+    expect(staleOverride.sources.textGenerationModelSelection).toBe("environment");
+
+    const withoutProfiles = { ...base, placementProfiles: {} };
+    expect(
+      resolveProjectSettings(withoutProfiles, projectId).settings.textGenerationModelSelection
+        .instanceId,
+    ).not.toBe(PLACEMENT_INSTANCE_ID);
   });
 });
 

@@ -7,6 +7,7 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
+import { setMachineAutoWeight } from "~/lib/autoPlacementMigration";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -14,11 +15,11 @@ import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useSearchableSetting } from "./settingsSearch";
 
+// Manual only (weight 0) is the per-machine Auto switch, not a preference.
 const preferences = [
   { value: 100, label: msg("Prefer") },
   { value: 50, label: msg({ context: "load balancing preference" })`Normal` },
   { value: 25, label: msg("Less often") },
-  { value: 0, label: msg("Manual only") },
 ] as const;
 
 const summaryLabels = {
@@ -27,7 +28,9 @@ const summaryLabels = {
   0: ({ environment }: { environment: string }) => msg`${{ environment }} manual only`,
 } as const;
 
-type LoadPreference = (typeof preferences)[number]["value"];
+const summaryManualOnly = msg("Manual only");
+
+type LoadPreference = (typeof preferences)[number]["value"] | 0;
 
 function loadPreferenceForWeight(weight: number | undefined): LoadPreference {
   if (weight === undefined || weight === 50) return 50;
@@ -63,6 +66,11 @@ export function LoadBalancingSettings({
   const gt = useGT();
   const m = useMessages();
   const items = preferences.map((entry) => ({ ...entry, label: m(entry.label) }));
+  // Taking a machine out of Auto moves the threads Auto put there once that is saved; pinned
+  // threads stay.
+  const setWeight = (environmentId: EnvironmentPresentation["environmentId"], weight: number) => {
+    void setMachineAutoWeight(environmentId, weight);
+  };
 
   if (environments.length < 2) return null;
 
@@ -88,7 +96,9 @@ export function LoadBalancingSettings({
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         <T>
           New threads in shared projects start on the machine with the most free CPU and memory,
-          weighted by each machine's preference.
+          weighted by each machine's preference. Turning a machine's switch off makes it manual only
+          and moves the threads Auto started there to another machine; threads you started there
+          yourself stay.
         </T>
       </p>
       {environments.map((environment) => (
@@ -98,37 +108,53 @@ export function LoadBalancingSettings({
           label={environment.label}
           subtitle={<EnvironmentTransportLabel environment={environment} />}
         >
-          <Select
-            items={items}
-            value={loadPreferenceForWeight(
-              settings.loadBalancingWeights[environment.environmentId],
+          <div className="flex items-center gap-2">
+            {loadPreferenceForWeight(settings.loadBalancingWeights[environment.environmentId]) ===
+            0 ? (
+              <span className="w-32 text-right text-xs text-muted-foreground">
+                {m(summaryManualOnly)}
+              </span>
+            ) : (
+              <Select
+                items={items}
+                value={loadPreferenceForWeight(
+                  settings.loadBalancingWeights[environment.environmentId],
+                )}
+                disabled={!settingsHydrated || !settings.loadBalancingEnabled}
+                onValueChange={(value) => {
+                  if (value === null) return;
+                  setWeight(environment.environmentId, value);
+                }}
+              >
+                <SelectTrigger
+                  size="xs"
+                  className="w-32"
+                  aria-label={gt`${{ environment: environment.label }} load preference`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {items.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
             )}
-            disabled={!settingsHydrated || !settings.loadBalancingEnabled}
-            onValueChange={(value) => {
-              if (value === null) return;
-              updateClientSettings({
-                loadBalancingWeights: {
-                  ...settings.loadBalancingWeights,
-                  [environment.environmentId]: value,
-                },
-              });
-            }}
-          >
-            <SelectTrigger
-              size="xs"
-              className="w-32"
-              aria-label={gt`${{ environment: environment.label }} load preference`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {items.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+            <Switch
+              aria-label={gt`Use ${{ environment: environment.label }} for Auto machine selection`}
+              checked={
+                loadPreferenceForWeight(
+                  settings.loadBalancingWeights[environment.environmentId],
+                ) !== 0
+              }
+              disabled={!settingsHydrated || !settings.loadBalancingEnabled}
+              onCheckedChange={(available) =>
+                setWeight(environment.environmentId, available ? 50 : 0)
+              }
+            />
+          </div>
         </EnvironmentRow>
       ))}
     </FoldedSettingsSection>

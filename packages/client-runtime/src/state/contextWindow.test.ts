@@ -192,6 +192,25 @@ describe("compactBeforeSendTokens", () => {
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
     {
+      name: "after switching to a Claude instance that continues the conversation",
+      selected: claudeWork,
+      expected: true,
+    },
+    {
+      name: "after switching to another Claude account while cache is still warm above 100K",
+      selected: claudeWork,
+      usedTokens: 120_000,
+      now: "2026-10-30T15:23:02.000Z",
+      expected: true,
+    },
+    {
+      name: "after switching to another Claude account under 100K",
+      selected: claudeWork,
+      usedTokens: 99_999,
+      now: "2026-10-30T15:23:02.000Z",
+      expected: false,
+    },
+    {
       name: "after Claude's resume dialog was answered Don't ask again",
       dismissed: true,
       expected: false,
@@ -200,7 +219,7 @@ describe("compactBeforeSendTokens", () => {
     { name: "after the turn that filled it was rewound", rewound: true, expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
-      expected ? 293_611 : null,
+      expected ? ("usedTokens" in overrides ? overrides.usedTokens : 293_611) : null,
     );
   });
 });

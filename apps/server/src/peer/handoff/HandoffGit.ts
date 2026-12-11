@@ -1,4 +1,5 @@
 import {
+  MAX_HANDOFF_SCRATCH_CHECKOUTS,
   MAX_HANDOFF_SUBAGENT_BRANCHES,
   T3_PROJECT_FILE_NAME,
   VcsProcessTimeoutError,
@@ -75,6 +76,27 @@ export interface HandoffExtra {
   readonly separateIndex?: boolean;
   readonly lfs?: boolean;
   readonly left?: string;
+}
+
+/** A folder outside git as a move carries it: its checkouts, and its other files as one commit. */
+export interface HandoffFolderPackage {
+  readonly files: {
+    readonly bundlePath: string;
+    readonly bundleBytes: number;
+    readonly commit: string;
+  } | null;
+  /** Relative to the folder, "." for the folder itself, the folder first. */
+  readonly checkouts: ReadonlyArray<{ readonly path: string; readonly packed: HandoffPackage }>;
+}
+
+/** One checkout of a folder a move recreates. */
+export interface HandoffFolderCheckout {
+  readonly path: string;
+  readonly bundlePath: string;
+  readonly branch: string | null;
+  readonly tip: string;
+  readonly snapshot: string;
+  readonly remoteUrl?: string | undefined;
 }
 
 /** Branches a move makes there for work that came from a subagent's own checkout. */
@@ -177,6 +199,26 @@ export class HandoffGit extends Context.Service<
       /** A new subagent checkout, or a branch carried by a previous move. */
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
+    /**
+     * Packages a folder that is no checkout itself, or one with checkouts in it: each checkout
+     * with `pack`, its other files as one commit. Ignored files stay behind.
+     */
+    readonly packFolder: (input: {
+      readonly folder: string;
+      readonly handoffId: string;
+      readonly outDir: string;
+    }) => Effect.Effect<HandoffFolderPackage, HandoffGitError>;
+    /**
+     * Recreates a packed folder at `folder`, which must not exist yet: each checkout as a new
+     * repository, then the other files. `undo` removes the folder; a failure leaves none.
+     */
+    readonly applyFolder: (input: {
+      readonly folder: string;
+      readonly handoffId: string;
+      readonly fenced?: boolean | undefined;
+      readonly files?: { readonly bundlePath: string; readonly commit: string } | undefined;
+      readonly checkouts: ReadonlyArray<HandoffFolderCheckout>;
+    }) => Effect.Effect<{ readonly undo: Effect.Effect<void> }, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
      * branch, with the working tree as it was. Nothing is left behind on failure.
@@ -368,6 +410,24 @@ const handoffRef = (handoffId: string, name: string) => `refs/t3code/handoff/${h
 const NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false"];
 
 const SUBMODULE_PROBE_BRANCH = "t3-handoff-init";
+
+/** Machine-local environments a folder's move leaves behind: rebuilt there, not carried. */
+const FOLDER_EXCLUDES = [".DS_Store", "node_modules/", ".venv/", "__pycache__/"];
+
+/** LFS files stay pointers, and no filter fetches from an address a moved file names. */
+const LFS_FILTERS_OFF: ReadonlyArray<readonly [string, string]> = [
+  ["filter.lfs.clean", ""],
+  ["filter.lfs.smudge", ""],
+  ["filter.lfs.process", ""],
+  ["filter.lfs.required", "false"],
+];
+
+/** A checkout's place in a moved folder: "." or a plain relative path, never into `.git`. */
+const folderCheckoutPath = (raw: string): string | null => {
+  if (raw === ".") return raw;
+  const normalized = normalizeSubmodulePath(raw);
+  return normalized === raw ? normalized : null;
+};
 
 /** Git 2.55+ event-level switches that shut off hooks even from unseen conditional includes. */
 const HOOK_EVENT_DISABLES: ReadonlyArray<readonly [string, string]> = [
@@ -2332,7 +2392,431 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  const packFolder: HandoffGit["Service"]["packFolder"] = Effect.fn("HandoffGit.packFolder")(
+    function* (input) {
+      const gitDir = path.join(input.outDir, "folder.git");
+      yield* git(input.outDir, [
+        ...NO_HOOKS_ARGS,
+        "init",
+        "--quiet",
+        "--bare",
+        "--template=",
+        gitDir,
+      ]);
+      yield* fileSystem.makeDirectory(path.join(gitDir, "info"), { recursive: true }).pipe(
+        Effect.andThen(
+          fileSystem.writeFileString(
+            path.join(gitDir, "info", "exclude"),
+            `${FOLDER_EXCLUDES.join("\n")}\n`,
+          ),
+        ),
+        Effect.mapError((cause) => new HandoffGitStepError({ step: "init", cause })),
+      );
+      const at = ["--git-dir", gitDir, "--work-tree", input.folder];
+      const env = withGitConfigs(
+        { ...IDENTITY },
+        [["core.hooksPath", "/dev/null"], ...HOOK_EVENT_DISABLES, ...LFS_FILTERS_OFF],
+        hostPlatform,
+      );
+      // Git lists each nested repository as one entry ending in "/" and never looks inside.
+      const nested: Array<string> = [];
+      yield* streamNullRecords(
+        input.folder,
+        [...at, "ls-files", "-z", "--others", "--exclude-standard"],
+        (entry) => {
+          if (entry.endsWith("/")) nested.push(entry.slice(0, -1));
+        },
+        { env },
+      );
+      // A folder that is a checkout itself carries its files in its own bundle.
+      const topLevel = yield* git(input.folder, ["rev-parse", "--show-toplevel"], {
+        allowNonZeroExit: true,
+      });
+      const [here, top] = yield* Effect.all([
+        fileSystem.realPath(input.folder).pipe(Effect.orElseSucceed(() => input.folder)),
+        fileSystem
+          .realPath(topLevel.stdout.replace(/\r?\n$/, ""))
+          .pipe(Effect.orElseSucceed(() => null)),
+      ]);
+      const isCheckout = topLevel.exitCode === 0 && top === here;
+      const paths = [...(isCheckout ? ["."] : []), ...nested.toSorted()];
+      if (paths.length > MAX_HANDOFF_SCRATCH_CHECKOUTS) {
+        return yield* new HandoffGitStepError({
+          step: "pack",
+          detail: `The folder holds ${paths.length} Git repositories, more than the ${MAX_HANDOFF_SCRATCH_CHECKOUTS} a move carries.`,
+        });
+      }
+      const checkouts = yield* Effect.forEach(paths, (relative, index) =>
+        Effect.gen(function* () {
+          const outDir = path.join(input.outDir, `checkout-${index}`);
+          yield* fileSystem
+            .makeDirectory(outDir)
+            .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "pack", cause })));
+          const packed = yield* pack({
+            cwd: relative === "." ? input.folder : path.join(input.folder, ...relative.split("/")),
+            handoffId: input.handoffId,
+            outDir,
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new HandoffGitStepError({
+                  step: "pack",
+                  detail:
+                    error._tag === "HandoffNotARepositoryError"
+                      ? `${relative} is a Git repository without a commit. Commit in it or remove it, then move again.`
+                      : `${relative}: ${error.message}`,
+                }),
+            ),
+          );
+          return { path: relative, packed };
+        }),
+      );
+      let files: HandoffFolderPackage["files"] = null;
+      if (!isCheckout) {
+        yield* git(
+          input.folder,
+          [
+            ...NO_HOOKS_ARGS,
+            ...at,
+            "add",
+            "--all",
+            "--",
+            ".",
+            ...nested.map((relative) => `:(exclude,literal)${relative}`),
+          ],
+          { env },
+        );
+        const listed = yield* git(input.folder, [...at, "ls-files", "-z"], {
+          env,
+          outputMode: "truncate",
+        });
+        if (listed.stdout !== "") {
+          const tree = yield* out(input.folder, [...NO_HOOKS_ARGS, ...at, "write-tree"]);
+          const commit = (yield* git(
+            input.folder,
+            [
+              ...NO_HOOKS_ARGS,
+              ...at,
+              "commit-tree",
+              tree,
+              "-m",
+              `T3 Code handoff ${input.handoffId}`,
+            ],
+            { env },
+          )).stdout.trim();
+          const ref = handoffRef(input.handoffId, "files");
+          const bundlePath = path.join(input.outDir, `${input.handoffId}-files.bundle`);
+          yield* git(
+            input.folder,
+            [...NO_HOOKS_ARGS, "--git-dir", gitDir, "update-ref", ref, commit],
+            {
+              env,
+            },
+          );
+          yield* git(input.folder, ["--git-dir", gitDir, "bundle", "create", bundlePath, ref], {
+            env,
+          });
+          const size = yield* fileSystem.stat(bundlePath).pipe(
+            Effect.mapError(
+              (cause) =>
+                new HandoffGitStepError({
+                  step: "bundle",
+                  detail: "The bundle was not written.",
+                  cause,
+                }),
+            ),
+          );
+          files = { bundlePath, bundleBytes: Number(size.size), commit };
+        }
+      }
+      const total =
+        (files?.bundleBytes ?? 0) +
+        checkouts.reduce((sum, { packed }) => sum + packed.bundleBytes, 0);
+      if (total > MAX_HANDOFF_BUNDLE_BYTES) {
+        return yield* new HandoffGitStepError({
+          step: "bundle",
+          detail: `The thread's folder is ${Math.ceil(total / 1024 / 1024)} MiB packed, over the ${MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB a move carries. Push its repositories and remove or ignore large files, then move again.`,
+        });
+      }
+      return { files, checkouts };
+    },
+  );
+
+  /** Refuses a link or a file on the way to `relative`, which would put the checkout elsewhere. */
+  const requireRealDirectories = Effect.fn("HandoffGit.requireRealDirectories")(function* (
+    folder: string,
+    relative: string,
+  ) {
+    const root = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+    let current = root;
+    for (const segment of relative === "." ? [] : relative.split("/")) {
+      current = path.join(current, segment);
+      if (!(yield* fileSystem.exists(current).pipe(Effect.orElseSucceed(() => true)))) return;
+      // A link resolves elsewhere than its own path, and a file is no directory to land in.
+      const kind = yield* fileSystem.stat(current).pipe(
+        Effect.map((info) => info.type),
+        Effect.orElseSucceed(() => null),
+      );
+      const resolved = yield* fileSystem.realPath(current).pipe(Effect.orElseSucceed(() => null));
+      if (kind !== "Directory" || resolved !== current) {
+        return yield* new HandoffGitStepError({
+          step: "worktree",
+          detail: `${relative} would not land inside the moved folder.`,
+        });
+      }
+    }
+  });
+
+  /** A checkout of a moved folder as a new repository at `dir`, its working tree as it was. */
+  const restoreCheckout = Effect.fn("HandoffGit.restoreCheckout")(function* (
+    dir: string,
+    handoffId: string,
+    checkout: HandoffFolderCheckout,
+    fenced: boolean,
+  ) {
+    const fetched = handoffRef(handoffId, "snapshot");
+    const fetchedStaged = handoffRef(handoffId, "index");
+    yield* fileSystem
+      .makeDirectory(dir, { recursive: true })
+      .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "init", cause })));
+    yield* git(dir, [...NO_HOOKS_ARGS, "init", "--quiet", "--template="]);
+    // A limited link's sender names the remote, so it gets only network transports.
+    const env = withGitConfigs(
+      { ...NON_INTERACTIVE_ENV, ...(fenced ? { GIT_PROTOCOL_FROM_USER: "0" } : {}) },
+      [
+        ["core.hooksPath", "/dev/null"],
+        ...HOOK_EVENT_DISABLES,
+        ...(yield* readConfiguredHookDisables(dir)),
+        ["protocol.ext.allow", "never"],
+        ["submodule.recurse", "false"],
+        ...LFS_FILTERS_OFF,
+      ],
+      hostPlatform,
+    );
+    if (checkout.remoteUrl !== undefined) {
+      if (!isSafeSubmoduleUrl(checkout.remoteUrl)) {
+        return yield* new HandoffGitStepError({
+          step: "remote",
+          detail: `${checkout.path} names a remote that cannot be used.`,
+        });
+      }
+      yield* git(dir, [...NO_HOOKS_ARGS, "remote", "add", "origin", checkout.remoteUrl], { env });
+    }
+    if (!(yield* ok(dir, ["bundle", "verify", checkout.bundlePath]))) {
+      if (checkout.remoteUrl !== undefined) {
+        yield* git(
+          dir,
+          [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin"],
+          { env, allowNonZeroExit: true, timeoutMs: 600_000 },
+        ).pipe(
+          Effect.catchIf(
+            (error) => isTimeoutError(error.cause),
+            () => Effect.void,
+          ),
+        );
+      }
+      if (!(yield* ok(dir, ["bundle", "verify", checkout.bundlePath]))) {
+        return yield* new HandoffMissingBaseError();
+      }
+    }
+    const hasStaged =
+      (yield* git(dir, ["bundle", "list-heads", checkout.bundlePath, fetchedStaged], {
+        allowNonZeroExit: true,
+      })).stdout.trim() !== "";
+    yield* git(
+      dir,
+      [
+        ...NO_HOOKS_ARGS,
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        checkout.bundlePath,
+        `+${fetched}:${fetched}`,
+        ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
+      ],
+      { env },
+    );
+    if ((yield* out(dir, ["rev-parse", fetched])) !== checkout.snapshot) {
+      return yield* new HandoffGitStepError({
+        step: "fetch",
+        detail: "The bundle does not hold the snapshot it was sent with.",
+      });
+    }
+    if (
+      (yield* out(dir, ["rev-list", "--parents", "-n", "1", fetched])) !==
+      `${checkout.snapshot} ${checkout.tip}`
+    ) {
+      return yield* new HandoffGitStepError({
+        step: "fetch",
+        detail: "The snapshot was not made on the commit it was sent with.",
+      });
+    }
+    const staged = hasStaged ? yield* out(dir, ["rev-parse", fetchedStaged]) : null;
+    if (
+      staged !== null &&
+      (yield* out(dir, ["rev-list", "--parents", "-n", "1", staged])) !==
+        `${staged} ${checkout.tip}`
+    ) {
+      return yield* new HandoffGitStepError({
+        step: "fetch",
+        detail: "The staged changes were not made on the commit they were sent with.",
+      });
+    }
+    if (checkout.branch !== null) {
+      const ref = `refs/heads/${checkout.branch}`;
+      if (!(yield* ok(dir, ["check-ref-format", ref]))) {
+        return yield* new HandoffGitStepError({
+          step: "branch",
+          detail: "The branch name is not valid.",
+        });
+      }
+      yield* git(dir, [...NO_HOOKS_ARGS, "update-ref", ref, checkout.tip], { env });
+      yield* git(dir, [...NO_HOOKS_ARGS, "symbolic-ref", "HEAD", ref], { env });
+    } else {
+      yield* git(dir, [...NO_HOOKS_ARGS, "update-ref", "--no-deref", "HEAD", checkout.tip], {
+        env,
+      });
+    }
+    const worktreeEnv = { ...env, GIT_LFS_SKIP_SMUDGE: "1" };
+    if ((yield* git(dir, ["ls-tree", "-z", "--name-only", checkout.snapshot])).stdout !== "") {
+      yield* git(
+        dir,
+        [...NO_HOOKS_ARGS, "checkout", "--no-overlay", checkout.snapshot, "--", "."],
+        {
+          env: worktreeEnv,
+        },
+      );
+    }
+    yield* git(dir, [...NO_HOOKS_ARGS, "reset", "--quiet", staged ?? checkout.tip, "--", "."], {
+      env: worktreeEnv,
+    });
+    yield* Effect.forEach(
+      [fetched, fetchedStaged],
+      (ref) => git(dir, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], { env }).pipe(Effect.ignore),
+      { discard: true },
+    );
+  });
+
+  /** The files of a moved folder outside its checkouts, written into `folder`. */
+  const restoreFiles = Effect.fn("HandoffGit.restoreFiles")(function* (
+    folder: string,
+    handoffId: string,
+    files: { readonly bundlePath: string; readonly commit: string },
+  ) {
+    const scratch = yield* fileSystem
+      .makeTempDirectoryScoped({ prefix: "t3-handoff-files-" })
+      .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "init", cause })));
+    const gitDir = path.join(scratch, "files.git");
+    yield* git(scratch, [...NO_HOOKS_ARGS, "init", "--quiet", "--bare", "--template=", gitDir]);
+    const env = withGitConfigs(
+      { GIT_LFS_SKIP_SMUDGE: "1" },
+      [["core.hooksPath", "/dev/null"], ...HOOK_EVENT_DISABLES, ...LFS_FILTERS_OFF],
+      hostPlatform,
+    );
+    const ref = handoffRef(handoffId, "files");
+    yield* git(
+      scratch,
+      [
+        ...NO_HOOKS_ARGS,
+        "--git-dir",
+        gitDir,
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        files.bundlePath,
+        `+${ref}:${ref}`,
+      ],
+      { env },
+    );
+    if ((yield* out(scratch, ["--git-dir", gitDir, "rev-parse", ref])) !== files.commit) {
+      return yield* new HandoffGitStepError({
+        step: "fetch",
+        detail: "The bundle does not hold the files it was sent with.",
+      });
+    }
+    // Git writes only inside the work tree, and never through a link or into `.git`.
+    yield* git(
+      folder,
+      [
+        ...NO_HOOKS_ARGS,
+        "--git-dir",
+        gitDir,
+        "--work-tree",
+        folder,
+        "checkout",
+        files.commit,
+        "--",
+        ".",
+      ],
+      { env },
+    );
+  }, Effect.scoped);
+
+  const applyFolder: HandoffGit["Service"]["applyFolder"] = Effect.fn("HandoffGit.applyFolder")(
+    function* (input) {
+      const checkouts = input.checkouts.flatMap((checkout) => {
+        const relative = folderCheckoutPath(checkout.path);
+        return relative === null ? [] : [{ ...checkout, path: relative }];
+      });
+      const paths = checkouts.map((checkout) => checkout.path);
+      if (
+        paths.length !== input.checkouts.length ||
+        new Set(paths.map((entry) => entry.toLowerCase())).size !== paths.length ||
+        paths.some(
+          (outer) =>
+            outer !== "." &&
+            paths.some((inner) => inner.toLowerCase().startsWith(`${outer.toLowerCase()}/`)),
+        )
+      ) {
+        return yield* new HandoffGitStepError({
+          step: "worktree",
+          detail: "The moved folder names a checkout outside it, or one inside another.",
+        });
+      }
+      if (yield* fileSystem.exists(input.folder).pipe(Effect.orElseSucceed(() => true))) {
+        return yield* new HandoffGitStepError({
+          step: "worktree",
+          detail: "A folder already sits where this one would go.",
+        });
+      }
+      yield* fileSystem
+        .makeDirectory(input.folder, { recursive: true })
+        .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "worktree", cause })));
+      const undo = fileSystem.remove(input.folder, { recursive: true }).pipe(Effect.ignore);
+      return yield* Effect.gen(function* () {
+        // The folder's own checkout first: the others land in the directories it leaves for them.
+        const ordered = checkouts.toSorted(
+          (a, b) => Number(b.path === ".") - Number(a.path === "."),
+        );
+        for (const checkout of ordered) {
+          const relative = checkout.path;
+          yield* requireRealDirectories(input.folder, relative);
+          yield* restoreCheckout(
+            relative === "." ? input.folder : path.join(input.folder, ...relative.split("/")),
+            input.handoffId,
+            checkout,
+            input.fenced === true,
+          ).pipe(
+            Effect.mapError((error) =>
+              relative === "." || error._tag !== "HandoffGitStepError" || error.detail === undefined
+                ? error
+                : new HandoffGitStepError({
+                    step: error.step,
+                    detail: `${relative}: ${error.detail}`,
+                    cause: error.cause,
+                  }),
+            ),
+          );
+        }
+        if (input.files !== undefined)
+          yield* restoreFiles(input.folder, input.handoffId, input.files);
+        return { undo };
+      }).pipe(Effect.onError(() => undo));
+    },
+  );
+
+  return HandoffGit.of({ canPack, pack, packFolder, apply, applyFolder });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

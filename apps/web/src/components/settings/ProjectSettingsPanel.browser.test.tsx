@@ -427,7 +427,7 @@ describe("project settings permissions", () => {
       scopeProjectRef(primaryId, primaryProject!.id),
       draftId,
     );
-    // "Add to another machine" hands the open draft to the new checkout this way.
+    // Picking a machine without the project hands the open draft to the new checkout this way.
     drafts.setDraftThreadContext(draftId, {
       projectRef: scopeProjectRef(remoteId, remoteProject!.id),
       environmentSelection: "manual",

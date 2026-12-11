@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -42,6 +43,8 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadHandoffBundle,
+  OrchestrationV2ThreadHandoffScratchFolder,
   OrchestrationV2TurnItemStatus,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -197,6 +200,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  placementProfile: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "A profile's id or label from `orchestrator_capabilities.placement.profiles`: the scheduler picks the model and moves the child between accounts. Not with `target.model`, which pins that model and no profile. Omit both for yours.",
+    }),
+  ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
@@ -762,6 +771,8 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String.check(Schema.isMaxLength(200_000)),
   createdAt: IsoDateTime,
+  /** The reply that ended its turn there; the rest were progress notes and fold away. */
+  phase: Schema.optional(Schema.Literal("final_answer")),
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
@@ -775,7 +786,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   }),
-  projectId: ProjectId,
+  /** Required unless `scratch` is given. */
+  projectId: Schema.optional(ProjectId),
+  /**
+   * A No project thread: it lands in the No project here, created if missing, with its own
+   * folder when it had one. Excludes projectId, worktreePath, bundle and subagentBranches.
+   */
+  scratch: Schema.optional(
+    Schema.Struct({ folder: Schema.optional(OrchestrationV2ThreadHandoffScratchFolder) }),
+  ),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
@@ -788,14 +807,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
    * bundle of its branch and working tree. It lands in a new worktree here,
    * which the thread then works in; worktreePath must then be omitted.
    */
-  bundle: Schema.optional(
-    Schema.Struct({
-      attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      branch: Schema.NullOr(GitRefName),
-      tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-      snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-    }),
-  ),
+  bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
   // Older receivers reject unknown top-level arguments, but silently discard nested fields.
   subagentBranches: Schema.optional(
     Schema.Array(
@@ -808,6 +820,35 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /**
+   * The user's messages still queued there, in order; they run here as the thread's queue.
+   * Their attachments are uploads prepared here with t3_attachment_prepare_upload.
+   */
+  queuedMessages: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        text: Schema.String.check(Schema.isMaxLength(120_000)),
+        attachments: Schema.Array(ChatAttachment).check(
+          Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+        ),
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
+  /** Stop held the queue there, so the queued messages wait here until the user resumes them. */
+  queuedMessagesHeld: Schema.optional(Schema.Literal(true)),
+  /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
+  autoPlaced: Schema.optional(Schema.Boolean),
+  /** The pull requests linked to the thread there, linked to it here too. */
+  pullRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...ThreadPullRequestKey.fields,
+        url: TrimmedNonEmptyString,
+        source: ThreadPullRequestLinkSource,
+        repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
+      }),
+    ).check(Schema.isMaxLength(200)),
+  ),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
@@ -901,6 +942,20 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     scheduledTasks: Schema.Boolean,
     maxBatchThreads: Schema.Number,
   }),
+  /** Placement profiles and the account each would start a new thread on now. */
+  placement: Schema.optional(
+    Schema.Struct({
+      profile: Schema.NullOr(Schema.String),
+      profiles: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+          next: Schema.NullOr(Schema.String),
+          entries: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+  ),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 

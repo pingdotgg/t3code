@@ -4,6 +4,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   ModelSelection,
+  PLACEMENT_INSTANCE_ID,
   ProjectId,
   ProjectScript,
   ProviderDriverKind,
@@ -112,6 +113,47 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("derives and broadcasts favorites from the current placement profiles", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const manual = { provider: ProviderInstanceId.make("codex_work"), model: "sol" };
+        const stale = { provider: PLACEMENT_INSTANCE_ID, model: "old" };
+        const profile = { label: "Profile", entries: [] };
+        const favorites = [manual, stale];
+
+        yield* service.updateSettings({
+          autoFavoritePlacementProfiles: true,
+          placementProfiles: { old: profile },
+          favorites,
+        });
+        const changes = yield* service.subscribeChanges;
+        yield* service.updateSettings({
+          placementProfiles: { renamed: profile, added: profile },
+        });
+        const expected = [
+          manual,
+          { provider: PLACEMENT_INSTANCE_ID, model: "renamed" },
+          { provider: PLACEMENT_INSTANCE_ID, model: "added" },
+        ];
+        assert.deepEqual((yield* service.getSettings).favorites, expected);
+        assert.deepEqual(Option.getOrThrow(yield* Stream.runHead(changes)).favorites, expected);
+        assert.deepEqual(
+          (yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath))).favorites,
+          favorites,
+        );
+        assert.deepEqual((yield* service.updateSettings({ placementProfiles: {} })).favorites, [
+          manual,
+        ]);
+        assert.deepEqual(
+          (yield* service.updateSettings({ autoFavoritePlacementProfiles: false })).favorites,
+          favorites,
+        );
+      }),
+    ).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -442,6 +484,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           assert.deepEqual(restored.textGenerationModelSelection, selection);
         }),
       ).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps a placement profile as the text generation model while the profile exists", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const profilePick = { instanceId: PLACEMENT_INSTANCE_ID, model: "work" };
+      const kept = yield* serverSettings.updateSettings({
+        placementProfiles: { work: { label: "Work", entries: [] } },
+        textGenerationModelSelection: profilePick,
+      });
+      assert.deepEqual(kept.textGenerationModelSelection, profilePick);
+      const removed = yield* serverSettings.updateSettings({ placementProfiles: {} });
+      assert.notEqual(removed.textGenerationModelSelection.instanceId, PLACEMENT_INSTANCE_ID);
+    }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("skips explicitly disabled default instances when choosing a fallback", () =>

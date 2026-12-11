@@ -301,6 +301,45 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect("marks a first-message launch Auto-placed only when Auto chose the machine", () =>
+    Effect.gen(function* () {
+      const launches: OrchestrationV2ThreadLaunchInput[] = [];
+      const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches });
+      const launch = (commandId: string, autoPlaced: boolean | undefined) =>
+        startThreadTurn({
+          commandId: CommandId.make(commandId),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(`message-${commandId}`),
+            role: "user",
+            text: "hi",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            createThread: {
+              projectId: ProjectId.make("project-1"),
+              title: "Thread",
+              modelSelection: v2Projection.thread.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
+              ...(autoPlaced === undefined ? {} : { autoPlaced }),
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      yield* launch("launch-auto", true);
+      yield* launch("launch-pinned", false);
+      yield* launch("launch-unmarked", undefined);
+
+      expect(launches.map((input) => input.autoPlaced)).toEqual([true, undefined, undefined]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("sends title seed and delivery intent without fetching the full projection", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];

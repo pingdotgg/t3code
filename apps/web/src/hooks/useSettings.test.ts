@@ -20,6 +20,7 @@ import {
   persistClientSettingsPatch,
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
+  saveClientSettingsPatch,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
@@ -165,6 +166,22 @@ describe("persistClientSettingsPatch", () => {
   });
 });
 
+describe("saveClientSettingsPatch", () => {
+  it("tells whether the save landed", async () => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await saveClientSettingsPatch({ wordWrap: false }, async () => {})).toBe(true);
+      expect(
+        await saveClientSettingsPatch({ wordWrap: true }, async () => {
+          throw new Error("disk full");
+        }),
+      ).toBe(false);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});
 describe("mergeEnvironmentSettings", () => {
   it("keeps server settlement settings when legacy client data contains retired keys", () => {
     const serverSettings = {

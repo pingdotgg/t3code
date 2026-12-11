@@ -25,7 +25,16 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { launchSelection } from "../../../placement/placementLaunch.ts";
+import {
+  placementProfileChoices,
+  placementTag,
+  resolvePlacementProfileId,
+} from "@t3tools/shared/placement";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -456,9 +465,51 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
+      const placementSettings =
+        input.placementProfile === undefined || input.placementProfile === "" || replaying
+          ? null
+          : yield* ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.mapError(unavailable),
+            );
+      if (placementSettings !== null && input.modelSelection !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Pass `placementProfile` or `modelSelection`, not both: a profile picks the model, a selection pins one.",
+        });
+      }
+      const placementProfileId =
+        placementSettings === null
+          ? null
+          : resolvePlacementProfileId(placementSettings.placementProfiles, input.placementProfile!);
+      if (placementSettings !== null && placementProfileId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `No placement profile "${input.placementProfile}". Pass one of: ${placementProfileChoices(placementSettings.placementProfiles)}.`,
+        });
+      }
+      const placedSelection =
+        placementProfileId === null || placementSettings === null
+          ? null
+          : yield* launchSelection({
+              profileId: placementProfileId,
+              settings: placementSettings,
+              providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+                Effect.flatMap((registry) => registry.getProviders),
+              ),
+              projectId,
+            });
+      if (placementProfileId !== null && placedSelection === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "model_unavailable",
+          message: `No account in the "${placementProfileId}" profile can take new work right now.`,
+        });
+      }
       const modelSelection =
         launchedModel ??
         validatedModelSelection ??
+        placedSelection ??
         caller?.modelSelection ??
         (projectDefaults
           ? resolveNewThreadModelSelection({
@@ -553,6 +604,22 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      if (placementProfileId !== null) {
+        yield* ThreadManagement.ThreadManagementService.pipe(
+          Effect.flatMap((threads) =>
+            threads.dispatch({
+              type: "thread.tag.set",
+              commandId: CommandId.make(`${commandId}:placement-tag`),
+              threadId: thread.id,
+              tag: placementTag(placementProfileId),
+              tagged: true,
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.launch-tag-failed", { threadId: thread.id, cause }),
+          ),
+        );
+      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
@@ -620,11 +687,36 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
           });
+        const { scratch } = input;
+        if (
+          scratch !== undefined &&
+          (input.projectId !== undefined ||
+            input.worktreePath !== undefined ||
+            input.bundle !== undefined ||
+            input.subagentBranches !== undefined)
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "A No project thread brings its own folder; omit projectId, worktreePath, bundle and subagentBranches.",
+          });
+        const projectId =
+          scratch === undefined
+            ? input.projectId
+            : (yield* (yield* ManagedProjectFolders.ManagedProjectFolders).ensureScratchProject.pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+                ),
+              )).projectId;
         const projects = yield* access;
-        const project = yield* projects
-          .getById(input.projectId)
-          .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
-        if (project === undefined)
+        const project =
+          projectId === undefined
+            ? undefined
+            : yield* projects
+                .getById(projectId)
+                .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
+        if (projectId === undefined || project === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The project was not found.",
@@ -670,30 +762,54 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
+        const claimContext = yield* Effect.context<
+          ServerConfig.ServerConfig | FileSystem.FileSystem | DocumentText.DocumentText
+        >();
         const bundle = input.bundle;
+        const fenced = linkOrigin !== undefined && linkOriginIsFenced(linkOrigin);
+        const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
         const workspace =
-          bundle === undefined
-            ? undefined
-            : handoffs.applyBundle({
-                projectId: input.projectId,
-                repoRoot: project.workspaceRoot,
+          scratch?.folder !== undefined
+            ? handoffs.applyScratch({
+                scratchRoot: project.workspaceRoot,
                 handoffId: input.source.handoffId,
-                fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
-                bundle,
-                subagentBranches: input.subagentBranches,
-                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
-              });
+                fenced,
+                folder: scratch.folder,
+                uploadOwner,
+              })
+            : bundle === undefined
+              ? undefined
+              : handoffs.applyBundle({
+                  projectId,
+                  repoRoot: project.workspaceRoot,
+                  handoffId: input.source.handoffId,
+                  fenced,
+                  bundle,
+                  subagentBranches: input.subagentBranches,
+                  uploadOwner,
+                });
         // A moved thread keeps its group only where Thread groups is on.
-        const { group, ...moved } = input;
+        const { group, scratch: _scratch, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
+            projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            attachments: {
+              claim: (threadId, attachments) =>
+                Claims.claimPendingAttachments({ threadId, attachments }).pipe(
+                  Effect.provideContext(claimContext),
+                ),
+              release: (claimedPaths) =>
+                Claims.releaseClaimedAttachments(claimedPaths).pipe(
+                  Effect.provideContext(claimContext),
+                ),
+            },
           })
           .pipe(
             Effect.mapError((error) =>

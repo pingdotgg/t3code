@@ -104,6 +104,14 @@ export function createPreviewEnvironmentAtoms<R, E>(
       label: "environment-data:preview:stop-local-server",
       tag: WS_METHODS.previewStopLocalServer,
     }),
+    sharePublicly: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:share-publicly",
+      tag: WS_METHODS.previewSharePublicly,
+    }),
+    stopPublicShare: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:stop-public-share",
+      tag: WS_METHODS.previewStopPublicShare,
+    }),
     reportStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:report-status",
       tag: WS_METHODS.previewReportStatus,

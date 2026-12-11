@@ -1406,9 +1406,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Sections in the provider detail pane sit flat in its card instead of nesting cards inside
-   it. Headings and row dividers still separate them. */
-[data-provider-detail] [data-slot="settings-group"] {
+/* Sections in the provider and profile detail panes sit flat in their card instead of nesting
+   cards inside it. Headings and row dividers still separate them. */
+[data-provider-detail] [data-slot="settings-group"],
+[data-profile-detail] [data-slot="settings-group"] {
   border-color: transparent;
   background: transparent;
   box-shadow: none;

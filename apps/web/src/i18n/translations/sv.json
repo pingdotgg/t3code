@@ -6279,68 +6279,9 @@
   "835eef455a42162d": "Frånkopplad här, men T3 Connect listar den fortfarande. Ta bort den under Konto.",
   "05b23bfec4b2894d": "Logga in på T3 Connect innan du aktiverar det här.",
   "36d30c17a8318d98": "Den här anslutningen behöver behörighet att konfigurera reläet för att konfigurera T3 Connect.",
-  "4dab407e4b5bb516": "Välj en mapp på den andra datorn.",
   "36ece9a6a959f73c": "Kunde inte starta kloningen.",
   "26ae99e654c28a70": "Den här datorn",
-  "33571d2ca388952b": "inga filer",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " fil"],
-        "other": ["+ ", ["count"], " filer"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Dator att lägga till projektet på",
-  "43679dd7aa6c6db3": "Ingen dator tillgänglig",
-  "6406dacecc1569d7": "Kloningsprotokoll",
-  "b704172cf66b46a4": ["Mapp på ", ["machine"]],
-  "e8e0c22eaa1306d4": "Mapp på den andra datorn",
-  "e713386e51caeebe": [["selected"], " av ", ["total"]],
-  "9af8c46d11370074": "Inga",
-  "cbc314e77b79f760": "Alla",
-  "fb0893d6d8c80398": "Sök ignorerade filer",
-  "5ca5c561a62a5daf": "Hittar ignorerade filer…",
-  "1332d1f048ab4a23": "Inga ignorerade filer matchar.",
-  "6f7e44be914c0df1": "Inga ignorerade filer att kopiera.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Visar den första filen. Sök för att hitta resten.",
-        "other": ["Visar de första ", ["count"], " filerna. Sök för att hitta resten."]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Visar den första filen.",
-        "other": ["Visar de första ", ["count"], " filerna."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Startar…",
-  "e49538809b0d2537": ["Klona till ", ["machine"]],
-  "302c4be415537a44": "Klona till dator",
-  "db8a12ebaa37d796": "Över 1 MB",
-  "dbb08d8033f0a1a8": "Lägg till på en annan dator",
-  "4ce53b9fc5d1a8ac": [
-    "Klona ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " och ta med de lokala filer som git inte spårar."
-  ],
-  "77494a56d6315a2e": "Klona via",
-  "1c7a3992dd8e38af": "Kopiera ignorerade filer",
-  "7d4bb884e519b298": "Filerna kopieras när kloningen är klar. Mappar som git ignorerar helt, som node_modules, utelämnas.",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
   "cfbdf75fdb0c8102": "Anpassat gränssnitt",
@@ -6426,7 +6367,6 @@
     "”"
   ],
   "d4b2f7ee5a355f8b": "Arbetsyta",
-  "52fe31800606ec22": "Lägg till på en annan dator",
   "73aa44f35aa128cb": "Insikt",
   "2336aeedb9bb9c14": "Obs",
   "721ed4a6fdc2fd3a": "Tips",
@@ -9711,7 +9651,6 @@
   ],
   "053874d81eaeaa89": "Användningsgränser",
   "3cf5edff32d8b019": "Stäng användningsgränser",
-  "08f979c38ed4282d": ["Använder ", ["model"]],
   "895bec2dd692227a": [["provider"], " har slut på användning · återställs ", ["time"]],
   "617eacd73691e907": [["provider"], " har slut på användning"],
   "8e06c110d8bdbf7b": ["Använd ", ["model"]],
@@ -17542,7 +17481,6 @@
   "cba32673d613be50": "Av",
   "7cbf6648fc51999c": "Balansera belastningen automatiskt",
   "0437f14dc850d81d": ["Belastningsinställning för ", ["environment"]],
-  "a49a651079f9664d": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning.",
   "eee9cceb562f819c": "Det gick inte att ändra inställningen.",
   "d05c902c7595fac6": "Kör agenter på den här datorn. Stäng av för att bara använda T3 Code med fjärrmiljöer.",
   "6dae9abc78e31699": "Avstängd. Agenter körs bara i fjärrmiljöer.",
@@ -23148,5 +23086,101 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "897bd183292fee75": "Klona hit",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas till en annan dator."],
+        "other": [["count"], " trådar flyttas till andra datorer."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas när dess tur är klar."],
+        "other": [["count"], " trådar flyttas när deras turer är klara."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tråd stannar: ingen annan dator som är tillgänglig för Auto kan ta över den."
+        ],
+        "other": [
+          ["count"],
+          " trådar stannar: ingen annan dator som är tillgänglig för Auto kan ta över dem."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd kunde inte flyttas."],
+        "other": [["count"], " trådar kunde inte flyttas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Flyttar Auto-trådar från ", ["machine"]],
+  "d78f8a5899b5fa86": ["Flyttar ", ["thread"], " till ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " stannar på ", ["machine"]],
+  "867c76cfbe1c4f99": "Ingen annan dator som är tillgänglig för Auto kan ta över den.",
+  "cf3de2fac97e66b9": ["Använder ", ["model"], " på ", ["provider"]],
+  "64e89360436e3b17": "Meddelanden du köar följer med och körs där.",
+  "ea7757dea8751393": "Den publika länken har kopierats",
+  "ffe2a1b67e10a9ea": "Det gick inte att kopiera den publika länken",
+  "dad4aa1a4acf21c0": ["Det gick inte att dela localhost:", ["port"]],
+  "850ba6fd38377f70": "Det gick inte att sluta dela",
+  "0a06bc4362679bf2": ["Publik på ", ["host"]],
+  "dae6f31022758d0d": ["Kopiera den publika länken till localhost:", ["port"]],
+  "37081c858d970959": ["Sluta dela localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Dela localhost:", ["port"], " publikt"],
+  "56165ac6a361e78b": "Kopiera publik länk",
+  "7bb29b555038c859": "Dela publikt via NetBird tills servern stoppas",
+  "08f17fda8df39e08": [
+    "Publik på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Klicka för att sluta dela."
+  ],
+  "90b17f20363bfb5f": "Det gick inte att lämna tillbaka tråden till automatisk balansering",
+  "baef6ea15dbe8221": "Det gick inte att fästa tråden vid den här datorn",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Använd ", ["environment"], " för automatiskt val av dator"],
+  "a0c7af8a419328b4": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Lägg till profil",
+  "f22bb8631f47ffde": "De valda miljöerna har olika profiler. När du sparar ersätts alla med profilerna som visas här.",
+  "0bc83b390a8f41f5": "Trådar i en profil körs på profilens första konto med användning kvar och flyttas till nästa när den tar slut. Varje miljö schemalägger sina egna trådar.",
+  "39937882067f12f9": ["Ta bort profilen ", ["profile"]],
+  "970b485c0df86bbd": "Profilnamn",
+  "6e183ae25789105c": "Välj en profil i modellväljaren eller skicka den till en delegerad uppgift.",
+  "7e467df0d3bba2de": "Prövas uppifrån. En profil i listan står för sina egna leverantörer på den platsen. Profiler kan inte lista varandra i en slinga.",
+  "88ce0bd78f578838": ["Öppna profilen ", ["profile"]],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "7eeff150da8f7623": ["Flytta konto ", ["position"], " uppåt"],
+  "9b8f90bcd32e99fd": ["Flytta konto ", ["position"], " nedåt"],
+  "50b71ec6e1ff3c06": ["Ta bort konto ", ["position"]],
+  "d3e45c2eafa4337b": ["Använd konto ", ["position"]],
+  "1e765590279b89b4": "Lägg till en leverantör",
+  "02e2a7c04488e413": "Inga profiler än",
+  "c1686e1830394685": "Profiler",
+  "95b9b6a1920371ac": "Placeringsprofiler",
+  "2e6eb08ec0f16c16": "konton ordning användning gräns byta flytta kvot schemaläggare rotera placement",
+  "d77588ea7765c64b": ["Kunde inte klona till ", ["machine"], "; skickar här"]
 }

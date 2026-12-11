@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { AtomRegistry } from "effect/reactivity";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -41,6 +42,24 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
   }),
 );
 
+/** A fresh host reading for Auto machine selection; a failed read samples as null resources. */
+export async function sampleHostForAuto(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  const result = await executeAtomQuery(
+    registry,
+    serverEnvironment.hostResources({ environmentId, input: {} }),
+    { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
+  );
+  return {
+    environmentId,
+    resources: result._tag === "Success" ? result.value : null,
+    receivedAt: Date.now(),
+    alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
+  };
+}
+
 /** Only mounted for unresolved automatic drafts, so idle clients do not poll hosts. */
 export function useLoadBalancedEnvironment(
   environmentIds: readonly EnvironmentId[],
@@ -54,21 +73,10 @@ export function useLoadBalancedEnvironment(
   };
   const refreshSelection = async (ids: readonly EnvironmentId[]) => {
     const candidates = await Promise.all(
-      ids.map(async (environmentId) => {
-        const result = await executeAtomQuery(
-          registry,
-          serverEnvironment.hostResources({ environmentId, input: {} }),
-          { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
-        );
-        return {
-          environmentId,
-          resources: result._tag === "Success" ? result.value : null,
-          receivedAt: Date.now(),
-          weight: weights[environmentId] ?? 50,
-          alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-            .alwaysOn,
-        };
-      }),
+      ids.map(async (environmentId) => ({
+        ...(await sampleHostForAuto(registry, environmentId)),
+        weight: weights[environmentId] ?? 50,
+      })),
     );
     return chooseLoadBalancedEnvironment(candidates, Date.now()) as EnvironmentId | null;
   };
