@@ -1,4 +1,3 @@
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { part, plural, T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -30,25 +29,34 @@ export function ProjectChatImportRow({
     for (const environmentId of new Set(members.map((member) => member.environmentId))) {
       // The server imports from its last scan, which can predate the newest chats.
       const scan = await rescan({ environmentId, input: {} });
+      // Any failure, an interrupted one too, may have left chats unimported or partly imported.
       if (scan._tag === "Failure") {
-        if (!isAtomCommandInterrupted(scan)) failed = true;
+        failed = true;
         continue;
       }
-      // The scan lists a linked worktree's chats under its main checkout. Importing listed
-      // checkouts first puts those chats there, and brings a deleted one back there.
+      // The scan lists a linked worktree's chats under its main checkout; importing listed
+      // checkouts first puts new shared chats there.
       const listed = new Set(scan.value.candidates.map((candidate) => candidate.projectId));
       const checkouts = members
         .filter((member) => member.environmentId === environmentId)
         .toSorted((a, b) => Number(listed.has(b.id)) - Number(listed.has(a.id)));
-      for (const { id: projectId } of checkouts) {
-        const result = await importThreads({ environmentId, input: { projectId } });
-        if (result._tag === "Success") {
+      // Only the checkout that owns a deleted chat can bring it back, so one that ran earlier
+      // skips it. Ask checkouts that skipped once more after the others have run.
+      let pending = checkouts.map((member) => member.id);
+      for (let pass = 0; pass < (checkouts.length > 1 ? 2 : 1) && pending.length > 0; pass++) {
+        const skipped = [];
+        for (const projectId of pending) {
+          const result = await importThreads({ environmentId, input: { projectId } });
+          if (result._tag === "Failure") {
+            failed = true;
+            continue;
+          }
           imported += result.value.importedCount;
-          if (result.value.skippedCount > 0) failed = true;
-        } else if (!isAtomCommandInterrupted(result)) {
-          failed = true;
+          if (result.value.skippedCount > 0) skipped.push(projectId);
         }
+        pending = skipped;
       }
+      if (pending.length > 0) failed = true;
     }
     setIsImporting(false);
 
