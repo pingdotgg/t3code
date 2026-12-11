@@ -14648,6 +14648,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Opens the request and waits for its answer, or for the SDK, the agent's end, or the
           // query's close to withdraw it. An answer counts only when it came while the request
           // was open: respondToRuntimeRequest declines a later one, so `answer` names the winner.
+          // Untraced: one of this call's two request paths runs it, under the canUseTool span.
           const awaitAnswer = Effect.fnUntraced(function* <A>(
             artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
             answer: Deferred.Deferred<A>,
