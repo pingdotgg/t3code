@@ -50,7 +50,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { withAgentDeviceEnvironment } from "@t3tools/provider-core/server/mcpSession";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   applyVibeHistoryPatch,
@@ -1710,8 +1710,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const adoption: ThreadAdoption = { notifications: [] };
         state.adoptingThread = adoption.notifications;
         return ensureNativeThread(ensureInput, adoption).pipe(
-          Effect.onExit((exit) => {
-            if (Exit.isSuccess(exit)) return Effect.void;
+          Effect.onError(() => {
             return Effect.gen(function* () {
               if (connection.attachedSessionId !== undefined) {
                 for (const event of adoption.notifications) yield* event.replay;
@@ -1838,7 +1837,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         orchestrationDelivered: state.instructionsDelivered.orchestration,
         deviceInstructionsDelivered: state.instructionsDelivered.device,
         browserInstructionsDelivered: state.instructionsDelivered.browser,
-        providerInstructions: PULL_REQUEST_LINKING_INSTRUCTIONS,
+        // Sent once per session, so leave out the model, which can change between turns.
+        providerInstructions: buildRuntimeInstructions({
+          harness: "Mistral Vibe",
+          agentFeedback: turnInput.agentFeedback ?? "off",
+          runtimePolicy: turnInput.runtimePolicy,
+        }),
         providerInstructionsDelivered: state.instructionsDelivered.orchestration,
       });
       const startingRun = {

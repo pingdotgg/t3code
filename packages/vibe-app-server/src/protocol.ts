@@ -282,15 +282,13 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
 
     yield* Stream.fromQueue(outgoing).pipe(
       Stream.run(options.stdio.stdout()),
-      Effect.onExit((exit) =>
-        exit._tag === "Failure"
-          ? failTermination(
-              new VibeError.VibeAppServerProtocolError({
-                detail: "vibe-app-server stdin write failed",
-                cause: exit.cause,
-              }),
-            )
-          : Effect.void,
+      Effect.onError((cause) =>
+        failTermination(
+          new VibeError.VibeAppServerProtocolError({
+            detail: "vibe-app-server stdin write failed",
+            cause,
+          }),
+        ),
       ),
       Effect.forkScoped,
     );
