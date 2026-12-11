@@ -131,8 +131,10 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
     .join("");
 }
 
+let fenceCodeBlocks = false;
+
 function serializeCodeBlock(pre: Element): string {
-  if (pre.closest("[data-footnotes]")) {
+  if (fenceCodeBlocks || pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
     return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
   }
@@ -833,7 +835,13 @@ function serializeNode(
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = element.textContent ?? "";
-      return content ? protectVerbatim(escapeTablePipes(content, inTableCell)) : "";
+      if (!content) return "";
+      const escaped = escapeTablePipes(content, inTableCell);
+      if (fenceCodeBlocks) {
+        const language = element.closest("[data-language]")?.getAttribute("data-language") ?? null;
+        return protectVerbatim(serializeCodeBlockToMarkdown(escaped, language));
+      }
+      return protectVerbatim(escaped);
     }
     case "SUP":
     case "SUB": {
@@ -945,10 +953,26 @@ function tidyMarkdown(markdown: string): string {
     .join("");
 }
 
-export function serializeRenderedMarkdownFragment(container: Node): string {
-  const codeBlock = soleCodeBlock(container);
-  if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
-  return tidyMarkdown(serializeChildren(container));
+export function serializeRenderedMarkdownFragment(
+  container: Node,
+  options?: { readonly fenceCodeBlocks?: boolean },
+): string {
+  const previous = fenceCodeBlocks;
+  fenceCodeBlocks = options?.fenceCodeBlocks === true;
+  try {
+    const codeBlock = soleCodeBlock(container);
+    if (codeBlock) {
+      if (fenceCodeBlocks) {
+        const language =
+          codeBlock.closest("[data-language]")?.getAttribute("data-language") ?? null;
+        return serializeCodeBlockToMarkdown(codeBlock.textContent ?? "", language).trimEnd();
+      }
+      return (codeBlock.textContent ?? "").replace(/\n$/, "");
+    }
+    return tidyMarkdown(serializeChildren(container));
+  } finally {
+    fenceCodeBlocks = previous;
+  }
 }
 
 export function serializeTableElementToMarkdown(table: Element): string {
@@ -1643,7 +1667,10 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   }
 }
 
-function serializeRangeToMarkdownPayload(range: Range): MarkdownClipboardPayload | null {
+function serializeRangeToMarkdownPayload(
+  range: Range,
+  options?: { readonly preserveCodeFormatting?: boolean },
+): MarkdownClipboardPayload | null {
   if (range.collapsed) return null;
   const doc = range.startContainer.ownerDocument ?? document;
   const container = doc.createElement("div");
@@ -1673,18 +1700,33 @@ function serializeRangeToMarkdownPayload(range: Range): MarkdownClipboardPayload
     };
   }
   // A range inside one code element clones only its text, which would otherwise be escaped as prose.
-  if (ancestorElement?.closest("pre, code")) {
-    const text = range.toString();
-    if (!text) return null;
-    return { text, html: sanitizedHtmlFrom(container) };
+  const codeAncestor = ancestorElement?.closest("pre, code");
+  if (codeAncestor) {
+    const raw = range.toString();
+    if (!raw) return null;
+    if (options?.preserveCodeFormatting) {
+      const pre = ancestorElement?.closest("pre");
+      const text =
+        pre || isBlockCodeElement(codeAncestor, raw)
+          ? serializeCodeBlockToMarkdown(
+              raw,
+              (pre ?? codeAncestor).closest("[data-language]")?.getAttribute("data-language") ??
+                null,
+            ).trimEnd()
+          : wrapInlineCode(raw);
+      return { text, html: sanitizedHtmlFrom(container) };
+    }
+    return { text: raw, html: sanitizedHtmlFrom(container) };
   }
-  const text = serializeRenderedMarkdownFragment(container);
+  const text = serializeRenderedMarkdownFragment(container, {
+    fenceCodeBlocks: options?.preserveCodeFormatting === true,
+  });
   if (!text) return null;
   return { text, html: sanitizedHtmlFrom(container) };
 }
 
 export function serializeSelectionRangeToMarkdown(range: Range): string | null {
-  const payload = serializeRangeToMarkdownPayload(range);
+  const payload = serializeRangeToMarkdownPayload(range, { preserveCodeFormatting: true });
   const text = payload?.text.trim() ?? "";
   return text.length > 0 ? payload!.text : null;
 }
