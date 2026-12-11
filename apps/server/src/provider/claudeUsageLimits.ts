@@ -176,13 +176,20 @@ function streamedWindow(
   const usedPercent = utilization * 100;
   const resetsAt = isoFromEpochSeconds(resetsAtSeconds);
   if (type in WINDOWS) return makeWindow(type, usedPercent, resetsAt);
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return scopedWindow(names.overageIncluded, usedPercent, resetsAt);
-  }
-  return undefined;
+  if (type !== OVERAGE_INCLUDED_EVENT_TYPE) return undefined;
+  if (names.overageIncluded) return scopedWindow(names.overageIncluded, usedPercent, resetsAt);
+  // Accounts whose probe never succeeds never learn the model name; a clean probe replaces this row.
+  return {
+    id: OVERAGE_INCLUDED_EVENT_TYPE,
+    kind: "weekly",
+    label: "Weekly · Model-scoped",
+    windowDurationMins: WEEK_MINS,
+    usedPercent: clampPercent(usedPercent),
+    ...(resetsAt ? { resetsAt } : {}),
+  };
 }
 
-/** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
+/** Stream utilization is 0-1. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
@@ -263,5 +270,7 @@ export const recordClaudeUsageResponse = (
   input: Parameters<typeof claudeUsageResponseToLimits>[0],
 ): Effect.Effect<ServerProviderUsageLimits> => {
   const { limits, names } = claudeUsageResponseToLimits(input);
+  // A failed probe keeps the last known names so streamed buckets still land on the named row.
+  if (limits.unavailable) return Effect.succeed(limits);
   return Ref.set(namesRef, names).pipe(Effect.as(limits));
 };
