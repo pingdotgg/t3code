@@ -10,6 +10,7 @@ import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { SidebarProvider } from "../components/ui/sidebar";
 import { Route } from "./_chat.settings";
 
 function deferred() {
@@ -50,10 +51,15 @@ it("keeps the breadcrumb with the rendered page while the next route loads", asy
     defaultPendingMs: Infinity,
   });
   await router.load();
-  await using _screen = await render(<RouterProvider router={router} />, {
-    // This test drives its own router and pending navigation.
-    router: false,
-  });
+  await using _screen = await render(
+    <SidebarProvider>
+      <RouterProvider router={router} />
+    </SidebarProvider>,
+    {
+      // This test drives its own router and pending navigation.
+      router: false,
+    },
+  );
   const breadcrumb = page.getByRole("navigation", { name: "Settings breadcrumb" });
   await expect.element(page.getByText("General body")).toBeVisible();
 
