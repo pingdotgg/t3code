@@ -76,6 +76,8 @@ const htmlAttrs = [
   "border",
   "cellpadding",
   "cellspacing",
+  "frame",
+  "rules",
   "valign",
   "name",
   "colspan",

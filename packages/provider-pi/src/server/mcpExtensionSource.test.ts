@@ -768,6 +768,8 @@ describe("Pi skill references", () => {
       assert.strictEqual(result?.images, images);
       const fullWidthOnly = await hook({ text: "＄beta" }, { ui: { notify: assert.fail } });
       assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
+      const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
+      assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
