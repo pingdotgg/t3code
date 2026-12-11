@@ -2525,6 +2525,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 target,
                 `custom:${target.providerTurn.id}:${target.nextItemOrdinal}`,
                 text,
+                "info",
               );
               return;
             }

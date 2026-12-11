@@ -25,6 +25,6 @@ export function assertPiLateExtensionOutput(
   );
   assert.deepEqual(notices, [
     [projection.runs[0]?.id, "Late notice", "warning"],
-    [projection.runs[1]?.id, "Late summary", undefined],
+    [projection.runs[1]?.id, "Late summary", "info"],
   ]);
 }

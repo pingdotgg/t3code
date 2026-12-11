@@ -4224,7 +4224,8 @@ describe("PiAdapterV2", () => {
       assert.isTrue(
         next.type === "turn_item.updated" &&
           next.turnItem.type === "system_notice" &&
-          next.turnItem.message.includes("Turn summary"),
+          next.turnItem.message.includes("Turn summary") &&
+          next.turnItem.level === "info",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
