@@ -67,7 +67,7 @@ const forwardLoopbackCallback = Effect.fn("CodexCliAuth.forwardLoopbackCallback"
       if (response.ok) return;
       const location = response.headers.get("location");
       if (response.status < 300 || response.status >= 400 || !location) break;
-      if (!URL.canParse(location, target)) break;
+      if (!URL.canParse(location, target.href)) break;
       current = new URL(location, target);
       if (current.protocol !== "http:" || current.port !== callback.port) break;
       if (current.hostname !== "127.0.0.1" && current.hostname !== "localhost") break;
