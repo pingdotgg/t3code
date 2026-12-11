@@ -33,6 +33,7 @@ import {
   appendHandoff,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
+  visibleBody,
   latestPullRequestReviewOutcomes,
   mergePullRequestThreadComments,
   orderPullRequestComments,
@@ -167,6 +168,14 @@ describe("review verdicts", () => {
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
     ]);
+  });
+});
+
+describe("visible comment body", () => {
+  it("keeps the indent of a comment that opens with indented code", () => {
+    expect(visibleBody("\n\n    pnpm install\n    pnpm test\n\nBoth fail for me.\n")).toBe(
+      "    pnpm install\n    pnpm test\n\nBoth fail for me.",
+    );
   });
 });
 

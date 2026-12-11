@@ -436,12 +436,13 @@ function PullRequestLinkCheckout({
       <Button
         size="sm"
         disabled={handoff !== null}
-        onClick={() => {
+        onClick={async () => {
           openedLinkKeys.add(locationKey);
-          void startHandoff(
+          const result = await startHandoff(
             "prompt-link",
             link.prompt === null ? null : { prompt: link.prompt.text },
           );
+          if (result === "failed") openedLinkKeys.delete(locationKey);
         }}
       >
         {handoff !== null ? gt`Checking out...` : gt`Check out`}

@@ -188,6 +188,17 @@ describe("literal editor answers", () => {
 });
 
 describe("composer rich text document model", () => {
+  it("rebuilds every skill chip when one sits inside italic or strikethrough", () => {
+    for (const value of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      const map = roundTrip(value);
+      expect(map.value).toBe(value);
+      expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(3);
+    }
+  });
+
   it.each(["€"])("canonicalizes %s skill aliases while preserving amounts", (prefix) => {
     const value = `Use ${prefix}my-skill for ${prefix}20 please`;
     const expected = `Use $my-skill for ${prefix}20 please`;

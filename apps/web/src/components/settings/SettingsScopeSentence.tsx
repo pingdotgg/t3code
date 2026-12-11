@@ -263,7 +263,9 @@ function ScopeMenu({
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
       render={<Button variant="secondary" size="xs" />}
-      className="min-w-0 max-w-[min(100%,18rem)] shrink"
+      // A percentage max-width is ignored when sizing the wrapping group, so the group would
+      // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
+      className="min-w-0 max-w-72 shrink"
     >
       {icon}
       {detail ? (
