@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario launches a local ACP fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario launches a local ACP fixture.
 import * as NodePath from "node:path";
 
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";

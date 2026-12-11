@@ -157,12 +157,18 @@ describe("global voice input", () => {
     );
     visibleDraft = "second";
     expect(session.controller.currentState.phase).toBe("recording");
+    expect(session.getSnapshot().draftHadText).toBe(true);
     expect(recorder.stop).not.toHaveBeenCalled();
     await session.controller.stop();
 
     expect(drafts.get("first")).toBe("original prompt spoken text");
+    expect(session.getSnapshot().draftHadText).toBe(true);
     expect(drafts.get(visibleDraft)).toBe("other prompt");
     expect(session.controller.currentState.phase).toBe("idle");
+
+    await session.start(createVoiceInputTarget("second", () => " ", vi.fn(), { start: 1, end: 1 }));
+    expect(session.getSnapshot().draftHadText).toBe(false);
+    session.cancel("second");
   });
 
   it.each(["changed", "removed"] as const)(

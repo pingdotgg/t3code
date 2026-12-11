@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - The release timer runs in web and native clients, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The release timer runs in web and native clients, outside an Effect runtime.
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
@@ -514,7 +514,7 @@ export function createSteadyShellAtoms<E>(input: {
     Atom.make((get) => get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn),
   );
   const now = () => {
-    // @effect-diagnostics-next-line globalDate:off - The release window is wall-clock time.
+    // oxlint-disable-next-line effecttsgo/global-date -- The release window is wall-clock time.
     return Date.now();
   };
   const latestRequestsAtom = Atom.make(0).pipe(
