@@ -105,16 +105,47 @@ export function hostsById<A extends { readonly id: string }>(
 }
 
 /**
+ * Saving an edit to a host no list holds anymore would add it back or overwrite its replacement.
+ * Another machine holds the same host under its own id only with the same name, as grouping
+ * requires.
+ */
+export function sshHostRemoved(
+  lists: ReadonlyArray<ReadonlyArray<SshDeviceHostConfig>>,
+  original: SshDeviceHostConfig,
+): boolean {
+  return (
+    lists.length > 0 &&
+    !lists.some((hosts) =>
+      hosts.some(
+        (host) =>
+          host.id === original.id ||
+          (host.label === original.label && destination(host) === destination(original)),
+      ),
+    )
+  );
+}
+
+/** True once no loaded environment lists the Expo host, so saving it would add it back. */
+export function easHostRemoved(
+  lists: ReadonlyArray<ReadonlyArray<{ readonly id: string }>>,
+  id: string,
+): boolean {
+  return lists.length > 0 && !lists.some((hosts) => hosts.some((host) => host.id === id));
+}
+
+/**
  * apps/web's updateDeviceHosts: replaces the host saved under the original id or destination,
  * keeping that environment's id, or adds it. Several hosts sharing a destination can't be told
- * apart, so that environment's list must be edited on its own.
+ * apart, so that environment's list must be edited on its own. `edited` is the host as the editor
+ * opened it; without one, `host` is matched as it is.
  */
 export function updateSshHosts(
   hosts: ReadonlyArray<SshDeviceHostConfig>,
   host: SshDeviceHostConfig,
   remove: boolean,
-  original: SshDeviceHostConfig,
+  edited?: SshDeviceHostConfig,
 ): { readonly hosts: ReadonlyArray<SshDeviceHostConfig> } | { readonly problem: string } {
+  const original = edited ?? host;
   const same = (candidate: SshDeviceHostConfig, other: SshDeviceHostConfig) =>
     destination(candidate) === destination(other);
   const find = (target: SshDeviceHostConfig) => {
@@ -122,7 +153,16 @@ export function updateSshHosts(
     return matches.length > 1 ? "ambiguous" : matches[0];
   };
   const byId = hosts.find((candidate) => candidate.id === original.id);
-  const byOriginal = byId ?? find(original);
+  const byOriginalDestination = byId === undefined ? find(original) : undefined;
+  // An edited host found only by destination under another name was replaced, not renamed.
+  if (
+    edited !== undefined &&
+    byOriginalDestination !== undefined &&
+    byOriginalDestination !== "ambiguous" &&
+    byOriginalDestination.label !== original.label
+  )
+    return { problem: msg("This device host no longer exists.") };
+  const byOriginal = byId ?? byOriginalDestination;
   const existing = byOriginal ?? (remove ? undefined : find(host));
   if (existing === "ambiguous")
     return {

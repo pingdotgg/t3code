@@ -41,7 +41,9 @@ import {
 } from "../../queries/settings/LiveDeviceStatesAcrossEnvironments.ts";
 import {
   hostsById,
+  easHostRemoved,
   replaceById,
+  sshHostRemoved,
   sshRows,
   updateSshHosts,
 } from "./deviceHostsAcrossEnvironments.ts";
@@ -582,7 +584,7 @@ function draftPatches(
           member.hosts.ssh,
           host.value,
           false,
-          draft.sshOriginal ?? host.value,
+          draft.sshOriginal ?? undefined,
         );
         if ("problem" in next) return next;
         patches.push({ environmentId: member.environmentId, patch: { deviceHosts: next.hosts } });
@@ -637,7 +639,7 @@ function removalPatches(
     if (row.kind === "ssh") {
       const host = member.hosts.ssh.find((candidate) => candidate.id === row.id);
       if (host === undefined) continue;
-      const next = updateSshHosts(member.hosts.ssh, host, true, host);
+      const next = updateSshHosts(member.hosts.ssh, host, true);
       if ("problem" in next) return next;
       patches.push({ environmentId: member.environmentId, patch: { deviceHosts: next.hosts } });
     } else if (row.kind === "eas") {
@@ -657,6 +659,29 @@ function removalPatches(
     }
   }
   return { patches };
+}
+
+/** Another client or an agent removed the host being edited, and saving would add it back. */
+function draftHostRemoved(draft: Draft, members: ReadonlyArray<DeviceHostsMember>): boolean {
+  if (draft.originalId === null) return false;
+  if (draft.kind === "ssh")
+    return (
+      draft.sshOriginal !== null &&
+      sshHostRemoved(
+        members.flatMap((member) =>
+          draft.only === null || draft.only.includes(member.environmentId)
+            ? [member.hosts.ssh]
+            : [],
+        ),
+        draft.sshOriginal,
+      )
+    );
+  return draft.kind === "eas"
+    ? easHostRemoved(
+        members.map((member) => member.hosts.eas),
+        draft.originalId,
+      )
+    : false;
 }
 
 function draftFromHost(
@@ -1126,6 +1151,7 @@ const DraftEditor = (
               ),
             );
   const plan = draftPatches(draft, members);
+  const removed = draftHostRemoved(draft, members);
   const valid = tokensValid(draft) && plan !== "invalid";
   const checking =
     draft.kind === "ssh" &&
@@ -1395,6 +1421,12 @@ const DraftEditor = (
             problem === null
               ? null
               : h.p.attr("role", "alert").class("text-xs text-destructive").children(m(problem)),
+            removed
+              ? h.p
+                  .attr("role", "alert")
+                  .class("text-xs text-destructive")
+                  .children(m(msg("This device host no longer exists.")))
+              : null,
           ),
           Dialog.Footer(h).children(
             Button(h, {
@@ -1403,7 +1435,7 @@ const DraftEditor = (
               onPress: DeviceSourcesMessage.PressedCancelDraft(),
             }).children(m(msg("Cancel"))),
             Button(h, {
-              disabled: busy || checking || !valid,
+              disabled: busy || checking || !valid || removed,
               onPress: DeviceSourcesMessage.PressedSaveDraft(),
             }).children(busy ? Spinner(h, { size: 12, resolve: m }) : null, m(msg("Save host"))),
           ),
@@ -2498,6 +2530,7 @@ export const AgentsDeviceSources = Html.component({
       PressedSaveDraft: ($) => {
         const draft = $.model.draft;
         if (draft === null || $.model.busy || !tokensValid(draft)) return $.model;
+        if (draftHostRemoved(draft, membersOf($.queries))) return $.model;
         const m = messagesFor($.reads.i18n.locale);
         const plan = draftPatches(draft, membersOf($.queries));
         if (plan === "invalid") return $.model;
