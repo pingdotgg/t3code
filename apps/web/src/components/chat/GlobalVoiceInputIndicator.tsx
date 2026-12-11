@@ -2,6 +2,7 @@ import { useGT, useMessages } from "gt-react";
 
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
+  IDLE_VOICE_STATE,
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
@@ -10,7 +11,7 @@ import {
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { resolveSpeechPresentation, StopGlyph } from "./ComposerSpeechButton";
+import { resolveSpeechPresentation, StopGlyph, useQuietNoSpeech } from "./ComposerSpeechButton";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 
@@ -27,6 +28,11 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const { levels } = useVoiceInputSessionActivity(
     hidden || presented ? null : session,
     target?.ownerKey ?? null,
+  );
+  // The draft's own composer shows this note while it is on screen; off screen it shows here.
+  const heardNothing = useQuietNoSpeech(
+    hidden || presented || !session ? IDLE_VOICE_STATE : state,
+    () => session?.cancel(),
   );
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
   const recording = state.phase === "recording";
@@ -70,7 +76,11 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             />
           </SharedTooltipTrigger>
         )}
-        {state.phase === "error" ? (
+        {heardNothing ? (
+          <span role="status" className="px-3 text-sm text-muted-foreground">
+            {gt`No speech heard`}
+          </span>
+        ) : state.phase === "error" ? (
           <VoiceInputErrorPill
             error={state.error}
             errorAction={state.errorAction}

@@ -112,6 +112,15 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
 };
 
+/** Floats dictation's status above its control, inside a `relative` parent, so nothing beside it moves. */
+export function ComposerFloatingNotice(props: { children: ReactNode }) {
+  return props.children ? (
+    <span className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]">
+      {props.children}
+    </span>
+  ) : null;
+}
+
 /**
  * Joins dictation to the primary button in one capsule, so the mic turning into Stop and
  * Send finishing the recording read as one control. Without dictation it adds nothing.
@@ -125,11 +134,7 @@ function ComposerJoinedActions(props: {
   children: ReactNode;
 }) {
   if (!props.speechAction) return props.children;
-  const notice = props.notice ? (
-    <span className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]">
-      {props.notice}
-    </span>
-  ) : null;
+  const notice = <ComposerFloatingNotice>{props.notice}</ComposerFloatingNotice>;
   if (!props.fill) {
     return (
       // The gaps make this as wide as the filled pill, so a turn starting or ending moves nothing.
