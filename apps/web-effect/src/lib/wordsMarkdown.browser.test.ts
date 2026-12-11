@@ -113,6 +113,24 @@ it("reads inline HTML text run together and a Codex template as its card, as app
   ).toBe("See app.ts and run vp test. Hello World (Document template)");
 });
 
+it("runs summary and definition list text together, paragraphs inside a dd apart, as apps/web's minimap (#53750)", () => {
+  expect(
+    markdownPlainText(
+      "<details>\n<summary>Test output (<code>vp test</code>)</summary>\n\nAll 12 tests passed.\n\n</details>",
+      false,
+    ),
+  ).toBe("Test output (vp test) All 12 tests passed.");
+  expect(
+    markdownPlainText(
+      "<dl>\n<dt><code>--force</code>:</dt>\n<dd>Skips the <b>check</b>.</dd>\n</dl>",
+      false,
+    ),
+  ).toBe("--force: Skips the check.");
+  expect(markdownPlainText("<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>", false)).toBe(
+    "Term One. Two.",
+  );
+});
+
 it.live(
   "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
   () =>

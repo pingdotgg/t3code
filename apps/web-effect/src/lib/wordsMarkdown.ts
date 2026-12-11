@@ -415,6 +415,10 @@ const INLINE_PARENTS = new Set([
   "SAMP",
   "TT",
   "VAR",
+  // Raw HTML blocks that hold one run of text, like a paragraph.
+  "SUMMARY",
+  "DT",
+  "DD",
   // Inline raw HTML the chat unwraps to its text.
   "U",
   "MARK",
@@ -425,6 +429,25 @@ const INLINE_PARENTS = new Set([
   "DFN",
   "FONT",
   "TIME",
+]);
+
+// Blocks stay apart even inside an element whose inline children run together, like paragraphs in a dd.
+const BLOCK_CHILDREN = new Set([
+  "P",
+  "DIV",
+  "PRE",
+  "BLOCKQUOTE",
+  "UL",
+  "OL",
+  "DL",
+  "TABLE",
+  "DETAILS",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
 ]);
 
 // apps/web's parseChatThreadLinkHref: a thread route on this page's origin, the configured
@@ -450,9 +473,15 @@ function renderedText(node: Node): string {
   if (node instanceof HTMLElement && node.hasAttribute("data-codex-artifact-template")) {
     return artifactTemplateBlockText(node, mFallback);
   }
-  const text = [...node.childNodes]
-    .map(renderedText)
-    .join(INLINE_PARENTS.has(node.tagName) ? "" : " ");
+  const text = INLINE_PARENTS.has(node.tagName)
+    ? [...node.childNodes]
+        .map((child) =>
+          child instanceof Element && BLOCK_CHILDREN.has(child.tagName)
+            ? ` ${renderedText(child)} `
+            : renderedText(child),
+        )
+        .join("")
+    : [...node.childNodes].map(renderedText).join(" ");
   // A thread autolink's only text is its URL.
   return node.tagName === "A" && parseChatThreadLinkHref(text) !== null ? "a thread" : text;
 }
