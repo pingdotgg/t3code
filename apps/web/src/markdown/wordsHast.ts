@@ -108,6 +108,9 @@ const LIST_ITEM_SCOPE = new Set(
   ),
 );
 
+// Where implicit cell and row closing stops, so a table inside a cell keeps its own.
+const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
+
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
 const decoder = new TextDecoder();
@@ -242,6 +245,17 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
           break;
         }
         if (LIST_ITEM_SCOPE.has(openTag)) break;
+      }
+    }
+    // A new cell closes the open cell and a new row the open row, as an HTML parser does.
+    if (!inSvg && (tagName === "td" || tagName === "th" || tagName === "tr")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "tr" ? openTag === "tr" : openTag === "td" || openTag === "th") {
+          stack.length = index;
+          break;
+        }
+        if (TABLE_SCOPE.has(openTag)) break;
       }
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
