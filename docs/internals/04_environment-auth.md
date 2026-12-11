@@ -149,6 +149,17 @@ model.
   thread's later calls go. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
   to an external browser only when a call names it.
+- **The browser extension is its own judge of what an agent may load.** The environment asks; the
+  extension ([`apps/browser-extension`](../../apps/browser-extension)) decides, because a paired
+  browser may belong to a different machine and holds the user's signed-in sessions. It acts only
+  in tabs it opened for a thread, and refuses in every case a page that is not http(s), T3 Code's
+  own pages (an agent there could answer its own approvals), and, for an environment on another
+  machine, the browser's loopback and private network
+  ([`PagePolicy.ts`](../../apps/browser-extension/src/background/PagePolicy.ts)). Only the
+  per-site question is the environment's to waive, through `autoAllowOrigins`; a paired
+  environment is therefore trusted with every public site, and pairing is the decision that
+  grants it. Pairing from an open tab believes the hosted app, or a page that offers its own
+  origin, and nothing else.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather
