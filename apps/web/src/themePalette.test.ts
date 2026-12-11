@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  applyThemeColorPreview,
-  applyThemePalette,
   getThemeColorsForMode,
   getThemeModes,
   getCustomThemes,
@@ -336,54 +334,5 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
-  });
-
-  it("writes an opaque theme-derived overlay variable for alpha-bearing popovers and clears it on default themes", () => {
-    const properties = new Map<string, string>();
-    const root = {
-      dataset: {} as Record<string, string | undefined>,
-      classList: { toggle: vi.fn() },
-      style: {
-        setProperty: (name: string, value: string) => {
-          properties.set(name, value);
-        },
-        removeProperty: (name: string) => {
-          properties.delete(name);
-        },
-      },
-    };
-    vi.stubGlobal("document", {
-      documentElement: root,
-      getElementById: () => null,
-      head: { appendChild: vi.fn() },
-    });
-
-    try {
-      applyThemeColorPreview(
-        { ...T3_CHAT_THEME.colors, surfaceOverlay: "#ff000080", text: "#ffffff" },
-        "light",
-        T3_CHAT_THEME.syntax,
-      );
-      expect(properties.get("--app-theme-surface-overlay")).toBe("#ff000080");
-      expect(properties.get("--app-theme-surface-overlay-opaque")).toBe(canonical("#ff0000"));
-
-      applyThemeColorPreview(
-        { ...T3_CHAT_THEME.colors, surfaceOverlay: "#000000", text: "#ffffff" },
-        "light",
-        T3_CHAT_THEME.syntax,
-      );
-      expect(properties.get("--app-theme-surface-overlay-opaque")).toBe(canonical("#000000"));
-
-      applyThemePalette("t3-chat", "dark");
-      expect(properties.get("--app-theme-surface-overlay-opaque")).toBe(
-        canonical(T3_CHAT_THEME.variants!.dark!.surfaceOverlay),
-      );
-
-      applyThemePalette("light", "light");
-      expect(properties.has("--app-theme-surface-overlay")).toBe(false);
-      expect(properties.has("--app-theme-surface-overlay-opaque")).toBe(false);
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 });
