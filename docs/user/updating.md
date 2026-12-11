@@ -2,6 +2,20 @@
 
 T3 Code clients and servers can run on different machines and must share a compatible orchestration protocol. When a server or provider is behind, the sidebar update button and **Settings → Environments** handle updates.
 
+## Automatic updates
+
+**Settings → Maintenance → Automatic updates** is on by default for background services (`t3 service install`) and the desktop app. T3 Code downloads a new release in the background, then installs it once nothing would be interrupted:
+
+- no thread is working or waiting for an answer, and no workflow or terminal command is running;
+- no scheduled task is about to start;
+- nobody has used T3 Code (on any device) or, with the desktop app, the computer for 10 minutes.
+
+After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back, but it never interrupts a thread that is working or waiting for an approval, answer, or sign-in. Workflows and browser recordings also always hold it back. Leaving the mobile app open does not count as use; opening it does. The desktop app installs on its own only while it runs no other backends (such as WSL); otherwise install it yourself.
+
+Threads interrupted anyway continue after the restart (see below), and a scheduled run that came due during the restart runs once it is back, as long as that is within 10 minutes of its scheduled time (a longer restart skips it, like any other missed run). T3 Connect is asked to hold webhooks until then; if it cannot be reached, webhooks sent during the restart fail, so configure senders to retry. A background service rolls back a release that fails to start and does not try it again automatically; if the desktop app fails to start after an update, see **Desktop won't start** below.
+
+`npx` and foreground `t3` runs cannot replace themselves; update them as shown below. A managed policy with `updates.mode: "off"` turns automatic updates off, and its `feedUrl` decides which release is installed.
+
 ## Update everything at once
 
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.

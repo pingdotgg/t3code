@@ -57,7 +57,7 @@ export class ServerSelfUpdate extends Context.Service<
   ServerSelfUpdate,
   {
     readonly update: (
-      input: ServerSelfUpdateInput,
+      input: ServerSelfUpdateInput & { readonly automatic?: true },
       reportProgress?: (
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
@@ -66,6 +66,7 @@ export class ServerSelfUpdate extends Context.Service<
     readonly commitDesktopUpdate: (
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
+      automatic?: boolean,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
@@ -188,6 +189,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           input.channel === undefined
             ? undefined
             : { channel: input.channel, targetVersion: input.targetVersion },
+          input.automatic,
         );
       }
       return yield* failWith(
@@ -295,8 +297,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   return ServerSelfUpdate.of({
     update,
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
-      function (requestId, onHandoffAccepted) {
-        return desktopAppUpdate.commit(requestId, onHandoffAccepted);
+      function (requestId, onHandoffAccepted, automatic) {
+        return desktopAppUpdate.commit(requestId, onHandoffAccepted, automatic);
       },
     ),
   });

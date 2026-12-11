@@ -522,6 +522,24 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
+/** When the next enabled scheduled task is due, if any; automatic updates wait for it. */
+export const nextDueAt = Effect.fn("ScheduledTaskService.nextDueAt")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ next_run_at: string }>`
+    SELECT next_run_at FROM scheduled_tasks
+    WHERE enabled = 1 AND next_run_at IS NOT NULL
+  `.pipe(NodeSqliteClient.readOnly);
+  // Compared as instants: the text sorts years past 9999 and other offsets out of order.
+  let next: DateTime.Utc | undefined;
+  for (const row of rows) {
+    const dueAt = Option.getOrUndefined(DateTime.make(row.next_run_at));
+    if (dueAt !== undefined && (next === undefined || DateTime.isLessThan(dueAt, next))) {
+      next = dueAt;
+    }
+  }
+  return Option.fromUndefinedOr(next);
+});
+
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {

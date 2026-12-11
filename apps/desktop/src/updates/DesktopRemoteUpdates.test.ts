@@ -43,6 +43,7 @@ function runRemoteUpdatesTest(
     readonly commits: Queue.Queue<DesktopTelemetryCommitDesktopUpdate>;
     readonly cancellations: Queue.Queue<DesktopTelemetryCancelDesktopUpdate>;
   }) => Effect.Effect<void, never, DesktopUpdates.DesktopUpdates | DesktopState.DesktopState>,
+  hasActiveRecording = Effect.succeed(false),
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -73,7 +74,7 @@ function runRemoteUpdatesTest(
 
       const updates = yield* DesktopUpdates.DesktopUpdates;
       yield* updates.configure;
-      yield* DesktopRemoteUpdates.listen.pipe(
+      yield* DesktopRemoteUpdates.listen(hasActiveRecording).pipe(
         Effect.provideService(DesktopTelemetryPublisher.DesktopTelemetryPublisher, publisher),
       );
       yield* settle;
@@ -150,6 +151,80 @@ describe("DesktopRemoteUpdates", () => {
         assert.include(statuses, "available");
         assert.include(statuses, "downloaded");
       }),
+    );
+  });
+
+  it.effect("refuses an automatic install while another backend runs", () => {
+    const installed = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      wslBackend: true,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+      quitAndInstall: Deferred.succeed(installed, undefined),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests, commits }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, request("req-1"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+        const commit = { version: 1, type: "commitDesktopUpdate", requestId: "req-1" } as const;
+
+        yield* Queue.offer(requests, { ...request("auto"), automatic: true });
+        assert.equal((yield* takeTerminalReport).outcome, "failed");
+        yield* Queue.offer(commits, { ...commit, automatic: true });
+        const refused = yield* takeTerminalReport;
+        assert.deepEqual([refused.outcome, harness.quitAndInstalls()], ["failed", 0]);
+
+        yield* Queue.offer(commits, commit);
+        yield* Deferred.await(installed);
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    );
+  });
+
+  it.effect("waits for native recording to end and installs only the prepared download", () => {
+    const installed = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({ quitAndInstall: Deferred.succeed(installed, undefined) });
+    let recording = true;
+    return runRemoteUpdatesTest(
+      harness,
+      ({ takeTerminalReport, requests, commits }) =>
+        Effect.gen(function* () {
+          harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: "/update" });
+          yield* settle;
+          yield* Queue.offer(requests, { ...request("auto"), automatic: true });
+          assert.equal((yield* takeTerminalReport).outcome, "failed");
+          yield* Queue.offer(requests, request("req-1"));
+          assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+          const commit = {
+            version: 1,
+            type: "commitDesktopUpdate",
+            requestId: "req-1",
+            automatic: true,
+          } as const;
+          yield* Queue.offer(commits, commit);
+          assert.equal((yield* takeTerminalReport).outcome, "failed");
+          assert.equal(harness.quitAndInstalls(), 0);
+
+          recording = false;
+          harness.deletedFiles.add("/update");
+          yield* Queue.offer(commits, commit);
+          const missing = yield* takeTerminalReport;
+          assert.equal(missing.outcome, "failed");
+          assert.isNull(missing.state.downloadedVersion);
+          assert.equal(harness.quitAndInstalls(), 0);
+
+          harness.emit("update-downloaded", { version: "1.2.5", downloadedFile: "/replacement" });
+          yield* settle;
+          yield* Queue.offer(requests, { ...request("req-2"), automatic: true });
+          assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+          yield* Queue.offer(commits, { ...commit, requestId: "req-2" });
+          yield* Deferred.await(installed);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.downloadCount(), 0);
+        }),
+      Effect.sync(() => recording),
     );
   });
 
@@ -416,8 +491,13 @@ describe("DesktopRemoteUpdates", () => {
           version: 1,
           type: "commitDesktopUpdate",
           requestId: "req-5",
+          automatic: true,
         });
         yield* settle;
+        yield* Queue.offer(requests, { ...request("auto-retry"), automatic: true });
+        yield* settle;
+        assert.equal(terminalReports(reports).at(-1)?.requestId, "auto-retry");
+        assert.equal(terminalReports(reports).at(-1)?.outcome, "failed");
         yield* Queue.offer(requests, request("req-6"));
         yield* settle;
         yield* Queue.offer(commits, {

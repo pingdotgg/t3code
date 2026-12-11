@@ -351,6 +351,18 @@ export const layer = Api.make(
       clear: Effect.fn("HookInbox.clear")(function ({ endpointKey }) {
         return hookInboxes.getByName(endpointKey).clear().pipe(inboxCall("clear", endpointKey));
       }),
+      holdForRestart: Effect.fn("HookInbox.holdForRestart")(function ({ endpointKey, untilMs }) {
+        return hookInboxes
+          .getByName(endpointKey)
+          .holdForRestart(untilMs)
+          .pipe(inboxCall("hold-for-restart", endpointKey));
+      }),
+      isHoldingForRestart: Effect.fn("HookInbox.isHoldingForRestart")(function ({ endpointKey }) {
+        return hookInboxes
+          .getByName(endpointKey)
+          .isHoldingForRestart()
+          .pipe(inboxCall("hold", endpointKey));
+      }),
     });
 
     const layerRuntime = Layer.empty.pipe(

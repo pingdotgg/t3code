@@ -285,6 +285,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  const supportsAutomaticUpdates =
+    targets.length > 0 &&
+    targets.every(
+      (target) =>
+        target.environment.serverConfig.environment.capabilities.automaticUpdates === true,
+    );
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -556,6 +562,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableProviderUpdateChecks")}
                     onValueChange={(value) => write({ enableProviderUpdateChecks: value })}
                   />
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="arrow.down.circle"
+                      label={gt`Automatic updates`}
+                      subtitle={managedSubtitle(
+                        "automaticUpdates",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : !supportsAutomaticUpdates
+                            ? gt`Only background services and the desktop app can update themselves.`
+                            : gt`Install updates when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back, but it never interrupts a thread that is working or waiting for an approval, answer, or sign-in.`,
+                      )}
+                      value={uniform("automaticUpdates")}
+                      disabled={disabledFor("automaticUpdates") || !supportsAutomaticUpdates}
+                      onValueChange={(value) => write({ automaticUpdates: value })}
+                    />
+                  </View>
                   <View className="border-t border-border-subtle">
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"

@@ -14178,5 +14178,8 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "488894c9b68517b1": "Automatische Updates",
+  "da7f101b5fff35ed": "Nur Hintergrunddienste und die Desktop-App können sich selbst aktualisieren.",
+  "d1b8b8bb723d2bdd": "Updates installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde. Nach 72 Stunden Wartezeit halten kürzliche Nutzung, Terminalbefehle und geplante Aufgaben ein Update nicht mehr auf, aber es unterbricht nie einen Thread, der arbeitet oder auf eine Freigabe, eine Antwort oder eine Anmeldung wartet."
 }

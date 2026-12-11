@@ -198,6 +198,8 @@ import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts"
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
 import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
+import * as AutoUpdater from "./updates/AutoUpdater.ts";
+import * as UpdateReadiness from "./updates/UpdateReadiness.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
@@ -990,6 +992,16 @@ const layerMakeRoutes = Layer.mergeAll(
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
+  ),
+  // Shares the routes' ServerSelfUpdate, so a manual and an automatic update never overlap.
+  AutoUpdater.layer.pipe(
+    Layer.provide(
+      UpdateReadiness.layer.pipe(
+        Layer.provide(ProjectionStoreV2.layer),
+        Layer.provide(layerHostPowerMonitor),
+      ),
+    ),
+    Layer.provide(layerDesktopAppUpdate),
   ),
 ).pipe(
   Layer.provide(

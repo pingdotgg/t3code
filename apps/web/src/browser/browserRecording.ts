@@ -707,15 +707,6 @@ const finalizeBrowserRecording = async (
     | { readonly _tag: "Failure"; readonly error: unknown };
   try {
     await waitForRecordingStartupToSettle(recording);
-    try {
-      await bridge.recording.stopScreencast(tabId);
-    } catch (cause) {
-      throw new BrowserRecordingOperationError({
-        operation: "stop-screencast",
-        tabId,
-        cause,
-      });
-    }
     if (!recording.recorder) {
       result = { _tag: "Success", artifact: null };
     } else {
@@ -768,6 +759,14 @@ const finalizeBrowserRecording = async (
   }
 
   const cleanupErrors: unknown[] = [];
+  // Keep automatic desktop installs blocked until the recording is on disk.
+  try {
+    await bridge.recording.stopScreencast(tabId);
+  } catch (cause) {
+    cleanupErrors.push(
+      new BrowserRecordingOperationError({ operation: "stop-screencast", tabId, cause }),
+    );
+  }
   try {
     await stopMediaRecorder(recording.recorder);
   } catch (cause) {

@@ -941,6 +941,13 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "automatic-updates",
+    title: msg("Automatic updates"),
+    to: "/settings/maintenance",
+    searchTerms: [msg("auto update background install restart idle server desktop app")],
+    scope: "environment-defaults",
+  },
+  {
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",

@@ -635,7 +635,7 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+  const toggle = (key: BooleanSettingKey, title: string, description: string, disabled = false) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
@@ -647,7 +647,7 @@ export function ServerSettingsScreen() {
         title={title}
         description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
-        disabled={disabledFor(key)}
+        disabled={disabled || disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
     );
@@ -892,14 +892,21 @@ function MaintenanceSections(props: {
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
+      | "automaticUpdates"
       | "continueThreadsAfterServerUpdate"
       | "keepAwakeWhileAgentsWork",
     title: string,
     description: string,
+    disabled?: boolean,
   ) => ReactNode;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const supportsAutomaticUpdates =
+    props.targets.length > 0 &&
+    props.targets.every(
+      (target) => target.serverConfig.environment.capabilities.automaticUpdates === true,
+    );
   return (
     <>
       {props.projectSelected ? null : (
@@ -925,6 +932,18 @@ function MaintenanceSections(props: {
               "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
             ),
           ),
+        )}
+        {props.toggle(
+          "automaticUpdates",
+          m(msg("Automatic updates")),
+          supportsAutomaticUpdates
+            ? m(
+                msg(
+                  "Install updates when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back, but it never interrupts a thread that is working or waiting for an approval, answer, or sign-in.",
+                ),
+              )
+            : m(msg("Only background services and the desktop app can update themselves.")),
+          !supportsAutomaticUpdates,
         )}
         {props.toggle(
           "continueThreadsAfterServerUpdate",

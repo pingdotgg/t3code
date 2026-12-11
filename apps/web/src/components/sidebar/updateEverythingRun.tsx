@@ -429,11 +429,25 @@ export function startDesktopUpdateLaunchNotice(): () => void {
   }
 
   let notifiedNotAppliedVersion: string | null = null;
+  // A run started from this app already reported its result above.
+  let notifiedAppliedUpdate = saved !== null;
   return appAtomRegistry.subscribe(
     desktopUpdateStateAtom,
     (result) => {
-      const notAppliedVersion =
-        AsyncResult.getOrElse(result, () => null)?.notAppliedVersion ?? null;
+      const state = AsyncResult.getOrElse(result, () => null);
+      const appliedUpdate = state?.appliedUpdate;
+      if (appliedUpdate !== undefined && !notifiedAppliedUpdate) {
+        notifiedAppliedUpdate = true;
+        toastManager.add(
+          stackedThreadToast({
+            type: "success",
+            title: m(
+              msg`T3 Code updated from ${{ from: appliedUpdate.fromVersion }} to ${{ to: appliedUpdate.toVersion }}`,
+            ),
+          }),
+        );
+      }
+      const notAppliedVersion = state?.notAppliedVersion ?? null;
       if (notAppliedVersion === null || notifiedNotAppliedVersion === notAppliedVersion) return;
       notifiedNotAppliedVersion = notAppliedVersion;
       toastManager.add(

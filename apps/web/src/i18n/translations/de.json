@@ -23428,5 +23428,11 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "488894c9b68517b1": "Automatische Updates",
+  "f15db006554159e9": "Automatische Updates auf Standard zurücksetzen",
+  "da7f101b5fff35ed": "Nur Hintergrunddienste und die Desktop-App können sich selbst aktualisieren.",
+  "5b0bc6dca0327e05": "Updates im Hintergrund herunterladen und installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde. Nach 72 Stunden Wartezeit halten kürzliche Nutzung, Terminalbefehle und geplante Aufgaben ein Update nicht mehr auf, aber es unterbricht nie einen Thread, der arbeitet oder auf eine Freigabe, eine Antwort oder eine Anmeldung wartet. Unterbrochene Threads laufen danach weiter.",
+  "b70a451d295a71b9": "auto update automatisch hintergrund installieren neustart leerlauf server desktop app",
+  "47aad580579c1d43": ["T3 Code wurde von ", ["from"], " auf ", ["to"], " aktualisiert"]
 }

@@ -194,6 +194,7 @@ describe("browser recording", () => {
     expect(readActiveBrowserRecordingTabIds(secondThreadRef)).toEqual(new Set(["recording-tab-2"]));
 
     await stopBrowserRecording("recording-tab");
+    expect(save).toHaveBeenCalledBefore(stopScreencast);
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set(["recording-tab-2"]));
     await stopBrowserRecording("recording-tab-2");
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());

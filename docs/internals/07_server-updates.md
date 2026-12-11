@@ -42,3 +42,14 @@ backend.
 - Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.
 - Never auto-continue a turn that is archived, settled, snoozed, user-stopped, or waiting on a
   blocking user action (approval, question, or secret).
+
+## Automatic updates
+
+[`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts) asks [`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) what a restart would interrupt. A failed read blocks the restart. Running turns and pending sign-ins share a database snapshot because a turn can end as it starts a sign-in.
+
+- After the relay hold, check the setting both before and after the final readiness check with fresh terminal inspection. Readiness never takes a lock or queues writes. A gate that held work back during the handoff lost terminal writes queued behind it.
+- The server sees only its own work. The desktop also refuses automatic installation while another backend (WSL) runs or a native browser recording is active. Only the prepared download can install automatically. Fetching a replacement requires a new readiness check.
+- Updates go through the same paths as a manual one (`ServerSelfUpdate`, the launcher trial, desktop prepare/commit), so rollback and the outcome on the ready payload are unchanged. A target the launcher rolled back or failed is recorded under `runtime/` and never retried automatically.
+- A deadline relaxes only the soft blockers (idle time, terminals, devices, background work, schedules). Turns, including ones waiting on an approval or question, a queued run being started, sign-ins, workflows, and recordings always block: recovery expires a pending approval and cancels its run without continuing it, and a restart ends a sign-in. A forgotten approval therefore holds an update until someone answers or stops it.
+- Planned restarts keep their inputs without a special case, within bounds: before the deadline, the 2-minute schedule lookahead plus the scheduler's 10-minute grace for missed fixed-time slots covers any restart shorter than 12 minutes. Past the deadline the lookahead is skipped, so a slot runs after the restart only if the server is back within that 10-minute grace; a slot missed by longer is skipped as on any other restart. The server asks T3 Connect to hold webhooks for a bounded time before it hands off.
+- Mobile clients report foreground, not input, so for idle time a mobile client counts as used only when it comes to the foreground.

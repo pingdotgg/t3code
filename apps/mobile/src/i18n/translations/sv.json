@@ -13982,5 +13982,8 @@
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "488894c9b68517b1": "Automatiska uppdateringar",
+  "da7f101b5fff35ed": "Endast bakgrundstjänster och skrivbordsappen kan uppdatera sig själva.",
+  "d1b8b8bb723d2bdd": "Installerar uppdateringar när inget körs och appen inte har använts på 10 minuter. Efter 72 timmars väntan håller inte längre nylig användning, terminalkommandon eller schemalagda uppgifter tillbaka en uppdatering, men den avbryter aldrig en tråd som arbetar eller väntar på ett godkännande, ett svar eller en inloggning."
 }

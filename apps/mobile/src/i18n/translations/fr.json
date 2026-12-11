@@ -14185,5 +14185,8 @@
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "488894c9b68517b1": "Mises à jour automatiques",
+  "da7f101b5fff35ed": "Seuls les services en arrière-plan et l’app de bureau peuvent se mettre à jour eux-mêmes.",
+  "d1b8b8bb723d2bdd": "Installe les mises à jour lorsque rien n’est en cours et que l’app n’a pas été utilisée depuis 10 minutes. Après 72 heures d’attente, l’utilisation récente, les commandes de terminal et les tâches planifiées ne retardent plus une mise à jour, mais elle n’interrompt jamais un fil qui travaille ou qui attend une approbation, une réponse ou une connexion."
 }

@@ -280,6 +280,12 @@ export class TerminalManager extends Context.Service<
 
     readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
+    /** Inspect processes now, then count any input or new shell since inspection as busy too. */
+    readonly inspectActivity: Effect.Effect<
+      { readonly countBusy: Effect.Effect<number> },
+      TerminalSubprocessCheckError
+    >;
+
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
@@ -4971,6 +4977,39 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
+  const inspectActivity = Effect.gen(function* () {
+    const runningSessions = Effect.map(readManagerState, (state) =>
+      [...state.sessions.values()].filter(
+        (session): session is TerminalSessionState & { pid: number } =>
+          session.status === "running" && Number.isInteger(session.pid),
+      ),
+    );
+    const mark = (session: TerminalSessionState) =>
+      `${session.pid}:${terminalActivityMark(session)}`;
+    const running = yield* runningSessions;
+    const idle = new Map(running.map((session) => [session, mark(session)]));
+    const countBusy = Effect.map(
+      runningSessions,
+      (sessions) => sessions.filter((session) => idle.get(session) !== mark(session)).length,
+    );
+    if (running.length === 0) return { countBusy };
+    const { inspector } = yield* acquireSubprocessInspector(
+      platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
+    );
+    const inspect = yield* Effect.fromResult(inspector);
+    yield* Effect.forEach(
+      running,
+      (session) =>
+        inspect(session.pid, session.shell).pipe(
+          Effect.map((result) => {
+            if (result.hasRunningSubprocess) idle.delete(session);
+          }),
+        ),
+      { discard: true },
+    );
+    return { countBusy };
+  }).pipe(Effect.withSpan("terminal.inspectActivity"));
+
   return TerminalManager.of({
     open,
     getShell,
@@ -4988,6 +5027,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     hasActiveSubprocess,
     subscribe,
     listMetadata,
+    inspectActivity,
     subscribeMetadata,
   });
 });

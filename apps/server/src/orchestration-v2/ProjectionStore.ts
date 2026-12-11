@@ -219,7 +219,13 @@ export type ProjectionRecoveryKind =
   | "restart-continuations"
   | "subagent-results"
   | "delegated-completions"
-  | "unread-steers";
+  | "unread-steers"
+  // Runs a restart would cut off: preparing, starting, running, or a queued run being started.
+  | "running-work"
+  // Native background work that outlives its run.
+  | "background-work"
+  // Runs waiting on an approval, question, or secret, and background work waiting on a sign-in.
+  | "waiting-work";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -6264,6 +6270,66 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND CASE WHEN json_valid(item.payload_json)
                     THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
                     ELSE 0 END
+              `;
+            case "running-work":
+              return sql`
+                SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+                -- The recovery index's predicate, so completed history is never read.
+                WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND (run.status IN ('preparing', 'starting', 'running')
+                  OR (run.status = 'queued'
+                    AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
+                    AND EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                      WHERE thread.thread_id = run.thread_id
+                        AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs AS waiting
+                      WHERE waiting.thread_id = run.thread_id AND waiting.status = 'waiting'
+                    )))
+              `;
+            case "background-work":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_provider_threads
+                WHERE CASE WHEN json_valid(payload_json)
+                  THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+                  ELSE 0 END
+                UNION
+                -- The items runtime recovery cancels at boot, so one a crash left open ends there.
+                -- App-owned delegations continue after a restart, and recovery leaves them open.
+                SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
+                WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+                  AND item.status IN ('pending', 'running', 'waiting')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS run
+                    WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+                  )
+                  AND NOT (item.type = 'subagent' AND CASE WHEN json_valid(item.payload_json)
+                    THEN json_extract(item.payload_json, '$.origin') = 'app_owned'
+                      AND (json_extract(item.payload_json, '$.childThreadId') IS NOT NULL
+                        OR json_type(item.payload_json, '$.remoteChild') IS NOT NULL)
+                    ELSE 0 END)
+              `;
+            case "waiting-work":
+              return sql`
+                -- Match the recovery and pending-tasks partial indexes.
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND status = 'waiting'
+                UNION
+                -- A native child can need a decision after its parent run completed.
+                SELECT thread_id FROM orchestration_v2_projection_runtime_requests
+                WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+                UNION
+                SELECT provider.thread_id FROM orchestration_v2_projection_provider_threads AS provider
+                WHERE CASE WHEN json_valid(provider.payload_json)
+                  THEN json_array_length(provider.payload_json, '$.pendingBackgroundTasks') > 0
+                  ELSE 0 END
+                  AND EXISTS (
+                  SELECT 1 FROM json_each(provider.payload_json, '$.pendingBackgroundTasks') AS task
+                  WHERE json_extract(task.value, '$.needsUserAction') IS 1
+                )
               `;
             case "delegated-completions":
               return sql`

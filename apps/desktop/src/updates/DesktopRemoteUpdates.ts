@@ -47,14 +47,9 @@ type CommitClaim =
   | { readonly _tag: "committing" }
   | { readonly _tag: "claimed"; readonly prepared: PreparedUpdate };
 
-export const listen: Effect.Effect<
-  void,
-  never,
-  | DesktopUpdates.DesktopUpdates
-  | DesktopTelemetryPublisher.DesktopTelemetryPublisher
-  | DesktopBackendPool.DesktopBackendPool
-  | Scope.Scope
-> = Effect.gen(function* () {
+export const listen = Effect.fn("DesktopRemoteUpdates.listen")(function* (
+  hasActiveRecording: Effect.Effect<boolean>,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
@@ -98,6 +93,30 @@ export const listen: Effect.Effect<
       ),
     );
   };
+
+  // Check before the relay hold and again at commit in case desktop work started meanwhile.
+  const refuseAutomaticInstall = Effect.fn("DesktopRemoteUpdates.refuseAutomaticInstall")(
+    function* (state: DesktopUpdateState, requestId: string) {
+      const running = yield* Effect.filter(yield* backends.list, (instance) =>
+        instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
+      );
+      let reason: string;
+      if (yield* hasActiveRecording) {
+        reason = "A browser recording is running.";
+      } else if (running.length > 1) {
+        reason = "Other backends are running, so this update waits to be installed by hand.";
+      } else if (
+        state.downloadedVersion !== null &&
+        (yield* updates.hasFailedInstall(state.downloadedVersion))
+      ) {
+        reason = "This update failed to install. Retry it manually.";
+      } else {
+        return false;
+      }
+      yield* publishReport(state, { outcome: "failed", reason }, requestId);
+      return true;
+    },
+  );
 
   const recordPreparedFailure = (requestId: string, reason: string) =>
     Ref.modify(preparedUpdateRef, (prepared) => {
@@ -187,6 +206,9 @@ export const listen: Effect.Effect<
             prepared.value.targetVersion === request.targetVersion &&
             state.downloadedVersion === prepared.value.downloadedVersion
           ) {
+            if (request.automatic && (yield* refuseAutomaticInstall(state, request.requestId))) {
+              return;
+            }
             yield* publishReport(
               state,
               { outcome: "ready-to-install", preparedRequestId: prepared.value.requestId },
@@ -329,6 +351,9 @@ export const listen: Effect.Effect<
                 );
                 return true;
               }
+              if (request.automatic && (yield* refuseAutomaticInstall(state, request.requestId))) {
+                return true;
+              }
               yield* Ref.set(
                 preparedUpdateRef,
                 Option.some({
@@ -462,6 +487,7 @@ export const listen: Effect.Effect<
   yield* Stream.runForEach(publisher.updateCommits, (commit) =>
     Effect.gen(function* () {
       const current = yield* updates.getState;
+      if (commit.automatic && (yield* refuseAutomaticInstall(current, commit.requestId))) return;
       const now = yield* Clock.currentTimeMillis;
       const claim = yield* Ref.modify(
         preparedUpdateRef,
@@ -518,7 +544,10 @@ export const listen: Effect.Effect<
         }
         return;
       }
-      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion);
+      const result = yield* updates.installPrepared(
+        claim.prepared.downloadedVersion,
+        commit.automatic,
+      );
       if (
         !result.accepted &&
         result.state.downloadedVersion === claim.prepared.downloadedVersion &&

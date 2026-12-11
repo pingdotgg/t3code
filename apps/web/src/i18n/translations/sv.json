@@ -23199,5 +23199,11 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "488894c9b68517b1": "Automatiska uppdateringar",
+  "f15db006554159e9": "Återställ automatiska uppdateringar till standard",
+  "da7f101b5fff35ed": "Endast bakgrundstjänster och skrivbordsappen kan uppdatera sig själva.",
+  "5b0bc6dca0327e05": "Laddar ned uppdateringar i bakgrunden och installerar dem när inget körs och appen inte har använts på 10 minuter. Efter 72 timmars väntan håller inte längre nylig användning, terminalkommandon eller schemalagda uppgifter tillbaka en uppdatering, men den avbryter aldrig en tråd som arbetar eller väntar på ett godkännande, ett svar eller en inloggning. Avbrutna trådar fortsätter efteråt.",
+  "b70a451d295a71b9": "auto automatisk uppdatering bakgrund installera omstart inaktiv server skrivbordsapp",
+  "47aad580579c1d43": ["T3 Code uppdaterades från ", ["from"], " till ", ["to"]]
 }

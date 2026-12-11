@@ -23058,5 +23058,11 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "488894c9b68517b1": "Automatic updates",
+  "f15db006554159e9": "Reset automatic updates to default",
+  "da7f101b5fff35ed": "Only background services and the desktop app can update themselves.",
+  "5b0bc6dca0327e05": "Download updates in the background and install them when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back, but it never interrupts a thread that is working or waiting for an approval, answer, or sign-in. Interrupted threads continue afterwards.",
+  "b70a451d295a71b9": "auto update background install restart idle server desktop app",
+  "47aad580579c1d43": ["T3 Code updated from ", ["from"], " to ", ["to"]]
 }

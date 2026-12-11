@@ -14148,5 +14148,8 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "488894c9b68517b1": "Actualizaciones automáticas",
+  "da7f101b5fff35ed": "Solo los servicios en segundo plano y la app de escritorio pueden actualizarse solos.",
+  "d1b8b8bb723d2bdd": "Instala las actualizaciones cuando no hay nada en ejecución y la app no se ha usado durante 10 minutos. Tras 72 horas de espera, el uso reciente, los comandos de terminal y las tareas programadas ya no retienen una actualización, pero nunca interrumpe un hilo que esté trabajando o esperando una aprobación, una respuesta o un inicio de sesión."
 }

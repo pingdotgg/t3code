@@ -1701,9 +1701,14 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       payload: held,
     });
     assert.isFalse(yield* store.canStartQueuedRun(threadId));
+    // Updates wait for a queued run that is being started, not for a held queue.
+    const updateWaits = Effect.map(store.getRecoveryThreadIds("running-work"), (ids) =>
+      ids.includes(threadId),
+    );
+    assert.isFalse(yield* updateWaits);
 
     const wake = { ...run, id: RunId.make("held-queue:wake"), ordinal: 2 };
-    for (const status of ["running", "queued", "completed"] as const) {
+    for (const status of ["running", "waiting", "queued", "completed"] as const) {
       yield* store.apply({
         id: EventId.make(`held-queue:wake:${status}`),
         type: "run.updated",
@@ -1712,8 +1717,33 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
         payload: { ...wake, status },
       });
       assert.equal(yield* store.canStartQueuedRun(threadId), status === "queued");
+      assert.equal(yield* updateWaits, status === "running" || status === "queued");
+      assert.equal(
+        (yield* store.getRecoveryThreadIds("waiting-work")).includes(threadId),
+        status === "waiting",
+      );
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
+
+    // Readiness passes read active runs and pending tasks through their partial indexes only.
+    const trace = traceSqlStatements();
+    yield* Effect.forEach(["running-work", "waiting-work"] as const, (kind) =>
+      store.getRecoveryThreadIds(kind),
+    ).pipe(Effect.withTracer(trace.tracer));
+    assert.lengthOf(trace.statements, 2);
+    for (const statement of trace.statements) {
+      const plan = yield* queryPlan(statement);
+      for (const detail of plan) {
+        if (/^SCAN (run|orchestration_v2_projection_runs|provider)\b/.test(detail)) {
+          assert.match(detail, /provider_threads_pending_tasks_idx/, plan.join("\n"));
+        }
+      }
+      assert.include(plan.join("\n"), "orchestration_v2_projection_runs_recovery_idx");
+    }
+    const background = traceSqlStatements();
+    yield* store.getRecoveryThreadIds("background-work").pipe(Effect.withTracer(background.tracer));
+    const plan = yield* queryPlan(background.statements[0]!);
+    assert.include(plan.join("\n"), "orchestration_v2_projection_turn_items_recovery_idx");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -11255,6 +11285,33 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         held && projectThreadAwarenessV2({ environmentId, project, thread: held })?.phase,
         "running",
       );
+      // An overdue update stops waiting for background work, but not for a sign-in in progress.
+      const waitsOnUser = Effect.map(store.getRecoveryThreadIds("waiting-work"), (ids) =>
+        ids.includes(threadId),
+      );
+      assert.include(yield* store.getRecoveryThreadIds("background-work"), threadId);
+      assert.isFalse(yield* waitsOnUser);
+      yield* store.apply({
+        id: EventId.make("event:held-completion:sign-in"),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        providerInstanceId,
+        occurredAt: completedAt,
+        payload: {
+          ...providerThread,
+          pendingBackgroundTasks: [
+            { taskId: "watch", kind: "monitor" as const, awaited: true as const },
+            {
+              taskId: "sign-in",
+              kind: "monitor" as const,
+              awaited: true as const,
+              needsUserAction: true as const,
+            },
+          ],
+        },
+      });
+      assert.isTrue(yield* waitsOnUser);
 
       yield* store.apply({
         id: EventId.make("event:held-completion:monitor-ended"),
@@ -11271,6 +11328,85 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         released && projectThreadAwarenessV2({ environmentId, project, thread: released });
       assert.equal(state?.phase, "completed");
       assert.equal(state?.updatedAt, DateTime.formatIso(releasedAt));
+
+      // A native subagent still running after its run completed is background work even with an
+      // empty roster; an app-owned delegation continues through a restart, so it is not.
+      const backgroundWork = Effect.map(store.getRecoveryThreadIds("background-work"), (ids) =>
+        ids.includes(threadId),
+      );
+      assert.isFalse(yield* backgroundWork);
+      const subagentItem = (
+        origin: "provider_native" | "app_owned",
+        status: "running" | "completed",
+      ) => {
+        const id = NodeId.make(`node:held-completion:${origin}`);
+        return store.apply({
+          id: EventId.make(`event:held-completion:${origin}:${status}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: id,
+          driver,
+          occurredAt: releasedAt,
+          payload: {
+            id: TurnItemId.make(`item:held-completion:${origin}`),
+            type: "subagent",
+            threadId,
+            runId,
+            nodeId: id,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: origin === "app_owned" ? 101 : 100,
+            status,
+            title: "Explore",
+            startedAt: releasedAt,
+            completedAt: status === "running" ? null : releasedAt,
+            updatedAt: releasedAt,
+            subagentId: id,
+            origin,
+            driver,
+            providerInstanceId,
+            childThreadId:
+              origin === "app_owned" ? ThreadId.make("thread:held-completion:child") : null,
+            prompt: "Look around",
+            result: null,
+          },
+        });
+      };
+      yield* subagentItem("app_owned", "running");
+      assert.isFalse(yield* backgroundWork);
+      yield* subagentItem("provider_native", "running");
+      assert.isTrue(yield* backgroundWork);
+      const nodeId = NodeId.make("node:held-completion:provider_native");
+      for (const status of ["pending", "resolved"] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:held-completion:approval:${status}`),
+          type: "runtime-request.updated",
+          threadId,
+          runId,
+          nodeId,
+          occurredAt: releasedAt,
+          payload: {
+            id: RuntimeRequestId.make("request:held-completion:approval"),
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "command",
+            status,
+            responseCapability: {
+              type: "live",
+              providerSessionId: ProviderSessionId.make("session:child"),
+            },
+            createdAt: releasedAt,
+            resolvedAt: status === "pending" ? null : releasedAt,
+          },
+        });
+        assert.equal(yield* waitsOnUser, status === "pending");
+      }
+      yield* subagentItem("provider_native", "completed");
+      assert.isFalse(yield* backgroundWork);
 
       yield* store.apply({
         id: EventId.make("event:held-completion:monitor-restarted"),

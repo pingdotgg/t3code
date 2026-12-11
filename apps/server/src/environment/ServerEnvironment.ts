@@ -303,6 +303,10 @@ export const make = Effect.gen(function* () {
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
+      ...((serverSelfUpdate === "boot-service" || desktopAppUpdate) &&
+      serverConfig.devUrl === undefined
+        ? { automaticUpdates: true }
+        : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,
