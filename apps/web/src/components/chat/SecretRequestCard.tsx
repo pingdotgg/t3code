@@ -274,7 +274,7 @@ function PendingSecretRequestForm(props: {
             />
           ) : null}
           {multiple ? null : (
-            <div className="min-w-40 flex-1">
+            <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
               {source === null ? (
                 inputs.map(field)
               ) : (
