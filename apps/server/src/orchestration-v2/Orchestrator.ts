@@ -8285,6 +8285,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // already snoozed, so only a message someone actually sent ends the snooze.
     const automaticWake =
       command.notification !== undefined ||
+      command.restartContinuationOfRunId !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
     if (projection.thread.snoozedUntil != null && !automaticWake) {
