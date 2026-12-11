@@ -636,7 +636,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.length > 0
       ? [
           // One pass over the workspace, so a change is checked against its dependents too.
-          { ...command("typecheck", ["run", "typecheck"]), weight: concurrency },
+          {
+            ...command("typecheck", [
+              "exec",
+              "effect-tsgo",
+              "vp",
+              "check",
+              "--no-fmt",
+              "--no-lint",
+            ]),
+            weight: concurrency,
+          },
+          ...(affected.includes("@t3tools/marketing")
+            ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
+            : []),
         ]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
