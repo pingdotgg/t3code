@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
+import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
@@ -134,7 +135,9 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
+  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
