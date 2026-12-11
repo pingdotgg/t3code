@@ -124,3 +124,16 @@ it.live(
       ).toEqual(Array.from({ length: 3 }, () => "/linked/here/env-1/thread-1"));
     }),
 );
+
+it.live(
+  "shows a file link's descriptive label as the link, with no file chip after it, as apps/web (#53085)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount("See [State](/repo/src/state.ts) and [](/repo/src/view.ts)");
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll(".t3-chat-file-link").length).toBe(1),
+      );
+      expect(container.querySelector(".t3-chat-file-link")?.textContent).toBe("view.ts");
+      expect(container.textContent).toContain("See State and view.ts");
+    }),
+);

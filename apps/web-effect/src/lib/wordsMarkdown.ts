@@ -75,6 +75,7 @@ import {
   FileChipTarget,
   findFileChips,
   isFileChipMenuAction,
+  type FileChip,
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
 import { collectFindRuns } from "./findRuns.ts";
@@ -1323,6 +1324,15 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
   if (found.length === 0) return;
   const labels = fileChipLabels(found.map(({ chip }) => chip));
   found.forEach(({ element, chip, copy, spoken }, index) => {
+    // apps/web MarkdownFileLink: a link's own descriptive label is the link itself, not a chip.
+    if (
+      !spoken &&
+      element instanceof HTMLAnchorElement &&
+      element.dataset.fileImage === undefined
+    ) {
+      labelledFileLink(element, chip, copy, mode, cwd);
+      return;
+    }
     const chipElement = fileChipElement(chip, labels[index] ?? chip.filePath, copy, {
       interactive: mode === "link",
       resolve,
@@ -1342,6 +1352,34 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
     chipTargets.set(chipElement, fileChipTarget(chip, chipElement.id, cwd));
     element.replaceWith(chipElement);
   });
+}
+
+let labelledFileLinks = 0;
+
+function labelledFileLink(
+  anchor: HTMLAnchorElement,
+  chip: FileChip,
+  copy: string,
+  mode: ChipMode,
+  cwd: string | undefined,
+) {
+  if (mode === "inert") {
+    const span = document.createElement("span");
+    span.dataset.markdownCopy = copy;
+    span.append(...anchor.childNodes);
+    anchor.replaceWith(span);
+    return;
+  }
+  labelledFileLinks += 1;
+  anchor.id = `t3-chat-file-label-${labelledFileLinks}`;
+  anchor.href = chip.targetPath;
+  anchor.title = chip.targetPath;
+  // Draggable links stop Chromium's triple-click line selection unless text stays selectable.
+  anchor.className = "select-text";
+  anchor.dataset.markdownCopy = copy;
+  anchor.dataset.fileChip = "";
+  if (mode === "menu") anchor.setAttribute("aria-haspopup", "menu");
+  chipTargets.set(anchor, fileChipTarget(chip, anchor.id, cwd));
 }
 
 /**

@@ -404,6 +404,8 @@ function fileLinkOfImage(img: HTMLImageElement, cwd: string | undefined): boolea
   }
   const anchor = document.createElement("a");
   anchor.setAttribute("href", raw);
+  // An image's alt is no link label: apps/web draws a file image as a chip.
+  anchor.dataset.fileImage = "";
   anchor.textContent = img.getAttribute("alt") || raw;
   img.replaceWith(anchor);
   return true;

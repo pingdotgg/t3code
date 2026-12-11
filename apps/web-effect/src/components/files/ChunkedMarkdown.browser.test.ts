@@ -243,7 +243,7 @@ it.live("Find counts a file link's chip in a piece not drawn, as apps/web (#5095
     const linked = Array.from(
       { length: PARAGRAPHS },
       (_, index) =>
-        `Paragraph ${index} says ${index === NEAR || index === FAR ? "see [the spec](docs/zanzibar.md)" : "nothing"} here.\n\n`,
+        `Paragraph ${index} says ${index === NEAR || index === FAR ? "see [](docs/zanzibar.md)" : "nothing"} here.\n\n`,
     ).join("");
     const { paragraph } = yield* mountPreview(linked);
     paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]")?.focus();

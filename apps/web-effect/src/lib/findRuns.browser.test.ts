@@ -60,3 +60,13 @@ it("reads collapsed spaces as shown for file find and highlights the original te
   );
   element.remove();
 });
+
+it("finds a descriptive file link by its label, not its hidden filename, as apps/web (#53085)", () => {
+  const text = markdownFindText(
+    "[Get the `notes.ts` packet](/repo/cases.zip) and [notes.ts](/repo/notes.ts)",
+    "/repo",
+  );
+  expect(countThreadSearchOccurrences(text, "packet")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "cases.zip")).toBe(0);
+  expect(countThreadSearchOccurrences(text, "notes.ts")).toBe(2);
+});
