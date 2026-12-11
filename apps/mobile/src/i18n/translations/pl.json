@@ -30038,5 +30038,11 @@
   ],
   "9bf24d5402b462ce": "Zezwól",
   "3fb87663d8f8e876": "Odmów",
-  "b0a959d075326d75": "Użyj wbudowanego podglądu"
+  "b0a959d075326d75": "Użyj wbudowanego podglądu",
+  "b2aac709fba8e183": [
+    "Używana przeglądarka: ",
+    [
+      "browser"
+    ]
+  ]
 }

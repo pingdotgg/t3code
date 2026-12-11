@@ -13,8 +13,9 @@ import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 /**
- * apps/mobile's ExternalBrowserCard: above the composer while an agent waits on the user's own
- * browser, for a site it wants to open there or a browser that went offline.
+ * apps/mobile's ExternalBrowserCard: above the composer while a thread uses the user's own
+ * browser, for the way back to the built-in preview, a site the agent wants to open there, or a
+ * browser that went offline.
  */
 export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const theme = useTheme();
@@ -28,7 +29,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
     previewEnvironment.externalBrowserResolveOriginApproval.permissionAtom(environmentId),
   );
   const [busy, setBusy] = useState(false);
-  if (!canOperate || (!state.offline && state.pendingApprovals.length === 0)) return null;
+  if (!canOperate) return null;
 
   const run = async (command: Promise<unknown>) => {
     setBusy(true);
@@ -45,6 +46,43 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
         input: { clientId: approval.clientId, approvalId: approval.approvalId, decision },
       }),
     );
+
+  const returnToBuiltInPreview = () =>
+    void run(
+      runAtomCommand(appAtomRegistry, previewEnvironment.externalBrowserBindThread, {
+        environmentId,
+        input: { threadId, clientId: null },
+      }),
+    );
+
+  if (!state.offline && state.pendingApprovals.length === 0) {
+    if (state.host === null) return null;
+    return (
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 14,
+          paddingTop: 4,
+          paddingBottom: 4,
+          borderWidth: 1,
+        }}
+        style={{ background: theme.card, borderColor: theme.borderSubtle, cornerRadius: 16 }}
+      >
+        <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>
+          {m(msg`Using ${{ browser: state.host.label }}`)}
+        </Text>
+        <Button
+          label={m(msg("Use built-in preview"))}
+          tone="text"
+          compact
+          disabled={busy}
+          onPress={returnToBuiltInPreview}
+        />
+      </View>
+    );
+  }
 
   return (
     <View
@@ -64,14 +102,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
             label={m(msg("Use built-in preview"))}
             compact
             disabled={busy}
-            onPress={() =>
-              void run(
-                runAtomCommand(appAtomRegistry, previewEnvironment.externalBrowserBindThread, {
-                  environmentId,
-                  input: { threadId, clientId: null },
-                }),
-              )
-            }
+            onPress={returnToBuiltInPreview}
           />
         </View>
       ) : null}

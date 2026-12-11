@@ -24564,5 +24564,11 @@
   ],
   "9bf24d5402b462ce": "Permitir",
   "3fb87663d8f8e876": "Negar",
-  "b0a959d075326d75": "Usar a prévia integrada"
+  "b0a959d075326d75": "Usar a prévia integrada",
+  "b2aac709fba8e183": [
+    "Usando ",
+    [
+      "browser"
+    ]
+  ]
 }

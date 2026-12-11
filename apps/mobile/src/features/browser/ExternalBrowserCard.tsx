@@ -11,8 +11,9 @@ import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 /**
- * Above the composer while an agent waits on the user's own browser: a site it wants to open
- * there, or a browser that went offline. Answering here keeps a phone user from stalling it.
+ * Above the composer while a thread uses the user's own browser: the way back to the built-in
+ * preview, a site the agent wants to open there, or a browser that went offline. Answering here
+ * keeps a phone user from stalling it.
  */
 export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
@@ -29,7 +30,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
     previewEnvironment.externalBrowserResolveOriginApproval,
   );
   const [busy, setBusy] = useState(false);
-  if (!canOperate || (!state.offline && state.pendingApprovals.length === 0)) return null;
+  if (!canOperate) return null;
 
   const run = async (command: Promise<unknown>) => {
     setBusy(true);
@@ -47,6 +48,27 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
       }),
     );
 
+  const returnToBuiltInPreview = () =>
+    void run(bindThread({ environmentId, input: { threadId, clientId: null } }));
+
+  if (!state.offline && state.pendingApprovals.length === 0) {
+    if (state.host === null) return null;
+    return (
+      <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-2xl border border-border-subtle bg-card py-1 pl-3.5">
+        <Text className="min-w-0 flex-1 text-sm text-foreground-muted" numberOfLines={1}>
+          {gt`Using ${{ browser: state.host.label }}`}
+        </Text>
+        <Button
+          label={gt`Use built-in preview`}
+          tone="text"
+          size="compact"
+          disabled={busy}
+          onPress={returnToBuiltInPreview}
+        />
+      </View>
+    );
+  }
+
   return (
     <View className="mx-4 mb-2 gap-3 rounded-2xl border border-warning-border bg-warning px-3.5 py-3">
       {state.offline ? (
@@ -58,9 +80,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
             label={gt`Use built-in preview`}
             size="compact"
             disabled={busy}
-            onPress={() =>
-              void run(bindThread({ environmentId, input: { threadId, clientId: null } }))
-            }
+            onPress={returnToBuiltInPreview}
           />
         </View>
       ) : null}

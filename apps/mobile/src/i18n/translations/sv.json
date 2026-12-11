@@ -24540,5 +24540,11 @@
   ],
   "9bf24d5402b462ce": "Tillåt",
   "3fb87663d8f8e876": "Neka",
-  "b0a959d075326d75": "Använd inbyggd förhandsvisning"
+  "b0a959d075326d75": "Använd inbyggd förhandsvisning",
+  "b2aac709fba8e183": [
+    "Använder ",
+    [
+      "browser"
+    ]
+  ]
 }
