@@ -239,6 +239,7 @@ function compactPartialHunkOffsets(file: FileDiffMetadata): FileDiffMetadata {
   };
 }
 
+// The byte budget counts patch text only; the parsed metadata each entry retains adds a multiple of it.
 const RENDERABLE_PATCH_CACHE_MAX_ENTRIES = 32;
 const RENDERABLE_PATCH_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 const RENDERABLE_PATCH_CACHE_MAX_ENTRY_BYTES = RENDERABLE_PATCH_CACHE_MAX_BYTES / 4;

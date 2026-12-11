@@ -71,19 +71,9 @@ export function useReviewFilePatches({
         requested,
       })
     : [];
-  const parsedEntries = queries.map(({ index, target }) => ({
-    index,
-    atom: parsedPatchAtom(JSON.stringify([theme, target])),
-  }));
-  const [patchesAtomState, setPatchesAtomState] = useState(() => ({
-    entries: parsedEntries,
-    atom: makeReviewPatchesAtom(parsedEntries),
-  }));
-  let queriedPatchesAtom = patchesAtomState.atom;
-  if (!sameParsedEntries(patchesAtomState.entries, parsedEntries)) {
-    queriedPatchesAtom = makeReviewPatchesAtom(parsedEntries);
-    setPatchesAtomState({ entries: parsedEntries, atom: queriedPatchesAtom });
-  }
+  const queriedPatchesAtom = reviewPatchesAtom(
+    JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
+  );
   const livePatches = useAtomValue(queriedPatchesAtom);
   const [retainedPatches, setRetainedPatches] = useState<{
     readonly scope: string;
@@ -266,52 +256,23 @@ const parsedPatchAtom = Atom.family((key: string) => {
       });
       if (patch?.kind === "files" && patch.files.length === 1 && source.files?.length === 1) {
         const stat = source.files[0]!;
-        const currentFile = patch.files[0]!;
-        if (
-          currentFile.name !== stat.path ||
-          (currentFile.prevName ?? null) !== stat.previousPath
-        ) {
-          const file = { ...currentFile, name: stat.path };
-          if (stat.previousPath !== null) file.prevName = stat.previousPath;
-          else delete file.prevName;
-          patch = { ...patch, files: [file] };
-        }
+        const file = { ...patch.files[0]!, name: stat.path };
+        if (stat.previousPath !== null) file.prevName = stat.previousPath;
+        else delete file.prevName;
+        patch = { ...patch, files: [file] };
       }
       return { source, patch };
     }),
   );
 });
 
-type ParsedPatchAtom = ReturnType<typeof parsedPatchAtom>;
-type ParsedPatchResult = Atom.Type<ParsedPatchAtom>;
-interface ReviewPatchesEntry {
-  readonly index: number;
-  readonly atom: ParsedPatchAtom;
-}
-
-const EMPTY_REVIEW_PATCHES_ATOM: Atom.Atom<Map<number, ParsedPatchResult>> = Atom.make(
-  new Map<number, ParsedPatchResult>(),
-);
-
-function makeReviewPatchesAtom(
-  entries: ReadonlyArray<ReviewPatchesEntry>,
-): Atom.Atom<Map<number, ParsedPatchResult>> {
-  if (entries.length === 0) return EMPTY_REVIEW_PATCHES_ATOM;
-  return Atom.make((get) => new Map(entries.map(({ index, atom }) => [index, get(atom)])));
-}
-
-function sameParsedEntries(
-  previous: ReadonlyArray<ReviewPatchesEntry>,
-  next: ReadonlyArray<ReviewPatchesEntry>,
-): boolean {
-  if (previous.length !== next.length) return false;
-  for (let index = 0; index < previous.length; index += 1) {
-    if (
-      previous[index]!.index !== next[index]!.index ||
-      previous[index]!.atom !== next[index]!.atom
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
+const reviewPatchesAtom = Atom.family((key: string) => {
+  const [theme, entries] = JSON.parse(key) as [
+    "light" | "dark",
+    ReadonlyArray<readonly [number, ReviewPatchTarget]>,
+  ];
+  const parsed = entries.map(
+    ([index, target]) => [index, parsedPatchAtom(JSON.stringify([theme, target]))] as const,
+  );
+  return Atom.make((get) => new Map(parsed.map(([index, atom]) => [index, get(atom)])));
+});
