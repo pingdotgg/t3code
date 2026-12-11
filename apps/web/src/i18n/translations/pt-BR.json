@@ -15835,16 +15835,16 @@
   "e15dec65e9af7991": "Nenhuma thread arquivada",
   "d0091af66f464127": "Verificando os ambientes conectados.",
   "733f2678bd120c7e": "As threads arquivadas aparecerão aqui.",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "Arquivada ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Criada ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -18810,6 +18810,7 @@
   "a844a27ea5562bea": "O agrupamento executa o payload mais recente uma vez quando a janela iniciada pela primeira entrega fecha. Chaves vazias executam normalmente.",
   "3251afd79525a3fd": "Exigir assinatura",
   "c44384bc2871dca0": "Rejeita requisições sem uma assinatura HMAC-SHA256 válida do corpo.",
+  "b2c855fe7aff25cf": "Executar em",
   "aceef99b454c3fd2": "Executar às",
   "06c1387ed52a09c7": "em",
   "c252355a8f2e8f2d": "Executar a cada",
@@ -22004,7 +22005,7 @@
     }
   ],
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
-  "87f5d0c61b335f38": "Veja o uso no ChatGPT com sua conta conectada.",
+  "2bebb2c9c65ced7b": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",

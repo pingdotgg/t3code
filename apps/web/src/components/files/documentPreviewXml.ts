@@ -67,9 +67,8 @@ export function parseXml(source: string): XmlNode {
   try {
     ordered = parser.parse(source) as OrderedXml[];
   } catch (cause) {
-    if (cause instanceof Error && cause.message === "Maximum nested tags exceeded")
-      throw new PreviewError({ code: "xml-too-deep" });
-    throw cause;
+    const deep = cause instanceof Error && cause.message === "Maximum nested tags exceeded";
+    throw new PreviewError({ code: deep ? "xml-too-deep" : "xml-invalid" });
   }
   let count = 0;
   function convert(
