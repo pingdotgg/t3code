@@ -105,6 +105,7 @@ const client = McpSchema.McpServerClient.of({
 const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(PreviewAutomationBroker.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -389,6 +390,32 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
         type: "image",
         mimeType: "image/png",
         data: new Uint8Array(Buffer.from(capped, "base64")),
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a browser that withholds the picture still answers with what it read", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveSnapshots("mcp-withheld-client", {
+        ...snapshotResult,
+        screenshot: { width: 10, height: 5 },
+      });
+
+      const snapshot = yield* callSnapshot({
+        tabId: alternateTabId,
+        save: true,
+        includeImage: true,
+      });
+
+      expect(snapshot.isError).toBe(false);
+      expect(snapshot.structuredContent).toMatchObject({ visibleText: "Example" });
+      expect(snapshot.structuredContent).not.toHaveProperty("screenshotPath");
+      expect(snapshot.content.map((content) => content.type)).not.toContain("image");
+      expect(snapshot.content.at(-1)).toMatchObject({
+        type: "text",
+        text: expect.stringContaining("No picture included"),
       });
     }),
   ).pipe(Effect.provide(layerTest)),

@@ -22,10 +22,15 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { PreviewBrowserRootError } from "../preview/PreviewBrowserHost.ts";
+import * as ServerConfig from "../config.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 
 const makeBroker = PreviewAutomationBroker.make.pipe(
-  Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Effect.provide(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-broker-test-" }).pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
 );
 
 const scope = {

@@ -141,6 +141,18 @@ export const PreviewAutomationStatus = Schema.Struct({
       }),
     ),
   ),
+  /** The user's own connected browsers; `clientId` is the `browserHostId` for `preview_open`. */
+  externalHosts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        clientId: TrimmedNonEmptyString,
+        label: Schema.String,
+        browserName: Schema.String,
+        os: Schema.String,
+        loopbackShared: Schema.Boolean,
+      }),
+    ),
+  ),
   profiles: Schema.optional(Schema.Array(PreviewAutomationProfile)),
   defaultProfileId: Schema.optional(BrowserProfileId),
 });
@@ -176,6 +188,10 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   ),
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description: PROFILE_GUIDANCE,
+  }),
+  browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
+    description:
+      "A `clientId` from `preview_status.externalHosts`: open in that browser of the user's. \"builtin\": T3's own preview. The thread keeps the choice.",
   }),
 }).check(
   Schema.makeFilter(
@@ -636,6 +652,8 @@ export const PreviewAutomationRequest = Schema.Struct({
   tabIdExplicit: Schema.optional(Schema.Boolean),
   /** Supplied by the broker from authenticated scope, never from tool input. */
   agentSessionId: Schema.optional(Schema.String),
+  /** Sent to external browsers only: a full-access thread reaches new sites without asking. */
+  autoAllowOrigins: Schema.optional(Schema.Boolean),
   operation: PreviewAutomationOperation,
   input: Schema.Unknown,
   timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),

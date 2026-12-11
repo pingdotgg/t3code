@@ -248,6 +248,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.previewReportProfiles]: AuthPreviewOperateScope,
   [WS_METHODS.previewReportStatus]: AuthPreviewOperateScope,
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+  [WS_METHODS.externalBrowserBindThread]: AuthPreviewOperateScope,
+  [WS_METHODS.externalBrowserResolveOriginApproval]: AuthPreviewOperateScope,
+  // Tab titles, URLs and session ids of the user's own browser are not for a read-only client.
+  [WS_METHODS.subscribeExternalBrowserEvents]: AuthPreviewOperateScope,
   [WS_METHODS.subscribePreviewEvents]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeHtmlPreviewTheme]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeDiscoveredLocalServers]: AuthOrchestrationReadScope,
