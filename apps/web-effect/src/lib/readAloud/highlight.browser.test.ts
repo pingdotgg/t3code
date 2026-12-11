@@ -123,6 +123,33 @@ it("highlights each paragraph of a loose list item and a quote under a tight one
   element.remove();
 });
 
+it("keeps a tight list item's highlight off its sublist and finds a quote's words in an item that opens with one, as apps/web (#53489)", async () => {
+  const { controller, words } = wordsController();
+  const highlight = createReadAloudHighlight(controller);
+  const markdown =
+    "Sources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
+  const element = mountReply(renderWordsHtml(markdown));
+  const unregister = highlight.root("reply", element);
+  void controller.start("reply", markdown, settings);
+  await expect.poll(() => controller.getSnapshot().status).toBe("playing");
+  const spoken = readAloudText(markdown, true);
+  // A link spoken by name shows no "on" or "GitHub"; the sublist under it must not take them.
+  const on = spoken.indexOf("on GitHub");
+  words.emit({ start: on, end: on + 2 });
+  expect(painted("t3-read-aloud-block").map((block) => block.trim())).toEqual([
+    "See https://github.com/pingdotgg/t3code",
+  ]);
+  expect(painted("t3-read-aloud-word")).toEqual([]);
+  // An item that starts with a quote shows no words of its own; the quote's are found.
+  const alpha = spoken.indexOf("alpha");
+  words.emit({ start: alpha, end: alpha + 5 });
+  expect(painted("t3-read-aloud-block")).toEqual(["Quoted alpha words."]);
+  expect(painted("t3-read-aloud-word")).toEqual(["alpha"]);
+  controller.stop();
+  unregister();
+  element.remove();
+});
+
 it("skips footnote marks, back links and the hidden Footnotes heading, as apps/web (#53182, #53303)", async () => {
   const { controller, words } = wordsController();
   const highlight = createReadAloudHighlight(controller);
