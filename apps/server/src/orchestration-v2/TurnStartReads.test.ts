@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { toolOutputImageAttachmentId } from "../attachmentStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -475,12 +476,32 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
-      assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
-        "answer-document",
-        "answer-image",
-        "attachment:old",
-        "message-file",
-        recordingId,
-      ]);
+      const imageId = toolOutputImageAttachmentId(threadId, new Uint8Array([1, 2, 3]), ".png")!;
+      yield* store.apply({
+        id: EventId.make("attachment:tool-image-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:tool-image"),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__html_preview",
+          input: {},
+          output: { content: [{ type: "image", mimeType: "image/png", attachmentId: imageId }] },
+        },
+      });
+      assert.deepEqual(
+        (yield* store.getThreadAttachmentIds(threadId)).toSorted(),
+        [
+          "answer-document",
+          "answer-image",
+          "attachment:old",
+          "message-file",
+          recordingId,
+          imageId,
+        ].toSorted(),
+      );
     }).pipe(Effect.provide(layerDatabase)),
 );

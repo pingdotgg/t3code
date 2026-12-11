@@ -2977,7 +2977,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       ).pipe(Layer.provide(database));
       const eventSink = EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database)));
       const git = GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "agy-steer-ingest-" })),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "agy-steer-ingest-" })),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
       const instances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({

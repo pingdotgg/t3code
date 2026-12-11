@@ -30,6 +30,7 @@ import { vi } from "vite-plus/test";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { toolOutputImageAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -115,6 +116,28 @@ const oversizedScreenshotItem = {
   },
 };
 
+const storedScreenshotAttachmentId = toolOutputImageAttachmentId(
+  screenshotItem.threadId,
+  screenshotPng,
+  ".png",
+)!;
+// A stored row can carry any id a provider put in its image block.
+const foreignAttachmentId = toolOutputImageAttachmentId("thread-2", screenshotPng, ".png")!;
+const storedScreenshotItem = {
+  ...screenshotItem,
+  id: TurnItemId.make("tool-screenshot-stored"),
+  output: {
+    content: [{ type: "image", mimeType: "image/png", attachmentId: storedScreenshotAttachmentId }],
+  },
+};
+const foreignScreenshotItem = {
+  ...screenshotItem,
+  id: TurnItemId.make("tool-screenshot-foreign"),
+  output: {
+    content: [{ type: "image", mimeType: "image/png", attachmentId: foreignAttachmentId }],
+  },
+};
+
 const gitHubMedia = sourceControlDefinitions.mediaUrl(
   "https://raw.githubusercontent.com/owner/repo/main/shot.png",
 )!.definition;
@@ -147,11 +170,9 @@ const layerTest = Layer.mergeAll(
   Layer.mock(Orchestrator.OrchestratorV2)({
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
-        itemId === screenshotItem.id
-          ? screenshotItem
-          : itemId === oversizedScreenshotItem.id
-            ? oversizedScreenshotItem
-            : null,
+        [screenshotItem, oversizedScreenshotItem, storedScreenshotItem, foreignScreenshotItem].find(
+          (item) => item.id === itemId,
+        ) ?? null,
       ),
   }),
   layerConfig,
@@ -184,31 +205,44 @@ describe("AssetAccess", () => {
     );
   });
 
-  it.effect("serves an image a tool returned inline from the stored item", () =>
+  it.effect("serves an image a tool returned from the stored item or its attachment file", () =>
     Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      for (const attachmentId of [storedScreenshotAttachmentId, foreignAttachmentId]) {
+        yield* fs.writeFile(path.join(config.attachmentsDir, `${attachmentId}.png`), screenshotPng);
+      }
       const resource = {
         _tag: "tool-output-image" as const,
         threadId: screenshotItem.threadId,
         itemId: screenshotItem.id,
         index: 0,
       };
-      const result = yield* issueAssetUrl({ resource });
-      expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separator = suffix.indexOf("/");
-      expect(yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1))).toEqual({
-        kind: "bytes",
-        mimeType: "image/png",
-        bytes: Buffer.from(screenshotPng),
-      });
+      for (const itemId of [screenshotItem.id, storedScreenshotItem.id]) {
+        const result = yield* issueAssetUrl({ resource: { ...resource, itemId } });
+        expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
+        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const separator = suffix.indexOf("/");
+        expect(
+          yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1)),
+        ).toEqual({
+          kind: "bytes",
+          mimeType: "image/png",
+          bytes: Buffer.from(screenshotPng),
+        });
+      }
       const missing = yield* issueAssetUrl({ resource: { ...resource, index: 1 } }).pipe(
         Effect.flip,
       );
       expect(missing._tag).toBe("AssetWorkspaceAssetNotFoundError");
-      const oversized = yield* issueAssetUrl({
-        resource: { ...resource, itemId: oversizedScreenshotItem.id },
-      }).pipe(Effect.flip);
-      expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      for (const itemId of [oversizedScreenshotItem.id, foreignScreenshotItem.id]) {
+        const unserved = yield* issueAssetUrl({ resource: { ...resource, itemId } }).pipe(
+          Effect.flip,
+        );
+        expect(unserved._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 

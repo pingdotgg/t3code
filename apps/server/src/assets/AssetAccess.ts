@@ -51,7 +51,12 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import {
+  parseAttachmentFileExtension,
+  resolveAttachmentPathById,
+  toolOutputImageAttachmentId,
+} from "../attachmentStore.ts";
+import { inferImageExtension } from "../imageMime.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -282,6 +287,20 @@ const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(functio
   const item = yield* orchestrator.getTurnItem(input);
   const image =
     item?.type === "dynamic_tool" ? toolOutputImages(item.output)[input.index] : undefined;
+  if (item !== null && image?.attachmentId !== undefined) {
+    const config = yield* ServerConfig.ServerConfig;
+    const filePath = resolveAttachmentPathById({
+      attachmentsDir: config.attachmentsDir,
+      attachmentId: image.attachmentId,
+    });
+    if (filePath === null) return null;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const bytes = yield* fileSystem.readFile(filePath);
+    const extension = inferImageExtension({ mimeType: image.mimeType });
+    return toolOutputImageAttachmentId(item.threadId, bytes, extension) === image.attachmentId
+      ? { mimeType: image.mimeType, bytes }
+      : null;
+  }
   return image?.data === undefined || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH
     ? null
     : { mimeType: image.mimeType, bytes: Buffer.from(image.data, "base64") };
