@@ -125,8 +125,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       order.withPermit,
     );
   const read = update((stored) => stored);
-  // Another tab's change arrives only through storage; the next shell status would be too late.
-  yield* Stream.runForEach(store.changes, () => Effect.ignore(read)).pipe(Effect.forkScoped);
   const shellState = (environmentId: EnvironmentId) =>
     input.shells
       .changes(environmentId)
@@ -159,7 +157,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   // Untraced: it runs on every shell status of every environment, mostly to read an empty store,
   // and a traced call captures a stack each time.
   const replayOnce = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
-    for (const entry of yield* read) {
+    const pending = yield* read;
+    replayed.set(environmentId, new Set(pending.map((entry) => entry.commandId)));
+    for (const entry of pending) {
       if (entry.environmentId !== environmentId) continue;
       const find = (rows: OrchestrationV2ThreadFamily | null | undefined) =>
         rows?.threads.find((candidate) => candidate.id === entry.threadId);
@@ -198,26 +198,70 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   });
   const replay = (environmentId: EnvironmentId) =>
     replayOnce(environmentId).pipe(Effect.repeat({ while: (again) => again }), Effect.asVoid);
+  const logFailure = <E>(sync: Effect.Effect<void, E>) =>
+    Stream.fromEffect(
+      sync.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Queued thread changes could not sync", cause),
+        ),
+      ),
+    );
+  // Bumped to restart an environment's live replay.
+  const replayRestarts = new Map<EnvironmentId, SubscriptionRef.SubscriptionRef<number>>();
   // Restarted on each shell status, which stops a replay when the shell is no longer synchronized
   // and so keeps one replay per environment. Any other status only loads what is stored.
   const syncs = yield* RcMap.make({
-    lookup: (environmentId: EnvironmentId) =>
-      input.shells.changes(environmentId).pipe(
+    lookup: Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+      const restarts = yield* SubscriptionRef.make(0);
+      replayRestarts.set(environmentId, restarts);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          replayRestarts.delete(environmentId);
+          replayed.delete(environmentId);
+        }),
+      );
+      return yield* input.shells.changes(environmentId).pipe(
         Stream.map((state) => state.status),
         Stream.changesWith((a, b) => a === b),
         Stream.switchMap((status) =>
-          Stream.fromEffect(
-            (status === "live" ? replay(environmentId) : Effect.asVoid(read)).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Queued thread changes could not sync", cause),
+          status === "live"
+            ? SubscriptionRef.changes(restarts).pipe(
+                Stream.switchMap(() => logFailure(replay(environmentId))),
+              )
+            : logFailure(
+                Effect.suspend(() => {
+                  replayed.delete(environmentId);
+                  return Effect.asVoid(read);
+                }),
               ),
-            ),
-          ),
         ),
         Stream.runDrain,
         Effect.forkScoped,
-      ),
+      );
+    }),
   });
+  // Another tab's change arrives only through storage; the next shell status would be too late.
+  yield* Stream.runForEach(store.changes, () =>
+    read.pipe(
+      Effect.flatMap((stored) =>
+        Effect.forEach(
+          new Set(
+            stored
+              .filter((entry) => replayed.get(entry.environmentId)?.has(entry.commandId) === false)
+              .map((entry) => entry.environmentId),
+          ),
+          (environmentId) => {
+            const restarts = replayRestarts.get(environmentId);
+            return restarts === undefined
+              ? Effect.void
+              : SubscriptionRef.update(restarts, (count) => count + 1);
+          },
+          { discard: true },
+        ),
+      ),
+      Effect.ignore,
+    ),
+  ).pipe(Effect.forkScoped);
 
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (
     environmentId: EnvironmentId,
