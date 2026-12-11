@@ -9,7 +9,7 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Regressions: Steering & Stop Safety", () => {
   const story = Story.make({ name: "steering-stop-regressions" });
 
-  it.effect("refuses a steer after Stop so a stopped run is never resurrected", () => {
+  it.effect("[PR #16926] refuses a steer after Stop so a stopped run is never resurrected", () => {
     const t1 = Thread.ref("no-steer-after-stop");
     return story(
       Story.runningTurn(t1, "first"),
@@ -26,27 +26,30 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect("refuses an agent steer into a turn waiting on a live user question", () => {
-    const t1 = Thread.ref("no-agent-steer-on-question");
-    return story(
-      Story.runningTurn(t1, "ask user"),
-      Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
+  it.effect(
+    "[PR #52085] refuses an agent steer into a turn waiting on a live user question",
+    () => {
+      const t1 = Thread.ref("no-agent-steer-on-question");
+      return story(
+        Story.runningTurn(t1, "ask user"),
+        Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
 
-      Story.when(
-        Thread.steer(t1, "agent nudge", {
-          createdBy: "agent",
-          creationSource: "mcp",
-        }),
-      ),
-      Story.rejected("OrchestratorSteerBlockedByQuestionError"),
+        Story.when(
+          Thread.steer(t1, "agent nudge", {
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.rejected("OrchestratorSteerBlockedByQuestionError"),
 
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed"]),
-    );
-  });
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+      );
+    },
+  );
 
   it.effect(
-    "starts a restart_active as a fresh run when the target turn finishes before interrupt",
+    "[#32891] starts a restart_active as a fresh run when the target turn finishes before interrupt",
     () => {
       const t1 = Thread.ref("restart-missed-turn");
       return story(
@@ -63,7 +66,7 @@ describe("Regressions: Steering & Stop Safety", () => {
   );
 
   it.effect(
-    "queues a plain send behind a stopped queue and releases the hold without dropping items",
+    "[PR #16926] queues a plain send behind a stopped queue and releases the hold without dropping items",
     () => {
       const t1 = Thread.ref("plain-send-releases-stopped-queue");
       return story(

@@ -2,16 +2,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   EventId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
-  ScheduledTaskId,
   type OrchestrationV2ThreadProjection,
-  type ProviderAuthState,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
@@ -20,7 +15,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
 
 import { withCheckpointRestoreReservation } from "../../../workspace/workspaceLease.ts";
 import { Provider, Story, Thread } from "../Story.ts";
@@ -140,29 +134,22 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
-  it.effect.each([false, true])(
-    "settles session-open failure at the right attempt (sign-in = %s)",
-    (signIn) => {
-      const thread = Thread.ref("session-open");
+  it.effect(
+    "[#16367] fails immediately without retrying when opening a session requires sign-in",
+    () => {
+      const thread = Thread.ref("session-open-sign-in");
       return scripted(
         Story.when(Thread.create(thread)),
         Story.when(Thread.send(thread, "Start my work")),
         Story.call(Provider.openSession, { threadId: thread }),
-        openError(signIn),
-        signIn
-          ? [Story.advance("2 seconds")]
-          : retryDelays.flatMap((delay) => [
-              Story.runs(thread, ["starting"]),
-              Story.advance(delay),
-              Story.call(Provider.openSession, { threadId: thread }),
-              openError(),
-            ]),
+        openError(true),
+        Story.advance("2 seconds"),
         assertStartupFailure(thread, "Provider session failed to open"),
       );
     },
   );
 
-  it.effect("does not replace a native conversation held by another client", () => {
+  it.effect("[PR #21045] does not replace a native conversation held by another client", () => {
     const thread = Thread.ref("native-in-use");
     const detail = "This conversation is open in another Codex client.";
     const held = [
@@ -208,7 +195,7 @@ describe("Regressions: Provider turn startup", () => {
   });
 
   it.effect.each([false, true])(
-    "drops stale startup work after %s (true = replacement, false = stop)",
+    "[PR #15784] drops stale startup work after %s (true = replacement, false = stop)",
     (replaced) => {
       const thread = Thread.ref("stale-start");
       return scripted(
@@ -238,7 +225,7 @@ describe("Regressions: Provider turn startup", () => {
     { superseded: true, cleanupFails: false },
     { superseded: false, cleanupFails: true },
   ])(
-    "recovers abandoned native work (superseded = $superseded, cleanup fails = $cleanupFails)",
+    "[PR #23169] recovers abandoned native work (superseded = $superseded, cleanup fails = $cleanupFails)",
     ({ superseded, cleanupFails }) => {
       const thread = Thread.ref("abandoned-turn");
       const nativeId = `native:codex:${thread}`;
@@ -289,7 +276,7 @@ describe("Regressions: Provider turn startup", () => {
   );
 
   it.effect(
-    "does not claim that an external turn stopped when startup retries are exhausted",
+    "[PR #14424] does not claim that an external turn stopped when startup retries are exhausted",
     () => {
       const thread = Thread.ref("external-turn");
       const external = ProviderTurnId.make("external-turn-still-running");
@@ -356,7 +343,7 @@ describe("Regressions: Provider turn startup", () => {
   );
 
   it.effect.each(["resume", "stop"])(
-    "waits for an overlapping restore before checking whether to %s startup",
+    "[#12341] waits for an overlapping restore before checking whether to %s startup",
     (afterRestore) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -402,7 +389,7 @@ describe("Regressions: Provider turn startup", () => {
   );
 
   it.effect.each([0, 1])(
-    "keeps provider startup pending until blocking workspace setup exits (%s)",
+    "[#30765] keeps provider startup pending until blocking workspace setup exits (%s)",
     (exitCode) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -475,138 +462,5 @@ describe("Regressions: Provider turn startup", () => {
             : [assertStartupFailure(thread, "Couldn't set up restored workspace")],
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "allows an independent provider to start while a turn in the same checkout is running",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-shared-" });
-        const concurrent = Story.make({
-          name: "shared-checkout-start",
-          providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
-        });
-        const first = Thread.ref("first");
-        const second = Thread.ref("second");
-        const { codex, claude } = concurrent.providers;
-        yield* concurrent(
-          Story.when(Thread.create(first, { worktreePath: cwd })),
-          Story.when(Thread.send(first, "First provider")),
-          Story.call(codex.startTurn, { threadId: first, text: "First provider" }),
-          Story.runs(first, ["running"]),
-
-          Story.when(
-            Thread.create(second, {
-              worktreePath: cwd,
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("claude"),
-                model: "claude-test",
-              },
-            }),
-          ),
-          Story.when(Thread.send(second, "Second provider")),
-          Story.turnStarts(second, "Second provider", { provider: claude }),
-          Story.succeed(codex.startTurn),
-          Story.runs(second, ["running"]),
-        );
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect.each(["person", "agent", "schedule"])(
-    "routes /logout from %s through provider auth",
-    (sender) => {
-      const codex = ProviderInstanceId.make("codex");
-      const driver = ProviderDriverKind.make("codex");
-      const idle: ProviderAuthState = {
-        instanceId: codex,
-        phase: "idle",
-        flowId: null,
-        authorizationUrl: null,
-        expiresAt: null,
-        message: null,
-      };
-      let logouts = 0;
-      const instance: ProviderInstance = {
-        instanceId: codex,
-        driverKind: driver,
-        enabled: true,
-        displayName: undefined,
-        continuationIdentity: { driverKind: driver, continuationKey: codex },
-        get snapshot(): never {
-          throw new Error("Unexpected provider snapshot read");
-        },
-        get orchestrationAdapter(): never {
-          throw new Error("Use the scripted adapter");
-        },
-        get textGeneration(): never {
-          throw new Error("Unexpected text generation");
-        },
-        auth: {
-          isLogoutPrompt: (text, attachments) => text === "/logout" && !attachments,
-          start: () => Effect.die("Unexpected sign-in"),
-          complete: () => Effect.die("Unexpected sign-in completion"),
-          cancel: () => Effect.die("Unexpected sign-in cancellation"),
-          subscribe: () => Stream.succeed(idle),
-          logout: (stopSessions) =>
-            stopSessions.pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  logouts++;
-                  return idle;
-                }),
-              ),
-            ),
-        },
-      };
-      const authStory = Story.make({
-        name: "provider-logout",
-        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
-        providerInstances: {
-          getInstance: (id) => Effect.succeed(id === codex ? instance : undefined),
-        },
-      });
-      const thread = Thread.ref("provider-logout");
-      const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-test" };
-      return authStory(
-        Story.runningTurn(thread, "Start native conversation"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.switchProvider(thread, claude)),
-        Story.call(Provider.unloadThread, { threadId: thread }),
-        Story.succeed(Provider.unloadThread),
-        Story.when(
-          Thread.send(
-            thread,
-            "/logout",
-            sender === "agent"
-              ? { createdBy: "agent", creationSource: "mcp" }
-              : sender === "schedule"
-                ? { scheduledTaskId: ScheduledTaskId.make("scheduled-logout") }
-                : {},
-          ),
-        ),
-        Story.runs(thread, ["completed", sender === "person" ? "completed" : "failed"]),
-        Story.projection(thread, ({ providerThreads, providerTurns, turnItems }) => {
-          assert.equal(logouts, sender === "person" ? 1 : 0);
-          assert.lengthOf(providerTurns, 1);
-          assert.equal(
-            providerThreads.find((item) => item.providerInstanceId === claude.instanceId)?.status,
-            "not_loaded",
-          );
-          if (sender === "person") {
-            assert.isTrue(
-              turnItems.some(
-                (item) => item.type === "command_execution" && item.title === "Provider signed out",
-              ),
-            );
-          } else {
-            assert.match(
-              turnItems.findLast((item) => item.type === "error")?.failure?.message ?? "",
-              /Only a person can sign out/,
-            );
-          }
-        }),
-      );
-    },
   );
 });

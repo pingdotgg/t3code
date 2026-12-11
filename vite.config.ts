@@ -130,7 +130,7 @@ export default defineConfig({
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
     env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T3_CACHED_TEST_INCLUDE: "" },
-    ...(cachedInclude ? { include: cachedInclude } : {}),
+    include: cachedInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: TEST_EXCLUDE,
     hookTimeout: 60_000,
     testTimeout: 60_000,
@@ -341,7 +341,7 @@ export default defineConfig({
     overrides: [
       {
         files: [
-          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "**/*.{test,spec,story,testkit}.{ts,tsx}",
           "**/{test,tests,testkit,testing,fixtures,integration}/**",
           "packages/provider-testing/**",
         ],
@@ -349,7 +349,7 @@ export default defineConfig({
       },
       {
         // Ban vi.mock / vi.doMock / Layer.mock in all new tests; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
-        files: ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
+        files: ["**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
         excludeFiles: legacyMockSoupAllowlist,
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
@@ -403,7 +403,7 @@ export default defineConfig({
       {
         files: [
           "packages/client-runtime/src/rpc/**",
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
       },
@@ -536,7 +536,7 @@ export default defineConfig({
         files: ["apps/web/src/**"],
         excludeFiles: [
           "apps/web/src/lib/observeResize.ts",
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-raw-resize-observer": "error" },
       },
@@ -555,7 +555,7 @@ export default defineConfig({
       {
         files: ["apps/*/src/**", "packages/*/src/**"],
         excludeFiles: [
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
           // Real user quotes stay verbatim.
@@ -625,7 +625,7 @@ export default defineConfig({
           "packages/client-runtime/src/**",
         ],
         excludeFiles: [
-          "**/*.{test,spec,bench}.{ts,tsx}",
+          "**/*.{test,spec,story,bench}.{ts,tsx}",
           "**/{test,testkit,testing,fixtures}/**",
           "**/*.test-fixtures.ts",
           "**/{test-fixtures,*TestFixtures}.ts",
@@ -666,7 +666,7 @@ export default defineConfig({
           "packages/contracts/src/**",
           "packages/shared/src/**",
         ],
-        excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
+        excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hermes-unsupported-apis": "error" },
       },
       {
@@ -681,7 +681,7 @@ export default defineConfig({
       {
         // React Compiler caches use* functions only if they call a hook.
         files: ["apps/web/src/**/*.{ts,tsx}", "apps/mobile/src/**/*.{ts,tsx}"],
-        excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
+        excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hookless-use-function": "error" },
       },
       {

@@ -27,7 +27,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   const { codex, claude } = story.providers;
 
   it.effect(
-    "falls back to a fresh session with source history when native forkThread fails",
+    "[#27709] falls back to a fresh session with source history when native forkThread fails",
     () => {
       const parent = Thread.ref("fork-fallback-parent");
       const child = Thread.ref("fork-fallback-child");
@@ -54,36 +54,39 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
-  it.effect("preserves handoff context on the next turn when the first switched turn fails", () => {
-    const t1 = Thread.ref("failed-first-handoff");
-    return story(
-      Story.runningTurn(t1, "analyze bug"),
-      Story.emit(Provider.assistantMessage(t1, "ROOT_CAUSE_XYZ")),
-      Story.emit(Provider.turnCompleted(t1)),
+  it.effect(
+    "[PR #40670] preserves handoff context on the next turn when the first switched turn fails",
+    () => {
+      const t1 = Thread.ref("failed-first-handoff");
+      return story(
+        Story.runningTurn(t1, "analyze bug"),
+        Story.emit(Provider.assistantMessage(t1, "ROOT_CAUSE_XYZ")),
+        Story.emit(Provider.turnCompleted(t1)),
 
-      Story.when(Thread.switchProvider(t1, claudeModel)),
-      Story.when(Thread.send(t1, "fix xyz")),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
+        Story.when(Thread.switchProvider(t1, claudeModel)),
+        Story.when(Thread.send(t1, "fix xyz")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
 
-      // First Claude turn fails before the provider accepts the prompt.
-      Story.call(claude.startTurn, { threadId: t1, text: /ROOT_CAUSE_XYZ[\s\S]*fix xyz/ }),
-      Story.fail(
-        claude.startTurn,
-        Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
-      ),
-      Story.runs(t1, ["completed", "failed"]),
+        // First Claude turn fails before the provider accepts the prompt.
+        Story.call(claude.startTurn, { threadId: t1, text: /ROOT_CAUSE_XYZ[\s\S]*fix xyz/ }),
+        Story.fail(
+          claude.startTurn,
+          Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(t1, ["completed", "failed"]),
 
-      // Retry on Claude still receives the Codex handoff context.
-      Story.when(Thread.send(t1, "retry fix xyz")),
-      Story.turnStarts(t1, /ROOT_CAUSE_XYZ[\s\S]*retry fix xyz/, { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed", "failed", "completed"]),
-    );
-  });
+        // Retry on Claude still receives the Codex handoff context.
+        Story.when(Thread.send(t1, "retry fix xyz")),
+        Story.turnStarts(t1, /ROOT_CAUSE_XYZ[\s\S]*retry fix xyz/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "failed", "completed"]),
+      );
+    },
+  );
 
   it.effect(
-    "does not corrupt an active run when provider.switch is sent while a turn is running",
+    "[#22748] does not corrupt an active run when provider.switch is sent while a turn is running",
     () => {
       const t1 = Thread.ref("switch-while-running");
       return story(

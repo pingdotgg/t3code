@@ -17,7 +17,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   });
 
   it.effect(
-    "holds a restart-cancelled child for its continuation's result before waking the parent",
+    "[PR #15323] holds a restart-cancelled child for its continuation's result before waking the parent",
     () => {
       const parent = Thread.ref("hold-child-parent");
       const child = Thread.ref("hold-child-worker");
@@ -44,7 +44,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect("settles a restart-cancelled child when continuation is disabled", () => {
+  it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");
     return noContinueStory(
@@ -64,7 +64,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   });
 
   it.effect(
-    "chains continuation across repeated restarts and never duplicates or cancels a completed run",
+    "[PR #27222] chains continuation across repeated restarts and never duplicates or cancels a completed run",
     () => {
       const t1 = Thread.ref("chained-restart-cont");
       return autoContinueStory(
