@@ -66,27 +66,8 @@ const fillsTemplate = (template: string, value: string) => {
     }
     return false;
   }
-
-  const capturedNames: Array<string> = [];
-  let pattern = "^";
-  let last = 0;
-  for (const match of matches) {
-    const index = match.index;
-    const name = match[1]!;
-    const fallback = match[2];
-    pattern += escapeRegExp(template.slice(last, index));
-    const seen = capturedNames.indexOf(name);
-    if (seen === -1) {
-      capturedNames.push(name);
-      pattern += "([\\s\\S]*?)";
-    } else if (fallback !== undefined) {
-      pattern += `(?:(?:\\${seen + 1})|${escapeRegExp(fallback)})`;
-    } else {
-      pattern += `(?:\\${seen + 1})`;
-    }
-    last = index + match[0].length;
-  }
-  return new RegExp(`${pattern}${escapeRegExp(template.slice(last))}$`).test(value);
+  // Too many fallback choices to try: an unmatched route is revoked, never kept.
+  return false;
 };
 
 /**

@@ -4292,11 +4292,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               (entry) => entry.id !== annotationId,
             );
             if (previewAnnotations.length === current.previewAnnotations.length) return state;
-            for (const image of current.images) {
-              if (image.id === annotationId) {
-                revokeObjectPreviewUrl(image.previewUrl);
-              }
-            }
             const nextDraft = {
               ...current,
               prompt: removeInlineContextReference(
