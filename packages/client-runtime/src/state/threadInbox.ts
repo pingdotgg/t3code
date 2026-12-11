@@ -234,6 +234,7 @@ export function createInboxReturnTracker() {
         for (const [key, state] of states) {
           if (state.pending !== null && state.pending.deadline <= at) {
             state.working = false;
+            state.workingRequestedAt = null;
             if (!state.pending.fellBack) returns.set(key, state.pending.completedAt ?? at);
             state.pending = null;
           }
@@ -316,6 +317,12 @@ export function createInboxReturnTracker() {
           !actual &&
           previous?.workingRequestedAt != null &&
           (requestedAt ?? 0) < previous.workingRequestedAt;
+        // Keep the newest run seen while working: a quiet run makes the shell show an older one.
+        const priorRequestedAt = previous?.workingRequestedAt ?? null;
+        const newestRequestedAt =
+          requestedAt === null || (priorRequestedAt !== null && priorRequestedAt > requestedAt)
+            ? priorRequestedAt
+            : requestedAt;
         const pending =
           !actual && previous?.working && !actionable && !moved && !excluded && !endedLongAgo
             ? {
@@ -335,11 +342,7 @@ export function createInboxReturnTracker() {
           placement,
           endedAt,
           orderedAt,
-          workingRequestedAt: actual
-            ? requestedAt
-            : working
-              ? (previous?.workingRequestedAt ?? null)
-              : null,
+          workingRequestedAt: working ? newestRequestedAt : null,
         });
       }
       for (const key of states.keys()) {
