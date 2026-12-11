@@ -544,8 +544,6 @@ export const ComposerModel = Schema.Struct({
   screenshots: Schema.Record(Schema.String, Schema.String),
   /** Byte keys of the draft's images, by attachment id, so a repeat is dropped. */
   imageKeys: Schema.Record(Schema.String, Schema.String),
-  /** Names given to long pastes this session, so two quick ones never share one. */
-  pastedNames: Schema.Array(Schema.String),
   uploadError: Schema.NullOr(Schema.String),
   /** A send key waiting for the editor to answer with the text it shows (`seq` matches). */
   pendingSend: Schema.NullOr(

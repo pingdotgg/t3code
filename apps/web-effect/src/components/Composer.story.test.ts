@@ -3050,3 +3050,36 @@ describe("Composer machine mentions", () => {
     assert.deepStrictEqual(s.current.model.annotations, []);
   });
 });
+
+it.effect(
+  "folded pastes start at pasted-text.txt again once their chips are removed, as apps/web (#53533)",
+  () =>
+    Effect.sync(() => {
+      const s = Story.start(ComposerNoDeps, props)
+        .shared(DraftReviewComments, [])
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("settings").keepPending("catalog").keepPending("notices");
+      const paste = () => {
+        s.send(
+          ComposerMessage.PastedLongText({
+            text: "x".repeat(40_000),
+            selection: { start: 0, end: 0 },
+          }),
+        );
+        for (const pending of s.current.pending) s.keepPending(pending.command);
+      };
+      const names = () => s.model.pending.map((entry) => entry.file.name);
+      paste();
+      paste();
+      assert.deepStrictEqual(names(), ["pasted-text.txt", "pasted-text-2.txt"]);
+      for (const entry of s.model.pending) {
+        s.send(ComposerMessage.RemovedPendingAttachment({ id: entry.id }));
+        for (const pending of s.current.pending) s.keepPending(pending.command);
+      }
+      paste();
+      assert.deepStrictEqual(names(), ["pasted-text.txt"]);
+    }),
+);

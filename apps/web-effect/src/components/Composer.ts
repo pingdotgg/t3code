@@ -5672,21 +5672,27 @@ const attachLongPaste = (
   text: string,
   selection: { readonly start: number; readonly end: number },
 ) => {
-  // apps/web reserves each name, so two quick pastes never share one.
-  const name = nextPastedTextFileName([
-    ...$.model.pastedNames,
-    ...$.model.attachments.map((a) => a.name),
-    ...$.model.pending.map((entry) => entry.file.name),
-  ]);
-  const file = new File([text], name, { type: "text/plain;charset=utf-8" });
   const target = intakeTarget($);
   if (target === "refused") return $.model;
   if (target === "question refused") return questionRefusedFiles($, m);
-  if (target !== "draft") {
-    return attachToQuestion($, m, questionTargetOf(target), [file]).evolve({
-      pastedNames: [...$.model.pastedNames, name],
-    });
-  }
+  // apps/web names a paste from the files its draft holds now, so a removed or sent chip's name
+  // is free again.
+  const question = target === "draft" ? null : questionTargetOf(target);
+  const name = nextPastedTextFileName(
+    question === null
+      ? [
+          ...$.model.attachments.map((a) => a.name),
+          ...$.model.pending.map((entry) => entry.file.name),
+        ]
+      : $.model.questionAttachments
+          .filter(
+            (entry) =>
+              entry.requestId === question.requestId && entry.questionId === question.questionId,
+          )
+          .map((entry) => entry.file.name),
+  );
+  const file = new File([text], name, { type: "text/plain;charset=utf-8" });
+  if (question !== null) return attachToQuestion($, m, question, [file]);
   const cleared = replaceRange($.model.draft, selection.start, selection.end, "");
   const { fields, uploads } = intake($, m, [file], {
     pastedText: true,
@@ -5697,7 +5703,7 @@ const attachLongPaste = (
     selection.start === selection.end
       ? $.evolve({ cursor: selection.start })
       : writeDraft($, cleared.text, cleared.cursor);
-  return step.evolve({ ...fields, pastedNames: [...$.model.pastedNames, name] }).run(...uploads);
+  return step.evolve(fields).run(...uploads);
 };
 
 const PASTED_ATTACHMENT_FAILURES = {
@@ -7798,7 +7804,6 @@ export const ComposerNoDeps = ComposerDef.make({
       reattach: saved?.files ?? [],
       screenshots: {},
       imageKeys: {},
-      pastedNames: [],
       uploadError: null,
       snapShotLandings: [],
       pendingSend: null,
