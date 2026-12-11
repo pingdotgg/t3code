@@ -19450,6 +19450,8 @@
       }
     ]
   ],
+  "22061727f95c9104": "Script de contrôle",
+  "fd57ce952a2aa416": "facultatif",
   "663236966ce34e4c": "Enregistrer la tâche",
   "732147fca729ea83": "Créer la tâche",
   "5baf27d764acc26d": "N’exécute que si tous les filtres correspondent. Les autres requêtes sont journalisées comme filtrées. Séparez les valeurs « fait partie de » par des virgules ; une valeur ne peut pas contenir de virgule.",
@@ -19503,6 +19505,7 @@
   "aceef99b454c3fd2": "Exécuter à",
   "06c1387ed52a09c7": "le",
   "c252355a8f2e8f2d": "Exécuter toutes les",
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "a64cd4ce499fb678": "Activé",
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "78f1a93496fc08c7": "Ce paramètre s’applique à tout l’environnement et ne peut pas être remplacé par un projet.",

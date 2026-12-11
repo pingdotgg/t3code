@@ -19374,6 +19374,8 @@
       }
     ]
   ],
+  "22061727f95c9104": "Script de verificação",
+  "fd57ce952a2aa416": "opcional",
   "663236966ce34e4c": "Salvar tarefa",
   "732147fca729ea83": "Criar tarefa",
   "5baf27d764acc26d": "Executa só quando todos os filtros correspondem. As outras requisições são registradas como filtradas. Separe os valores de “é um de” com vírgulas; um valor não pode conter vírgula.",
@@ -19427,6 +19429,7 @@
   "aceef99b454c3fd2": "Executar às",
   "06c1387ed52a09c7": "em",
   "c252355a8f2e8f2d": "Executar a cada",
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "a64cd4ce499fb678": "Ativado",
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "78f1a93496fc08c7": "Esta configuração vale para o ambiente inteiro e não pode ser substituída por um projeto.",

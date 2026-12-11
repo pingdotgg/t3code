@@ -19119,6 +19119,8 @@
       }
     ]
   ],
+  "22061727f95c9104": "Gate script",
+  "fd57ce952a2aa416": "optional",
   "663236966ce34e4c": "Save task",
   "732147fca729ea83": "Create task",
   "5baf27d764acc26d": "Run only when every filter matches. Other requests are logged as filtered. Separate “is one of” values with commas; a value can't contain a comma.",
@@ -19172,6 +19174,7 @@
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "a64cd4ce499fb678": "Enabled",
   "a8fad08ceff4e04f": "Disabled tasks stay saved but do not run.",
   "78f1a93496fc08c7": "This setting is environment-wide and cannot be overridden by a project.",

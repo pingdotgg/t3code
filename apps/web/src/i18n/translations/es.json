@@ -19350,6 +19350,8 @@
       }
     ]
   ],
+  "22061727f95c9104": "Script de control",
+  "fd57ce952a2aa416": "opcional",
   "663236966ce34e4c": "Guardar tarea",
   "732147fca729ea83": "Crear tarea",
   "5baf27d764acc26d": "Se ejecuta solo cuando coinciden todos los filtros. Las demás solicitudes se registran como filtradas. Separa los valores de «es uno de» con comas; un valor no puede contener una coma.",
@@ -19403,6 +19405,7 @@
   "aceef99b454c3fd2": "Ejecutar a las",
   "06c1387ed52a09c7": "los",
   "c252355a8f2e8f2d": "Ejecutar cada",
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "a64cd4ce499fb678": "Activado",
   "a8fad08ceff4e04f": "Las tareas desactivadas siguen guardadas, pero no se ejecutan.",
   "78f1a93496fc08c7": "Este ajuste afecta a todo el entorno y un proyecto no puede anularlo.",
