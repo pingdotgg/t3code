@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off - A standalone check, run by hand.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers -- A standalone check, run by hand.
 // Talks to a host through its tunnel database the way a client will, to check the host side alone:
 //   node scripts/probe.ts <path to the host's spacetime-tunnel.json>
 import * as NodeFS from "node:fs";

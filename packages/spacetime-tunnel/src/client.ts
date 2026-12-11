@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - Stands in for the platform's fetch and WebSocket.
+// oxlint-disable effecttsgo/global-fetch -- Stands in for the platform's fetch and WebSocket.
 import * as Schema from "effect/Schema";
 
 import type { DbConnection } from "./bindings/index.ts";

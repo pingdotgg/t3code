@@ -11,6 +11,7 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import {
   DpopFailureReason,
   EnvironmentId,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -623,6 +624,33 @@ export class RelayAgentActivityPublishProofInvalidError extends Schema.TaggedErr
   }
 }
 
+export class RelayAgentActivityPublishRateLimitedError extends Schema.TaggedError<RelayAgentActivityPublishRateLimitedError>()(
+  "RelayAgentActivityPublishRateLimitedError",
+  {
+    code: Schema.Literal("agent_activity_publish_rate_limited"),
+    retryAfterSeconds: PositiveInt,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 429 },
+) {
+  override get message(): string {
+    return "Too many agent activity publishes for this environment";
+  }
+}
+
+export class RelayMobileDeviceNotRegisteredError extends Schema.TaggedError<RelayMobileDeviceNotRegisteredError>()(
+  "RelayMobileDeviceNotRegisteredError",
+  {
+    code: Schema.Literal("mobile_device_not_registered"),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 404 },
+) {
+  override get message(): string {
+    return "Relay has no registration for this mobile device";
+  }
+}
+
 export class RelayInternalError extends Schema.TaggedError<RelayInternalError>()(
   "RelayInternalError",
   {
@@ -649,6 +677,7 @@ export const RelayProtectedError = Schema.Union([
   RelayEnvironmentLinkLimitExceededError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayHostRequestInvalidError,
   RelayHostRequestNotFoundError,
   RelayHostRequestConflictError,
@@ -690,6 +719,7 @@ const RelayAgentActivityPublishErrors = [
   RelayAuthInvalidError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayInternalError,
 ] as const;
 
@@ -1089,7 +1119,7 @@ export const RelayRegisterLiveActivityEndpoint = HttpApiEndpoint.post(
     headers: RelayDpopRequestHeaders,
     payload: RelayLiveActivityRegistrationRequest,
     success: RelayOkResponse,
-    error: RelayAuthAndInternalErrors,
+    error: [RelayAuthInvalidError, RelayMobileDeviceNotRegisteredError, RelayInternalError],
   },
 ).annotate(OpenApi.Summary, "Register a Live Activity push token");
 

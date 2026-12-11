@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A build-time code generation script.
+// oxlint-disable effecttsgo/node-builtin-import -- A build-time code generation script.
 // The server runs TypeScript directly under Node, which needs explicit .ts imports.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";

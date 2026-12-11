@@ -232,6 +232,7 @@ export const layer = Layer.effect(
       Effect.tapCause((cause) =>
         Effect.logWarning("Spacetime connector stopped; retrying", { cause }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the control channel must come back after any drop; the capped backoff runs until the connector is stopped or replaced
       Effect.retry(reconnectBackoff),
       Effect.provide(services),
     );

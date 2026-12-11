@@ -33,10 +33,22 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   const labels = markdownFootnoteLabels(body);
   if (labels.length === 0) return segments;
   const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
+  const definitions = markdownReferenceDefinitions(body);
+  const leading = definitions.length > 0 ? definitions.join("\n").length + 2 : 0;
+  // GitHub reads a cell's text as Markdown only after a blank line; before one it is raw HTML.
+  const readAsMarkdown = (cell: BodySegment) =>
+    cell.kind !== "markdown" ||
+    /\n[ \t]*\r?\n[ \t]*$/u.test(body.slice(0, cell.sourceOffset + leading));
+  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
+    segment.kind === "table"
+      ? segment.rows
+          .flat()
+          .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder))
+      : [segment];
   const cited: string[] = [];
-  const withStubs: PullRequestBodySegment[] = [];
+  const withStubs = new Map<BodySegment, PullRequestBodySegment>();
   let added = 0;
-  for (const segment of segments) {
+  for (const segment of segments.flatMap(inReadingOrder)) {
     const bomLength =
       segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
         ? 1
@@ -46,7 +58,6 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
         ? markdownFootnoteCitations(segment.text.slice(bomLength), labels)
         : [];
     if (segment.kind !== "markdown" || citations.length === 0) {
-      withStubs.push(segment);
       continue;
     }
     // The comment closes the last stub, so a segment opening with indented code stays code.
@@ -67,7 +78,7 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     }
     const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
     cited.push(...citations);
-    withStubs.push({
+    withStubs.set(segment, {
       ...segment,
       text: prefix + segment.text.slice(bomLength),
       sourceOffset: segment.sourceOffset + bomLength - prefix.length,
@@ -75,8 +86,17 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     });
   }
   if (cited.length === 0) return segments;
+  const stubbed = (segment: BodySegment): PullRequestBodySegment =>
+    segment.kind === "table"
+      ? {
+          ...segment,
+          rows: segment.rows.map((cells) =>
+            cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
+          ),
+        }
+      : (withStubs.get(segment) ?? segment);
   return [
-    ...withStubs,
+    ...segments.map(stubbed),
     { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },
   ];
 }
@@ -136,7 +156,8 @@ const GITHUB_PREVIEW_MARKDOWN = {
   extensions: { githubEmoji: true },
 };
 
-const PREVIEW_BLOCK_TAGS = new Set([
+/** Tags whose text a one-line preview keeps apart from its neighbours. */
+export const PREVIEW_BLOCK_TAGS = new Set([
   "blockquote",
   "br",
   "dd",
@@ -169,6 +190,12 @@ function commentPreviewText(node: Nodes): string {
     return typeof node.properties.alt === "string" ? node.properties.alt : "";
   }
   if (!("children" in node)) return "";
+  // Footnote markers and the footnote list are not part of the comment's prose.
+  if (
+    node.type === "element" &&
+    (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
+  )
+    return "";
   const text = node.children.map(commentPreviewText).join("");
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }

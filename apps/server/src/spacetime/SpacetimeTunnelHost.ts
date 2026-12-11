@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Names a self-made tunnel database with a random id.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
@@ -164,6 +164,7 @@ export const runSpacetimeTunnelHost = Effect.fn("SpacetimeTunnelHost.run")(
       Effect.tapCause((cause) =>
         Effect.logWarning("Spacetime tunnel stopped; retrying", { cause }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the host serves its tunnel for as long as it runs; the capped backoff runs until the fiber is interrupted
       Effect.retry(reconnectBackoff),
     );
   },

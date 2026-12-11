@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - Fetches through the tunnel's stand-in fetch.
+// oxlint-disable effecttsgo/global-fetch -- Fetches through the tunnel's stand-in fetch.
 // STUB: stands in for SpacetimeDB File Storage (proposal `00XX-file-storage-api.md`) until it
 // ships. Replace `makeStubTunnelFiles` with one backed by it; nothing else should change.
 // What File Storage gives us, the stub's limits, and how to replace it: ../README.md.

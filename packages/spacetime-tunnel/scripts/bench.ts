@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalConsole:off cryptoRandomUUID:off globalTimers:off - A standalone measurement script, run by hand.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-console, effecttsgo/crypto-random-uuid, effecttsgo/global-timers -- A standalone measurement script, run by hand.
 // Measures a throwaway tunnel database on a running Spacetime server:
 //   node scripts/bench.ts            (after `spacetime start` and `vp run module:build`)
 // SPACETIME_URL picks the server; BENCH_MIB sets how much each throughput run sends.

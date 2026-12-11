@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off anyUnknownInErrorContext:off layerMergeAllWithDependencies:off effectFnOpportunity:off globalJsonInEffect:off globalFetchInEffect:off - A Node development entry point with do-nothing stand-ins.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/effect-fn-opportunity, effecttsgo/global-json-in-effect, effecttsgo/global-fetch-in-effect -- A Node development entry point with do-nothing stand-ins.
 /**
  * Runs the relay API in Node against a local Postgres, for trying T3 Connect without Cloudflare.
  * Cloudflare-only pieces (push queues, email, rate limits, Cloudflare tunnels and DNS, telemetry)
@@ -325,7 +325,12 @@ const layerApp = Layer.mergeAll(
     RelayHttpApi.layerDpopClientApi,
     RelayHttpApi.layerServerApi,
     RelayHttpApi.layerHostEnrollmentApi,
-  ).pipe(Layer.provide(HostRequests.layerAllowAllRateLimiter)),
+  ).pipe(
+    Layer.provide(HostRequests.layerAllowAllRateLimiter),
+    Layer.provide(
+      Layer.succeed(AgentActivityPublisher.AgentActivityPublishRateLimiter, { allow: allowAll }),
+    ),
+  ),
   HookForwarder.layerApi.pipe(
     Layer.provide(HookForwarder.layer),
     Layer.provide(
