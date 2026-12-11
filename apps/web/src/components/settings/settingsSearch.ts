@@ -545,6 +545,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
+    scope: "project-defaults",
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
