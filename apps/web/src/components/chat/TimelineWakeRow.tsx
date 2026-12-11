@@ -26,7 +26,6 @@ import {
   CircleDotIcon,
   CircleXIcon,
   EyeOffIcon,
-  GitMergeIcon,
   MessageSquareIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -70,7 +69,7 @@ const FACT_ICON: Record<WakeFact["kind"], LucideIcon> = {
   conflicting: PullRequestGlyph.conflicting,
   "needs-rebase": CircleAlertIcon,
   "merge-queue-removed": CircleXIcon,
-  merged: GitMergeIcon,
+  merged: PullRequestGlyph.merged,
   closed: PullRequestGlyph.closed,
   "stopped-watching": EyeOffIcon,
   other: CircleDotIcon,
