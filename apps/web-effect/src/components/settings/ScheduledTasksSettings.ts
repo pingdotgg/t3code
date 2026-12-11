@@ -1,3 +1,4 @@
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { View } from "effect/ui";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -1648,6 +1649,7 @@ export const ScheduledTasksSettings = Html.component({
                       FormField(h, m(msg("Prompt")), [
                         Textarea(h)
                           .attr("aria-label", m(msg("Prompt")))
+                          .attr("dir", markdownProseDirection(draft.prompt))
                           .attr(
                             "placeholder",
                             m(msg("What should the agent do each time this runs?")),

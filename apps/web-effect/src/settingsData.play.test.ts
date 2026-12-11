@@ -264,7 +264,10 @@ it.effect("scheduled tasks create, pause and run", () =>
     yield* play.expect(Locator.text("No scheduled tasks")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "New task" }));
     yield* play.type(HtmlLocator.label("Name"), "Nightly audit");
+    yield* play.type(HtmlLocator.label("Prompt"), "راجع التبعيات");
+    yield* play.expect(HtmlLocator.label("Prompt")).toHaveAttribute("dir", "rtl");
     yield* play.type(HtmlLocator.label("Prompt"), "Audit dependencies");
+    yield* play.expect(HtmlLocator.label("Prompt")).toHaveAttribute("dir", "ltr");
     yield* play.click(Locator.text("Every interval"));
     yield* play.type(HtmlLocator.label("Run every"), "30");
     yield* play.click(Locator.text("Create task"));
