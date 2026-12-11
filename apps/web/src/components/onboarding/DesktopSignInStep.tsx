@@ -5,7 +5,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { FingerprintPatternIcon, MailIcon } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { isElectron } from "../../env";
@@ -89,6 +89,8 @@ export function DesktopSignInStep({
   const onboardingDone = useClientSettings((settings) => settings.onboardingCompletedAt) !== null;
   const connectDenied = managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") !== undefined;
   const [skipped, setSkipped] = useLocalStorage(SKIPPED_STORAGE_KEY, false, Schema.Boolean);
+  // Skip works even when storage refuses the write; storing it only spares the next launch.
+  const [skippedNow, setSkippedNow] = useState(false);
   if (
     !enabled ||
     !isElectron ||
@@ -96,11 +98,21 @@ export function DesktopSignInStep({
     !hydrated ||
     onboardingDone ||
     connectDenied ||
-    skipped
+    skipped ||
+    skippedNow
   ) {
     return children;
   }
-  return <SignedOutGate onSkip={() => setSkipped(true)}>{children}</SignedOutGate>;
+  return (
+    <SignedOutGate
+      onSkip={() => {
+        setSkippedNow(true);
+        setSkipped(true);
+      }}
+    >
+      {children}
+    </SignedOutGate>
+  );
 }
 
 // Clerk hooks need the provider, which exists only when Connect is configured.
@@ -134,6 +146,9 @@ function SignInPage({
   // Skip and each new attempt retire older attempts, so those show no error or fallback modal.
   // This cannot cancel an OAuth grant that the browser already finished.
   const attemptRef = useRef(0);
+  // One sign-in at a time: the desktop OAuth transport keeps one attempt id per window, so a
+  // second method started before the first opens its browser makes both callbacks fail.
+  const [busy, setBusy] = useState(false);
 
   // Electron routes through the hash, so this keeps the Welcome page.
   const signInModalProps = () => resolveClerkSignInProps(window.location.href, true);
@@ -141,16 +156,19 @@ function SignInPage({
   const attempt = async (signIn: (isCurrent: () => boolean) => Promise<unknown>) => {
     const current = ++attemptRef.current;
     const isCurrent = () => current === attemptRef.current;
+    setBusy(true);
     try {
       await signIn(isCurrent);
     } catch (error) {
-      if (!isCurrent() || isCancelled(error)) return;
-      toastManager.add({
-        type: "error",
-        title: gt`Could not sign in`,
-        description: gt`Try again, or skip for now.`,
-      });
+      if (isCurrent() && !isCancelled(error)) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not sign in`,
+          description: gt`Try again, or skip for now.`,
+        });
+      }
     }
+    if (isCurrent()) setBusy(false);
   };
 
   const signInWithProvider = async (
@@ -164,6 +182,14 @@ function SignInPage({
       clerk.openSignIn(signInModalProps());
       return;
     }
+    // Backing out of the browser sends no callback, and the SDK waits minutes for one. Coming
+    // back to this window frees the buttons; the browser has opened, so nothing can race it.
+    // A listener left by an older attempt does nothing.
+    window.addEventListener(
+      "blur",
+      () => window.addEventListener("focus", () => isCurrent() && setBusy(false), { once: true }),
+      { once: true },
+    );
     // The transport opens the system browser and replaces both URLs with its own callback.
     await signIn.authenticateWithRedirect({
       strategy,
@@ -237,7 +263,7 @@ function SignInPage({
             </p>
             <div
               className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-4 [@media(max-height:30rem)]:gap-1.5"
-              aria-busy={methods === undefined}
+              aria-busy={methods === undefined || busy}
             >
               {(methods ?? likelyMethods()).map((method) => {
                 const { label, icon: Icon } = buttons[method];
@@ -247,7 +273,7 @@ function SignInPage({
                     variant="outline"
                     size="lg"
                     className="w-full justify-start sm:h-10 [@media(max-height:30rem)]:h-9"
-                    disabled={methods === undefined}
+                    disabled={methods === undefined || busy}
                     onClick={() => signInWith(method)}
                   >
                     <Icon aria-hidden className="mr-1" />
