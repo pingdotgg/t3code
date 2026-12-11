@@ -14,7 +14,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { ThreadId } from "@t2code/contracts";
+import type { ModelSelection, ThreadId } from "@t2code/contracts";
 import {
   SPACE_AGENT_ASK_LIMITS,
   type SpaceCommentDispatchMode,
@@ -50,6 +50,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useSpaceCommentActions } from "../comments/useSpaceCommentActions";
 import { useSpacesFeatures } from "../pageActions";
+import { SpaceAgentModelPicker } from "./SpaceAgentModelPicker";
 import { SpaceAskAgentSessionField } from "./SpaceAskAgentSessionField";
 import { spaceAskAgentAtom, type SpaceAskAgentTarget } from "./askAgentState";
 import { useSpaceTargetLabel } from "./askTargetLabel";
@@ -116,6 +117,7 @@ function SpaceAskAgentDialog({
   const [mode, setMode] = useState<SpaceCommentDispatchMode>("edit");
   const [keep, setKeep] = useState(false);
   const [picked, setPicked] = useState<SpaceAskTarget | null>(null);
+  const [model, setModel] = useState<ModelSelection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<{ signature: string; requestId: string } | null>(null);
@@ -193,6 +195,7 @@ function SpaceAskAgentDialog({
       mode,
       target: choice,
       creationSource: "web",
+      ...(choice.kind === "new" && model !== null ? { modelSelection: model } : {}),
     } as const;
     const signature = JSON.stringify(input);
     const requestId =
@@ -302,8 +305,20 @@ function SpaceAskAgentDialog({
             <SpaceAskAgentSessionField
               environmentId={environmentId}
               label={sessionLabel ?? gt`Add a project to start a session`}
-              onPick={setPicked}
+              onPick={(next) => {
+                setPicked(next);
+                setModel(null);
+              }}
             />
+            {session?.kind === "new" && !keeping ? (
+              <SpaceAgentModelPicker
+                environmentId={environmentId}
+                projectId={session.projectId}
+                value={model}
+                disabled={busy}
+                onChange={setModel}
+              />
+            ) : null}
             {canKeep ? (
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox checked={keep} onCheckedChange={(checked) => setKeep(checked === true)} />

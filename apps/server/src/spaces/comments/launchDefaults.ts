@@ -20,6 +20,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 /** The model and modes a new thread in the project starts with, as the composer would pick them. */
 export const resolveCommentLaunch = Effect.fn("SpaceComments.resolveLaunch")(function* (
   projectId: ProjectId,
+  chosen?: ModelSelection,
 ): Effect.fn.Return<
   {
     readonly modelSelection: ModelSelection;
@@ -42,14 +43,16 @@ export const resolveCommentLaunch = Effect.fn("SpaceComments.resolveLaunch")(fun
   );
   const defaults = resolveProjectSettings(settings, projectId, project).settings;
   const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-  const modelSelection = resolveNewThreadModelSelection({
-    defaultSelection: defaults.defaultModelSelection,
-    fallbackSelection: defaults.fallbackModelSelection,
-    providers,
-    settings: defaults,
-    projectId,
-    now: DateTime.toEpochMillis(yield* DateTime.now),
-  }).selection;
+  const modelSelection =
+    chosen ??
+    resolveNewThreadModelSelection({
+      defaultSelection: defaults.defaultModelSelection,
+      fallbackSelection: defaults.fallbackModelSelection,
+      providers,
+      settings: defaults,
+      projectId,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    }).selection;
   if (modelSelection === null || modelSelection === undefined)
     return yield* failed("no_default_model");
   const projectMode = yield* resolveRuntimeMode(

@@ -84,6 +84,7 @@ export const make = (rt: Runtime) => {
               pageHistory: true,
               agentReview: true,
               databaseAgentButtons: true,
+              agentAskModel: true,
             },
           } satisfies C.SpaceCapability;
         }),
@@ -101,7 +102,7 @@ export const make = (rt: Runtime) => {
           const current = yield* Ref.get(acquiredSql);
           if (Option.isNone(current)) return false;
           const snapshot = yield* settings.getSettings.pipe(
-            Effect.mapError(() => new C.SpacesUnavailableError({ stage: "settings" })),
+            Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "settings", cause })),
           );
           if (!snapshot.spacesEnabled) return false;
           const sql = current.value;
@@ -120,7 +121,7 @@ export const make = (rt: Runtime) => {
   const maintainAssets = maintenanceMutex.withPermits(1)(
     Effect.gen(function* () {
       const snapshot = yield* settings.getSettings.pipe(
-        Effect.mapError(() => new C.SpacesUnavailableError({ stage: "settings" })),
+        Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "settings", cause })),
       );
       if (!snapshot.spacesEnabled) return null;
       const environmentId = yield* identity.getEnvironmentId;
@@ -253,7 +254,9 @@ export const make = (rt: Runtime) => {
               now,
               kind === "assets" ? progress.assets_generation : progress.staging_generation,
             )
-            .pipe(Effect.mapError(() => new C.SpacesUnavailableError({ stage: "storage" })));
+            .pipe(
+              Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "storage", cause })),
+            );
           yield* run(environmentId, () =>
             Effect.gen(function* () {
               const sql = yield* SpacesSql.SpacesSql;
@@ -281,7 +284,9 @@ export const make = (rt: Runtime) => {
         );
         const observations = yield* inventory
           .refresh(entries, now)
-          .pipe(Effect.mapError(() => new C.SpacesUnavailableError({ stage: "storage" })));
+          .pipe(
+            Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "storage", cause })),
+          );
         yield* run(environmentId, () =>
           Effect.gen(function* () {
             const sql = yield* SpacesSql.SpacesSql;
@@ -315,7 +320,7 @@ export const make = (rt: Runtime) => {
       const bytes = (file: string) =>
         fs.stat(file).pipe(
           Effect.map((info) => Number(info.size)),
-          Effect.mapError(() => new C.SpacesUnavailableError({ stage: "storage" })),
+          Effect.mapError((cause) => new C.SpacesUnavailableError({ stage: "storage", cause })),
         );
       return {
         ...accounting,

@@ -1,6 +1,7 @@
 import {
   type CommandId,
   type MessageId,
+  type ModelSelection,
   type OrchestrationMessageContext,
   type ProjectId,
   type ThreadId,
@@ -72,8 +73,9 @@ export const makeAgentDelivery = Effect.gen(function* () {
     projectId: ProjectId,
     threadId: ThreadId,
     delivery: AgentDelivery & { readonly title: string },
+    chosen?: ModelSelection,
   ) {
-    const defaults = yield* resolveCommentLaunch(projectId).pipe(
+    const defaults = yield* resolveCommentLaunch(projectId, chosen).pipe(
       Effect.provideContext(launchContext),
     );
     const launched = yield* threadLaunch

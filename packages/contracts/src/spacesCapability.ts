@@ -208,6 +208,7 @@ export const SpaceCapability = Schema.Struct({
       pageHistory: Schema.optionalKey(Schema.Literal(true)),
       agentReview: Schema.optionalKey(Schema.Literal(true)),
       databaseAgentButtons: Schema.optionalKey(Schema.Literal(true)),
+      agentAskModel: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
 });

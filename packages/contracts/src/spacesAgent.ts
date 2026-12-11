@@ -8,6 +8,7 @@ import {
   RunId,
   ThreadId,
 } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { SpaceBlockId, SpacePageId, StableId } from "./spacesCore.ts";
 import { SpaceCommentDispatchMode } from "./spacesComments.ts";
 
@@ -110,6 +111,8 @@ export const SpaceAgentAskInput = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("new"), projectId: ProjectId }),
   ]),
   creationSource: Schema.Literals(["web", "mobile"]),
+  /** Only for a new session: the harness and model it starts with. Absent: the project default. */
+  modelSelection: Schema.optionalKey(ModelSelection),
 }).check(
   Schema.makeFilter(
     (input) =>

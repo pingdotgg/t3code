@@ -5,7 +5,7 @@ import { useContext, useState } from "react";
 import { draftPageTitle, spaceAskErrorMessage } from "@t2code/client-runtime/spaces";
 import type { SpaceRootReorder } from "@t2code/client-runtime/spaces";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
 import {
   SPACE_AGENT_ASK_LIMITS,
   type SpaceAgentAskInput,
@@ -38,6 +38,7 @@ import { useProjects } from "~/state/entities";
 import { spacesEnvironment } from "~/state/spaces";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useSpaceAskTargetMemory } from "./agent/askTargetStorage";
+import { SpaceAgentModelPicker } from "./agent/SpaceAgentModelPicker";
 
 /**
  * Creates an empty page named after the prompt, asks a new session to draft it, and opens the
@@ -75,6 +76,7 @@ export function SpaceDraftWithAgentDialog({
     projects.find(
       (candidate) => candidate.id === (picked ?? (last?.kind === "new" ? last.projectId : null)),
     ) ?? projects[0];
+  const [model, setModel] = useState<ModelSelection | null>(null);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,6 +142,7 @@ export function SpaceDraftWithAgentDialog({
         mode: "edit",
         target: { kind: "new", projectId: project.id },
         creationSource: "web",
+        ...(model === null ? {} : { modelSelection: model }),
       };
       await report(input);
       onClose();
@@ -182,34 +185,46 @@ export function SpaceDraftWithAgentDialog({
                 }
               }}
             />
-            {project === undefined ? (
-              <p className="text-muted-foreground text-sm">
-                <T>Add a project to start a session.</T>
-              </p>
-            ) : (
-              <Select
-                value={project.id}
-                onValueChange={(value) => {
-                  const next = projects.find((candidate) => candidate.id === value);
-                  if (next) setPicked(next.id);
-                }}
-                items={projects.map((candidate) => ({
-                  value: candidate.id,
-                  label: candidate.title,
-                }))}
-              >
-                <SelectTrigger size="sm" aria-label={gt`Project`} disabled={busy}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  {projects.map((candidate) => (
-                    <SelectItem key={candidate.id} value={candidate.id}>
-                      {candidate.title}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {project === undefined ? (
+                <p className="text-muted-foreground text-sm">
+                  <T>Add a project to start a session.</T>
+                </p>
+              ) : (
+                <Select
+                  value={project.id}
+                  onValueChange={(value) => {
+                    const next = projects.find((candidate) => candidate.id === value);
+                    if (next) {
+                      setPicked(next.id);
+                      setModel(null);
+                    }
+                  }}
+                  items={projects.map((candidate) => ({
+                    value: candidate.id,
+                    label: candidate.title,
+                  }))}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Project`} disabled={busy}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {projects.map((candidate) => (
+                      <SelectItem key={candidate.id} value={candidate.id}>
+                        {candidate.title}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              )}
+              <SpaceAgentModelPicker
+                environmentId={environmentId}
+                projectId={project?.id ?? null}
+                value={model}
+                disabled={busy}
+                onChange={setModel}
+              />
+            </div>
             {error === null ? null : (
               <p role="alert" className="text-destructive-foreground text-xs">
                 {error}

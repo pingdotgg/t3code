@@ -141,7 +141,7 @@ Choose **Save to page…** on an assistant message to keep its answer in Spaces 
 
 ### Draft with an agent
 
-Choose **Create → Draft with agent…**, describe what the page is for, pick a project and choose **Draft**. T2 Code creates the page, opens it, and starts a session that writes its content. Follow the work in the page's sessions button and the highlights. If starting the session fails, the empty page stays and you can try again.
+Choose **Create → Draft with agent…**, describe what the page is for, pick a project, optionally pick the provider and model (the project default otherwise) and choose **Draft**. T2 Code creates the page, opens it, and starts a session that writes its content. Follow the work in the page's sessions button and the highlights. If starting the session fails, the empty page stays and you can try again.
 
 ## Media
 

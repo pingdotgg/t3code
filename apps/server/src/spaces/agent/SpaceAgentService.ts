@@ -126,10 +126,15 @@ export const make = Effect.gen(function* () {
     const pageName = page.title || "Untitled page";
     const sent = yield* input.target.kind === "thread"
       ? sendExisting(input.target.threadId, delivery)
-      : startNew(input.target.projectId, newThreadId, {
-          ...delivery,
-          title: `${input.action === "draft" ? "Draft" : "Ask about"} ${pageName}`,
-        });
+      : startNew(
+          input.target.projectId,
+          newThreadId,
+          {
+            ...delivery,
+            title: `${input.action === "draft" ? "Draft" : "Ask about"} ${pageName}`,
+          },
+          input.modelSelection,
+        );
     const recorded = yield* spaces.recordAgentAsk({
       environmentId,
       requestId,

@@ -1,5 +1,6 @@
 import {
   MessageId,
+  type ModelSelection,
   type OrchestrationMessageContext,
   type OrchestrationV2Run,
   ProjectId,
@@ -62,6 +63,7 @@ export interface Sent {
   readonly text: string;
   readonly title?: string;
   readonly mode?: string;
+  readonly modelSelection?: ModelSelection;
   readonly context: OrchestrationMessageContext | undefined;
   readonly createdBy: string;
   readonly creationSource: string;
@@ -134,6 +136,7 @@ export const harness = Effect.fn("SpaceAgentTest.harness")(function* (
             threadId: input.threadId ?? existingId,
             text: input.initialMessage?.text ?? "",
             title: input.title,
+            modelSelection: input.modelSelection,
             context: input.initialMessage?.context,
             createdBy: input.createdBy,
             creationSource: input.creationSource,

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import type { ProviderInstanceId } from "@t2code/contracts";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -86,6 +87,21 @@ it.layer(NodeServices.layer)("SpaceAgentService.ask", (it) => {
         assert.include(calls[0]?.text ?? "", "Answer here in the chat. Do not change the page.");
         assert.equal(result.threadId, "space-ask-thread:req-2");
         assert.equal(result.runId, "run-new");
+      }),
+    ),
+  );
+
+  it.effect("starts a new session on the harness and model the request names", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, launches } = yield* harness();
+        const { ask } = yield* seed();
+        const chosen = { instanceId: "claudeAgent" as ProviderInstanceId, model: "sonnet" };
+        yield* service.ask(
+          ask("req-model", { target: { kind: "new", projectId }, modelSelection: chosen }),
+        );
+        const calls = yield* Ref.get(launches);
+        assert.deepEqual(calls[0]?.modelSelection, chosen);
       }),
     ),
   );
