@@ -17,7 +17,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { mFallback, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
 
-import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
+import { useRetainedPaneAtomValue } from "../features/usage/useRetainedPaneAtomValue";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
@@ -126,6 +126,8 @@ export function useUsage(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   /** Off, it lists the environments without loading their usage. */
   load = true,
+  /** False for a retained, hidden period pane; showing it again revalidates stale usage. */
+  shown = true,
 ): UsageView {
   const windowKey = useMemo(
     () =>
@@ -149,9 +151,14 @@ export function useUsage(
   const messages = useMessages();
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
   // Usage tab holds its last value until shown.
-  const markedEnvironments = useAtomValueWhileVisible(
+  const markedEnvironments = useRetainedPaneAtomValue(
     load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    {
+      visible: use(NativeWorkspaceTabActivityContext)?.active ?? true,
+      shown,
+      loaded: (statuses) =>
+        statuses.every((environment) => !environment.canReadDiagnostics || !environment.isPending),
+    },
   );
   const environments = useMemo(
     () =>
