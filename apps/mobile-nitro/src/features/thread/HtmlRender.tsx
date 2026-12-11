@@ -8,9 +8,9 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { createContext, use, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -26,6 +26,26 @@ import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
+const EXPAND_BUTTON_SIZE = 28;
+const STICKY_BUTTON_GAP = 8;
+
+/** Tells timeline rows that the timeline scrolled. */
+export function createTimelineScroll() {
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    notify: () => {
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export const TimelineScrollContext = createContext<ReturnType<typeof createTimelineScroll> | null>(
+  null,
+);
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 
@@ -186,43 +206,37 @@ export function TimelineHtmlRender(props: {
     });
   };
   const showing = uri !== null && !failed;
+  const scroll = use(TimelineScrollContext);
+  const controller = useRootContext();
+  const rowRef = useRef<ViewRef | null>(null);
+  const buttonRef = useRef<ViewRef | null>(null);
+  const maxButtonOffset = ACTION_ROW_HEIGHT + height - EXPAND_BUTTON_SIZE - STICKY_BUTTON_GAP;
+  // Like the web frame's sticky button: it rides down the page while the row's top is scrolled
+  // away. Frames are read synchronously, so this moves the native view without a render.
+  useEffect(() => {
+    if (scroll === null || !showing) return;
+    const place = () => {
+      const row = rowRef.current;
+      const button = buttonRef.current;
+      if (row === null || button === null) return;
+      const screen = controller.view;
+      const viewportTop = screen.getFrameInWindow().y + screen.safeAreaInsets.top;
+      const hidden = viewportTop - row.getFrameInWindow().y;
+      button.setTranslation(
+        0,
+        Math.max(0, Math.min(hidden + STICKY_BUTTON_GAP, maxButtonOffset)),
+        0,
+      );
+    };
+    place();
+    return scroll.subscribe(place);
+  }, [scroll, showing, controller, maxButtonOffset]);
   return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View
-        layout={{
-          height: ACTION_ROW_HEIGHT,
-          flexDirection: "row",
-          alignItems: "flex-start",
-          justifyContent: "flex-end",
-        }}
-      >
-        {showing ? (
-          <Pressable
-            onPress={() =>
-              navigation.navigate("HtmlRender", {
-                environmentId: props.environmentId,
-                threadId: props.threadId,
-                attachmentId,
-                title,
-              })
-            }
-            layout={{
-              width: 28,
-              height: 28,
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-            }}
-            style={{
-              background: `${theme.card}cc`,
-              borderColor: `${theme.border}99`,
-              cornerRadius: 14,
-            }}
-          >
-            <Icon name="arrow.up.left.and.arrow.down.right" size={12} color={theme.iconSubtle} />
-          </Pressable>
-        ) : null}
-      </View>
+    <View
+      ref={rowRef}
+      layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}
+    >
+      <View layout={{ height: ACTION_ROW_HEIGHT }} />
       <View layout={{ height }}>
         {showing ? (
           <HtmlRenderFrame
@@ -254,6 +268,34 @@ export function TimelineHtmlRender(props: {
           </View>
         )}
       </View>
+      {showing ? (
+        <View ref={buttonRef} layout={{ position: "absolute", top: 0, right: 16 }}>
+          <Pressable
+            onPress={() =>
+              navigation.navigate("HtmlRender", {
+                environmentId: props.environmentId,
+                threadId: props.threadId,
+                attachmentId,
+                title,
+              })
+            }
+            layout={{
+              width: 28,
+              height: 28,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+            }}
+            style={{
+              background: `${theme.card}cc`,
+              borderColor: `${theme.border}99`,
+              cornerRadius: 14,
+            }}
+          >
+            <Icon name="arrow.up.left.and.arrow.down.right" size={12} color={theme.iconSubtle} />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }

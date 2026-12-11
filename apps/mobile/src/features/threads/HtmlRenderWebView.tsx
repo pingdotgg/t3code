@@ -12,8 +12,14 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useViewabilityAmount } from "@legendapp/list/react-native";
+import { createContext, use, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -28,6 +34,14 @@ import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
+const EXPAND_BUTTON_SIZE = 28;
+const STICKY_BUTTON_GAP = 8;
+
+/** The feed's unobscured viewport top and its rows' positions, in LegendList's item space. */
+export const HtmlRenderFeedScrollContext = createContext<{
+  readonly viewportTop: SharedValue<number>;
+  readonly positionOf: (key: string) => number | undefined;
+} | null>(null);
 
 export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
@@ -222,6 +236,23 @@ export function ThreadHtmlRender(props: {
   };
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
+  const feedScroll = use(HtmlRenderFeedScrollContext);
+  const viewportTop = feedScroll?.viewportTop;
+  const rowTop = useSharedValue<number | null>(null);
+  useViewabilityAmount((token) => {
+    rowTop.set(token.sizeVisible > 0 ? (feedScroll?.positionOf(token.key) ?? null) : null);
+  });
+  // Like the web frame's sticky button: it rides down the page while the row's top is scrolled away.
+  const maxButtonOffset = ACTION_ROW_HEIGHT + height - EXPAND_BUTTON_SIZE - STICKY_BUTTON_GAP;
+  const stickyStyle = useAnimatedStyle(() => {
+    const top = rowTop.get();
+    const hidden = top === null || viewportTop === undefined ? 0 : viewportTop.get() - top;
+    return {
+      transform: [
+        { translateY: Math.max(0, Math.min(hidden + STICKY_BUTTON_GAP, maxButtonOffset)) },
+      ],
+    };
+  });
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
@@ -243,32 +274,37 @@ export function ThreadHtmlRender(props: {
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View style={{ height: ACTION_ROW_HEIGHT }} className="flex-row items-start justify-end">
+      <View
+        style={{ height: ACTION_ROW_HEIGHT, zIndex: 1 }}
+        className="flex-row items-start justify-end"
+      >
         {uri !== null && !failed ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open ${{ title }}`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-            onPress={() =>
-              navigation.navigate("ThreadAttachment", {
-                environmentId: String(props.environmentId),
-                threadId: String(props.threadId),
-                attachmentId,
-                name: fileName,
-                mimeType: "text/html",
-                sizeBytes: "0",
-                htmlRender: "1",
-              })
-            }
-          >
-            <SymbolView
-              name="arrow.up.left.and.arrow.down.right"
-              size={12}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
-          </Pressable>
+          <Animated.View style={stickyStyle}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Open ${{ title }}`}
+              hitSlop={8}
+              className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+              onPress={() =>
+                navigation.navigate("ThreadAttachment", {
+                  environmentId: String(props.environmentId),
+                  threadId: String(props.threadId),
+                  attachmentId,
+                  name: fileName,
+                  mimeType: "text/html",
+                  sizeBytes: "0",
+                  htmlRender: "1",
+                })
+              }
+            >
+              <SymbolView
+                name="arrow.up.left.and.arrow.down.right"
+                size={12}
+                tintColor={props.iconColor}
+                type="monochrome"
+              />
+            </Pressable>
+          </Animated.View>
         ) : null}
       </View>
       <View style={{ height }}>
