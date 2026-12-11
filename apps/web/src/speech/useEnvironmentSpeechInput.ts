@@ -102,6 +102,8 @@ type HookInput = {
    * settings. False hides it instead, for editors whose draft would not survive the navigation.
    */
   readonly offerSetup?: boolean | undefined;
+  /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
+  readonly inlineSetup?: boolean | undefined;
   /** False for editors that show neither the level nor live text, sparing them the many updates a second. */
   readonly readsActivity?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
@@ -236,7 +238,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
-  const grantedPressAtRef = useRef<number | null>(null);
+  const grantedPressRef = useRef<{ readonly at: number; readonly owner: string } | null>(null);
   const latestSetupRef = useRef(setup);
   const latestRef = useRef({ input, clientSettings, cleanupPrepared, projectWords, session });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
@@ -464,7 +466,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       request: number,
     ) => {
       // On this machine the recommended model downloads straight away, beside the mic.
-      const inline = destination.clientHost === true;
+      const inline =
+        destination.clientHost === true && latestRef.current.input.inlineSetup === true;
       setSetup({ ...INITIAL_SETUP, open: !inline, inline });
       const catalog = await runEnvironmentSpeech(
         getEnvironmentSpeechModels(connection, true),
@@ -508,7 +511,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (!grantId) {
       if (destination.localDefaultEnvironmentId) {
         // This press is the consent: the audio stays on this machine. Recording starts once the grant's session exists.
-        grantedPressAtRef.current = Date.now();
+        grantedPressRef.current = { at: Date.now(), owner: latestRef.current.input.ownerKey };
         chooseAudioDestination({
           kind: "environment",
           environmentId: destination.localDefaultEnvironmentId,
@@ -576,11 +579,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
   useEffect(() => {
-    const pressedAt = grantedPressAtRef.current;
-    if (pressedAt === null || !grantId || !session || !prepared) return;
-    grantedPressAtRef.current = null;
-    if (Date.now() - pressedAt <= GRANT_RESUME_WINDOW_MS) void start();
-  }, [grantId, session, prepared, start]);
+    const press = grantedPressRef.current;
+    // The status probe decides between recording and the model download, so the press waits for it.
+    if (!press || !grantId || !session || !prepared || status?.prepared !== prepared) return;
+    grantedPressRef.current = null;
+    const stillThisDraft = press.owner === input.ownerKey && !input.disabled;
+    if (stillThisDraft && Date.now() - press.at <= GRANT_RESUME_WINDOW_MS) void start();
+  }, [grantId, session, prepared, status, input.ownerKey, input.disabled, start]);
 
   const destinationReady =
     grantId === null
@@ -645,14 +650,19 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     /** Controls this draft's recording later, even once the editor shows another draft. */
     bindRecording: useStableCallback(() => {
       const owner = latestRef.current.input.ownerKey;
+      // Read late: a first press that grants this machine gets its session a moment after binding.
+      const bound = () => {
+        if (grantedPressRef.current?.owner === owner) grantedPressRef.current = null;
+        const current = latestRef.current.session;
+        return current?.ownerKey === owner ? current : null;
+      };
       return {
-        stop: () => (session?.ownerKey === owner ? session.stop() : Promise.resolve()),
-        cancel: () => {
-          if (session?.ownerKey === owner) session.cancel();
-        },
+        stop: () => bound()?.stop() ?? Promise.resolve(),
+        cancel: () => bound()?.cancel(),
       };
     }),
     cancel: useStableCallback(() => {
+      grantedPressRef.current = null;
       startRequestRef.current += 1;
       setSetup(INITIAL_SETUP);
       if (owns) session?.cancel();

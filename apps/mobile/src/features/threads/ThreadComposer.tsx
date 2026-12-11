@@ -470,6 +470,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, 0, messages);
   const isRecordingDictation = voiceInput.state.phase === "recording";
+  // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
+  const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
@@ -624,6 +626,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
 
   const [releasedDictationSend, setReleasedDictationSend] = useState<{
+    readonly draftKey: string;
     readonly followUp?: ActiveTurnComposerAction;
   } | null>(null);
   const consumedDictationSend = useRef<object | null>(null);
@@ -640,11 +643,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     consumedDictationSend.current = releasedDictationSend;
+    // The composer may show another draft by now; that draft was never the one dictated into.
+    if (releasedDictationSend.draftKey !== composerDraftKey) return;
     sendAfterDictation(releasedDictationSend.followUp);
-  }, [releasedDictationSend, voiceInput.blocksSubmission]);
+  }, [composerDraftKey, releasedDictationSend, voiceInput.blocksSubmission]);
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     if (!canSendAfterDictation) return;
-    voiceInput.queueSend(() => setReleasedDictationSend({ followUp }));
+    const draftKey = composerDraftKey;
+    voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
   };
 
   const lockedProviderInstanceId = props.canSwitchProvider
@@ -1132,7 +1138,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
                 />
-                {showStopAction ? (
+                {showStopAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt`Stop agent`}
@@ -1141,7 +1147,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     disabled={!props.canOperateThread}
                     onPress={props.onStopThread}
                   />
-                ) : showResumeAction ? (
+                ) : showResumeAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt`Resume thread`}

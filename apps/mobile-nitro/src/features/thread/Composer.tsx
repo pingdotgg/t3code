@@ -1384,7 +1384,8 @@ export function Composer(props: {
                   font={uiFonts.regular}
                   lineHeight={LINE_HEIGHT}
                   contentInsetVertical={TEXT_INSET}
-                  editable={editable}
+                  // A draft edited mid-dictation makes the controller reject the transcript as stale.
+                  editable={editable && !dictating}
                   scrollEnabled={editorScrolls}
                   enterBehavior={composerEnterBehavior}
                   submitTitle={presentation.label}
