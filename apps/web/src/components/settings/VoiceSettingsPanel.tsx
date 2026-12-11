@@ -242,8 +242,8 @@ function ModelCard(props: ModelCardProps) {
             {model.supportsStreaming ? (
               <ModelBadge
                 icon={<AudioLinesIcon className="mr-1 size-3" />}
-                label={gt`Live preview`}
-                tooltip={gt`Shows words in your draft as you speak, before the recording finishes.`}
+                label={gt({ context: "speech model capability" })`Streaming`}
+                tooltip={gt`This model can transcribe speech while you record.`}
               />
             ) : null}
             {model.supportsTranslation ? (
@@ -295,10 +295,10 @@ function ModelCard(props: ModelCardProps) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
-                className="h-1 overflow-hidden rounded-full bg-muted"
+                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
               >
                 <div
-                  className="h-full bg-primary transition-[width] duration-200"
+                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
                   style={{ width: `${percent}%` }}
                 />
               </div>
@@ -861,7 +861,7 @@ function SpeechEngineRows({
         title={gt`Streaming transcription`}
         description={
           supported.supportsStreaming
-            ? gt`Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.`
+            ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
             : gt`This model doesn’t support native streaming.`
         }
         control={
