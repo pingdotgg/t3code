@@ -361,6 +361,7 @@ function bundledDevStableNamesPlugin(): Plugin {
       ...options,
       chunkFileNames: "assets/[name].js",
       assetFileNames: "assets/[name][extname]",
+      ...(buildSourcemap === false ? { sourcemap: false } : {}),
     }),
   };
 }

@@ -6,12 +6,6 @@ import * as NodePath from "node:path";
 
 const serverDir = NodePath.resolve(import.meta.dirname, "..");
 const entry = "src/bin.ts";
-const packageDirs = [
-  serverDir,
-  ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
-    NodePath.resolve(serverDir, NodePath.dirname(file)),
-  ),
-];
 
 let child: NodeChildProcess.ChildProcess | undefined;
 let startedAt = 0;
@@ -101,25 +95,12 @@ const watchSrc = (src: string, nested = false): { close(): void } | undefined =>
   }
 };
 
-// Watch only each workspace package's src and package.json, never its node_modules.
-// A renamed src root keeps its watch on the old tree: reattach, or wait for the next rename if gone.
-const watchers = packageDirs.flatMap((dir) => {
-  const src = NodePath.join(dir, "src");
-  let srcWatcher = watchSrc(src);
-  return [
-    NodeFS.watch(dir, (event, name) => {
-      if (name === "package.json") onChange(NodePath.join(dir, name), event);
-      if (name !== "src" || event !== "rename") return;
-      srcWatcher?.close();
-      srcWatcher = watchSrc(src);
-      onChange(src, event);
-    }),
-    { close: () => srcWatcher?.close() },
-  ];
-});
+const watchers: Array<{ close(): void }> = [];
+let attachTimer: NodeJS.Immediate | undefined;
 
 const stop = (signal: NodeJS.Signals) => {
   stopping = true;
+  clearImmediate(attachTimer);
   clearTimeout(debounce);
   for (const watcher of watchers) watcher.close();
   if (child) child.kill(signal);
@@ -128,4 +109,32 @@ process.on("SIGINT", () => stop("SIGINT"));
 process.on("SIGTERM", () => stop("SIGTERM"));
 process.on("SIGHUP", () => stop("SIGTERM"));
 
+// Spawn the server before attaching recursive watchers so Linux fs.watch setup
+// runs alongside server startup instead of delaying boot.
 start();
+
+// Watch only each workspace package's src and package.json, never its node_modules.
+// A renamed src root keeps its watch on the old tree: reattach, or wait for the next rename if gone.
+attachTimer = setImmediate(() => {
+  if (stopping) return;
+  const packageDirs = [
+    serverDir,
+    ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
+      NodePath.resolve(serverDir, NodePath.dirname(file)),
+    ),
+  ];
+  for (const dir of packageDirs) {
+    const src = NodePath.join(dir, "src");
+    let srcWatcher = watchSrc(src);
+    watchers.push(
+      NodeFS.watch(dir, (event, name) => {
+        if (name === "package.json") onChange(NodePath.join(dir, name), event);
+        if (name !== "src" || event !== "rename") return;
+        srcWatcher?.close();
+        srcWatcher = watchSrc(src);
+        onChange(src, event);
+      }),
+      { close: () => srcWatcher?.close() },
+    );
+  }
+});
