@@ -20875,7 +20875,14 @@
   "170505c0489f4421": "Modelltest schließen",
   "a836a4f621b15434": "Apple Speech (nicht verfügbar)",
   "f08f50f15e5fb4d4": "Schlüssel verwalten",
-  "84f46bbfb6d142e3": "Eingabe",
+  "a00f790f49e96b07": "Nicht heruntergeladen",
+  "5d91deb6e6c5cb88": "Bereit",
+  "d659486fcc3a2f0b": [
+    "Dein erstes Diktat nutzt ",
+    ["label"],
+    ", sodass das Audio auf diesem Computer bleibt."
+  ],
+  "d72471303c3d1414": "Erkennung",
   "c24ee4d1a8a1787a": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste.",
   "6b881c141776e1a9": "Tastenkürzel zum Diktieren",
   "e8cf331376ab432d": "Modus des Tastenkürzels zum Diktieren",
@@ -23363,5 +23370,8 @@
     " kann keine Kopplungscodes erstellen."
   ],
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "fd57ce952a2aa416": "optional",
+  "22061727f95c9104": "Gate-Skript",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "32f0cde520fa2f89": "Automatisierung öffnen"
 }

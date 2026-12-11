@@ -76,6 +76,11 @@
   "d203713c8ff65b1e": "PR-y",
   "307416b42698c471": "Zgłoszenia",
   "9549028c19657d3b": "Workflow",
+  "875130258f1dc96e": [
+    "Nie udało się przesłać „",
+    ["name"],
+    "”. Sprawdź połączenie i spróbuj ponownie."
+  ],
   "f080d6e3b4b5fd44": ["Usuń załączniki, aż będzie ich co najwyżej ", ["max"], "."],
   "35325225704f953e": "Ponów albo usuń załącznik, którego wysyłka się nie powiodła",
   "3b7e9f240a52a34f": "This server does not support image uploads.",
@@ -3252,7 +3257,6 @@
   "a30f97d7f85ecb99": "Selected",
   "de8c535b20542f32": "Zapomnij",
   "c067130b3f0daf9d": ["Zapomnij ", ["title"]],
-  "4c038f36c3acf7ca": ["Metoda na ", ["environment"]],
   "7fd64dbb5d3ef423": "Dostawca chmury",
   "bd9f90b23eb90dc2": "Użyj własnego klucza API",
   "f524249a7d244eac": "Transkrybuj na",
@@ -3270,7 +3274,18 @@
     " w Ustawieniach, aby używać wprowadzania głosowego."
   ],
   "71ed2e273170fb9a": "Zezwól na dostęp do mikrofonu",
-  "8826d571202a4a94": "Preferowana kolejność",
+  "caba0d2991f8a230": "Zaawansowane",
+  "9915f362476c5c3d": ["Gotowy w ", ["environment"]],
+  "44393bcb4395f090": ["Zalecany dla języka ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modele",
+  "bc80ec6e30170e5f": "Transkrypcja na urządzeniu",
+  "5d91deb6e6c5cb88": "Gotowe",
+  "b4239818d2052662": "Niedostępne na tym urządzeniu",
+  "e88db7d860006478": "Modele, dostawcy chmury i mikrofony",
+  "514df1d43762b1f4": "Wybierz środowisko w sekcji Transkrybuj na, aby zarządzać jego modelami i dostawcą chmury.",
+  "5e35e364facce359": "Mikrofony",
+  "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
+  "488fc9e2bd5323f0": ["Pobierz ", ["model"]],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
   "9eb02ae37e08e478": [
@@ -15213,5 +15228,8 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
+  "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
 }

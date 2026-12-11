@@ -261,6 +261,16 @@ export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
     .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
 );
 
+// Fetched only to recommend a model; download progress polls the lighter list above.
+export const voiceBenchmarksAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      const prepared = get(voiceConnectionAtom(environmentId));
+      return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechModels(prepared, true);
+    })
+    .pipe(Atom.withLabel(`nitro:voice-benchmarks:${environmentId}`)),
+);
+
 export const cloudVoiceKeysAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
     .atom((get) => {
