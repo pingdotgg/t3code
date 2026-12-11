@@ -37,7 +37,7 @@ import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "luci
 
 import { Button, Empty, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
-import { Composer, SummaryTab } from "./PullRequestConversation.ts";
+import { Composer, FinishedStatusRef, SummaryTab } from "./PullRequestConversation.ts";
 import { TimelineTab } from "./PullRequestTimelineTab.ts";
 import {
   KeepTabScroll,
@@ -708,6 +708,16 @@ export const PullRequestDetailPanel = Html.component({
           : [...$.model.openTimelineGroups, key];
         return $.evolve({ openTimelineGroups: open }).run(
           RememberTimelineGroups.make({ key: timelineKey($.props.reference), open }),
+        );
+      },
+      PressedFinishedPreview: ($, { key }) => {
+        if ($.model.openTimelineGroups.includes(key)) return $;
+        const open = [...$.model.openTimelineGroups, key];
+        return $.evolve({ openTimelineGroups: open }).run(
+          RememberTimelineGroups.make({ key: timelineKey($.props.reference), open }),
+          HtmlCommand.focus(FinishedStatusRef.at(key), () => Component.noop, {
+            preventScroll: true,
+          }),
         );
       },
       PressedOpenCommit: ($, { oid }) => {

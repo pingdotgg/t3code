@@ -203,6 +203,11 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Unresolve" })).toBeAbsent();
       yield* play.click(preview);
       yield* play.expect(HtmlLocator.role("button", { name: "Unresolve" })).toExist();
+      // apps/web: opening from the preview puts focus on the status button that closes it.
+      const host = yield* TestHtmlHost.TestHtmlHost;
+      const active = host.activeElement();
+      assert.strictEqual(active?.attrs["aria-expanded"], "true");
+      assert.strictEqual(active === undefined ? "" : Locator.textOf(active), "Resolved");
       yield* play.click(HtmlLocator.role("button", { name: "Resolved" }));
       yield* play.expect(preview).toExist();
     }).pipe(Effect.provide(testLayer)),

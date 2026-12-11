@@ -1,7 +1,7 @@
 import type { View } from "effect/ui";
 import { isCommentSendKey } from "../../lib/keybindings.ts";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
@@ -266,6 +266,9 @@ export function CommentCard(
     );
 }
 
+/** The status button of a resolved or dismissed item, by its collapse key. */
+export const FinishedStatusRef = Html.ref("PullRequestFinishedStatus", "button");
+
 /** A resolved or dismissed item's status, which opens and closes its card, as apps/web's. */
 interface CollapseTrigger {
   readonly key: string;
@@ -293,6 +296,7 @@ function FinishedTrigger<Out>(
   wrap: (message: PullRequestDetailPanelMessage) => Out,
 ) {
   return PlainButton(h, { onPress: wrap(Msg.ToggledTimelineGroup({ key: collapse.key })) })
+    .ref(FinishedStatusRef.at(collapse.key))
     .attr("aria-expanded", collapse.open ? "true" : "false")
     .class(
       "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -367,7 +371,7 @@ function FinishedCard(
             .class(`mt-1 truncate font-mono text-[11px] ${MUTED}`)
             .children(line === null ? path : `${path}:${line}`),
       body.length > 0
-        ? PlainButton(h, { onPress: Msg.ToggledTimelineGroup({ key: collapse.key }) })
+        ? PlainButton(h, { onPress: Msg.PressedFinishedPreview({ key: collapse.key }) })
             .attr("dir", markdownProseDirection(body))
             .class(
               "mt-2 block w-full cursor-pointer truncate text-start text-xs text-muted-foreground hover:text-foreground",

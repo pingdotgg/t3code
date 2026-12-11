@@ -236,6 +236,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ToggledCommentOrder: {},
   ToggledTimelineOrder: {},
   ToggledTimelineGroup: { key: Schema.String },
+  /** A collapsed comment's preview, which opens it and moves focus to its status button. */
+  PressedFinishedPreview: { key: Schema.String },
   PressedOpenCommit: { oid: Schema.String },
   PressedOpenPicker: { picker: Schema.Literals(["labels", "reviewers"]) },
   ClosedPicker: {},
