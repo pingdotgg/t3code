@@ -36,6 +36,19 @@ marketing="${version%%-*}.$build"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "ios/$scheme/Info.plist"
 
 derived="${RUNNER_TEMP:-/tmp}/j4-ios-derived"
+# Swift packages come from GitHub during the build; a runner's network sometimes drops out briefly
+# and fails the whole job. Resolve them first, with a few tries.
+for attempt in 1 2 3; do
+  xcodebuild -resolvePackageDependencies -workspace "$workspace" -scheme "$scheme" \
+    -derivedDataPath "$derived" && break
+  if [[ "$attempt" == 3 ]]; then
+    echo "::error::Swift packages could not be resolved." >&2
+    exit 1
+  fi
+  echo "::warning::Swift package resolution failed (attempt $attempt); retrying in 30 s."
+  rm -rf "$HOME/Library/Caches/org.swift.swiftpm/repositories"
+  sleep 30
+done
 xcodebuild \
   -workspace "$workspace" \
   -scheme "$scheme" \
