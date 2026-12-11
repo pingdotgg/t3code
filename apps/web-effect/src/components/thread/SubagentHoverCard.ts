@@ -214,6 +214,36 @@ export function subagentAvatar<Msg>(
     );
 }
 
+/** apps/web threadRelationshipStatusLabel. */
+export function subagentRelationshipStatus(status: string | null, m: M) {
+  switch (status) {
+    case "preparing":
+    case "starting":
+      return m(msg({ context: "agent status" })`Starting`);
+    case "running":
+    case "in_progress":
+      return m(msg({ context: "agent status" })`Running`);
+    case "pending":
+    case "queued":
+      return m(msg({ context: "agent status" })`Queued`);
+    case "waiting":
+    case "blocked":
+      return m(msg({ context: "agent status" })`Waiting`);
+    case "completed":
+      return m(msg({ context: "agent status" })`Done`);
+    case "failed":
+    case "error":
+      return m(msg({ context: "agent status" })`Failed`);
+    case "cancelled":
+    case "interrupted":
+      return m(msg({ context: "agent status" })`Stopped`);
+    case "idle":
+      return m(msg({ context: "agent status" })`Idle`);
+    default:
+      return m(msg({ context: "agent status" })`Unknown`);
+  }
+}
+
 /** apps/web SubagentTooltipContent's status line. */
 export function subagentStatusText(m: M, status: OrchestrationV2TurnItemStatus) {
   switch (status) {

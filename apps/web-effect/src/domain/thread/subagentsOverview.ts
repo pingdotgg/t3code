@@ -9,12 +9,17 @@ import {
   workflowMemberModelSelection,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import {
   deriveThreadSubagentsOverview,
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
   isSubagentShellActive,
+  normalizeSubagentStatus,
   partitionProjectionSubagents,
+  reconcileProjectedSubagentWithShell,
+  resolveOverviewSubagentStopTarget,
+  type OverviewSubagentStopTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
@@ -322,6 +327,13 @@ export function deriveSubagentsSummary(input: {
 export const sameSubagentsSummary = (a: SubagentsSummary, b: SubagentsSummary) =>
   a.available === b.available && a.tab === b.tab && a.key === b.key && a.activeKey === b.activeKey;
 
+const panelStop = (target: OverviewSubagentStopTarget | null): PanelStop | null =>
+  target === null
+    ? null
+    : target.kind === "thread"
+      ? { kind: "thread", threadId: target.input.threadId, subagentId: null }
+      : { kind: target.kind, threadId: target.input.threadId, subagentId: target.input.subagentId };
+
 const iso = (value: DateTime.Utc | null) => (value === null ? null : DateTime.formatIso(value));
 
 const nonEmpty = (value: string | null | undefined) => {
@@ -542,5 +554,53 @@ export function deriveSubagentsPanel(input: {
     totalCount: overview.totalCount,
     read: input.read,
     loading,
+  };
+}
+
+/** apps/web SideThreadPane's subagent header: how the subagent stands, and how Stop reaches it. */
+export const SubagentPane = Schema.Struct({
+  status: OrchestrationV2TurnItemStatus,
+  timing: AgentTiming,
+  stop: Schema.NullOr(PanelStop),
+  driver: Schema.NullOr(Schema.String),
+});
+export type SubagentPane = typeof SubagentPane.Type;
+
+export function deriveSubagentPane(
+  parentSubagents: ReadonlyArray<OrchestrationV2Subagent>,
+  child: Shell,
+): SubagentPane {
+  const matched = selectLatestSubagentsByChildThread(parentSubagents).get(child.id);
+  const reconciled =
+    matched === undefined ? null : reconcileProjectedSubagentWithShell(matched, child);
+  const status =
+    reconciled !== null
+      ? normalizeSubagentStatus(reconciled.status)
+      : normalizeSubagentStatus(
+          child.activityRunStatus ?? (child.status === "queued" ? "pending" : child.status),
+        );
+  const running = isOrchestrationV2WorkActive(status);
+  return {
+    status,
+    timing: {
+      status,
+      startedAt: iso(
+        reconciled !== null
+          ? reconciled.startedAt
+          : (child.activityRunStartedAt ?? child.latestRunStartedAt ?? null),
+      ),
+      completedAt: running
+        ? null
+        : iso(reconciled !== null ? reconciled.completedAt : (child.latestRunCompletedAt ?? null)),
+    },
+    stop: panelStop(
+      resolveOverviewSubagentStopTarget({
+        subagent: matched ?? null,
+        childThreadId: child.id,
+        childShell: child,
+        active: running,
+      }),
+    ),
+    driver: matched?.driver ?? null,
   };
 }

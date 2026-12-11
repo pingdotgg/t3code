@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, type M } from "gt-i18n";
-import { Trash2, X } from "lucide";
+import { ArrowLeft, ArrowUpRight, Square, Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import {
@@ -87,6 +87,15 @@ import { ServerFindMatch } from "../thread/messages.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
+import { PanelStop, SubagentPane } from "../../domain/thread/subagentsOverview.ts";
+import { AgentElapsed } from "../thread/AgentElapsed.ts";
+import {
+  driverBrand,
+  subagentAvatar,
+  subagentRelationshipStatus,
+} from "../thread/SubagentHoverCard.ts";
+import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { withParentLink } from "../thread/parentLink.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
@@ -110,6 +119,8 @@ export const SideChatPaneProps = Schema.Struct({
    * no side chat header, and the page around it names and closes it.
    */
   embedded: Schema.optional(Schema.Boolean),
+  /** The panel offers a Subagents tab, which a subagent's header goes back to. */
+  subagentsTab: Schema.optional(Schema.Boolean),
 });
 
 /** What the pane last told its parent the tab shows, so it reports only a change. */
@@ -161,6 +172,9 @@ const SideChatPaneModel = Schema.Struct({
   findRevealEntryId: Schema.NullOr(Schema.String),
   /** The first timeline item on screen, where a new find search starts. */
   firstVisibleRowId: Schema.NullOr(Schema.String),
+  /** A subagent's standing, for apps/web SideThreadPane's subagent header. */
+  subagentPane: Schema.optional(Schema.NullOr(SubagentPane)),
+  stoppingSubagent: Schema.optional(Schema.Boolean),
 });
 
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
@@ -199,6 +213,11 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   SubmittedQueuedEdit: { id: Schema.String, text: Schema.String },
   CancelledQueuedEdit: {},
   PressedClose: {},
+  ReceivedSubagentPane: { pane: Schema.NullOr(SubagentPane) },
+  PressedBackToSubagents: {},
+  PressedOpenInMainView: {},
+  PressedStopSubagent: {},
+  SettledStopSubagent: { failed: Schema.NullOr(Schema.Literals(["workflow", "subagent"])) },
   FailedAction: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
@@ -234,6 +253,9 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   /** `used`: it has a message, so closing its tab keeps it. */
   ChangedTab: { title: Schema.String, state: SideChatTabState, used: Schema.Boolean },
   RequestedClose: {},
+  /** A subagent's header: back to the panel's Subagents tab, or the thread on the main screen. */
+  RequestedBackToSubagents: {},
+  RequestedOpenInMainView: {},
   /** The pane deleted its side chat; the tab closes without another delete. */
   Deleted: {},
   RequestedAddToChat: { threadId: ThreadId, title: Schema.String },
@@ -380,6 +402,37 @@ export class DeleteSideChat extends Command.Service<DeleteSideChat>()("t3/sideCh
               SideChatPaneMessage.FailedDelete({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+/** apps/web SideThreadPane's Stop: the subagent, its whole workflow, or an app-owned child's turn. */
+export class StopPaneSubagent extends Command.Service<StopPaneSubagent>()(
+  "t3/sideChat/StopSubagent",
+  {
+    args: { stop: PanelStop },
+    success: SideChatPaneMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ stop }) =>
+        api
+          .runLineageAction(
+            stop.kind === "workflow" && stop.subagentId !== null
+              ? { _tag: "stopWorkflow", threadId: stop.threadId, subagentId: stop.subagentId }
+              : { _tag: "stopSubagent", threadId: stop.threadId, subagentId: stop.subagentId },
+          )
+          .pipe(
+            Effect.match({
+              onSuccess: () => SideChatPaneMessage.SettledStopSubagent({ failed: null }),
+              onFailure: () =>
+                SideChatPaneMessage.SettledStopSubagent({
+                  failed: stop.kind === "workflow" ? "workflow" : "subagent",
+                }),
+            }),
+          );
     }),
   );
 }
@@ -688,6 +741,32 @@ const SideChatPaneBase = Html.component({
     },
     CancelledQueuedEdit: ($) => $.evolve({ editingQueuedRunId: null }),
     PressedClose: ($) => $.emit(SideChatPaneEvents.RequestedClose()),
+    ReceivedSubagentPane: ($, { pane }) => $.evolve({ subagentPane: pane }),
+    PressedBackToSubagents: ($) => $.emit(SideChatPaneEvents.RequestedBackToSubagents()),
+    PressedOpenInMainView: ($) => $.emit(SideChatPaneEvents.RequestedOpenInMainView()),
+    PressedStopSubagent: ($) => {
+      const stop = $.model.subagentPane?.stop ?? null;
+      if (stop === null || $.model.stoppingSubagent === true || $.model.operateGranted === false) {
+        return $;
+      }
+      return $.evolve({ stoppingSubagent: true }).run(StopPaneSubagent.make({ stop }));
+    },
+    SettledStopSubagent: ($, { failed }) => {
+      const next = $.evolve({ stoppingSubagent: false });
+      if (failed === null) return next;
+      const m = messagesFor($.reads.i18n.locale);
+      return next.send(
+        Toast.Owner,
+        Toast.add({
+          id: `subagent-stop:${$.props.threadId}`,
+          variant: "error",
+          title:
+            failed === "workflow"
+              ? m(msg("Could not stop workflow"))
+              : m(msg("Could not stop subagent")),
+        }),
+      );
+    },
     PressedAttachment: ($, { attachment }) =>
       $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
     // A workflow run's embedded side chat has no parent panel to open into.
@@ -819,6 +898,16 @@ const SideChatPaneBase = Html.component({
           threadId: props.threadId,
         }).pipe(Stream.map((thread) => SideChatPaneMessage.ReceivedUnlistedThread({ thread }))),
       ),
+    props.embedded !== true &&
+      Subscription.make("subagent-pane", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.map(ThreadApi.ThreadApi, (api) =>
+            api
+              .subagentPane(threadId)
+              .pipe(Stream.map((pane) => SideChatPaneMessage.ReceivedSubagentPane({ pane }))),
+          ),
+        ),
+      ),
     Subscription.make("shortcut-context", props.threadId, (threadId) =>
       Stream.unwrap(
         Effect.map(ThreadShortcutContext, (context) =>
@@ -856,7 +945,81 @@ const SideChatPaneBase = Html.component({
     const icon = (node: Parameters<typeof LucideIcon>[1]) =>
       LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5");
 
-    const header = h.div
+    const pane = model.subagentPane ?? null;
+    const subagentRunning = pane !== null && isOrchestrationV2WorkActive(pane.status);
+    // apps/web SideThreadPane: a tab opens for side chats and subagents only, so one the shell
+    // does not name as a side chat is a subagent.
+    const subagentHeader = h.div
+      .class("flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2")
+      .children(
+        props.subagentsTab === true &&
+          IconButton(h, tips, {
+            id: "back-to-subagents",
+            label: m(msg("Back to subagents")),
+            size: "icon-xs",
+            onPress: SideChatPaneMessage.PressedBackToSubagents(),
+            children: icon(ArrowLeft),
+          }),
+        pane !== null &&
+          subagentAvatar(h, { id: "pane", status: pane.status }, driverBrand(pane.driver), true),
+        h.h2
+          .class("min-w-0 flex-1 truncate text-xs font-medium text-foreground")
+          .children(detail?.title ?? m(msg("Subagent"))),
+        pane !== null &&
+          h.span
+            .class("flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground")
+            .children(
+              h.span
+                .class(
+                  subagentRunning
+                    ? "text-info"
+                    : pane.status === "failed"
+                      ? "text-destructive"
+                      : "",
+                )
+                .children(subagentRelationshipStatus(pane.status, m)),
+              deriveSubagentElapsedMs(pane.timing, 0) !== null &&
+                h.span.attr("aria-hidden", "true").children("·"),
+              deriveSubagentElapsedMs(pane.timing, 0) !== null &&
+                AgentElapsed(h, {
+                  key: "pane-elapsed",
+                  props: { ...pane.timing, compact: true },
+                }),
+            ),
+        pane?.stop != null &&
+          model.operateGranted !== false &&
+          IconButton(h, tips, {
+            id: "stop-subagent",
+            label:
+              pane.stop.kind === "workflow"
+                ? m(msg("Stop entire workflow"))
+                : m(msg("Stop subagent")),
+            size: "icon-xs",
+            disabled: model.stoppingSubagent === true,
+            onPress: SideChatPaneMessage.PressedStopSubagent(),
+            children: LucideIcon(h, Square, { size: 12 }).attr(
+              "class",
+              "pointer-events-none size-3 fill-current text-destructive",
+            ),
+          }),
+        snapshot !== null &&
+          IconButton(h, tips, {
+            id: "open-in-main-view",
+            label: m(msg("Open in main view")),
+            size: "icon-xs",
+            onPress: SideChatPaneMessage.PressedOpenInMainView(),
+            children: icon(ArrowUpRight),
+          }),
+        IconButton(h, tips, {
+          id: "close",
+          label: m(msg("Close")),
+          size: "icon-xs",
+          onPress: SideChatPaneMessage.PressedClose(),
+          children: icon(X),
+        }),
+      );
+
+    const sideChatHeader = h.div
       .class("flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3")
       .children(
         h.h2
@@ -895,6 +1058,7 @@ const SideChatPaneBase = Html.component({
           children: icon(X),
         }),
       );
+    const header = snapshot?.meta.parentLink === "sideChat" ? sideChatHeader : subagentHeader;
 
     if (snapshot === null && props.embedded === true) {
       return h.p
@@ -1333,6 +1497,7 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(SearchSideChatFind.layer),
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
+  Component.provide(StopPaneSubagent.layer),
   Component.provide(UpdateQueuedRun.layer),
   Component.provide([
     ResolveChangeRequestLink.layer,

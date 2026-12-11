@@ -97,11 +97,13 @@ import {
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
 import {
+  deriveSubagentPane,
   deriveSubagentsPanel,
   deriveSubagentsSummary,
   descendantSubagentShells,
   type FamilyRead,
   sameSubagentsSummary,
+  type SubagentPane,
   type SubagentsPanelData,
   type SubagentsSummary,
 } from "../domain/thread/subagentsOverview.ts";
@@ -470,6 +472,11 @@ export class ThreadApi extends Context.Service<
       readonly family: boolean;
       readonly m: M;
     }) => Stream.Stream<SubagentsPanelData, Environments.ClientError>;
+    /**
+     * apps/web SideThreadPane's subagent header, from the child's shell and its parent's record
+     * of it; null for a side chat or a thread the shell does not list.
+     */
+    readonly subagentPane: (threadId: ThreadId) => Stream.Stream<SubagentPane | null>;
     /** A thread's title from the environment's shell, or looked up once when the shell omits it. */
     readonly threadTitle: (threadId: ThreadId) => Stream.Stream<string>;
     /**
@@ -1198,6 +1205,40 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const subagentPane = (threadId: ThreadId): Stream.Stream<SubagentPane | null> =>
+    Stream.unwrap(
+      Effect.map(refOf(threadId), (ref) =>
+        shells.changes(ref.environmentId).pipe(
+          Stream.map((state) =>
+            Option.match(state.snapshot, {
+              onNone: () => null,
+              onSome: (snapshot) =>
+                snapshot.threads.find((thread) => thread.id === threadId) ?? null,
+            }),
+          ),
+          Stream.changes,
+          Stream.switchMap((child) => {
+            if (child === null || child.lineage.sideChat === true) return Stream.succeed(null);
+            const parentId = child.lineage.parentThreadId;
+            const records =
+              parentId === null
+                ? Stream.succeed<ReadonlyArray<OrchestrationV2Subagent>>([])
+                : threads.changes({ environmentId: ref.environmentId, threadId: parentId }).pipe(
+                    Stream.map((state) =>
+                      Option.match(state.data, {
+                        onNone: () => [],
+                        onSome: (projection) => projection.subagents,
+                      }),
+                    ),
+                    Stream.changes,
+                  );
+            return records.pipe(Stream.map((subagents) => deriveSubagentPane(subagents, child)));
+          }),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        ),
+      ),
+    );
+
   const rpcCall = <A, E, F>(
     call: (client: Effect.Success<typeof rpc.client>) => Effect.Effect<A, E>,
     wrap: (cause: E) => F,
@@ -1545,6 +1586,7 @@ const make = Effect.gen(function* () {
     threadRelations,
     subagentsSummary,
     subagentsPanel,
+    subagentPane,
     prefetch,
     threadTitle: (threadId) =>
       shellThreads.pipe(

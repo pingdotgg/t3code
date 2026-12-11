@@ -381,6 +381,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   /** A Subagents tab row: its thread, where `intent` and the Main view setting say. */
   PressedSubagentRow: { threadId: ThreadId, intent: SideThreadIntent },
   ReceivedSubagentsSummary: { summary: SubagentsSummary },
+  /** A side thread's header: its thread on the main screen, or back to the Subagents tab. */
+  PressedOpenSideThreadInMain: { id: Schema.String },
+  PressedBackToSubagents: {},
   /** A remote task on a machine this client is connected to opens there. */
   PressedRemoteSubagentRow: { thread: ScopedThreadRef },
   PressedTab: { id: Schema.String },
@@ -1196,6 +1199,23 @@ const linkedThreadRoute = (surface: {
     }),
   ).pipe(Command.asNoop);
 
+/**
+ * apps/web useOpenSurfaceInMainView: the tab moves to the main screen, so the way back does not
+ * show the thread beside itself. Null for a tab that is no thread.
+ */
+const openInMainView = ($: Update, surface: Surface) =>
+  surface.kind === "linked-thread"
+    ? closeSurface($, surface.id, "moved").evolve({ tabMenu: null }).run(linkedThreadRoute(surface))
+    : surface.kind === "thread"
+      ? closeSurface($, surface.id, "moved")
+          .evolve({ tabMenu: null })
+          .emit(
+            DiffViewEvents.RequestedOpenThread({
+              thread: { environmentId: $.props.environmentId, threadId: surface.path },
+            }),
+          )
+      : null;
+
 /** Replaces the linked-thread tab `id` with `surface`'s fields, saving the panel when it changed. */
 function updateLinkedThreadSurface(
   $: Update,
@@ -1614,6 +1634,11 @@ export const DiffViewNoDeps = Html.component({
     PressedSubagentRow: ($, { threadId, intent }) =>
       $.emit(DiffViewEvents.RequestedOpenSideThread({ threadId, intent })),
     ReceivedSubagentsSummary: ($, { summary }) => $.evolve({ subagents: summary }),
+    PressedOpenSideThreadInMain: ($, { id }) => {
+      const surface = $.model.surfaces.find((entry) => entry.id === id);
+      return (surface && openInMainView($, surface)) ?? $;
+    },
+    PressedBackToSubagents: ($) => openSurface($, SUBAGENTS_SURFACE),
     PressedRemoteSubagentRow: ($, { thread }) =>
       $.emit(DiffViewEvents.RequestedOpenThread({ thread })),
     ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
@@ -1737,21 +1762,7 @@ export const DiffViewNoDeps = Html.component({
         ).evolve({ tabMenu: null });
       switch (value) {
         case "open-in-main-view":
-          // apps/web useOpenSurfaceInMainView: the tab moves to the main screen, so the way back
-          // does not show the thread beside itself.
-          return surface.kind === "linked-thread"
-            ? closeSurface($, surface.id, "moved")
-                .evolve({ tabMenu: null })
-                .run(linkedThreadRoute(surface))
-            : surface.kind === "thread"
-              ? closeSurface($, surface.id, "moved")
-                  .evolve({ tabMenu: null })
-                  .emit(
-                    DiffViewEvents.RequestedOpenThread({
-                      thread: { environmentId: $.props.environmentId, threadId: surface.path },
-                    }),
-                  )
-              : step;
+          return openInMainView($, surface) ?? step;
         case "keep-open":
           return keepFile($, surface.id).evolve({ tabMenu: null });
         case "copy-path":
@@ -2955,6 +2966,7 @@ export const DiffViewNoDeps = Html.component({
               environmentId: props.environmentId,
               cwd: props.cwd,
               theme: props.theme,
+              subagentsTab: offersSubagents(props),
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -2967,6 +2979,10 @@ export const DiffViewNoDeps = Html.component({
                   });
                 case "RequestedClose":
                   return DiffViewMessage.PressedCloseTab({ id: surface.id });
+                case "RequestedBackToSubagents":
+                  return DiffViewMessage.PressedBackToSubagents();
+                case "RequestedOpenInMainView":
+                  return DiffViewMessage.PressedOpenSideThreadInMain({ id: surface.id });
                 case "Deleted":
                   return DiffViewMessage.DeletedSideChat({ id: surface.id });
                 case "RequestedAddToChat":

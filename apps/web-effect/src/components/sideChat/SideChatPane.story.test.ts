@@ -31,6 +31,7 @@ import {
   SideChatPane,
   SideChatPaneEvents,
   SideChatPaneMessage,
+  StopPaneSubagent,
 } from "./SideChatPane.ts";
 import { type FindServer } from "../thread/threadFind.ts";
 
@@ -146,6 +147,45 @@ it.effect("says a failed delete in a toast", () =>
         }),
       );
   }),
+);
+
+it.effect(
+  "a subagent's header goes back to the Subagents tab, opens it in the main view and stops it, as apps/web SideThreadPane (#49751)",
+  () =>
+    Effect.gen(function* () {
+      const stop = { kind: "subagent" as const, threadId, subagentId: null };
+      const s = yield* Story.make(SideChatPane, { ...props, subagentsTab: true });
+      s.keepPending("config")
+        .keepPending("shells")
+        .keepPending("client")
+        .loaded("thread", snapshot("Explorer", []))
+        .emitted(SideChatPaneEvents.ChangedTab({ title: "Explorer", state: null, used: false }))
+        .send(
+          SideChatPaneMessage.ReceivedSubagentPane({
+            pane: {
+              status: "running",
+              timing: { status: "running", startedAt: null, completedAt: null },
+              stop,
+              driver: null,
+            },
+          }),
+        )
+        .send(SideChatPaneMessage.PressedBackToSubagents())
+        .emitted(SideChatPaneEvents.RequestedBackToSubagents())
+        .send(SideChatPaneMessage.PressedOpenInMainView())
+        .emitted(SideChatPaneEvents.RequestedOpenInMainView())
+        .send(SideChatPaneMessage.PressedStopSubagent())
+        .expectExact(StopPaneSubagent)
+        .resolve(StopPaneSubagent, SideChatPaneMessage.SettledStopSubagent({ failed: "subagent" }))
+        .sent(
+          Toast.Owner,
+          Toast.add({
+            id: `subagent-stop:${threadId}`,
+            variant: "error",
+            title: "Could not stop subagent",
+          }),
+        );
+    }),
 );
 
 it.effect("deletes nothing once the host says this session may not change threads", () =>

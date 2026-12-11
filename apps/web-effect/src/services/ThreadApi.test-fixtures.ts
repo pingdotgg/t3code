@@ -12,6 +12,7 @@ import { type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import { type ThreadRelations } from "../domain/thread/detailsData.ts";
 import {
   EMPTY_SUBAGENTS_SUMMARY,
+  type SubagentPane,
   type SubagentsPanelData,
   type SubagentsSummary,
 } from "../domain/thread/subagentsOverview.ts";
@@ -33,6 +34,7 @@ export const makeMemory = (options?: {
   readonly vcs?: { readonly status: VcsStatusResult };
   readonly relations?: Readonly<Record<string, ThreadRelations>>;
   readonly subagentsSummary?: Readonly<Record<string, SubagentsSummary>>;
+  readonly subagentPanes?: Readonly<Record<string, SubagentPane>>;
   /** The Subagents tab's rows, by thread; each family read answers the next one. */
   readonly subagentsPanel?: Readonly<Record<string, ReadonlyArray<SubagentsPanelData>>>;
   /** What the server's find answers; without it the search fails. */
@@ -132,6 +134,7 @@ export const makeMemory = (options?: {
         },
         subagentsSummary: (threadId) =>
           Stream.succeed(options?.subagentsSummary?.[threadId] ?? EMPTY_SUBAGENTS_SUMMARY),
+        subagentPane: (threadId) => Stream.succeed(options?.subagentPanes?.[threadId] ?? null),
         subagentsPanel: ({ threadId }) =>
           Stream.suspend(() => {
             const reads = options?.subagentsPanel?.[threadId] ?? [];
