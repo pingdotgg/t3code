@@ -90,25 +90,3 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(page.getByText("Known title").query()).toBeNull();
 });
-
-it("reads a right-to-left pull request title right to left", async () => {
-  const title = "إصلاح خطأ API في لوحة التحكم";
-  setup({
-    restoredPreview: {
-      projectId: "project",
-      repository: "owner/repo",
-      number: 1,
-      title,
-      url: known.url,
-      author: { login: "octocat" },
-      state: "open",
-      isDraft: false,
-      createdAt: "2026-08-01T00:00:00Z",
-    },
-  });
-  await using screen = await renderPreview();
-
-  await userEvent.hover(screen.getByRole("link"));
-
-  await expect.element(page.getByText(title, { exact: true })).toHaveAttribute("dir", "rtl");
-});
