@@ -181,12 +181,18 @@ function rebuildTree(
   model: FileTreeModel,
   paths: readonly string[],
   expandedPaths: Iterable<string>,
+  rebuildingTreeRef: { current: boolean },
 ) {
   // A reset keeps old search matches, so search closes first and recomputes afterwards.
   const activeSearch = model.isSearchOpen() ? model.getSearchValue() : null;
-  if (activeSearch !== null) model.closeSearch();
-  model.resetPaths(paths, { initialExpandedPaths: [...expandedPaths] });
-  if (activeSearch !== null) model.setSearch(activeSearch);
+  rebuildingTreeRef.current = true;
+  try {
+    if (activeSearch !== null) model.closeSearch();
+    model.resetPaths(paths, { initialExpandedPaths: [...expandedPaths] });
+    if (activeSearch !== null) model.setSearch(activeSearch);
+  } finally {
+    rebuildingTreeRef.current = false;
+  }
 }
 
 function isAlreadyExistsError(error: unknown): boolean {
@@ -279,9 +285,10 @@ export default function FileBrowserPanel({
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
   const [query, setQuery] = useState("");
+  const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
   const pathSearch = useProjectPathSearch(
-    { environmentId, cwd: hostFolder ? null : cwd, query: query.slice(0, 256) },
+    { environmentId, cwd: hostFolder ? null : cwd, query: query.trim().slice(0, 256) },
     200,
     undefined,
     messages,
@@ -484,7 +491,10 @@ export default function FileBrowserPanel({
         : null;
     },
     search: false,
-    onSearchChange: (value) => setQuery(value ?? ""),
+    // Pierre reports a trimmed, lowercased query; only its close (Escape in the tree) changes the field.
+    onSearchChange: (value) => {
+      if (value === null && !rebuildingTreeRef.current) setQuery("");
+    },
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
@@ -624,12 +634,9 @@ export default function FileBrowserPanel({
     followedRevealRef.current = null;
   };
   const handleSearchValueChange = (value: string) => {
+    if (value.trim().length === 0) search.close();
+    else search.setValue(value);
     setQuery(value);
-    if (value.trim().length === 0) {
-      search.close();
-      return;
-    }
-    search.setValue(value);
   };
   const refreshDirectories = useStableCallback(() => {
     refresh();
@@ -705,7 +712,7 @@ export default function FileBrowserPanel({
       entryFailureToast(result, title, destinationPath);
       // The tree already shows the rename or move, so it goes back to what the folders list.
       previousTreePathsRef.current = treePaths;
-      rebuildTree(model, treePaths, expandedPathsRef.current);
+      rebuildTree(model, treePaths, expandedPathsRef.current, rebuildingTreeRef);
     }
     refreshDirectories();
     return result._tag !== "Failure";
@@ -723,7 +730,9 @@ export default function FileBrowserPanel({
     const release = reserveEntries(from, to);
     if (!release) {
       // Pierre applies its optimistic rename just after the callback returns.
-      queueMicrotask(() => rebuildTree(model, treePaths, expandedPathsRef.current));
+      queueMicrotask(() =>
+        rebuildTree(model, treePaths, expandedPathsRef.current, rebuildingTreeRef),
+      );
       refreshDirectories();
       return false;
     }
@@ -931,7 +940,7 @@ export default function FileBrowserPanel({
     }
     const updates = buildFileTreePathUpdates(previousTreePaths, treePaths);
     if (shouldRebuildFileTree(previousTreePaths, treePaths, updates)) {
-      rebuildTree(model, treePaths, expandedPathsRef.current);
+      rebuildTree(model, treePaths, expandedPathsRef.current, rebuildingTreeRef);
     } else if (updates.length > 0) {
       // Renames, moves and new entries reach the tree before the folder listings show them.
       const pendingUpdates = updates.filter((update) =>
@@ -1091,7 +1100,7 @@ export default function FileBrowserPanel({
           ref={searchInputRef}
           name="project-files-search"
           ariaLabel={gt`Search ${{ projectName }} files`}
-          value={search.value}
+          value={query}
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
         />
