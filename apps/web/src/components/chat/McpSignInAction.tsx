@@ -5,6 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
@@ -98,14 +99,16 @@ export function McpSignInAction({
               aria-label={gt`Turn off ${{ server }} for agents in T3 Code`}
               onClick={(event) => {
                 event.stopPropagation();
-                void updateSettings({
+                void writeAgentMcpServerOff(
                   environmentId,
-                  input: {
-                    patch: {
-                      disabledAgentMcpServers: [...settings.disabledAgentMcpServers, server],
-                    },
-                  },
-                });
+                  settings.disabledAgentMcpServers,
+                  { server, off: true },
+                  (disabledAgentMcpServers) =>
+                    updateSettings({
+                      environmentId,
+                      input: { patch: { disabledAgentMcpServers } },
+                    }),
+                );
               }}
               onKeyDown={stopRowToggle}
             >

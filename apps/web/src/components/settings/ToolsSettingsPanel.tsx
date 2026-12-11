@@ -11,6 +11,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -827,12 +828,13 @@ function AgentMcpServerRows({
         aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
         disabled={!canSwitch}
         onClick={() =>
-          void updateSettings({
+          void writeAgentMcpServerOff(
             environmentId,
-            input: {
-              patch: { disabledAgentMcpServers: serversOff.filter((off) => off !== name) },
-            },
-          })
+            serversOff,
+            { server: name, off: false },
+            (disabledAgentMcpServers) =>
+              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+          )
         }
       >
         <T context="lets agents load an MCP server again">Turn on</T>

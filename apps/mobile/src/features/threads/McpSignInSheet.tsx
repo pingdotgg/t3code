@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
 import {
   type AtomCommandResult,
@@ -197,12 +198,16 @@ export function McpSignInSheet(props: {
             onPress={async () => {
               setBusy(true);
               setError(null);
-              const result = await updateSettings({
-                environmentId: props.environmentId,
-                input: {
-                  patch: { disabledAgentMcpServers: [...settings.disabledAgentMcpServers, server] },
-                },
-              });
+              const result = await writeAgentMcpServerOff(
+                props.environmentId,
+                settings.disabledAgentMcpServers,
+                { server, off: true },
+                (disabledAgentMcpServers) =>
+                  updateSettings({
+                    environmentId: props.environmentId,
+                    input: { patch: { disabledAgentMcpServers } },
+                  }),
+              );
               if (closed.current) return;
               setBusy(false);
               if (result._tag === "Success") close();

@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -265,21 +266,20 @@ function McpSignIn(props: {
           onPress={async () => {
             setBusy(true);
             setError(null);
-            const result = await runAtomCommand(
-              appAtomRegistry,
-              serverEnvironment.updateSettings,
-              {
-                environmentId: props.environmentId,
-                input: {
-                  patch: {
-                    disabledAgentMcpServers: [
-                      ...settings.disabledAgentMcpServers,
-                      props.target.server,
-                    ],
+            const result = await writeAgentMcpServerOff(
+              props.environmentId,
+              settings.disabledAgentMcpServers,
+              { server: props.target.server, off: true },
+              (disabledAgentMcpServers) =>
+                runAtomCommand(
+                  appAtomRegistry,
+                  serverEnvironment.updateSettings,
+                  {
+                    environmentId: props.environmentId,
+                    input: { patch: { disabledAgentMcpServers } },
                   },
-                },
-              },
-              quiet,
+                  quiet,
+                ),
             );
             if (closed()) return;
             setBusy(false);
