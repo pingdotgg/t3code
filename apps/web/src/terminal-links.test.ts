@@ -145,6 +145,14 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["docs/گزارش‌ها.md:3: TODO", "docs/گزارش‌ها.md:3"],
+    ["می‌خواهم.sh: line 3: foo: command not found", "می‌خواهم.sh:3"],
+    ["'گزارش‌ها نهایی.md'  readme.md", "گزارش‌ها نهایی.md"],
+  ])("keeps a zero width non-joiner inside a word in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
     ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
     ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
   ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
@@ -159,6 +167,9 @@ describe("extractTerminalLinks", () => {
     ["ls: cannot access 'notes [draft].md': No such file or directory", ["notes [draft].md"]],
     ['  File "my script (1).py", line 3, in <module>', ["my script (1).py:3"]],
     ['echo "see (src/a.ts:1:2)"', ["src/a.ts:1:2"]],
+    ["'Project (1)/notes.md'", ["Project (1)/notes.md"]],
+    ["cat: 'notes [draft]/plan.md': No such file or directory", ["notes [draft]/plan.md"]],
+    ["'app (1).test.ts'  'types [draft].d.ts'", ["app (1).test.ts", "types [draft].d.ts"]],
   ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });

@@ -347,15 +347,18 @@ export function ChunkedMarkdown(props: {
   // returns the piece holding the target with the id that piece rendered for it.
   const findDocumentFragment = (normalizedId: string) => {
     const taken = new Set<string>();
-    const nextSuffix = new Map<string, number>();
-    for (const item of items) {
-      if (item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-        continue;
-      }
-      const fragments = pieceFragments(item);
+    const pieces = items.flatMap((item) =>
+      item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+        ? []
+        : [{ index: item.index, fragments: pieceFragments(item) }],
+    );
+    for (const { fragments } of pieces) {
       for (const fragment of fragments) {
         if (fragment.slug === null) taken.add(fragment.id);
       }
+    }
+    const nextSuffix = new Map<string, number>();
+    for (const { index, fragments } of pieces) {
       for (const fragment of fragments) {
         let id = fragment.id;
         if (fragment.slug !== null) {
@@ -368,7 +371,7 @@ export function ChunkedMarkdown(props: {
           nextSuffix.set(fragment.slug, count);
           taken.add(id);
         }
-        if (id === normalizedId) return { index: item.index, id: fragment.id };
+        if (id === normalizedId) return { index, id: fragment.id };
       }
     }
     return null;

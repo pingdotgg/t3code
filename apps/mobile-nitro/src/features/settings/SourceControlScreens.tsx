@@ -252,7 +252,7 @@ function ActionLine(props: {
 }) {
   const theme = useTheme();
   const tint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primary;
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primaryText;
   return (
     <GroupedRow
       icon={props.icon}
