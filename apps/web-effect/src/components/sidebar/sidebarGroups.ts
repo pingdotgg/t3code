@@ -40,6 +40,8 @@ export interface GroupHeading {
   readonly active: boolean;
   /** The Settled shelf lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
+  /** On the Snoozed shelf, the wake time all its members share. */
+  readonly sharedWakeAt: string | null;
 }
 
 /** A row of a section: a thread, as a group member (`outline`) or not, or a group's heading. */
@@ -51,6 +53,8 @@ export type SectionEntry =
       readonly outline: {
         readonly last: boolean;
         readonly active: boolean;
+        /** Its heading shows the wake time, so the row does not. */
+        readonly sharedWake: boolean;
       } | null;
     };
 
@@ -82,6 +86,11 @@ export function sectionEntries(
     const isCollapsed =
       collapsed.includes(collapseKey(section, group.id)) !== startsCollapsed(section);
     const active = members.some((member) => sameThreadRef(member.ref, selected));
+    const wake = members[0]?.snoozedUntil ?? null;
+    const sharedWakeAt =
+      section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
+        ? wake
+        : null;
     if (!headed.has(group.id)) {
       headed.add(group.id);
       entries.push({
@@ -93,6 +102,7 @@ export function sectionEntries(
         collapsed: isCollapsed,
         active,
         partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
+        sharedWakeAt,
       });
     }
     if (isCollapsed && !sameThreadRef(thread.ref, selected)) continue;
@@ -102,6 +112,7 @@ export function sectionEntries(
       outline: {
         last: isCollapsed || members.at(-1) === thread,
         active,
+        sharedWake: sharedWakeAt !== null,
       },
     });
   }

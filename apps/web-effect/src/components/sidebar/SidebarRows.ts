@@ -1463,7 +1463,7 @@ export function SlimRow(
   const state = rowState(view, thread);
   const key = threadKey(thread.ref);
   const trailing =
-    section === "snoozed" && thread.snoozedUntil
+    section === "snoozed" && thread.snoozedUntil && outline?.sharedWake !== true
       ? h.span
           .class("inline-flex items-center gap-1 tabular-nums text-info-foreground")
           .children(
@@ -1715,6 +1715,7 @@ export function SectionHeader(
 export interface OutlineRow {
   readonly last: boolean;
   readonly active: boolean;
+  readonly sharedWake: boolean;
 }
 
 /**
@@ -1812,6 +1813,14 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
               h.span
                 .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
                 .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
+            heading.sharedWakeAt !== null &&
+              h.span
+                .attr("data-shared-wake", "")
+                .class("flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground")
+                .children(
+                  LucideIcon(h, Clock, { size: 12 }).attr("class", "size-3"),
+                  snoozeWakeLabel(heading.sharedWakeAt, { now: ctx.derived.now }, ctx.m),
+                ),
             pullRequestCount > 0 &&
               h.span
                 .class(

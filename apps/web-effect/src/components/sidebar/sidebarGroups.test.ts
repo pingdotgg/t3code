@@ -79,3 +79,21 @@ it("snoozed and settled groups start collapsed until toggled open, as apps/web (
   // A key saved before groups started collapsed there no longer flips one.
   assert.deepStrictEqual(collapsedIn("snoozed", ["group:snoozed:g1"]), [true]);
 });
+
+it("a snoozed group's heading shows the wake time its members share, as apps/web (#51000)", () => {
+  const at = "2026-12-03T09:00:00.000Z";
+  const snoozed = (id: string, snoozedUntil: string) => ({
+    ...thread(id, { grouped: true }),
+    snoozedUntil,
+  });
+  const wakeOf = (members: ReadonlyArray<ReturnType<typeof snoozed>>) =>
+    sectionEntries(members, "snoozed", [collapseKey("snoozed", "g1")], null).map((entry) =>
+      entry._tag === "heading" ? entry.sharedWakeAt : entry.outline?.sharedWake,
+    );
+  assert.deepStrictEqual(wakeOf([snoozed("a", at), snoozed("bb", at)]), [at, true, true]);
+  assert.deepStrictEqual(wakeOf([snoozed("a", at), snoozed("bb", "2026-12-04T09:00:00.000Z")]), [
+    null,
+    false,
+    false,
+  ]);
+});
