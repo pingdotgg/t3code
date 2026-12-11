@@ -138,6 +138,7 @@ import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3too
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { WorkLogBlock, WorkLogIconSlot, WorkLogLabel, WorkLogPressable } from "./work-log-layout";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
@@ -282,6 +283,7 @@ import {
   type WorkRowCopyCoordinator,
   type WorkRowCopyRequest,
   messageFoldRunId,
+  originalResponseGroupId,
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -2313,6 +2315,37 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "original-response") {
+    return (
+      <WorkLogBlock>
+        <WorkLogPressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: entry.expanded }}
+          onPress={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
+          rowSizing={props.workRowSizing}
+        >
+          <WorkLogIconSlot>
+            <SymbolView
+              name="text.bubble"
+              size={14}
+              tintColor={iconSubtleColor}
+              type="monochrome"
+            />
+          </WorkLogIconSlot>
+          <WorkLogLabel>
+            <T>Original response</T>
+          </WorkLogLabel>
+          <ThreadDisclosureChevron
+            expanded={entry.expanded}
+            collapsedDirection="right"
+            size={11}
+            tintColor={iconSubtleColor}
+          />
+        </WorkLogPressable>
+      </WorkLogBlock>
+    );
+  }
+
   if (entry.type === "work-toggle") {
     return (
       <ThreadWorkGroupToggle
@@ -4160,6 +4193,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({
       ...current,
       expandedTurnIds: new Set(current.expandedTurnIds).add(jumpRunId),
+    }));
+  }
+  const jumpGroupId = jumpToMessageId ? originalResponseGroupId(jumpToMessageId) : null;
+  if (
+    jumpReady &&
+    jumpGroupId &&
+    presentedFeed.some(
+      (entry) => entry.type === "original-response" && entry.id === jumpGroupId && !entry.expanded,
+    )
+  ) {
+    setInteractionState((current) => ({
+      ...current,
+      expandedWorkGroups: { ...current.expandedWorkGroups, [jumpGroupId]: true },
     }));
   }
   const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(

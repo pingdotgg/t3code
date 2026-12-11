@@ -1242,6 +1242,83 @@ describe("deriveMessagesTimelineRows", () => {
 });
 
 describe("v2 run and attempt history", () => {
+  it("folds an answer a Stop hook continued past above the hook's notice", () => {
+    const runId = RunId.make("run-stop-hook");
+    const at = (second: number) => `2026-12-02T10:00:${String(second).padStart(2, "0")}Z`;
+    const message = (id: string, role: "user" | "assistant", second: number): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: `${id} text`,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+      },
+      ...(role === "assistant"
+        ? {
+            projectedItem: {
+              item: { type: "assistant_message", phase: "final_answer", status: "completed" },
+            } as never,
+          }
+        : {}),
+    });
+    const notice = (id: string, second: number, summary: string): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        createdAt: at(second),
+        runId,
+        label: summary,
+        tone: "info",
+        itemType: "notification",
+        projectedItem: {
+          item: { type: "notification", source: { kind: "system" }, summary },
+        } as never,
+      },
+    });
+    const rowsFor = (entries: ReadonlyArray<TimelineEntry>, expanded: ReadonlyArray<string> = []) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: entries,
+        latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(9) },
+        expandedWorkGroupIds: new Set(expanded),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => row.id);
+    const entries = [
+      message("prompt", "user", 0),
+      message("answer", "assistant", 2),
+      notice("stop-hook", 3, "Stop hook asked Claude to continue"),
+      message("rewrite", "assistant", 5),
+    ];
+
+    expect(rowsFor(entries)).toEqual([
+      "prompt",
+      "original-response:answer",
+      "stop-hook",
+      "rewrite",
+    ]);
+    expect(rowsFor(entries, ["original-response:answer"])).toEqual([
+      "prompt",
+      "original-response:answer",
+      "answer",
+      "stop-hook",
+      "rewrite",
+    ]);
+    const otherNotice = [
+      message("prompt", "user", 0),
+      message("answer", "assistant", 2),
+      notice("wake", 3, "Task finished"),
+    ];
+    expect(rowsFor(otherNotice)).toEqual(["prompt", "answer", "wake"]);
+  });
+
   it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [
       {

@@ -2362,6 +2362,16 @@ export const OrchestrationV2TurnItem = Schema.Union([
 ]);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
 
+export const STOP_HOOK_CONTINUATION_SUMMARY = "Stop hook asked Claude to continue";
+
+export function isStopHookContinuationNotice(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "notification" &&
+    item.source.kind === "system" &&
+    item.summary === STOP_HOOK_CONTINUATION_SUMMARY
+  );
+}
+
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
 
 const turnItemArray = <Members extends ReadonlyArray<Schema.Top & { readonly fields: object }>>(

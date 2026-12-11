@@ -61,6 +61,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
+  isStopHookContinuationNotice,
   type MessageId,
   type OrchestrationV2IdleCompaction,
   type WorktreeSetupSnapshot,
@@ -652,6 +653,13 @@ type MessagesTimelineRowContent =
       expanded: boolean;
     }
   | {
+      kind: "original-response";
+      id: string;
+      createdAt: string;
+      groupId: string;
+      expanded: boolean;
+    }
+  | {
       kind: "context-compaction";
       id: string;
       createdAt: string;
@@ -1003,6 +1011,31 @@ function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null):
     return entry.projectedItem.item.runId ?? runlessKey;
   }
   return null;
+}
+
+export function originalResponseGroupId(messageId: MessageId): string {
+  return `original-response:${messageId}`;
+}
+
+function stopHookOriginalResponseEntryIds(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): ReadonlySet<string> {
+  const entryIds = new Set<string>();
+  for (let index = 0; index + 1 < timelineEntries.length; index += 1) {
+    const entry = timelineEntries[index]!;
+    const next = timelineEntries[index + 1]!;
+    const nextItem = next.kind === "work" ? next.entry.projectedItem?.item : undefined;
+    if (
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming &&
+      nextItem !== undefined &&
+      isStopHookContinuationNotice(nextItem)
+    ) {
+      entryIds.add(entry.id);
+    }
+  }
+  return entryIds;
 }
 
 function timelineEntryIsSteer(entry: TimelineEntry): boolean {
@@ -1860,6 +1893,7 @@ export function deriveMessagesTimelineRows(
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
+  const originalResponseEntryIds = stopHookOriginalResponseEntryIds(timelineEntries);
   const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
     timelineEntries,
     failedRunIds,
@@ -2552,6 +2586,19 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (originalResponseEntryIds.has(timelineEntry.id)) {
+      const groupId = originalResponseGroupId(timelineEntry.message.id);
+      const expanded = input.expandedWorkGroupIds?.has(groupId) === true;
+      nextRows.push({
+        kind: "original-response",
+        id: groupId,
+        createdAt: timelineEntry.createdAt,
+        groupId,
+        expanded,
+      });
+      if (!expanded) continue;
+    }
+
     const assistantResponseStillInProgress =
       timelineEntry.message.role === "assistant" &&
       runIdIsActiveResponse(timelineEntry.message.runId);
@@ -3088,6 +3135,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );
+    }
+
+    case "original-response": {
+      const bo = b as typeof a;
+      return a.createdAt === bo.createdAt && a.expanded === bo.expanded;
     }
 
     case "context-compaction": {

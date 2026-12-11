@@ -23,7 +23,7 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
-import { WorkLogBlock } from "./WorkLog";
+import { WorkLogBlock, WorkLogButton } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -78,6 +78,7 @@ import {
   CircleAlertIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
+  MessageSquareTextIcon,
   Minimize2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -108,6 +109,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
+  originalResponseGroupId,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -694,6 +696,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       })
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
+    if (citedEntry.kind === "message") {
+      const citedGroupId = originalResponseGroupId(citedEntry.message.id);
+      setExpandedWorkGroupIds((previous) =>
+        previous.has(citedGroupId) ? previous : new Set(previous).add(citedGroupId),
+      );
+    }
     if (citedRunId) {
       setExpandedRunIds((previous) =>
         previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
@@ -711,9 +719,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? paintedExpandedRunIds
       : new Set(paintedExpandedRunIds).add(activeFindRunId);
 
-  const activeFindAttemptId = activeFindMatch
-    ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id
+  const activeFindEntry = activeFindMatch
+    ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)
     : undefined;
+  const activeFindAttemptId = activeFindEntry?.attempt?.id;
   const [expandedFindAttemptId, setExpandedFindAttemptId] = useState<RunAttemptId | undefined>();
   if (expandedFindAttemptId !== activeFindAttemptId) {
     setExpandedFindAttemptId(activeFindAttemptId);
@@ -728,6 +737,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? new Set(paintedExpandedAttemptIds).add(activeFindAttemptId)
       : paintedExpandedAttemptIds;
 
+  const activeFindOriginalResponseId =
+    activeFindEntry?.kind === "message"
+      ? originalResponseGroupId(activeFindEntry.message.id)
+      : undefined;
+  const visibleExpandedWorkGroupIds =
+    activeFindOriginalResponseId && !paintedExpandedWorkGroupIds.has(activeFindOriginalResponseId)
+      ? new Set(paintedExpandedWorkGroupIds).add(activeFindOriginalResponseId)
+      : paintedExpandedWorkGroupIds;
+
   const isVisiblePendingApproval = (approval: PendingApproval) =>
     !heldApprovalRequestIds?.has(approval.requestId);
   const pendingApprovalRequestIds = new Set(
@@ -740,7 +758,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
-    expandedWorkGroupIds: paintedExpandedWorkGroupIds,
+    expandedWorkGroupIds: visibleExpandedWorkGroupIds,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,
@@ -1990,6 +2008,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "worktree-setup" ||
                   row.kind === "event" ||
                   row.kind === "attempt-fold" ||
+                  row.kind === "original-response" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
                   row.kind === "mcp-app" ||
@@ -2034,6 +2053,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
+      {row.kind === "original-response" ? <OriginalResponseTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
@@ -2234,6 +2254,38 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
+  );
+}
+
+function OriginalResponseTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "original-response" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+
+  return (
+    <WorkLogButton
+      aria-expanded={row.expanded}
+      data-scroll-anchor-ignore
+      onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+      icon={<MessageSquareTextIcon className="block size-4 shrink-0 stroke-2 text-icon-muted" />}
+      label={
+        <span className="text-foreground/80">
+          <T>Original response</T>
+        </span>
+      }
+      trailing={
+        <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
+          <ChevronRightIcon
+            className={cn(
+              "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
+              row.expanded && "rotate-90",
+            )}
+          />
+        </span>
+      }
+    />
   );
 }
 
