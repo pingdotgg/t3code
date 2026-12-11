@@ -3219,6 +3219,22 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           content: { type: "text", text: steerAnswer },
         });
         yield* send(usage);
+        // A second steer while the prompt is still open must not mistake the first answer
+        // for unfinished work, or its own answer would be taken for a pre-steer reply.
+        const secondSteerId = MessageId.make("message-antigravity-wait-steer-2");
+        yield* session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(secondSteerId, "And which port does it use?"),
+        });
+        const secondSteerAnswer = "It listens on port 8080.";
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: secondSteerAnswer },
+        });
+        yield* send(usage);
         // The background job finishes: the wakeup reads its log before summarizing.
         yield* send({
           sessionUpdate: "agent_thought_chunk",
@@ -3241,7 +3257,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* opened.releaseSteer;
         const run = yield* until((event) => event.type === "turn.terminal");
 
-        assert.include(finalAssistantTexts([...beforeSteer, ...run]), steerAnswer);
+        const finals = finalAssistantTexts([...beforeSteer, ...run]);
+        assert.include(finals, steerAnswer);
+        assert.include(finals, secondSteerAnswer);
+        assert.deepStrictEqual(
+          steerEvents(run).filter(([messageId]) => messageId === secondSteerId),
+          [],
+        );
       }).pipe(Effect.provide(layerSession)),
     );
 
