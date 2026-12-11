@@ -96,7 +96,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { GitManagerServiceError } from "@t3tools/contracts";
+import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -1074,6 +1074,7 @@ export const make = Effect.gen(function* () {
           new GitManagerError({
             operation: "createPullRequest",
             cwd,
+            reason: "push-hooks-unreadable",
             detail: "Could not read the repository's push hooks. Nothing was pushed.",
             cause,
           }),
@@ -2531,6 +2532,7 @@ export const make = Effect.gen(function* () {
       | "remoteName"
     >,
     ownerHeadSelector?: string,
+    baseBranch?: string,
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2539,12 +2541,15 @@ export const make = Effect.gen(function* () {
         cwd,
         headSelector,
         state: "open",
-        limit: probe.limit,
+        // Filtering by base happens after the host's limit, so one result can hide the match.
+        limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
-      const firstPullRequest = normalizedPullRequests.find((pullRequest) =>
-        matchesBranchHeadContext(pullRequest, headContext),
+      const firstPullRequest = normalizedPullRequests.find(
+        (pullRequest) =>
+          matchesBranchHeadContext(pullRequest, headContext) &&
+          (baseBranch === undefined || pullRequest.baseRefName === baseBranch),
       );
       if (firstPullRequest) {
         return {
@@ -3027,6 +3032,7 @@ export const make = Effect.gen(function* () {
     return yield* new GitManagerError({
       operation: "runStackedAction",
       cwd,
+      reason: "head-is-base",
       detail: `${baseBranch} is the base branch. Check out a feature branch to create ${changeRequestLabel}.`,
     });
   });
@@ -3055,6 +3061,7 @@ export const make = Effect.gen(function* () {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
+        reason: "detached-head",
         detail: "Cannot create a pull request from detached HEAD.",
       });
     }
@@ -3062,6 +3069,7 @@ export const make = Effect.gen(function* () {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
+        reason: "not-pushed",
         detail: "Current branch has not been pushed. Push before creating a PR.",
       });
     }
@@ -3073,7 +3081,8 @@ export const make = Effect.gen(function* () {
       pushRemoteRef ? { branch, ...pushRemoteRef } : { branch, upstreamRef: details.upstreamRef },
     );
 
-    const existing = yield* findOpenPr(cwd, headContext);
+    // A head can have open PRs into several bases; only one into the requested base is this PR.
+    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase);
     if (existing) {
       return {
         status: "opened_existing" as const,
@@ -3091,6 +3100,7 @@ export const make = Effect.gen(function* () {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
+        reason: "unpushed-commits",
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
       });
     }
@@ -3112,6 +3122,7 @@ export const make = Effect.gen(function* () {
           new GitManagerError({
             operation: "runPrStep",
             cwd,
+            reason: "body-not-written",
             detail: "Failed to write pull request body temp file.",
             cause,
           }),
@@ -3144,7 +3155,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext).pipe(
+    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
       Effect.catch((error) =>
         Effect.logWarning("GitManager.runPrStep lookup after create failed", {
           provider: provider.kind,
@@ -3233,6 +3244,7 @@ export const make = Effect.gen(function* () {
     return yield* new GitManagerError({
       operation: "createPullRequest",
       cwd: input.cwd,
+      reason: "head-moved",
       detail: `${input.headBranch} is no longer checked out at ${input.cwd}. No pull request was opened. Try again.`,
     });
   });
@@ -3244,22 +3256,26 @@ export const make = Effect.gen(function* () {
     const provider = yield* sourceControlProvider(cwd);
     const definition = sourceControlDefinitions.get(provider.kind);
     const terms = definition.changeRequest;
-    const fail = (detail: string, cause?: unknown) =>
+    const fail = (reason: GitManagerFailureReason, detail: string, cause?: unknown) =>
       new GitManagerError({
         operation: "createPullRequest",
         cwd,
+        reason,
         detail,
         ...(cause === undefined ? {} : { cause }),
       });
     if (provider.privateChangeRequestRemote === undefined) {
       return yield* fail(
+        "private-unsupported",
         `${definition.label} has no private ${terms.plural}. Nothing was pushed. Leave out private to open a public one.`,
       );
     }
     const status = yield* gitCore.statusDetails(cwd);
     const branch = status.branch;
     yield* requireHeadBranch(input, branch);
-    if (!branch) return yield* fail("Cannot create a pull request from detached HEAD.");
+    if (!branch) {
+      return yield* fail("detached-head", "Cannot create a pull request from detached HEAD.");
+    }
     const resolved = yield* resolvePrBase(cwd, branch, status.upstreamRef, {
       isCrossRepository: false,
       remoteName: publishedRemoteName(
@@ -3269,6 +3285,7 @@ export const make = Effect.gen(function* () {
     const baseBranch = input.baseBranch ?? resolved.baseBranch;
     if (baseBranch === branch) {
       return yield* fail(
+        "head-is-base",
         `${branch} is the base branch. Check out a feature branch to create ${terms.shortLabelWithArticle}.`,
       );
     }
@@ -3311,7 +3328,11 @@ export const make = Effect.gen(function* () {
         Effect.mapError(
           (cause) =>
             pushHooksUnapproved(branch, cause) ??
-            fail(`Could not push ${branch} to ${companion.repository}: ${cause.detail}`, cause),
+            fail(
+              "push-failed",
+              `Could not push ${branch} to ${companion.repository}: ${cause.detail}`,
+              cause,
+            ),
         ),
         Effect.tapError((error) =>
           error._tag === "GitPushHooksUnapprovedError" ? restorePushRemote : Effect.void,
@@ -3357,7 +3378,9 @@ export const make = Effect.gen(function* () {
       `t3code-pr-body-${process.pid}-${yield* randomUUIDv4(cwd)}.md`,
     );
     yield* fileSystem.writeFileString(bodyFile, input.body).pipe(
-      Effect.mapError((cause) => fail("Failed to write pull request body temp file.", cause)),
+      Effect.mapError((cause) =>
+        fail("body-not-written", "Failed to write pull request body temp file.", cause),
+      ),
       afterPush,
     );
     yield* provider
@@ -3415,6 +3438,7 @@ export const make = Effect.gen(function* () {
               new GitManagerError({
                 operation: "createPullRequest",
                 cwd: input.cwd,
+                reason: "push-failed",
                 detail: `Could not push ${status.branch}: ${cause.detail}${cause.reason === undefined ? "" : ` (${cause.reason})`}`,
                 cause,
               }),
@@ -3427,6 +3451,7 @@ export const make = Effect.gen(function* () {
         return yield* new GitManagerError({
           operation: "createPullRequest",
           cwd: input.cwd,
+          reason: "upstream-not-recorded",
           detail: `Pushed ${status.branch} to ${push.upstreamBranch}, but could not record it as the branch's upstream. Set the upstream, then try again.`,
         });
       }
@@ -3468,8 +3493,8 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string,
   ) {
-    const fail = (detail: string) =>
-      new GitManagerError({ operation: "createPullRequest", cwd, detail });
+    const fail = (reason: GitManagerFailureReason, detail: string) =>
+      new GitManagerError({ operation: "createPullRequest", cwd, reason, detail });
     const refName = `refs/heads/${branch}`;
     const listed = yield* gitCore.execute({
       operation: "GitManager.worktreeOfBranch",
@@ -3480,11 +3505,15 @@ export const make = Effect.gen(function* () {
     const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
     const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
     if (index === -1) {
-      return yield* fail(`This repository has no local branch ${branch}. Nothing was pushed.`);
+      return yield* fail(
+        "branch-missing",
+        `This repository has no local branch ${branch}. Nothing was pushed.`,
+      );
     }
     const worktree = fields[index + 1] ?? "";
     if (worktree === "") {
       return yield* fail(
+        "branch-not-checked-out",
         `${branch} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`,
       );
     }
@@ -3507,6 +3536,7 @@ export const make = Effect.gen(function* () {
     const own = yield* commonDir(cwd);
     if (own === null || own !== (yield* commonDir(worktree))) {
       return yield* fail(
+        "worktree-stale",
         `${worktree}, where Git lists ${branch}, is not a worktree of this repository now. Nothing was pushed. Run git worktree repair or prune, then try again.`,
       );
     }
