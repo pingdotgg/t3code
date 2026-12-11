@@ -377,6 +377,11 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** A recent search, by its `search:<index>` value, or `clear` to forget them all. */
   PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
+  /** A thread group's heading chevron, in the section it lists in. */
+  ToggledThreadGroup: {
+    section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
+    groupId: Schema.String,
+  },
   ToggledSettled: {},
   ToggledWorking: {},
   PressedShowMoreSettled: {},

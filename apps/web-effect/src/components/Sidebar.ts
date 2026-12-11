@@ -129,6 +129,7 @@ import {
   ProjectBadge,
   type RowContext,
   rowLayoutOf,
+  GroupHeading,
   SectionHeader,
   SearchResultRow,
   SlimRow,
@@ -232,6 +233,7 @@ import {
   toggledFolder,
   resolvedProjectScope,
   toggledShelf,
+  toggledThreadGroup,
   unsentDraftProjectKey,
   messageSearchFailed,
   messageSearchOf,
@@ -991,6 +993,8 @@ export const SidebarNoDeps = SidebarDef.make({
     ClosedSearchHistory: ($) => $.evolve({ searchHistoryOpen: false }),
     PickedSearchHistory: ($, { value }) => $.combine(pickedSearchHistory(value)),
     ToggledSnoozed: ($) => $.combine(toggledShelf("snoozed")),
+    ToggledThreadGroup: ($, { section, groupId }) =>
+      $.combine(toggledThreadGroup(section, groupId)),
     ToggledSettled: ($) => $.combine(toggledShelf("settled")),
     ToggledWorking: ($) => $.combine(toggledShelf("working")),
     // A failed read retries before the shelf grows, as apps/web's Retry.
@@ -1838,12 +1842,31 @@ export const SidebarNoDeps = SidebarDef.make({
           partition.pinned.length > 0
             ? DragBoundary(h, rows, "pinned", m(msg({ context: "sidebar section" })`Pinned`))
             : null,
-          ...partition.pinned.map((thread) => ThreadCard(h, rows, thread, jumpOf(thread.ref))),
+          ...derived.entries.pinned.map((entry) =>
+            entry._tag === "heading"
+              ? GroupHeading(h, rows, entry)
+              : entry.outline === null
+                ? ThreadCard(h, rows, entry.thread, jumpOf(entry.thread.ref))
+                : SlimRow(h, rows, entry.thread, "pinned", jumpOf(entry.thread.ref), entry.outline),
+          ),
           partition.pinned.length > 0 || model.dragging !== null
             ? DragBoundary(h, rows, "active", m(msg({ context: "sidebar section" })`Active`))
             : null,
           ...(derived.folders === null
-            ? partition.active.map((thread) => ThreadCard(h, rows, thread, jumpOf(thread.ref)))
+            ? derived.entries.active.map((entry) =>
+                entry._tag === "heading"
+                  ? GroupHeading(h, rows, entry)
+                  : entry.outline === null
+                    ? ThreadCard(h, rows, entry.thread, jumpOf(entry.thread.ref))
+                    : SlimRow(
+                        h,
+                        rows,
+                        entry.thread,
+                        "active",
+                        jumpOf(entry.thread.ref),
+                        entry.outline,
+                      ),
+              )
             : derived.folders.flatMap((folder) => [
                 FolderHeader(h, m, folder),
                 ...folder.shown.map((thread) =>
@@ -1874,8 +1897,10 @@ export const SidebarNoDeps = SidebarDef.make({
                 pinToBottom: partition.working.length === 0,
               })
             : null,
-          ...derived.shownSnoozed.map((thread) =>
-            SlimRow(h, rows, thread, "snoozed", jumpOf(thread.ref)),
+          ...derived.entries.snoozed.map((entry) =>
+            entry._tag === "heading"
+              ? GroupHeading(h, rows, entry)
+              : SlimRow(h, rows, entry.thread, "snoozed", jumpOf(entry.thread.ref), entry.outline),
           ),
           // apps/web lists no sections at all while there is no thread to put in one.
           derived.folders === null && nothingActive && derived.settledCount === 0
@@ -1888,8 +1913,10 @@ export const SidebarNoDeps = SidebarDef.make({
                 onToggle: SidebarMessage.ToggledSettled(),
                 pinToBottom: partition.working.length === 0 && partition.snoozed.length === 0,
               }),
-          ...derived.shownSettled.map((thread) =>
-            SlimRow(h, rows, thread, "settled", jumpOf(thread.ref)),
+          ...derived.entries.settled.map((entry) =>
+            entry._tag === "heading"
+              ? GroupHeading(h, rows, entry)
+              : SlimRow(h, rows, entry.thread, "settled", jumpOf(entry.thread.ref), entry.outline),
           ),
           h.reads.settledExpanded && (derived.hiddenSettledCount > 0 || derived.olderFailed)
             ? h.li

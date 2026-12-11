@@ -1,4 +1,8 @@
 import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+} from "@t3tools/client-runtime/state/thread-groups";
+import {
   canSnooze,
   effectiveSnoozed,
   type ThreadSnoozeShell,
@@ -519,29 +523,38 @@ export function partitionThreads(input: {
     if (isSnoozedNow(thread, input.now)) snoozed.push(thread);
     else if (thread.settled === true) settled.push(thread);
     else if (thread.pinned === true) pinned.push(thread);
-    else if (input.workingShelf && isWorking(thread)) working.push(thread);
-    else active.push(thread);
+    // A group stays in place while its members work, so its threads never wait in Working.
+    else if (input.workingShelf && thread.group === undefined && isWorking(thread)) {
+      working.push(thread);
+    } else active.push(thread);
   }
+  // apps/web's thread groups: a pinned member keeps its whole group in Pinned, and each group's
+  // members list together where its highest member sorts.
+  placePinnedGroups(pinned, active);
   // The sort helpers copy each row; its `ref` is the row's own, so it maps the copy back.
   const unwrap = <T extends { readonly ref: ScopedThreadRef }>(sorted: ReadonlyArray<T>) => {
     const byRef = new Map(input.threads.map((thread) => [thread.ref, thread]));
     return sorted.map((thread) => byRef.get(thread.ref)!);
   };
   return {
-    pinned: unwrap(sortPinnedThreadsByOrderKey(pinned.map(withSortFields))),
+    pinned: adjacentGroupMembers(unwrap(sortPinnedThreadsByOrderKey(pinned.map(withSortFields)))),
     // apps/web: by latest send in folders, newest return while the Working shelf is on,
     // else the manual order.
-    active: unwrap(
-      input.projectFolders === true
-        ? sortWorkingThreadsBySend(active.map(withSortFields))
-        : input.workingShelf
-          ? sortInboxThreadsByReturn(active.map(withSortFields))
-          : sortActiveThreadsByOrderKey(active.map(withSortFields)),
+    active: adjacentGroupMembers(
+      unwrap(
+        input.projectFolders === true
+          ? sortWorkingThreadsBySend(active.map(withSortFields))
+          : input.workingShelf
+            ? sortInboxThreadsByReturn(active.map(withSortFields))
+            : sortActiveThreadsByOrderKey(active.map(withSortFields)),
+      ),
     ),
     working: working.toSorted((a, b) =>
       (b.latestUserMessageAt ?? b.updatedAt).localeCompare(a.latestUserMessageAt ?? a.updatedAt),
     ),
-    snoozed: snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
+    snoozed: adjacentGroupMembers(
+      snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
+    ),
     settled: unwrap(sortSettledThreads(settled.map(withSortFields))),
   };
 }

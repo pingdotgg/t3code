@@ -1,3 +1,4 @@
+import type { GroupDifferences, GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
@@ -1319,8 +1320,12 @@ export function SlimRow(
   thread: SidebarThread,
   section: SidebarSection,
   jumpIndex: number,
+  /** apps/web's "outline" row: a thread group's member, under its heading. */
+  outline: OutlineRow | null = null,
 ) {
-  const view = rowViewOf(ctx, thread, jumpIndex);
+  const base = rowViewOf(ctx, thread, jumpIndex);
+  // A member shows only what differs from the rest of its group.
+  const view = outline === null ? base : { ...base, layout: outline.differences.layout };
   const { m } = view;
   const state = rowState(view, thread);
   const key = threadKey(thread.ref);
@@ -1387,8 +1392,23 @@ export function SlimRow(
   const receded = section === "settled";
   return trackRowFocus(h.li, key)
     .key(`${section}:${key}`)
-    .class("list-none")
+    .class("list-none", outline === null ? "" : "relative ps-5")
     .children(
+      outline === null
+        ? null
+        : // apps/web's connector: one opacity group, so the rail and the branch never add up.
+          h.span
+            .attr("aria-hidden", "true")
+            .class(
+              "pointer-events-none absolute start-3 -top-px bottom-0 w-2 text-sidebar-foreground",
+              outline.active ? "opacity-40" : "opacity-20",
+            )
+            .children(
+              outline.last ? null : h.span.class("absolute inset-y-0 start-0 w-px bg-current"),
+              h.span.class(
+                "absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current",
+              ),
+            ),
       rowSurface(h, view, state, thread, section)
         .class(surfaceClass(view, receded), "flex h-9 items-center", "px-2.5")
         .children(
@@ -1509,6 +1529,53 @@ export function SectionHeader(
           .children(LucideIcon(h, ChevronDown, { size: 12 })),
       ),
   );
+}
+
+/** A thread group member's place under its heading. */
+export interface OutlineRow {
+  readonly last: boolean;
+  readonly active: boolean;
+  readonly differences: GroupDifferences;
+}
+
+/**
+ * apps/web's SidebarThreadGroup heading: the group's name and member count, which collapses its
+ * rows; a collapsed group shows the most urgent state among them.
+ */
+export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) {
+  const { group, members, collapsed, active, section } = heading;
+  const dot = collapsed ? resolveFolderDot(members) : null;
+  return h.li
+    .key(`heading:${heading.id}`)
+    .class("flex h-9 shrink-0 list-none items-center gap-1 pt-1")
+    .children(
+      PlainButton(h, {
+        onPress: SidebarMessage.ToggledThreadGroup({ section, groupId: group.id }),
+      })
+        .ref(TreeButtonRef.at(heading.id))
+        .attr("aria-expanded", collapsed ? "false" : "true")
+        .attr("data-sidebar-row", heading.id)
+        .on("keydown", treeKeyOf(heading.id), { preventDefault: true })
+        .class(
+          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          active
+            ? "text-sidebar-foreground"
+            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+        )
+        .children(
+          h.span
+            .class("inline-flex shrink-0 text-icon-muted", collapsed ? "-rotate-90" : "")
+            .children(LucideIcon(h, ChevronDown, { size: 12 })),
+          h.span.class("min-w-0 flex-1 truncate").attr("dir", "auto").children(group.name),
+          dot !== null &&
+            h.span
+              .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
+              .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
+          h.span
+            .class("text-xs font-normal text-secondary-label tabular-nums")
+            .children(`${members.length}${heading.partial ? "+" : ""}`),
+        ),
+    );
 }
 
 /** A drop zone that names the section a dragged row would land in. */

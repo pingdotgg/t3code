@@ -29,6 +29,16 @@ export const StoredSettledShelf = shelf("StoredSettledShelf", "t3code:sidebar:se
 export const StoredSnoozedShelf = shelf("StoredSnoozedShelf", "t3code:sidebar:snoozed-expanded");
 export const StoredWorkingShelf = shelf("StoredWorkingShelf", "t3code:sidebar:working-expanded");
 
+/** apps/web's collapsed thread groups, by collapse key; capped as apps/web caps them. */
+export const StoredCollapsedGroups = UiAtom.share(
+  storedAtom(
+    "t3code:sidebar:collapsed-groups",
+    Schema.Array(Schema.String),
+    (): ReadonlyArray<string> => [],
+  ),
+  { name: "StoredCollapsedGroups", schema: Schema.Array(Schema.String) },
+);
+
 /** apps/web's recent thread searches, in its persisted store's shape so both apps share them. */
 const SearchHistory = Schema.Struct({
   state: Schema.Struct({ queries: Schema.Array(Schema.String) }),

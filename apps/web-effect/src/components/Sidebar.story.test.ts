@@ -37,6 +37,7 @@ import {
   StoredSidebarWidth,
   StoredSnoozedShelf,
   StoredWorkingShelf,
+  StoredCollapsedGroups,
 } from "./sidebar/sidebarStored.ts";
 import { findForMessageMatch } from "./sidebar/messageFind.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
@@ -124,6 +125,7 @@ const story = (start: SidebarProps = props) =>
     .shared(StoredSettledShelf, false)
     .shared(StoredSnoozedShelf, false)
     .shared(StoredWorkingShelf, false)
+    .shared(StoredCollapsedGroups, [])
     .shared(StoredSearchHistory, searchHistoryFile([]))
     .keepPending("config")
     .keepPending("configs")
@@ -742,6 +744,7 @@ describe("Sidebar", () => {
       .shared(StoredSettledShelf, false)
       .shared(StoredSnoozedShelf, false)
       .shared(StoredWorkingShelf, false)
+      .shared(StoredCollapsedGroups, [])
       .shared(StoredSearchHistory, searchHistoryFile([]))
       .shared(StoredSearchHistory, searchHistoryFile([]))
       .keepPending("config")
@@ -790,6 +793,7 @@ describe("Sidebar", () => {
         .shared(StoredSettledShelf, false)
         .shared(StoredSnoozedShelf, false)
         .shared(StoredWorkingShelf, false)
+        .shared(StoredCollapsedGroups, [])
         .shared(StoredSearchHistory, searchHistoryFile([]))
         .keepPending("config")
         .keepPending("configs")
@@ -874,6 +878,7 @@ describe("Sidebar", () => {
       .shared(StoredSettledShelf, false)
       .shared(StoredSnoozedShelf, false)
       .shared(StoredWorkingShelf, false)
+      .shared(StoredCollapsedGroups, [])
       .shared(StoredSearchHistory, searchHistoryFile([]))
       .keepPending("config")
       .loaded(

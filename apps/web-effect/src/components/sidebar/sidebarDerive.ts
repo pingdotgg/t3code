@@ -1,3 +1,5 @@
+import { type SectionEntry, sectionEntries } from "./sidebarGroups.ts";
+import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { folderExpanded, inProjectOrder } from "./appsWebSidebar.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -18,6 +20,7 @@ import {
   searchThreads,
   type SidebarPartition,
   type SidebarProject,
+  type SidebarSection,
   type SidebarThread,
   sidebarThreadOf,
   threadSearchSubjectOf,
@@ -50,6 +53,14 @@ export interface SidebarDerived {
     readonly messageId?: string | undefined;
     readonly quality?: number | undefined;
   }>;
+  /** Each section's rows with its thread groups' headings; folders list `active` themselves. */
+  readonly entries: {
+    readonly pinned: ReadonlyArray<SectionEntry>;
+    readonly active: ReadonlyArray<SectionEntry>;
+    readonly working: ReadonlyArray<SectionEntry>;
+    readonly snoozed: ReadonlyArray<SectionEntry>;
+    readonly settled: ReadonlyArray<SectionEntry>;
+  };
   /** Rows in on-screen order, for keyboard traversal, jumps and settle-and-advance. */
   readonly visibleThreads: ReadonlyArray<ScopedThreadRef>;
   /** Settled threads past the shown ones, loaded or still on the server. */
@@ -149,6 +160,8 @@ export function deriveSidebar(
     readonly settledExpanded: boolean;
     readonly snoozedExpanded: boolean;
     readonly workingExpanded: boolean;
+    /** apps/web's collapsed thread groups, by `collapseKey`. */
+    readonly collapsedGroups?: ReadonlyArray<string> | undefined;
   },
   scratchRoots: ScratchRoots = new Map(),
 ): SidebarDerived {
@@ -249,7 +262,8 @@ export function deriveSidebar(
     openSettled === undefined || firstSettled.includes(openSettled)
       ? firstSettled
       : [...firstSettled, openSettled];
-  const shownSettled = shelfRows(listedSettled, expanded.settledExpanded);
+  // Settled pages by thread, then gathers each page's groups, as apps/web.
+  const shownSettled = adjacentGroupMembers(shelfRows(listedSettled, expanded.settledExpanded));
   const shownWorking = shelfRows(partition.working, expanded.workingExpanded);
   const shownSnoozed = shelfRows(partition.snoozed, expanded.snoozedExpanded);
   const searching = model.search.trim().length > 0;
@@ -335,18 +349,33 @@ export function deriveSidebar(
       })
     : [];
   const refOf = (thread: SidebarThread) => thread.ref;
+  const collapsed = expanded.collapsedGroups ?? [];
+  const entriesOf = (
+    rows: ReadonlyArray<SidebarThread>,
+    section: SidebarSection,
+    loaded?: ReadonlyArray<SidebarThread>,
+  ) => sectionEntries(rows, section, collapsed, selected, loaded);
+  const entries = {
+    pinned: entriesOf(partition.pinned, "pinned"),
+    active: folders === null ? entriesOf(partition.active, "active") : [],
+    working: entriesOf(shownWorking, "working"),
+    snoozed: entriesOf(shownSnoozed, "snoozed"),
+    settled: entriesOf(shownSettled, "settled", partition.settled),
+  };
+  const shownRefs = (rows: ReadonlyArray<SectionEntry>) =>
+    rows.flatMap((entry) => (entry._tag === "thread" ? [entry.thread.ref] : []));
   const activeThreads =
     folders === null
-      ? partition.active.map(refOf)
+      ? shownRefs(entries.active)
       : folders.flatMap((folder) => folder.shown.map(refOf));
   const visibleThreads = searching
     ? [...searchResults, ...messageResults.map((result) => result.thread)].map(refOf)
     : [
-        ...partition.pinned.map(refOf),
+        ...shownRefs(entries.pinned),
         ...activeThreads,
-        ...shownWorking.map(refOf),
-        ...shownSnoozed.map(refOf),
-        ...shownSettled.map(refOf),
+        ...shownRefs(entries.working),
+        ...shownRefs(entries.snoozed),
+        ...shownRefs(entries.settled),
       ];
   const olderHidden = older.reduce((sum, env) => sum + env.unloaded, 0);
   // apps/web's wantedOlderSettledPages: while the shelf lists fewer rows than it shows, the
@@ -370,6 +399,7 @@ export function deriveSidebar(
     threadByKey,
     partition,
     folders,
+    entries,
     shownSettled,
     searching,
     searchResults,

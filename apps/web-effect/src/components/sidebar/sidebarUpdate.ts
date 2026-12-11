@@ -1,3 +1,4 @@
+import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
@@ -52,6 +53,7 @@ import {
   resolveAdjacentThread,
   resolveSettleAdvanceTarget,
   type SidebarProject,
+  type SidebarSection,
   type SidebarThread,
   sidebarThreadOf,
   wokeAtUnseen,
@@ -92,6 +94,7 @@ import {
   StoredSettledShelf,
   StoredSidebarWidth,
   StoredSnoozedShelf,
+  StoredCollapsedGroups,
   StoredWorkingShelf,
   minWidthOf,
   searchHistoryFile,
@@ -345,6 +348,7 @@ interface Inputs {
     readonly settledExpanded: boolean;
     readonly snoozedExpanded: boolean;
     readonly workingExpanded: boolean;
+    readonly collapsedGroups?: ReadonlyArray<string> | undefined;
   };
   readonly queries: {
     readonly messageSearch: MessageSearch;
@@ -1731,6 +1735,16 @@ export const droppedOnSection = (section: string, dragged: ScopedThreadRef) =>
         return $.combine(endDrag);
     }
   });
+
+/** apps/web's group heading chevron: collapses or opens the group in that section. */
+export const toggledThreadGroup = (section: SidebarSection, groupId: string) =>
+  SidebarDef.update(($) =>
+    $.run(
+      StoredCollapsedGroups.set(
+        toggledCollapse($.reads.collapsedGroups, collapseKey(section, groupId)),
+      ),
+    ),
+  );
 
 export const toggledShelf = (shelf: "settled" | "snoozed" | "working") =>
   SidebarDef.update(($) =>
