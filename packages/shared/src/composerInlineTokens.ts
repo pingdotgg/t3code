@@ -212,6 +212,13 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
+  // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
+  // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
+  masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
+    if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
+    const opener = masked.lastIndexOf("$", at);
+    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at)) ? ` ${match.slice(1)}` : match;
+  });
   // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
   const markedSkills = new Set(
     [...text.matchAll(SKILL_TOKEN_REGEX)]
