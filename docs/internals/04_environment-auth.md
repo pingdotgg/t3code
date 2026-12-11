@@ -18,10 +18,13 @@ model.
   requests on its own socket and grants no RPC. No client grant includes it, so a client cannot
   pose as the user's browser by default. A session holding `preview:operate` may put it in a
   pairing link (`authScopeDelegatedBy`), since hosting browser automation is already part of
-  operating previews. Its socket takes only a session with a proof key, through a ticket bound
-  to that key, so a copied token or cookie cannot serve as the user's browser. The id a host is
-  known by is derived from its session, not taken from the browser: thread bindings name that
-  id, so no other session can take a host's place or the threads bound to it.
+  operating previews. Its socket takes only a session with a proof key, and only through a
+  `browser-host` ticket bound to that key: the upgrade has no token or cookie fallback, so a
+  copied credential cannot serve as the user's browser. The id a host is known by is derived
+  from its session, not taken from the browser: thread bindings name that id, so no other
+  session can take a host's place or the threads bound to it, and a session that ends takes its
+  bindings with it. What those browsers have open (tab titles, URLs) is read with
+  `preview:operate`, not `orchestration:read`, so a read-only client never sees it.
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
@@ -142,7 +145,8 @@ model.
   this environment: never from an outside MCP client, a thread a linked environment started
   (unless adopted), a workflow, a scheduled run, or a turn another agent's message started, and
   never when that cannot be read. Such a turn in a thread bound to the user's browser is refused
-  rather than moved to the built-in preview without saying so. The check runs on every call in
+  rather than moved to the built-in preview without saying so, and it cannot change where the
+  thread's later calls go. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
   to an external browser only when a call names it.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on

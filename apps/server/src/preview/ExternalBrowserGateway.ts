@@ -1,6 +1,7 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import {
   AuthBrowserHostServeScope,
+  BUILTIN_BROWSER_HOST_ID,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_WS_ROUTE,
   ExternalBrowserHostNotConnectedError,
@@ -40,8 +41,11 @@ import { forkParked } from "../serverActivation.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
-// Every state frame is passed on to each subscribed client, so it stays small.
-const MAX_STATE_FRAME_BYTES = 256 * 1024;
+// Every state frame is passed on to each subscribed client, so it stays small: this is a few
+// hundred tabs with long URLs.
+const MAX_STATE_FRAME_BYTES = 64 * 1024;
+// A page that rewrites its title many times a second costs each client a few snapshots a second.
+const SNAPSHOT_INTERVAL = "250 millis";
 // A browser that stops reading is cut off at either bound instead of growing server memory.
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAX_QUEUED_MESSAGES = 256;
@@ -116,13 +120,21 @@ export class ExternalBrowserGateway extends Context.Service<
   ExternalBrowserGateway,
   {
     readonly snapshot: Effect.Effect<ExternalBrowserStateSnapshot>;
-    /** The current snapshot, then one for every change to a browser or a binding. */
+    /**
+     * The current snapshot, then the latest one after a browser or a binding changes. Changes
+     * that come close together arrive as one snapshot.
+     */
     readonly events: Stream.Stream<ExternalBrowserEvent>;
     readonly bindThread: (
       input: ExternalBrowserBindThreadInput,
     ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError>;
     /** Forgets the browser of a thread that is gone. */
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
+    /**
+     * Unbinds every thread from the browsers of a session that has ended. Their ids came from
+     * that session, so they can never connect again; a browser that is only offline stays bound.
+     */
+    readonly forgetSession: (sessionId: string) => Effect.Effect<void>;
     readonly resolveOriginApproval: (
       input: ExternalBrowserResolveOriginApprovalInput,
     ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError>;
@@ -151,8 +163,27 @@ const make = Effect.gen(function* () {
     "ExternalBrowserGateway.bindThread",
   )(function* (input) {
     if (input.clientId !== null) yield* requireHost(input.clientId);
-    yield* broker.bindThread(input.threadId, input.clientId);
+    yield* broker.bindThread(input.threadId, input.clientId ?? BUILTIN_BROWSER_HOST_ID);
   });
+
+  // Every browser of one session shares this start of its id, which is how a session that
+  // ended finds the bindings to its browsers without any of them being connected.
+  const sessionHostPrefix = Effect.fnUntraced(function* (sessionId: string) {
+    const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(sessionId));
+    return `ext-${hash.slice(0, 16)}-`;
+  });
+
+  const forgetSession: ExternalBrowserGateway["Service"]["forgetSession"] = Effect.fn(
+    "ExternalBrowserGateway.forgetSession",
+  )(
+    function* (sessionId) {
+      const prefix = yield* sessionHostPrefix(sessionId);
+      yield* broker.unbindHosts((clientId) => clientId.startsWith(prefix));
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("external browser bindings of an ended session were kept", { cause }),
+    ),
+  );
 
   const clearThread: ExternalBrowserGateway["Service"]["clearThread"] = Effect.fn(
     "ExternalBrowserGateway.clearThread",
@@ -218,10 +249,10 @@ const make = Effect.gen(function* () {
         // The id a browser picks only tells that session's browsers apart. The id everything else
         // uses is derived with the session, so a browser cannot claim a built-in host's id, or
         // another session's browser and the threads bound to it.
-        const clientId = `ext-${(yield* digest.digestHex(
+        const clientId = `${yield* sessionHostPrefix(sessionId)}${(yield* digest.digestHex(
           Digest.sha256,
           new TextEncoder().encode(`${sessionId}\n${hello.clientId}`),
-        )).slice(0, 32)}`;
+        )).slice(0, 16)}`;
         const external = {
           label: hello.label,
           browserName: hello.browserName,
@@ -394,9 +425,13 @@ const make = Effect.gen(function* () {
         type: "snapshot" as const,
         snapshot: toSnapshot(connected, threadBindings),
       }),
+    ).pipe(
+      Stream.buffer({ capacity: 1, strategy: "sliding" }),
+      Stream.throttle({ cost: () => 1, units: 1, duration: SNAPSHOT_INTERVAL }),
     ),
     bindThread,
     clearThread,
+    forgetSession,
     resolveOriginApproval,
     serveSocket,
   });
@@ -456,11 +491,17 @@ export const routeLayer = HttpRouter.use((router) =>
   }),
 );
 
-/** A thread that is deleted or archived gives up its browser. */
-export const layerThreadCleanup = Layer.effectDiscard(
+/** A thread that is deleted or archived gives up its browser, and an ended session its threads. */
+export const layerCleanup = Layer.effectDiscard(
   Effect.gen(function* () {
     const gateway = yield* ExternalBrowserGateway;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sessions = yield* SessionStore.SessionStore;
+    yield* forkParked(
+      Stream.runForEach(sessions.streamChanges, (change) =>
+        change.type === "clientRemoved" ? gateway.forgetSession(change.sessionId) : Effect.void,
+      ),
+    );
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
         event.type === "thread.deleted" || event.type === "thread.archived"

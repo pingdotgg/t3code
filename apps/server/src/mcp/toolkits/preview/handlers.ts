@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
+  BUILTIN_BROWSER_HOST_ID,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   PreviewAutomationRecordingTransferError,
@@ -37,6 +38,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import {
+  externalBrowserAccess,
   forExternalBrowser,
   isLoopbackNavigation,
   listExternalHostsFor,
@@ -228,8 +230,16 @@ const handlers = {
   preview_status: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const status = yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
-      const externalHosts = yield* listExternalHostsFor(scope);
+      // Routing the call and listing the browsers ask the same question of the thread.
+      const access = yield* Effect.cached(externalBrowserAccess(scope));
+      const host = yield* resolvePreviewHost(scope, { tabId: input?.tabId, access });
+      const status = yield* invokeTargeted<PreviewAutomationStatus>(
+        "status",
+        input ?? {},
+        undefined,
+        host,
+      );
+      const externalHosts = yield* listExternalHostsFor(scope, access);
       return externalHosts.length === 0 ? status : { ...status, externalHosts };
     }),
   ),
@@ -257,13 +267,17 @@ const handlers = {
         undefined,
         host,
       );
-      // Naming a browser, or being sent to the user's, is the thread's choice from here on.
-      if (browserHostId !== undefined || host.kind === "external") {
+      // Being sent to the user's browser, or naming the built-in preview in a turn that could
+      // have used it, is the thread's choice from here on.
+      const choice =
+        host.kind === "external"
+          ? host.clientId
+          : host.chosen === true
+            ? BUILTIN_BROWSER_HOST_ID
+            : undefined;
+      if (choice !== undefined) {
         const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-        yield* broker.bindThread(
-          scope.thread.threadId,
-          host.kind === "external" ? host.clientId : null,
-        );
+        yield* broker.bindThread(scope.thread.threadId, choice);
       }
       if (first.target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>(

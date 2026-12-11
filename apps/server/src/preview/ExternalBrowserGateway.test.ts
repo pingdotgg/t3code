@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
@@ -197,10 +198,14 @@ it.effect.each([
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
     const clock = yield* Clock.Clock;
-    const headers: Record<string, string> = { upgrade: "websocket" };
+    // The socket opens with its own ticket only, so each session comes with one.
+    let query = "";
     if (testCase.scopes !== undefined) {
       const { token } = yield* auth.issueSession({ scopes: testCase.scopes });
-      headers.authorization = `Bearer ${token}`;
+      const { ticket } = yield* auth.issueWebSocketTicket(yield* sessions.verify(token), {
+        use: "browser-host",
+      });
+      query = `?wsTicket=${Redacted.value(ticket)}`;
     }
     const handler = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -223,7 +228,11 @@ it.effect.each([
       ({ dispose }) => Effect.promise(dispose),
     );
     const response = yield* Effect.promise(() =>
-      handler.handler(new Request(`http://t3.test${EXTERNAL_BROWSER_WS_ROUTE}`, { headers })),
+      handler.handler(
+        new Request(`http://t3.test${EXTERNAL_BROWSER_WS_ROUTE}${query}`, {
+          headers: { upgrade: "websocket" },
+        }),
+      ),
     );
     expect(response.status).toBe(testCase.status);
     expect((yield* gateway.snapshot).hosts).toEqual([]);
@@ -253,7 +262,7 @@ it.effect("a browser cannot claim a built-in host's id or another session's brow
   }).pipe(Effect.provide(layerDependencies)),
 );
 
-it.effect("a thread stays bound to its browser across restarts until the thread is cleared", () =>
+it.effect("a thread stays bound to its browser across restarts until its session ends", () =>
   Effect.gen(function* () {
     const first = yield* Scope.make();
     const { gateway } = yield* startGateway(first);
@@ -264,6 +273,13 @@ it.effect("a thread stays bound to its browser across restarts until the thread 
     // The browser is offline after the restart, yet the thread must not fall back to built-in.
     const restarted = yield* startGateway(yield* Effect.scope);
     expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
+    // Another session ending changes nothing; the browser's own takes its bindings with it.
+    yield* restarted.gateway.forgetSession("session-other");
+    expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
+    yield* restarted.gateway.forgetSession("session-1");
+    expect(yield* restarted.broker.getThreadBinding(threadId)).toBeNull();
+
+    yield* restarted.gateway.bindThread({ threadId, clientId: null });
     yield* restarted.gateway.clearThread(threadId);
 
     const again = yield* startGateway(yield* Effect.scope);

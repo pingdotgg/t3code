@@ -77,7 +77,10 @@ export type ExternalBrowserThreadBinding = typeof ExternalBrowserThreadBinding.T
 
 export const ExternalBrowserStateSnapshot = Schema.Struct({
   hosts: Schema.Array(ExternalBrowserHostSummary),
-  /** A binding whose `clientId` is missing from `hosts` names a browser that is offline. */
+  /**
+   * Threads bound to a browser. A binding whose `clientId` is missing from `hosts` names a
+   * browser that is offline; a thread that chose the built-in preview is not listed.
+   */
   threadBindings: Schema.Array(ExternalBrowserThreadBinding),
 });
 export type ExternalBrowserStateSnapshot = typeof ExternalBrowserStateSnapshot.Type;
@@ -92,7 +95,10 @@ export type ExternalBrowserEvent = typeof ExternalBrowserEvent.Type;
 
 export const ExternalBrowserBindThreadInput = Schema.Struct({
   threadId: ThreadId,
-  /** `null` returns the thread to the built-in preview. */
+  /**
+   * `null` chooses the built-in preview for the thread, which then stays there even when the
+   * user's browser is the default for new threads.
+   */
   clientId: Schema.NullOr(PreviewAutomationClientId),
 });
 export type ExternalBrowserBindThreadInput = typeof ExternalBrowserBindThreadInput.Type;
