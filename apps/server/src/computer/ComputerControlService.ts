@@ -52,7 +52,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SurfaceMediaHub from "../surface/SurfaceMediaHub.ts";
 import * as SurfacePolicy from "../surface/SurfacePolicy.ts";
 
-const COMPUTER_MEDIA_STREAM_ID = "computer:local";
+export const COMPUTER_MEDIA_STREAM_ID = "computer:local";
 const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Settings → Control.";
 const SDK_CALL_TIMEOUT = "8 seconds";
 const SDK_SHUTDOWN_TIMEOUT = "2 seconds";
@@ -965,6 +965,10 @@ export class ComputerControlService extends Context.Service<
       caller: ComputerCallerContext,
       options: ComputerHandoffOptions,
     ) => Effect.Effect<ComputerControlState, ComputerControlError>;
+    readonly authorizeProofRecording: (
+      caller: ComputerCallerContext,
+      options?: { readonly app?: string | undefined; readonly windowId?: string | undefined },
+    ) => Effect.Effect<{ readonly allowFrame: () => Effect.Effect<boolean> }, ComputerControlError>;
     readonly notifyTurnEnded: (threadId: ThreadId) => Effect.Effect<void>;
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
   }
@@ -1084,6 +1088,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
   const captureWakeup = yield* Queue.sliding<void>(1);
   let captureFiber: Fiber.Fiber<void, never> | null = null;
   let lastFrameBase64: string | null = null;
+  let lastAgentSafeFrameThreadId: ThreadId | null = null;
   let lastPublishedMediaStatusKey: string | null = null;
   let unchangedFrameStreak = 0;
   let lastPointerMoveAtMs = 0;
@@ -1496,6 +1501,9 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       ...(nextWindowTitle !== undefined ? { activeWindowTitle: nextWindowTitle } : {}),
       updatedAt,
     };
+    if (controlState.controller !== "agent" || controlState.pausedByHandoff) {
+      lastAgentSafeFrameThreadId = null;
+    }
     yield* PubSub.publish(eventsPubSub, { type: "controlChanged", control: controlState });
     return controlState;
   });
@@ -1514,6 +1522,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       Effect.gen(function* () {
         if (!next.enableCua) {
           lastFrameBase64 = null;
+          lastAgentSafeFrameThreadId = null;
           cachedWindows = null;
           cachedApps = null;
           windowSnapshotDims.clear();
@@ -2127,8 +2136,25 @@ const make = Effect.fn("ComputerControlService.make")(function* (
 
     if (!(yield* driver.enabled)) {
       lastFrameBase64 = null;
+      lastAgentSafeFrameThreadId = null;
       return;
     }
+
+    let frameSafeForAgent =
+      controlState.controller === "agent" &&
+      !controlState.pausedByHandoff &&
+      controlState.activeThreadId !== undefined;
+    if (frameSafeForAgent) {
+      if (activeWindow !== undefined) {
+        frameSafeForAgent = !isHardDeniedWindow(activeWindow);
+      } else {
+        const liveWindows = yield* listWindowsCached(false).pipe(Effect.orElseSucceed(() => null));
+        frameSafeForAgent =
+          liveWindows !== null &&
+          !liveWindows.some((win) => isWindowVisibleOnScreen(win) && isHardDeniedWindow(win));
+      }
+    }
+    lastAgentSafeFrameThreadId = frameSafeForAgent ? (controlState.activeThreadId ?? null) : null;
 
     yield* mediaHub.publishImageFrame(
       COMPUTER_MEDIA_STREAM_ID,
@@ -3471,6 +3497,61 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     }
   });
 
+  const authorizeProofRecording: ComputerControlService["Service"]["authorizeProofRecording"] =
+    Effect.fn("ComputerControlService.authorizeProofRecording")(function* (caller, options) {
+      yield* assertRemoteAllowed(caller);
+      yield* ensureControlOrRequestResume(caller, options?.app ?? controlState.activeApp);
+
+      const resolved = yield* resolveTargetForAgent(
+        options?.app ?? controlState.activeApp,
+        options?.windowId ?? controlState.activeWindowId,
+      );
+      const win = resolved.kind === "window" ? resolved.window : undefined;
+      const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+      const targetLabel = win !== undefined ? win.appName : "Desktop";
+
+      yield* ensurePolicyAndApproval(
+        caller,
+        targetName,
+        targetLabel,
+        "view",
+        `Record ${targetLabel}`,
+        win?.title,
+      );
+      yield* assertRemoteAllowed(caller);
+      yield* assertAgentMayOperate(caller);
+      const liveWin = yield* verifyLiveTargetSafety(win, [], {
+        blockAnyVisibleProtected: win === undefined,
+      });
+
+      activeRunId = caller.runId;
+      yield* updateControl(
+        {
+          activeThreadId: caller.threadId,
+          activeLeaseOwner: leaseOwnerOf(caller),
+          activeApp: targetLabel,
+          ...(liveWin !== undefined
+            ? { activeWindowId: liveWin.windowId, activeWindowTitle: liveWin.title }
+            : { activeWindowId: undefined, activeWindowTitle: undefined }),
+        },
+        true,
+      );
+      wakeCaptureNow();
+
+      const ownerThreadId = caller.threadId;
+      return {
+        allowFrame: () =>
+          Effect.sync(
+            () =>
+              ownerThreadId !== undefined &&
+              controlState.controller === "agent" &&
+              !controlState.pausedByHandoff &&
+              controlState.activeThreadId === ownerThreadId &&
+              lastAgentSafeFrameThreadId === ownerThreadId,
+          ),
+      };
+    });
+
   return ComputerControlService.of({
     snapshotState: buildSnapshotState(),
     events: eventsStream,
@@ -3498,6 +3579,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     act,
     appOperation,
     handoff,
+    authorizeProofRecording,
     notifyTurnEnded: Effect.fn("ComputerControlService.notifyTurnEnded")((threadId) =>
       releaseThreadLease(threadId, false),
     ),

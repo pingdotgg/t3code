@@ -87,6 +87,26 @@ describe("compactDynamicToolOutput", () => {
       }),
     ).toBe("thread-rec-2");
 
+    for (const [toolName, surface] of [
+      ["mcp__t3-code__computer_record", "computer"],
+      ["mcp__t3-code__device_record", "device"],
+    ] as const) {
+      const surfaced = { ...proof, surface };
+      const compactedSurface = compactT3McpToolOutput(toolName, {
+        structuredContent: {
+          ok: true,
+          action: "stop",
+          id: "thread-rec-2",
+          recordingProof: surfaced,
+        },
+      });
+      expect(compactedSurface).toEqual({ id: "thread-rec-2", recordingProof: surfaced });
+      expect(recordingProofFromToolItem({ toolName, output: compactedSurface })).toEqual(surfaced);
+      expect(previewRecordingIdFromToolItem({ toolName, output: compactedSurface })).toBe(
+        "thread-rec-2",
+      );
+    }
+
     const hugeCheckpoints = Array.from({ length: 32 }, (_, idx) => ({
       title: `Step ${idx} ${"a".repeat(120)}`,
       status: "failed" as const,

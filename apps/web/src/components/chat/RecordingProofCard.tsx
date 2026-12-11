@@ -13,10 +13,12 @@ import {
   ClapperboardIcon,
   DownloadIcon,
   Maximize2Icon,
+  MonitorIcon,
   PauseIcon,
   PlayIcon,
   SkipBackIcon,
   SkipForwardIcon,
+  SmartphoneIcon,
   TriangleAlertIcon,
   XCircleIcon,
   XIcon,
@@ -759,7 +761,19 @@ export function RecordingProofCard(props: {
   const [expanded, setExpanded] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
 
-  const title = recordingProof.title ?? gt`Browser recording`;
+  const title =
+    recordingProof.title ??
+    (recordingProof.surface === "computer"
+      ? gt`Computer recording`
+      : recordingProof.surface === "device"
+        ? gt`Device recording`
+        : gt`Browser recording`);
+  const SurfaceIcon =
+    recordingProof.surface === "computer"
+      ? MonitorIcon
+      : recordingProof.surface === "device"
+        ? SmartphoneIcon
+        : ClapperboardIcon;
   const { totalCount, passedCount, failedCount } = summarizeRecordingProofCheckpoints(
     recordingProof.checkpoints,
   );
@@ -785,7 +799,7 @@ export function RecordingProofCard(props: {
           className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="flex min-w-0 items-center gap-2">
-            <ClapperboardIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <SurfaceIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate text-xs font-medium text-foreground">{title}</span>
           </span>
           <span className="flex shrink-0 items-center gap-2 text-2xs tabular-nums">

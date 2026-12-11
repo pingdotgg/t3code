@@ -9,6 +9,8 @@ import {
   CuaHostStatus,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  PreviewAutomationRecordingCheckpointStatus,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -18,6 +20,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as ExternalBrowserGateway from "../../../preview/ExternalBrowserGateway.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { RecordingProofOutputSchema } from "../recordingProofSchema.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -197,11 +200,45 @@ const ComputerHandoffTool = Tool.make("computer_handoff", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.computerToolsEnabled);
 
+export const ComputerRecordToolResult = Schema.Struct({
+  ok: Schema.Boolean,
+  action: Schema.Literals(["start", "checkpoint", "stop"]),
+  id: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.String),
+  startedAt: Schema.optional(Schema.String),
+  offsetMs: Schema.optional(Schema.Int),
+  checkpointCount: Schema.optional(Schema.Int),
+  recordingProof: Schema.optional(RecordingProofOutputSchema),
+  message: Schema.optional(Schema.String),
+});
+
+const ComputerRecordTool = Tool.make("computer_record", {
+  description:
+    "Record Computer Use proof video with checkpoints: action='start' (optional title), 'checkpoint' (title, status, optional brief detail), or 'stop' to publish an inline proof card.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["start", "checkpoint", "stop"]),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+    status: Schema.optional(PreviewAutomationRecordingCheckpointStatus),
+    detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
+    showInChat: Schema.optional(Schema.Boolean),
+  }),
+  success: ComputerRecordToolResult,
+  failure: ComputerToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Record computer proof")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.localComputerToolsEnabled);
+
 export const ComputerStandardToolkit = Toolkit.make(
   ComputerStatusTool,
   ComputerActTool,
   ComputerAppTool,
   ComputerHandoffTool,
+  ComputerRecordTool,
 );
 
 export const ComputerSnapshotToolkit = Toolkit.make(ComputerSnapshotTool);

@@ -13993,5 +13993,7 @@
   "f8f910e1562b0a02": [["failedCount"], " failed"],
   "e16cb1dd74b24ad6": [["passedCount"], " passed"],
   "74880be703afc250": "Watch video",
-  "961bead773081a19": "Browser recording"
+  "961bead773081a19": "Browser recording",
+  "82d9e830b4dbcbc3": "Datorinspelning",
+  "35969abd5d593f6e": "Enhetsinspelning"
 }

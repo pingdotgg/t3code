@@ -1,4 +1,9 @@
-import { type RunId, type ThreadId } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type PreviewAutomationRecordingCheckpointStatus,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -7,6 +12,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as ExternalBrowserGateway from "../../../preview/ExternalBrowserGateway.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import type { SurfaceProvenance } from "../../../surface/SurfacePolicy.ts";
+import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ComputerSnapshotToolkit, ComputerStandardToolkit } from "./tools.ts";
@@ -311,11 +317,120 @@ const handoffHandler = McpToolAccess.operatesComputer(
     }),
 );
 
+const recordHandler = McpToolAccess.actsAsCaller(
+  (params: {
+    readonly action: "start" | "checkpoint" | "stop";
+    readonly title?: string | undefined;
+    readonly status?: PreviewAutomationRecordingCheckpointStatus | undefined;
+    readonly detail?: string | undefined;
+    readonly showInChat?: boolean | undefined;
+  }) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const threadId = scope.thread?.threadId;
+      if (!threadId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "computer_record requires a thread-scoped session.",
+        });
+      }
+      const recorderOption = yield* Effect.serviceOption(SurfaceProofRecorder.SurfaceProofRecorder);
+      if (Option.isNone(recorderOption)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Proof recording service is unavailable on this server.",
+        });
+      }
+      const computer = yield* ComputerControlService.ComputerControlService;
+      const state = yield* computer.snapshotState;
+      if (!state.enabled) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Computer Use is turned off for this environment.",
+        });
+      }
+      const key = `computer:${threadId}`;
+      const mapErr = (err: SurfaceProofRecorder.SurfaceProofRecordingError) =>
+        new OrchestratorMcpFailure({
+          code:
+            err.code === "not_active" || err.code === "limit_reached"
+              ? "invalid_request"
+              : "orchestration_error",
+          message: err.message,
+        });
+
+      if (params.action === "start") {
+        const caller = yield* resolveCallerContext();
+        const authorized = yield* computer.authorizeProofRecording(caller);
+        const started = yield* recorderOption.value
+          .startMediaHub({
+            key,
+            threadId,
+            surface: "computer",
+            streamId: ComputerControlService.COMPUTER_MEDIA_STREAM_ID,
+            allowFrame: authorized.allowFrame,
+            ...(params.title ? { title: params.title } : {}),
+          })
+          .pipe(Effect.mapError(mapErr));
+        return {
+          ok: true,
+          action: "start" as const,
+          startedAt: started.startedAt,
+        };
+      }
+
+      if (params.action === "checkpoint") {
+        if (!params.title) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass a short title when action='checkpoint'.",
+          });
+        }
+        const marked = yield* recorderOption.value
+          .checkpoint({
+            key,
+            title: params.title,
+            ...(params.status ? { status: params.status } : {}),
+            ...(params.detail ? { detail: params.detail } : {}),
+          })
+          .pipe(Effect.mapError(mapErr));
+        return {
+          ok: true,
+          action: "checkpoint" as const,
+          offsetMs: marked.offsetMs,
+          checkpointCount: marked.checkpointCount,
+        };
+      }
+
+      const stopped = yield* recorderOption.value
+        .stop({
+          key,
+          ...(params.title ? { title: params.title } : {}),
+          ...(params.showInChat !== undefined ? { showInChat: params.showInChat } : {}),
+        })
+        .pipe(Effect.mapError(mapErr));
+      return {
+        ok: true,
+        action: "stop" as const,
+        id: stopped.id,
+        path: stopped.path,
+        ...(stopped.recordingProof
+          ? {
+              recordingProof: stopped.recordingProof,
+              message:
+                "Proof recording shown inline above your reply. Don't repeat every checkpoint in prose; reply briefly with only what the recording doesn't already show.",
+            }
+          : {}),
+      };
+    }),
+);
+
 export const layerStandard = McpToolAccess.toLayer(ComputerStandardToolkit, {
   computer_status: statusHandler,
   computer_act: actHandler,
   computer_app: appHandler,
   computer_handoff: handoffHandler,
+  computer_record: recordHandler,
 });
 
 export const layerSnapshot = McpToolAccess.toLayer(ComputerSnapshotToolkit, {

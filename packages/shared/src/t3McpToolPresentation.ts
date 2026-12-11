@@ -371,6 +371,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "device",
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
+  device_record: tool(["Record", "Recording", "Recorded", "the device"], "device", "device"),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",
@@ -499,6 +500,12 @@ function resolveT3McpToolName(value: string): string | null {
   return name;
 }
 
+const UNPRESENTED_T3_MCP_TOOL_IDS = new Set(["computer_record"]);
+const KNOWN_T3_MCP_TOOL_IDS = [...Object.keys(T3_MCP_TOOLS), ...UNPRESENTED_T3_MCP_TOOL_IDS];
+
+const isKnownT3McpToolId = (name: string): boolean =>
+  Object.hasOwn(T3_MCP_TOOLS, name) || UNPRESENTED_T3_MCP_TOOL_IDS.has(name);
+
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
 function parseT3McpToolName(value: string): string | null {
   const label = normalizeT3McpToolLabel(value);
@@ -522,11 +529,11 @@ function parseT3McpToolName(value: string): string | null {
 
   const prefixed = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
-  if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
+  if (isKnownT3McpToolId(candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
   if (!/^t3-code-/i.test(label)) return null;
   let longest: string | null = null;
-  for (const tool of Object.keys(T3_MCP_TOOLS)) {
+  for (const tool of KNOWN_T3_MCP_TOOL_IDS) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
@@ -534,7 +541,7 @@ function parseT3McpToolName(value: string): string | null {
 
 export function resolveT3McpToolId(toolName: string | null | undefined): string | null {
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
-  return name !== null && Object.hasOwn(T3_MCP_TOOLS, name) ? name : null;
+  return name !== null && isKnownT3McpToolId(name) ? name : null;
 }
 
 type SummaryInput = Readonly<Record<string, unknown>>;

@@ -246,6 +246,7 @@ import * as CuaDriver from "./cua/CuaDriver.ts";
 import * as ComputerControlService from "./computer/ComputerControlService.ts";
 import * as SurfaceMediaHub from "./surface/SurfaceMediaHub.ts";
 import * as SurfacePolicy from "./surface/SurfacePolicy.ts";
+import * as SurfaceProofRecorder from "./surface/SurfaceProofRecorder.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinary.ts";
@@ -356,7 +357,11 @@ const layerCuaDriver = CuaDriver.layer.pipe(
   Layer.provide(layerDesktopTelemetryReceiver),
 );
 
-const layerSurfaceCore = Layer.mergeAll(SurfacePolicy.layer, SurfaceMediaHub.layer);
+const layerSurfaceCore = Layer.mergeAll(
+  SurfacePolicy.layer,
+  SurfaceMediaHub.layer,
+  SurfaceProofRecorder.layer.pipe(Layer.provide(SurfaceMediaHub.layer)),
+);
 
 const layerComputerControl = ComputerControlService.layer.pipe(
   Layer.provide(layerCuaDriver),
@@ -802,6 +807,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   ExternalBrowserGateway.layerThreadReactor,
   ComputerControlService.layerThreadReactor,
+  SurfaceProofRecorder.layerThreadReactor,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),

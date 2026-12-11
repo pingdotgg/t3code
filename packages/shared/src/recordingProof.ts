@@ -3,6 +3,7 @@ const RECORDING_PROOF_MAX_DETAIL_LENGTH = 280;
 export const RECORDING_PROOF_MAX_CHECKPOINTS = 32;
 
 export type RecordingProofCheckpointStatus = "passed" | "failed";
+export type RecordingProofSurface = "browser" | "computer" | "device";
 
 export interface RecordingProofCheckpoint {
   readonly title: string;
@@ -14,6 +15,7 @@ export interface RecordingProofCheckpoint {
 export interface RecordingProofReference {
   readonly attachmentId: string;
   readonly mimeType: string;
+  readonly surface?: RecordingProofSurface;
   readonly title?: string;
   readonly sizeBytes?: number;
   readonly durationMs?: number;
@@ -85,9 +87,14 @@ export function readRecordingProofReference(value: unknown): RecordingProofRefer
   const durationMs = readNonNegativeInt(record.durationMs, 24 * 60 * 60 * 1000);
   const width = readPositiveInt(record.width, 16_384);
   const height = readPositiveInt(record.height, 16_384);
+  const surface =
+    record.surface === "browser" || record.surface === "computer" || record.surface === "device"
+      ? record.surface
+      : undefined;
   return {
     attachmentId,
     mimeType,
+    ...(surface === undefined ? {} : { surface }),
     ...(title.length > 0 ? { title } : {}),
     ...(sizeBytes === undefined ? {} : { sizeBytes }),
     ...(durationMs === undefined ? {} : { durationMs }),
@@ -104,6 +111,7 @@ export function recordingProofReferencesEqual(
   return (
     left.attachmentId === right.attachmentId &&
     left.mimeType === right.mimeType &&
+    left.surface === right.surface &&
     left.title === right.title &&
     left.sizeBytes === right.sizeBytes &&
     left.durationMs === right.durationMs &&

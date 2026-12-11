@@ -7,6 +7,8 @@ import {
   DeviceToolOpenResult,
   DeviceToolScreenshotResult,
   DeviceToolTargetInput,
+  PreviewAutomationRecordingCheckpointStatus,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
@@ -18,6 +20,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import { RecordingProofOutputSchema } from "../recordingProofSchema.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -100,7 +103,47 @@ const DeviceCloseTool = Tool.make("device_close", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const DeviceStandardToolkit = Toolkit.make(DeviceListTool, DeviceOpenTool, DeviceCloseTool);
+export const DeviceRecordToolResult = Schema.Struct({
+  ok: Schema.Boolean,
+  action: Schema.Literals(["start", "checkpoint", "stop"]),
+  id: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.String),
+  startedAt: Schema.optional(Schema.String),
+  offsetMs: Schema.optional(Schema.Int),
+  checkpointCount: Schema.optional(Schema.Int),
+  recordingProof: Schema.optional(RecordingProofOutputSchema),
+  message: Schema.optional(Schema.String),
+});
+
+const DeviceRecordTool = Tool.make("device_record", {
+  description:
+    "Record an open device proof video with checkpoints: action='start' (optional title), 'checkpoint' (title, status, optional brief detail), or 'stop' to publish an inline proof card.",
+  parameters: Schema.Struct({
+    hostId: DeviceToolTargetInput.fields.hostId,
+    deviceId: DeviceToolTargetInput.fields.deviceId,
+    action: Schema.Literals(["start", "checkpoint", "stop"]),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+    status: Schema.optional(PreviewAutomationRecordingCheckpointStatus),
+    detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
+    showInChat: Schema.optional(Schema.Boolean),
+  }),
+  success: DeviceRecordToolResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Record device proof")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const DeviceStandardToolkit = Toolkit.make(
+  DeviceListTool,
+  DeviceOpenTool,
+  DeviceRecordTool,
+  DeviceCloseTool,
+);
 
 export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
 
@@ -108,5 +151,6 @@ export const DeviceToolkit = Toolkit.make(
   DeviceListTool,
   DeviceOpenTool,
   DeviceScreenshotTool,
+  DeviceRecordTool,
   DeviceCloseTool,
 );

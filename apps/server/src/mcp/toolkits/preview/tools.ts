@@ -9,7 +9,6 @@ import {
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
   PreviewAutomationRecordingArtifact,
-  PreviewAutomationRecordingCheckpoint,
   PreviewAutomationRecordingCheckpointInput,
   PreviewAutomationRecordingCheckpointResult,
   PreviewAutomationRecordingStartInput,
@@ -32,6 +31,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { RecordingProofOutputSchema } from "../recordingProofSchema.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -227,17 +227,6 @@ const PreviewWaitForTool = readonlyBrowserTool(
   }).annotate(Tool.Title, "Wait for preview page condition"),
 );
 
-const RecordingProofOutput = Schema.Struct({
-  attachmentId: Schema.String,
-  mimeType: Schema.String,
-  title: Schema.optional(Schema.String),
-  sizeBytes: Schema.optional(Schema.Int),
-  durationMs: Schema.optional(Schema.Int),
-  width: Schema.optional(Schema.Int),
-  height: Schema.optional(Schema.Int),
-  checkpoints: Schema.Array(PreviewAutomationRecordingCheckpoint),
-});
-
 const PreviewRecordingStartTool = safeBrowserTool(
   Tool.make("preview_recording_start", {
     description: "Start recording the chosen tab. Optional title enables inline proof playback.",
@@ -273,7 +262,7 @@ const PreviewRecordingStopTool = safeBrowserTool(
     parameters: PreviewAutomationRecordingStopInput,
     success: Schema.Struct({
       ...PreviewAutomationRecordingArtifact.fields,
-      recordingProof: Schema.optional(RecordingProofOutput),
+      recordingProof: Schema.optional(RecordingProofOutputSchema),
       message: Schema.optional(Schema.String),
       ...presentationFields,
     }),

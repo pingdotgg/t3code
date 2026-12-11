@@ -1611,7 +1611,13 @@ function RecordingProofEntry(props: {
   const [expanded, setExpanded] = useState(false);
   const embedWidth = useTimelineEmbedWidth();
   const proof: RecordingProofReference = props.entry.recordingProof;
-  const title = proof.title ?? m(msg`Browser recording`);
+  const title =
+    proof.title ??
+    (proof.surface === "computer"
+      ? m(msg`Computer recording`)
+      : proof.surface === "device"
+        ? m(msg`Device recording`)
+        : m(msg`Browser recording`));
   const { passedCount, failedCount } = summarizeRecordingProofCheckpoints(proof.checkpoints);
   const durationLabel =
     proof.durationMs !== undefined && proof.durationMs > 0

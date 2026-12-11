@@ -239,6 +239,13 @@ export const computerToolsEnabled = (): boolean => {
   return allowedCaller && (scope.computerUse === true || scope.linkedEnvironments === true);
 };
 
+/** Thread-only Computer Use tools (hidden from outside clients, peers, and when local Computer Use is off). */
+export const localComputerToolsEnabled = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope !== undefined && scope.thread !== undefined && scope.computerUse === true;
+};
+
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();

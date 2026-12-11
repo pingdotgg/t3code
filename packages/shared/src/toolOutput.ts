@@ -298,12 +298,19 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
-/** The thread-owned file `preview_recording_stop` stored for the agent. */
+const RECORDING_PROOF_TOOL_NAMES = new Set([
+  "preview_recording_stop",
+  "computer_record",
+  "device_record",
+]);
+
+/** The thread-owned recording file stored by browser, computer, or device recording tools. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
+  const resolved = resolveT3McpToolId(item.toolName);
+  if (resolved === null || !RECORDING_PROOF_TOOL_NAMES.has(resolved)) return undefined;
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
@@ -317,14 +324,15 @@ export function previewRecordingIdFromToolItem(item: {
   );
 }
 
-/** Inline chaptered proof recording published by `preview_recording_stop`. */
+/** Inline chaptered proof recording published by browser, computer, or device recording tools. */
 export function recordingProofFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): RecordingProofReference | undefined {
+  const resolved = resolveT3McpToolId(item.toolName);
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== "preview_recording_stop"
+    (resolved === null || !RECORDING_PROOF_TOOL_NAMES.has(resolved))
   ) {
     return undefined;
   }
@@ -343,7 +351,7 @@ export function compactT3McpToolOutput(
   const resolved = resolveT3McpToolId(toolName);
   if (resolved === null) return undefined;
   const compact = compactDynamicToolOutput(value, resolved);
-  if (resolved === "preview_recording_stop" && !compact?.isError) {
+  if (RECORDING_PROOF_TOOL_NAMES.has(resolved) && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
     if (recordingId !== undefined) {
       return { ...compact, id: recordingId };

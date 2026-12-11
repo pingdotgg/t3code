@@ -5266,7 +5266,13 @@ function ThreadRecordingProofCard(props: {
   const navigation = useNavigation();
   const [expanded, setExpanded] = useState(false);
   const { recordingProof } = props;
-  const title = recordingProof.title ?? gt`Browser recording`;
+  const title =
+    recordingProof.title ??
+    (recordingProof.surface === "computer"
+      ? gt`Computer recording`
+      : recordingProof.surface === "device"
+        ? gt`Device recording`
+        : gt`Browser recording`);
   const { passedCount, failedCount } = summarizeRecordingProofCheckpoints(
     recordingProof.checkpoints,
   );
