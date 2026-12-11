@@ -75,7 +75,7 @@ Discovery checks your own online, untagged devices on the same tailnet. It check
 2. On your phone, join the same tailnet. In T3 Code, open **Add environment**, scan the QR code, check the addresses and tap **Connect all**.
 3. Compare the codes on the two screens. If they match, select **Approve phone** on the desktop within 5 minutes. If they differ, cancel and start again.
 
-The list includes up to eight online computers that have Tailscale HTTPS ready and let this desktop grant standard access. The phone can read and change files, run terminal commands and pair devices. To remove access, revoke the phone under **Authorized clients** on each computer. Use **Pair device** for a different set of permissions.
+The list includes up to eight online computers that have Tailscale HTTPS ready and let this desktop grant standard access. A computer in WSL-only mode cannot join a batch from another desktop, because its Windows desktop manages Tailscale HTTPS. Start the batch on that Windows desktop or pair it separately. If an older connection to a computer is missing, pair that computer again or use **Pair device**. If the phone already knows a computer at a different address, it normally learns the HTTPS address from that computer. If it does not, use **Add route** on that saved computer. The phone can read and change files, run terminal commands and pair devices. To remove access, revoke the phone under **Authorized clients** on each computer. Use **Pair device** for a different set of permissions.
 
 **CLI host**
 

@@ -21,7 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import { updatePhonePairing } from "~/connection/tailscalePairing";
 import { randomUUID } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
-import { readEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -73,6 +73,8 @@ export function TailscalePhonePairing({
       item.connection.phase !== "connected" ||
       !config?.environment.capabilities.tailscalePhonePairing ||
       config.tailscaleServeStatus !== "configured" ||
+      // Remote hosts approve phones only from DPoP sessions; older bearer pairings would fail the batch.
+      readPreparedConnection(item.environmentId)?.httpAuthorization?._tag !== "Dpop" ||
       !AuthStandardClientScopes.every((scope) => readEnvironmentScope(item.environmentId, scope))
     )
       continue;
