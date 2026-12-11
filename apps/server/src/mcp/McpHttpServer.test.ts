@@ -395,6 +395,32 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a browser that withholds the picture still answers with what it read", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveSnapshots("mcp-withheld-client", {
+        ...snapshotResult,
+        screenshot: { width: 10, height: 5 },
+      });
+
+      const snapshot = yield* callSnapshot({
+        tabId: alternateTabId,
+        save: true,
+        includeImage: true,
+      });
+
+      expect(snapshot.isError).toBe(false);
+      expect(snapshot.structuredContent).toMatchObject({ visibleText: "Example" });
+      expect(snapshot.structuredContent).not.toHaveProperty("screenshotPath");
+      expect(snapshot.content.map((content) => content.type)).not.toContain("image");
+      expect(snapshot.content.at(-1)).toMatchObject({
+        type: "text",
+        text: expect.stringContaining("not the visible tab"),
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps screenshot results only for provider instances that recover them", () =>
   Effect.scoped(
     Effect.gen(function* () {

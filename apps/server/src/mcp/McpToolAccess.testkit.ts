@@ -1,4 +1,5 @@
 import {
+  type MessageId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -6,6 +7,7 @@ import {
   ProviderInstanceId,
   RunId,
   type RuntimeMode,
+  type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -62,6 +64,33 @@ export const liveThreadShell = (
 export const liveThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
   getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
 });
+
+/**
+ * Threads whose active run was started by one prompt, for code that asks what sent it.
+ * `shell` overrides fields of every thread's shell.
+ */
+export const threadRunLayer = (run: {
+  readonly runId: RunId;
+  readonly userMessageId: MessageId;
+  readonly runtimeMode: RuntimeMode;
+  readonly scheduledTaskId?: ScheduledTaskId;
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
+}) =>
+  Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (threadId) =>
+      Effect.succeed({
+        ...liveThreadShell(threadId, { activeRunId: run.runId, runtimeMode: run.runtimeMode }),
+        ...run.shell,
+      }),
+    getThreadRecords: () =>
+      Effect.succeed({ runs: [{ id: run.runId, userMessageId: run.userMessageId }] } as never),
+    getMessagesById: () =>
+      Effect.succeed(
+        new Map([
+          [run.userMessageId, { createdBy: "user", scheduledTaskId: run.scheduledTaskId }],
+        ]) as never,
+      ),
+  });
 
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,

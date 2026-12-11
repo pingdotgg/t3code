@@ -26,11 +26,10 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadShell, liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import { liveThreadsLayer, threadRunLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
@@ -145,22 +144,14 @@ const withThreadRun = (origin: {
       Layer.mergeAll(
         PreviewAutomationBroker.layer,
         ServerSettings.ServerSettingsService.layerTest(),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: (id) =>
-            Effect.succeed({
-              ...liveThreadShell(id, {
-                activeRunId: runId,
-                runtimeMode: origin.runtimeMode ?? "approval-required",
-              }),
-              ...origin.shell,
-            }),
-          getThreadRecords: () => Effect.succeed({ runs: [{ id: runId, userMessageId }] } as never),
-          getMessagesById: () =>
-            Effect.succeed(
-              new Map([
-                [userMessageId, { createdBy: "user", scheduledTaskId: origin.scheduledTaskId }],
-              ]) as never,
-            ),
+        threadRunLayer({
+          runId,
+          userMessageId,
+          runtimeMode: origin.runtimeMode ?? "approval-required",
+          ...(origin.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: origin.scheduledTaskId }),
+          ...(origin.shell === undefined ? {} : { shell: origin.shell }),
         }),
       ).pipe(Layer.provide(layerPlatform)),
     ),
