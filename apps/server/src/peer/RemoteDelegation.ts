@@ -156,6 +156,104 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
+/**
+ * The last reply `runId` gave on a thread there, which is its result, read whole unless
+ * `maxChars` caps it. A failed run prefers its error from the activity view over an earlier
+ * reply, without taking another run's. Led by a note when its provider reported running
+ * another model than it asked for.
+ */
+export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(function* (
+  forwarding: PeerForwarding.PeerForwarding["Service"],
+  scope: ThreadScope,
+  remote: Pick<OrchestrationV2RemoteTaskChild, "environmentId" | "threadId">,
+  runId: RunId | null,
+  options: {
+    readonly failed?: boolean;
+    readonly probeSuccess?: boolean;
+    /** Stops reading a long reply past this many characters. */
+    readonly maxChars?: number;
+  } = {},
+) {
+  const { failed = false, probeSuccess = true, maxChars = Infinity } = options;
+  let reply: OrchestratorMcpThreadTimelineItem | undefined;
+  let error: OrchestratorMcpThreadTimelineItem | undefined;
+  // Linked peers read newest first without a cursor, so this scan runs forward. It starts
+  // after position 0, the message that started the thread, which no run's reply can precede;
+  // older peers refuse -1.
+  let afterPosition = 0;
+  let run: OrchestratorMcpThreadRun | undefined;
+  let remainingItems = 0;
+  let tailProbed = false;
+  while (true) {
+    const read = yield* forwarding.readThread(scope, remote.environmentId, {
+      threadId: remote.threadId,
+      view: failed ? "activity" : "messages",
+      limit: 100,
+      runLimit: 50,
+      // Keep the first and expected final activity pages whole. A result on a
+      // middle page then needs an extra text read after the scan.
+      maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
+      afterPosition,
+    });
+    run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
+    reply =
+      read.items.findLast(
+        (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
+      ) ?? reply;
+    if (failed) {
+      error =
+        read.items.findLast(
+          (item) => item.type === "error" && (runId === null || item.runId === runId),
+        ) ?? error;
+    }
+    if (!read.hasMore || read.nextPosition === null) break;
+    if (!failed && probeSuccess && !tailProbed) {
+      tailProbed = true;
+      const tailPosition = Math.floor((read.thread.itemCount - 1) / 100) * 100 - 1;
+      if (tailPosition > read.nextPosition) {
+        const tail = yield* forwarding.readThread(scope, remote.environmentId, {
+          threadId: remote.threadId,
+          view: "messages",
+          limit: 100,
+          maxCharsPerItem: 20_000,
+          afterPosition: tailPosition,
+        });
+        const tailReply = tail.items.findLast(
+          (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
+        );
+        if (!tail.hasMore && tailReply !== undefined) {
+          reply = tailReply;
+          break;
+        }
+      }
+    }
+    afterPosition = read.nextPosition;
+    remainingItems = read.thread.itemCount - afterPosition - 1;
+  }
+  reply = error ?? reply;
+  const executedModel = run?.executedModel ?? undefined;
+  if (reply === undefined) return { text: undefined, executedModel };
+  let text = reply.text ?? "";
+  let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
+  while (textOffset !== null && text.length < maxChars) {
+    const rest = yield* forwarding.readThread(scope, remote.environmentId, {
+      threadId: remote.threadId,
+      itemId: reply.itemId,
+      textOffset,
+      maxCharsPerItem: 20_000,
+      runLimit: 1,
+    });
+    const part = rest.items[0];
+    if (part === undefined) break;
+    text += part.text ?? "";
+    textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
+  }
+  return {
+    text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
+    executedModel,
+  };
+});
+
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -671,98 +769,6 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * The last reply `runId` gave on the task's thread there, which is its
-   * result, read whole however long it is. A failed run prefers its error
-   * from the activity view over an earlier reply, without taking another run's.
-   * Led by a note when its provider reported running another model than it asked for.
-   */
-  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
-    scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
-    runId: RunId | null,
-    failed = false,
-    probeSuccess = true,
-  ) {
-    let reply: OrchestratorMcpThreadTimelineItem | undefined;
-    let error: OrchestratorMcpThreadTimelineItem | undefined;
-    // Linked peers read newest first without a cursor, so this scan runs forward. It starts
-    // after position 0, the message that started the thread, which no run's reply can precede;
-    // older peers refuse -1.
-    let afterPosition = 0;
-    let run: OrchestratorMcpThreadRun | undefined;
-    let remainingItems = 0;
-    let tailProbed = false;
-    while (true) {
-      const read = yield* forwarding.readThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        view: failed ? "activity" : "messages",
-        limit: 100,
-        runLimit: 50,
-        // Keep the first and expected final activity pages whole. A result on a
-        // middle page then needs an extra text read after the scan.
-        maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
-        afterPosition,
-      });
-      run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
-      reply =
-        read.items.findLast(
-          (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-        ) ?? reply;
-      if (failed) {
-        error =
-          read.items.findLast(
-            (item) => item.type === "error" && (runId === null || item.runId === runId),
-          ) ?? error;
-      }
-      if (!read.hasMore || read.nextPosition === null) break;
-      if (!failed && probeSuccess && !tailProbed) {
-        tailProbed = true;
-        const tailPosition = Math.floor((read.thread.itemCount - 1) / 100) * 100 - 1;
-        if (tailPosition > read.nextPosition) {
-          const tail = yield* forwarding.readThread(scope, remote.environmentId, {
-            threadId: remote.threadId,
-            view: "messages",
-            limit: 100,
-            maxCharsPerItem: 20_000,
-            afterPosition: tailPosition,
-          });
-          const tailReply = tail.items.findLast(
-            (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-          );
-          if (!tail.hasMore && tailReply !== undefined) {
-            reply = tailReply;
-            break;
-          }
-        }
-      }
-      afterPosition = read.nextPosition;
-      remainingItems = read.thread.itemCount - afterPosition - 1;
-    }
-    reply = error ?? reply;
-    const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
-    let text = reply.text ?? "";
-    let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
-    while (textOffset !== null) {
-      const rest = yield* forwarding.readThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        itemId: reply.itemId,
-        textOffset,
-        maxCharsPerItem: 20_000,
-        runLimit: 1,
-      });
-      const part = rest.items[0];
-      if (part === undefined) break;
-      text += part.text ?? "";
-      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
-    }
-    return {
-      text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
-      executedModel,
-    };
-  });
-
-  /**
    * Why following a task can never succeed, if that is what `error` means.
    * The far side's message already says what was refused and what to do; a
    * link forgotten here only reads as a bad request, so it is named.
@@ -944,7 +950,7 @@ const make = Effect.gen(function* () {
     // A task recorded without its run waits on the thread's latest; a
     // thread there with none has nothing left to wait for.
     if (waited.runId === null) {
-      const reply = yield* lastReply(scope, remote, null);
+      const reply = yield* readLinkedReply(forwarding, scope, remote, null);
       yield* complete(
         parentThreadId,
         taskId,
@@ -984,13 +990,10 @@ const make = Effect.gen(function* () {
       waited.resultRun !== undefined && !sharedThread
         ? waited.resultRun
         : { runId: waited.runId, status: waited.status };
-    const result = yield* lastReply(
-      scope,
-      remote,
-      resultRun.runId,
-      resultRun.status === "failed",
-      resultRun.status === "completed",
-    );
+    const result = yield* readLinkedReply(forwarding, scope, remote, resultRun.runId, {
+      failed: resultRun.status === "failed",
+      probeSuccess: resultRun.status === "completed",
+    });
     yield* complete(
       parentThreadId,
       taskId,

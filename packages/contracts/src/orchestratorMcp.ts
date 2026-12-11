@@ -259,7 +259,19 @@ export const orchestratorMcpThreadReadOnly = (
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
 // A string, not a literal: linked environments on other versions send their own wording.
-const OrchestratorMcpRunningTaskNext = Schema.String;
+export const OrchestratorMcpRunningTaskNext = Schema.String;
+
+/**
+ * Opt-in on starting or following up a top-level thread: the calling thread gets one message
+ * once that work settles, including its delegates, restarts, awaited background work and pull
+ * request checks. The watch lives in the caller's environment, never the target's.
+ */
+export const OrchestratorMcpNotifyOnCompletion = Schema.optional(
+  Schema.Boolean.annotate({
+    description:
+      "Message your thread once this work settles, with its result. For work you must follow up on, not a handoff. Then do not wait or poll.",
+  }),
+);
 
 // Optional: linked environments on older versions omit it.
 const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
@@ -334,6 +346,7 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  notifyOnCompletion: OrchestratorMcpNotifyOnCompletion,
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 
@@ -364,6 +377,7 @@ export const OrchestratorMcpCreatedThread = Schema.Struct({
   creationSource: OrchestrationV2CreationSource,
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
+  next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpCreatedThread = typeof OrchestratorMcpCreatedThread.Type;
 
@@ -630,6 +644,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
         "JSON Schema for a result the turn must return as data, read back as `output` from `t3_thread_wait`. Never steers.",
     }),
   ),
+  notifyOnCompletion: OrchestratorMcpNotifyOnCompletion,
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
@@ -642,6 +657,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -662,6 +678,12 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
     Schema.Boolean.annotate({
       description:
         "Also wait for the `output` the run was asked for, which a later turn may submit.",
+    }),
+  ),
+  notifyOnCompletion: Schema.optional(
+    Schema.Union([Schema.Boolean, Schema.Literal("cancel")]).annotate({
+      description:
+        'true: return now; your thread gets a message with the result once its work settles. Not with untilOutput. "cancel": stop that message; the thread keeps running.',
     }),
   ),
 });

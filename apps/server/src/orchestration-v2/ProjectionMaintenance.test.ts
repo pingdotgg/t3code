@@ -336,6 +336,53 @@ it.effect("keeps the anchor a retained stream head borrows from", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps an archive a pending completion watch predates until the watch ends", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const eventStore = yield* EventStore.EventStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:prune-archive"), now);
+    const archive = (
+      type: "thread.archived" | "thread.unarchived",
+      archivedAt: DateTime.Utc | null,
+    ) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make(`event:prune-archive:${type}`),
+            type,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...thread, archivedAt },
+          },
+        ],
+      });
+    yield* sink.write({ events: [threadCreated(thread, now)] });
+    const watchedAt = yield* eventStore.latestSequence({ threadId: thread.id });
+    yield* sql`
+      INSERT INTO thread_completion_watches (
+        caller_thread_id, environment_id, thread_id, run_id, caller_run_id, caller_sequence,
+        created_at
+      ) VALUES (${thread.id}, 'environment', 'thread:watched', 'run:watched', 'run:caller',
+        ${watchedAt}, '2026-11-01T00:00:00.000Z')
+    `;
+    yield* archive("thread.archived", now);
+    yield* archive("thread.unarchived", null);
+    yield* sink.write({ events: [itemEvent(thread.id, now, itemSpecs[0], 0)] });
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("1 day");
+    yield* maintenance.pruneEventStore();
+    assert.include(yield* remainingEventIds(thread.id), "event:prune-archive:thread.archived");
+
+    yield* sql`UPDATE thread_completion_watches SET delivered_at = '2026-11-02T00:00:00.000Z'`;
+    yield* TestClock.adjust("1 day");
+    yield* maintenance.pruneEventStore();
+    assert.notInclude(yield* remainingEventIds(thread.id), "event:prune-archive:thread.archived");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 function messageUpdated(threadId: ThreadId, now: DateTime.Utc, text: string) {
   return {
     id: EventId.make(`event:purge:${threadId}:message`),

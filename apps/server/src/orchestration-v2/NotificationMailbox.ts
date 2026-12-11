@@ -19,6 +19,13 @@ export function isBufferedProviderNotification(
   );
 }
 
+/** A `notifyOnCompletion` notice, sent by `mcp/ThreadCompletionWatches.ts`. */
+export const isCompletionWatchNotice = (
+  message: Pick<OrchestrationV2ConversationMessage, "notification">,
+): boolean =>
+  message.notification?.source.kind === "system" &&
+  message.notification.source.completionWatch === true;
+
 /** Acceptance and receipts cannot commit atomically; reuse message ids for at-least-once delivery. */
 export function isUndeliveredMailboxSteer(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,

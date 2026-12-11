@@ -65,6 +65,7 @@ import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { isCompletionWatchNotice } from "./NotificationMailbox.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -1211,10 +1212,10 @@ const make = Effect.gen(function* () {
         ["runs", "messages", "subagents", "providerThreads"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
       );
-      // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
-      // thread after it started: that would hold it until the whole queue drains. A later run
-      // counts when it continues a counted run or wakes for one. Notifications without a source
-      // run still count when they start a run on their own.
+      // A run's work is its own tasks and the wakes they lead to, not later messages to the
+      // thread: those would hold it until the queue drains. A later run counts when it continues
+      // or wakes for a counted run. Notifications without a source run count when they start one,
+      // except completion watch notices: the work they report was never this run's.
       const laterRuns = all.runs
         .filter((run) => input.runId !== undefined && run.ordinal > anchorRun.ordinal)
         .toSorted((a, b) => a.ordinal - b.ordinal);
@@ -1256,7 +1257,12 @@ const make = Effect.gen(function* () {
           return sourceRunId === undefined ? [] : [sourceRunId];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
-        if (wakes.length > 0 || own.some((message) => message.notification === undefined))
+        if (
+          wakes.length > 0 ||
+          own.some(
+            (message) => message.notification === undefined || isCompletionWatchNotice(message),
+          )
+        )
           dropped.add(run.id);
       }
       const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);

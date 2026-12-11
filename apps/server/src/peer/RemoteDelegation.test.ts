@@ -72,6 +72,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
+import * as Watches from "../mcp/ThreadCompletionWatches.ts";
 
 // The laptop's agent delegates a task to the box through a link. The box is
 // its real /mcp behind real OAuth, with one thread the test finishes; the
@@ -810,6 +811,8 @@ const makeLaptop = (
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      // notifyOnCompletion watches live with the orchestrator, on its database.
+      Layer.provideMerge(Watches.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
           Layer.provide(
@@ -2634,4 +2637,88 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "notifyOnCompletion on a send to the box messages the laptop's thread when the run there settles",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        // A top-level thread on the box, not one of the parent's tasks.
+        const boxThreadId = ThreadId.make("thread:box-top-level");
+        yield* Ref.set(thread.launched, boxThreadId);
+        yield* Ref.set(thread.pageSize, 10);
+
+        // The box predates the flag and would refuse it, so it must stay here.
+        const sent = yield* a.call("t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThreadId,
+          message: "Deploy the staging stack.",
+          notifyOnCompletion: true,
+        });
+        expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+        expect(sent.structuredContent).toMatchObject({
+          runId: boxLaterRunId,
+          delivery: "started",
+          next: expect.stringMatching(/Do not wait on it or poll it/),
+        });
+        expect(yield* Ref.get(thread.sent)).toEqual(["Deploy the staging stack."]);
+
+        yield* Ref.set(thread.laterReply, "Staging is live.");
+        yield* Deferred.succeed(thread.laterFinished, undefined);
+        // The parent hears once its own turn ends.
+        const now = yield* DateTime.now;
+        const parentRun = (yield* a.orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) => run.id === parentRunId,
+        );
+        if (parentRun === undefined) return yield* Effect.die("The parent run was not seeded.");
+        yield* a.sink.write({
+          commandId: CommandId.make("command:end-parent-turn"),
+          events: [
+            {
+              id: EventId.make("event:end-parent-turn"),
+              type: "run.updated",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: { ...parentRun, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        const notice = yield* a.orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "message.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "message.updated" &&
+                stored.event.payload.notification?.source.kind === "system",
+            ),
+            Stream.runHead,
+          );
+        const message =
+          Option.isSome(notice) && notice.value.event.type === "message.updated"
+            ? notice.value.event.payload
+            : undefined;
+        expect(message?.notification).toMatchObject({ outcome: "completed" });
+        expect(message?.text).toContain("Staging is live.");
+        expect(message?.text).toContain(`t3-thread://v2/${box.environmentId}/${boxThreadId}`);
+        // The watch waited on the requested run, past its delegated work, and only read the box.
+        expect(yield* Ref.get(thread.waitedFor)).toContain(boxLaterRunId);
+        expect(yield* Ref.get(thread.stops)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

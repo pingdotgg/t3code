@@ -53,6 +53,7 @@ import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
+import * as Watches from "../../ThreadCompletionWatches.ts";
 import {
   loadCaller,
   newCommandId,
@@ -239,6 +240,12 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
+type LaunchInput = Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>;
+
+/** An idle launch starts no run, so it has nothing to report back on. */
+const launchStartsWork = (input: LaunchInput) =>
+  Boolean(input.message?.trim()) || (input.attachments ?? []).length > 0;
+
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
   (input, { runtimeMode, interactionMode, linkOrigin }) =>
@@ -256,6 +263,8 @@ const launchesThread = McpToolAccess.startsThreads(
       const threadId = ThreadId.make(commandId);
       const messageId = MessageId.make(commandId);
       const attachments = input.attachments ?? [];
+      if (input.notifyOnCompletion === true)
+        yield* Watches.refuseUnwatchable({ startsWork: launchStartsWork(input) });
       if (input.generateTitle === true && !input.message?.trim() && attachments.length === 0)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -560,14 +569,14 @@ const launchesThread = McpToolAccess.startsThreads(
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
-      return {
+      return yield* Watches.watchStarted(input.notifyOnCompletion, undefined, {
         threadId: thread.id,
         link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
         projectId: thread.projectId,
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
-      };
+      });
     }),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
@@ -602,7 +611,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           `${environmentId}:${launched.threadId}`,
         );
         return launched;
-      }).pipe(Effect.orElseSucceed(() => launched)),
+      }).pipe(
+        Effect.orElseSucceed(() => launched),
+        Effect.flatMap((grouped) =>
+          Watches.watchStarted(input.notifyOnCompletion, environmentId, grouped),
+        ),
+      ),
+    Watches.leaveNotifyHere(launchStartsWork),
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,
