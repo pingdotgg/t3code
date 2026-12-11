@@ -3,6 +3,9 @@ import { parseUrl } from "@t3tools/shared/url";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
+export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
+  (className) => `.${className}`,
+).join(", ");
 const SANITIZED_HTML_SELECTOR = [
   "button",
   "input",
@@ -10,12 +13,14 @@ const SANITIZED_HTML_SELECTOR = [
   "style",
   "svg",
   '[aria-hidden="true"]',
-  ...SKIPPED_CLASS_NAMES.map((className) => `.${className}`),
+  MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
 const ALERT_ATTRIBUTE = "data-markdown-alert";
 const ALERT_LABEL = "data-markdown-alert-label";
 const LIST_ITEM_CHECKBOX = ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]';
+const footnoteLabel = (target: string | null | undefined) =>
+  /^#?(?:user-content-)*fn-(.+)$/.exec(target ?? "")?.[1];
 
 export interface MarkdownClipboardPayload {
   text: string;
@@ -104,6 +109,10 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
 }
 
 function serializeCodeBlock(pre: Element): string {
+  if (pre.closest("[data-footnotes]")) {
+    const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
+    return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
+  }
   return verbatimBlock((pre.textContent ?? "").replace(/\n$/, ""));
 }
 
@@ -111,9 +120,10 @@ function serializeTableCell(cell: Element): string {
   return serializeChildren(cell, true).replace(/\n+/g, " ").trim();
 }
 
-function tableSeparatorFor(headerCells: Element[]): string {
+function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
-    const align = (cell as HTMLElement).style?.textAlign ?? cell.getAttribute("align") ?? "";
+    const align =
+      (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
     return "---";
@@ -121,30 +131,27 @@ function tableSeparatorFor(headerCells: Element[]): string {
   return `| ${markers.join(" | ")} |`;
 }
 
-// Footers render after the body even when the source puts them first.
-function tableRows(table: Element): Element[] {
-  return [
-    ...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr"),
-    ...table.querySelectorAll(":scope > tfoot > tr"),
-  ];
-}
-
 function serializeTable(table: Element): string {
-  const rows = tableRows(table);
+  // Lay cells onto the rendered grid, so values after a merged cell stay under their headers.
+  const rows = tableGrid(table);
   if (rows.length === 0) return "";
-  const lines: string[] = [];
-  let emittedSeparator = false;
-  for (const row of rows) {
-    const cells = [...row.children].filter(
-      (cell) => cell.tagName === "TH" || cell.tagName === "TD",
-    );
-    if (cells.length === 0) continue;
-    lines.push(`| ${cells.map((cell) => serializeTableCell(cell)).join(" | ")} |`);
-    if (!emittedSeparator) {
-      lines.push(tableSeparatorFor(cells));
-      emittedSeparator = true;
-    }
-  }
+  const columns = Math.max(...rows.map((row) => row.length));
+  const seen = new Set<Element>();
+  const lines = rows.map((row) => {
+    const cells = Array.from({ length: columns }, (_, column) => {
+      const cell = row[column]?.cell;
+      // A merged cell's content goes in its first slot; the slots it also covers stay empty.
+      if (!cell || seen.has(cell)) return "";
+      seen.add(cell);
+      return serializeTableCell(cell);
+    });
+    return `| ${cells.join(" | ")} |`;
+  });
+  lines.splice(
+    1,
+    0,
+    tableSeparatorFor(Array.from({ length: columns }, (_, c) => rows[0]![c]?.cell)),
+  );
   return `${BLOCK_GUARD}${lines.join(`\n${BLOCK_GUARD}`)}\n\n`;
 }
 
@@ -405,18 +412,33 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
 }
 
 function serializeAnchor(anchor: Element, inTableCell: boolean): string {
+  if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
   const content = serializeChildren(anchor, inTableCell);
   const href = anchor.getAttribute("href") ?? "";
-  if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
+  // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
+  const fragment = href.startsWith("#");
+  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
-  if (label !== content) return markdownAnchor(content, href, inTableCell);
+  // GFM never autolinks a bare fragment.
+  if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
+  if (bare && /^https?:/i.test(href)) {
+    let next = anchor.nextSibling;
+    while (next && (next.nodeType === Node.COMMENT_NODE || next.nodeType === Node.TEXT_NODE)) {
+      const token = serializeNode(next, inTableCell);
+      // GFM can absorb a following escape into a bare web URL.
+      if (token.startsWith("\\")) return markdownAnchor(label, href, inTableCell);
+      if (token) break;
+      next = next.nextSibling;
+    }
+  }
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
@@ -529,6 +551,15 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "DIV":
     case "SECTION":
     case "ARTICLE": {
+      if (element.hasAttribute("data-footnotes")) {
+        return [...element.querySelectorAll(":scope > ol > li")]
+          .map((item, index) => {
+            const label = footnoteLabel(item.getAttribute("id")) ?? index + 1;
+            const body = escapeBlockStarts(serializeChildren(item, inTableCell).trim());
+            return `[^${label}]: ${body.replace(/\n(?=.)/g, "\n    ")}\n\n`;
+          })
+          .join("");
+      }
       const content = serializeChildren(element, inTableCell);
       return content && !content.endsWith("\n") ? `${content}\n` : content;
     }
@@ -1022,7 +1053,10 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
 }
 
 function enclosingWrappers(node: Node): Element[] {
-  if (isList(node)) return [node];
+  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  if (ref) return [ref];
+  if (isList(node))
+    return node.parentElement?.hasAttribute("data-footnotes") ? [node, node.parentElement] : [node];
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {

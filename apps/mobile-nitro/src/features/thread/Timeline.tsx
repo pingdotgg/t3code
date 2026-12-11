@@ -148,6 +148,8 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
+  /** The cached entry can be out of date while the thread checks in. */
+  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -1091,8 +1093,8 @@ const WorkRow = memo(function WorkRow(props: {
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.danger : undefined;
-  // A sign-in notice opens its sheet instead; signed in, it is an ordinary row again.
-  const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn;
+  // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
+  const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
   const header = (
     <Pressable
@@ -1161,9 +1163,15 @@ const WorkRow = memo(function WorkRow(props: {
         <Text
           fontSize={14}
           fontWeight="medium"
-          color={mcpSignIn.signedIn ? theme.done : theme.primary}
+          color={
+            mcpSignIn.signedIn ? theme.done : mcpSignIn.turnedOff ? theme.muted : theme.primary
+          }
         >
-          {mcpSignIn.signedIn ? m(msg("Signed in")) : m(msg("Sign in"))}
+          {mcpSignIn.signedIn
+            ? m(msg("Signed in"))
+            : mcpSignIn.turnedOff
+              ? m(msg("Turned off"))
+              : m(msg("Sign in"))}
         </Text>
       ) : null}
       {failed ? <Icon name="xmark" size={11} color={`${theme.danger}66`} /> : null}
@@ -1510,8 +1518,20 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   );
 });
 
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const UNDIMMED_STYLE = { opacity: 1 } as const;
+
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  // Always wrapped, so a sync that starts or ends does not rebuild the cell.
+  return (
+    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+      <TimelineEntryContent row={props.row} />
+    </View>
+  );
+});
+
+function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":
@@ -1543,7 +1563,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
-});
+}
 
 function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();

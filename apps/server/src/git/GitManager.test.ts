@@ -984,6 +984,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("finds the pull request whose published head ref is at a commit on no branch", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const base = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["checkout", "--detach"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Reviewed work"]);
+      const commit = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      // A tag on the same commit is not a pull request, whatever number its name holds.
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/tags/v9", "HEAD:refs/pull/42/head"]);
+      const { manager, providerCalls } = yield* makeManager();
+      const references = () =>
+        providerCalls.flatMap((call) =>
+          call.operation === "getChangeRequest" ? [call.reference] : [],
+        );
+
+      expect(yield* manager.commitPullRequest({ cwd: repoDir, commit: base })).toBeNull();
+      expect(references()).toEqual([]);
+      expect(yield* manager.commitPullRequest({ cwd: repoDir, commit })).not.toBeNull();
+      expect(references()).toEqual(["42"]);
+    }),
+  );
+
   it.effect("a settled branch PR is rechecked only when the branch moves or every 15 minutes", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -2211,6 +2237,39 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.map((result) => result.stdout.trim()),
         ),
       ).toBe("Implement stacked git actions");
+    }),
+  );
+
+  it.effect("shows hook output lines without terminal colour codes", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["config", "core.hooksPath", ".git/hooks"]);
+      NodeFS.mkdirSync(NodePath.join(repoDir, ".git/hooks"), { recursive: true });
+      const hookPath = NodePath.join(repoDir, ".git/hooks/pre-commit");
+      NodeFS.writeFileSync(hookPath, "#!/bin/sh\nprintf '\\033[32mLint passed\\033[0m\\n'\n");
+      NodeFS.chmodSync(hookPath, 0o755);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hooked\n");
+      const { manager } = yield* makeManager();
+      const events: GitActionProgressEvent[] = [];
+
+      yield* runStackedAction(
+        manager,
+        { cwd: repoDir, action: "commit", commitMessage: "Typed subject" },
+        {
+          actionId: "action-hook-colour",
+          progressReporter: {
+            publish: (event) =>
+              Effect.sync(() => {
+                events.push(event);
+              }),
+          },
+        },
+      );
+
+      expect(
+        events.flatMap((event) => (event.kind === "hook_output" ? [event.text] : [])),
+      ).toContain("Lint passed");
     }),
   );
 

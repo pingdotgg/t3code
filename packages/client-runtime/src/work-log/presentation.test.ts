@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { mFallback, type M } from "gt-i18n";
 
 import {
   liveThoughtLine,
@@ -55,6 +56,14 @@ describe("liveThoughtLine", () => {
     ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it.each([
+    ["See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) now.", "See Foo now."],
+    ["See [Foo](https://example.com/a\\)b) now.", "See Foo now."],
+    ["See ![diagram](img_(1).png) and [docs](https://x.dev).", "See diagram and docs."],
+  ])("keeps only the label of a markdown link in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 });
@@ -234,5 +243,39 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+});
+
+describe("summarizeToolGroup follow-on clauses", () => {
+  const entry = (id: string, itemType: "command_execution" | "file_search", title: string) =>
+    ({
+      id,
+      createdAt: "2026-11-27T00:00:00.000Z",
+      label: title,
+      tone: "tool",
+      itemType,
+      toolTitle: title,
+      toolLifecycleStatus: "completed",
+    }) satisfies WorkLogPresentationEntry;
+  const german: Record<string, string> = {
+    "Ran 1 command": "1 Befehl ausgeführt",
+    "Searched code 1 time": "Code 1-mal durchsucht",
+  };
+  const resolve: M = (message, options) => {
+    const english = mFallback(message, options);
+    return (german[String(english)] ?? english) as typeof english;
+  };
+  const entries = [
+    entry("cmd", "command_execution", "ls"),
+    entry("find", "file_search", "Searched files"),
+  ];
+
+  it("keeps German nouns capitalized after the first clause", () => {
+    expect(summarizeToolGroup(entries, resolve, "de-DE").summary).toBe(
+      "1 Befehl ausgeführt and Code 1-mal durchsucht",
+    );
+    expect(summarizeToolGroup(entries, resolve).summary).toBe(
+      "1 Befehl ausgeführt and code 1-mal durchsucht",
+    );
   });
 });
