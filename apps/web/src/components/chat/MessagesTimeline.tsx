@@ -2243,7 +2243,7 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
           data-superseded-attempt-id={row.attemptId}
           onClick={toggle}
           aria-busy={loading}
-          aria-describedby={reasonId}
+          aria-describedby={error ? undefined : reasonId}
           className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <span>
@@ -2256,9 +2256,11 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
             <ChevronRightIcon className="size-3.5 shrink-0" />
           )}
         </button>
-        <span id={reasonId} className="min-w-0 truncate text-xs text-muted-foreground">
-          <T>Cut off by a steer</T>
-        </span>
+        {error ? null : (
+          <span id={reasonId} className="min-w-0 truncate text-xs text-muted-foreground">
+            <T>Cut off by a steer</T>
+          </span>
+        )}
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
