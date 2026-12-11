@@ -148,6 +148,13 @@ class ThreadListViewController: UITableViewController {
 
     func refresh() {}
 
+    // Keep rows still under the finger. A chat opened straight from Recents
+    // can be the first visit to this machine, with no list behind it yet.
+    var keepRowsDuringBack: Bool {
+        guard transitionCoordinator?.isInteractive == true else { return false }
+        return (0..<tableView.numberOfSections).contains { tableView.numberOfRows(inSection: $0) > 0 }
+    }
+
     override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
         pendingReveal = nil
         highlightingRow = true

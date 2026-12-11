@@ -232,8 +232,7 @@ final class SidebarViewController: ThreadListViewController {
         visible = true
         updatePressure()
         updateToolbar(animated: animated)
-        // Leave the existing rows in place under the finger during an interactive Back.
-        if transitionCoordinator?.isInteractive == true { visible = false; return }
+        if keepRowsDuringBack { visible = false; return }
         refresh()
     }
 

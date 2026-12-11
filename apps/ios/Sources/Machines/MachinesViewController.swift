@@ -450,7 +450,7 @@ final class MachinesViewController: ThreadListViewController {
         visible = true
         updatePressure()
         updateToolbar()
-        if transitionCoordinator?.isInteractive == true { visible = false; return }
+        if keepRowsDuringBack { visible = false; return }
         updateAll()
     }
 
