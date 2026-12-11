@@ -13,6 +13,7 @@ final class TerminalViewController: UIViewController {
         didSet { if oldValue != nil { command?.invalidate() } }
     }
     private var attached: (tab: TerminalTab, subscription: RPCSubscription, restoration: TerminalRestoration?)?
+    private var buffer: (session: TerminalRestoration, socket: Int, sequence: Int)?
     private enum Opening: Equatable {
         case initial, restoring(TerminalRestoration), active, unavailable
     }
@@ -212,6 +213,8 @@ final class TerminalViewController: UIViewController {
         writer = nil
         attached = nil
         surface.isWritable = false
+        keyboard.isEnabled = false
+        more.isEnabled = false
         stopped = false
         sentGrid = nil
     }
@@ -252,6 +255,7 @@ final class TerminalViewController: UIViewController {
                 attach(sessions.nextID, start: true)
             } else {
                 selection = nil
+                buffer = nil
                 surface.alpha = 0
                 show(String(localized: "No open terminals."), action: canOperate ? .create : nil)
             }
@@ -264,6 +268,7 @@ final class TerminalViewController: UIViewController {
         detach()
         opening = .unavailable
         selection = nil
+        buffer = nil
         surface.alpha = 0
         show(String(localized: "The previous terminal is no longer available."), action: canOperate ? .create : nil)
     }
@@ -283,10 +288,18 @@ final class TerminalViewController: UIViewController {
         opening = restoring.map(Opening.restoring) ?? .active
         pendingScript = run
         selection = id
-        surface.alpha = 0
-        show(String(localized: "Connecting…"))
         var parameters = target(id)
         parameters["maxHistoryBytes"] = 524288
+        // Keep this tab visible but read-only until the host confirms its generation.
+        if !start, restoring == nil, let buffer, bufferedChat != nil {
+            parameters["afterSequence"] = .number(Double(buffer.sequence))
+            parameters["sessionGeneration"] = .string(buffer.session.generation)
+            show(nil)
+        } else {
+            buffer = nil
+            surface.alpha = 0
+            show(String(localized: "Connecting…"))
+        }
         // Supplying cwd can create a missing shell, including when reopening a tab from the list.
         if canOperate, start {
             if let tab = sessions.tabs.first(where: { $0.id == id }) {
@@ -352,9 +365,26 @@ final class TerminalViewController: UIViewController {
             resizing?.cancel()
             resizing = nil
             view.layoutIfNeeded()
-            guard surface.reset(history: snapshot["history"].string ?? "", size: snapshot) else {
+            let history = snapshot["history"].string ?? ""
+            if snapshot["incremental"] == true {
+                guard let buffer, let tab, buffer.socket == subscription.socketID,
+                      buffer.session == terminal, buffer.session.matches(tab, cwd: cwd, worktreePath: worktreePath),
+                      let sequence = snapshot["sequence"].int, sequence >= buffer.sequence else {
+                    self.buffer = nil
+                    attach(id)
+                    return
+                }
+                surface.updateSharedGrid(snapshot)
+                surface.replay(history)
+            } else if !surface.reset(history: history, size: snapshot) {
+                buffer = nil
                 show(String(localized: "Could not start the terminal display."), action: .retry)
                 return
+            }
+            buffer = nil
+            if let terminal, let tab, terminal.matches(tab, cwd: cwd, worktreePath: worktreePath),
+               let sequence = snapshot["sequence"].int {
+                buffer = (terminal, subscription.socketID, sequence)
             }
             // After the first verified snapshot, a restart or close is a normal live tab change.
             opening = .active
@@ -380,12 +410,15 @@ final class TerminalViewController: UIViewController {
             }
         case "output":
             if let data = event["data"].string { surface.feed(data) }
+            if let sequence = event["sequence"].int { buffer?.sequence = sequence }
+            else { buffer = nil }
             if command?.hasOutput == false { command?.hasOutput = surface.hasOutput }
         case "activity":
             surface.updateSharedGrid(event)
         case "cleared":
             guard selection == id, attached?.tab.id == id, attached?.subscription == subscription,
                   event["threadId"].string == sessions.threadID, event["terminalId"].string == id else { return }
+            buffer = nil
             if let generation = event["sessionGeneration"].string, !generation.isEmpty {
                 attached?.restoration?.generation = generation
             } else {
@@ -397,6 +430,7 @@ final class TerminalViewController: UIViewController {
         case "closed":
             closed()
         case "exited", "error":
+            buffer = nil
             writer = nil
             resizing?.cancel()
             resizing = nil
@@ -435,6 +469,7 @@ final class TerminalViewController: UIViewController {
         command?.invalidate()
         detach()
         selection = nil
+        buffer = nil
         surface.alpha = 0
         if let next = sessions.tabs.first(where: { $0.id != previous }) {
             attach(next.id)
@@ -774,7 +809,7 @@ final class TerminalViewController: UIViewController {
                 })
         }
         more.menu = UIMenu(children: actions)
-        more.isEnabled = selection != nil && surface.alpha > 0
+        more.isEnabled = attached != nil && selection != nil && surface.alpha > 0
         // The session list, first snapshot and end of script review can arrive in any order.
         activeChat?.workspace?.rememberTool()
     }
@@ -836,10 +871,18 @@ final class TerminalViewController: UIViewController {
         return chat
     }
 
+    private var bufferedChat: ChatController? {
+        guard let chat = activeChat, let buffer, selection == buffer.session.id,
+              chat.workspace?.socketID == buffer.socket,
+              sessions.tabs.contains(where: { buffer.session.matches($0, cwd: cwd, worktreePath: worktreePath) })
+        else { return nil }
+        return chat
+    }
+
     // The tab can predate a move to another checkout. Its shell can also change
     // directory, so identify the owning project without promising the current path.
     var projectTitle: String? {
-        terminalChat?.checkoutProject
+        (terminalChat ?? bufferedChat)?.checkoutProject
     }
 
     private func attachAction(for text: String) -> UIAction? {

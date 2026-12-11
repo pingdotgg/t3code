@@ -90,9 +90,10 @@ struct RPCRequest {
 
     mutating func send(to outbox: AsyncStream<JSON>.Continuation) {
         let result = outbox.yield(envelope)
-        guard method == "terminal.attach", case .enqueued = result else { return }
-        // The host can start a shell and disconnect before its first snapshot. A replay must only look it up.
-        var resume: JSON = ["threadId": payload["threadId"], "terminalId": payload["terminalId"], "resume": true]
+        guard method == "terminal.attach" || method == "terminal.observe", case .enqueued = result else { return }
+        // Reconnect must neither start a second shell nor append a delta from an old cursor twice.
+        var resume: JSON = ["threadId": payload["threadId"], "terminalId": payload["terminalId"]]
+        if method == "terminal.attach" { resume["resume"] = true }
         if let limit = payload.object?["maxHistoryBytes"] { resume["maxHistoryBytes"] = limit }
         payload = resume
     }

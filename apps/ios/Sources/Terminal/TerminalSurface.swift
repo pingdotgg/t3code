@@ -128,12 +128,16 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
             updateSharedGrid(size)
         }
         resize()
+        replay(history)
+        return true
+    }
+
+    func replay(_ history: String) {
         // Historical device queries were answered when they were first printed.
         let reply = viewport.onReply
         viewport.onReply = nil
         feed(history)
         viewport.onReply = reply
-        return true
     }
 
     func feed(_ text: String) {
