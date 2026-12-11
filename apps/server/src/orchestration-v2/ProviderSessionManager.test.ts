@@ -2054,7 +2054,9 @@ it.effect("ProviderSessionManagerV2 releases after the running turn when asked t
         failure: null,
         threadDisposition: "reusable",
       });
-      yield* Fiber.join(terminal);
+      // The completed turn reaches its subscriber before the release fails the stream.
+      const delivered = Option.getOrThrow(yield* Fiber.join(terminal));
+      assert.strictEqual(delivered.type === "turn.terminal" && delivered.status, "completed");
       // Far below the idle timeout, so only the requested release can close it.
       yield* TestClock.adjust("1 millis");
       assert.isFalse(yield* manager.isLive(providerSessionId));
