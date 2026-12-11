@@ -1,8 +1,9 @@
 name: J4 Code release retry
 
 # GitHub often never assigns this org's macOS job a runner and cancels it after 15 minutes, before
-# any step runs. Re-run just the failed jobs when that is the only problem; any other failure, or
-# the last attempt, sends the optional Pushover notification instead.
+# any step runs, and a hosted runner sometimes drops off mid-job ("lost communication"). Re-run just
+# the failed jobs when those are the only problems; any other failure, or the last attempt, sends
+# the optional Pushover notification instead.
 
 on:
   workflow_run:
@@ -11,6 +12,7 @@ on:
 
 permissions:
   actions: write
+  checks: read
   contents: read
 
 jobs:
@@ -24,16 +26,28 @@ jobs:
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       MAX_ATTEMPTS: 12
     steps:
-      - name: Re-run jobs that never got a runner
+      - name: Re-run jobs whose runner never came or went away
         id: retry
         run: |
           set -euo pipefail
           jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate --jq '.jobs[]')"
           unassigned="$(jq -r 'select(.conclusion == "cancelled" and (.steps | length) == 0) | .name' <<<"$jobs")"
-          failed="$(jq -r 'select(.conclusion == "failure") | .name' <<<"$jobs")"
+          lost=""
+          failed=""
+          while IFS=$'\t' read -r id name; do
+            [[ -z "$id" ]] && continue
+            # GitHub writes this annotation when the hosted runner drops off; the job's own log is lost.
+            annotations="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message')"
+            if grep -q "lost communication with the server" <<<"$annotations"; then
+              lost+="$name"$'\n'
+            else
+              failed+="$name"$'\n'
+            fi
+          done < <(jq -r 'select(.conclusion == "failure") | [.id, .name] | @tsv' <<<"$jobs")
           echo "Unassigned: ${unassigned:-none}"
+          echo "Runner lost: ${lost:-none}"
           echo "Failed: ${failed:-none}"
-          if [[ -n "$unassigned" && -z "$failed" && "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]]; then
+          if [[ -n "$unassigned$lost" && -z "$failed" && "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]]; then
             gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
             echo "retried=true" >> "$GITHUB_OUTPUT"
           else
