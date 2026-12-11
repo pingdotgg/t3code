@@ -93,6 +93,16 @@ describe("secretRequestLink", () => {
 });
 
 describe("secretRequestReasonParts", () => {
+  it("keeps balanced parentheses in the link and the trailing punctuation in the reason", () => {
+    const url = "https://a.dev/page_(keys)";
+    const after = ")".repeat(32_000) + ".";
+    expect(secretRequestReasonParts({ url, reason: "Open " + url + after })).toEqual({
+      before: "Open ",
+      link: { href: url, host: "a.dev" },
+      after,
+    });
+  });
+
   it("uses the original span when the host or root path normalizes", () => {
     expect(secretRequestReasonParts({ reason: "Go to https://A.dev?state=abc." })).toEqual({
       before: "Go to ",

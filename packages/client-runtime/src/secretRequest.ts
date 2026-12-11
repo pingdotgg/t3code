@@ -73,9 +73,16 @@ const REASON_LINK =
 /** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
 function trimPunctuation(link: string): string {
   let end = link.length;
+  let extraClosers = 0;
+  for (const char of link) {
+    if (char === "(") extraClosers -= 1;
+    if (char === ")") extraClosers += 1;
+  }
   while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
-    const kept = link.slice(0, end);
-    if (link[end - 1] === ")" && kept.split("(").length > kept.split(")").length - 1) break;
+    if (link[end - 1] === ")") {
+      if (extraClosers <= 0) break;
+      extraClosers -= 1;
+    }
     end -= 1;
   }
   return link.slice(0, end);
