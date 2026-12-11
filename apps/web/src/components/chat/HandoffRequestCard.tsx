@@ -105,6 +105,10 @@ function PendingHandoffRequest(props: {
       mayLink.has(machine.environmentId) &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
+  const canRetryTargets =
+    targets.error !== null ||
+    options.some((option) => option.reason !== null && !option.projectSelectionRequired) ||
+    (justLinked !== null && !options.some((option) => option.environmentId === justLinked));
   const wanted = picked ?? item.environmentId;
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
@@ -245,6 +249,17 @@ function PendingHandoffRequest(props: {
           </p>
           <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} forWriting />
         </div>
+      ) : null}
+      {canRetryTargets ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost-muted"
+          disabled={disabled || targets.isPending}
+          onClick={targets.refresh}
+        >
+          <T>Try again</T>
+        </Button>
       ) : null}
       {project.picker}
       {conversationOnly ? <ConversationOnlyNote /> : null}

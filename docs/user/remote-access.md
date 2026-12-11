@@ -118,7 +118,7 @@ The thread continues there in a new worktree of the project with the same reposi
 
 If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side.
 
-If the thread’s folder has no Git commit, you can move only the conversation. The dialog tells you that the files stay on this machine before you confirm. Copy any files you need before you shut down this machine. A **No project** thread continues in **No project** on the other machine, in a new empty folder.
+If the thread’s folder has no Git commit, you can move only the conversation. The dialog tells you that the files stay on this machine before you confirm. Copy any files you need before you shut down this machine. A conversation-only move from **No project** continues in **No project** on the other machine, in a new empty folder. A move with Git files needs a destination repository.
 
 Update T3 Code on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
 

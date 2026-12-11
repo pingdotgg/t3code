@@ -156,6 +156,10 @@ function PendingHandoffRequest(props: {
       machine.environmentId !== justLinked &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
+  const canRetryTargets =
+    targetsError !== null ||
+    options.some((option) => option.reason !== null && !option.projectSelectionRequired) ||
+    (justLinked !== null && !options.some((option) => option.environmentId === justLinked));
   const wanted = picked ?? item.environmentId;
   const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
   const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
@@ -336,6 +340,15 @@ function PendingHandoffRequest(props: {
             ))}
           </GroupedSection>
         </>
+      ) : null}
+      {canRetryTargets ? (
+        <Button
+          compact
+          tone="secondary"
+          label={m(msg("Try again"))}
+          disabled={busy !== null || !canMove || targetsResult.waiting}
+          onPress={refreshTargets}
+        />
       ) : null}
       {project.picker}
       {conversationOnly ? (

@@ -113,6 +113,10 @@ function PendingHandoffRequest(props: {
       machine.environmentId !== justLinked &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
+  const canRetryTargets =
+    targets.error !== null ||
+    options.some((option) => option.reason !== null && !option.projectSelectionRequired) ||
+    (justLinked !== null && !options.some((option) => option.environmentId === justLinked));
   const wanted = picked ?? item.environmentId;
   const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
   // This device creates the link's code there, which its session must be allowed to.
@@ -280,6 +284,15 @@ function PendingHandoffRequest(props: {
             )}
           </SettingsSection>
         </>
+      ) : null}
+      {canRetryTargets ? (
+        <Button
+          size="compact"
+          tone="secondary"
+          label={gt`Try again`}
+          disabled={busy !== null || !canMove || targets.isPending}
+          onPress={targets.refresh}
+        />
       ) : null}
       {project.picker}
       {conversationOnly ? (

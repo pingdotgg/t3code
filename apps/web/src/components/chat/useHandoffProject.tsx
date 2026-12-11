@@ -56,18 +56,15 @@ export function useHandoffProject(
       : [];
   const listed: ReadonlyArray<Candidate> =
     needsProject && projectChoices && targetId !== undefined
-      ? [
-          ...projectChoices.map(
-            (choice): Candidate =>
-              synced.find((project) => project.id === choice.id) ?? {
-                ...choice,
-                environmentId: targetId,
-                faviconPath: null,
-                projectIcon: null,
-              },
-          ),
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
+      ? projectChoices.map((choice) => {
+          const project = synced.find((project) => project.id === choice.id);
+          return {
+            ...choice,
+            environmentId: targetId,
+            faviconPath: project?.faviconPath ?? null,
+            projectIcon: project?.projectIcon ?? null,
+          };
+        })
       : synced;
   // "No project" first: it is where a conversation without a repository usually belongs.
   const candidates = [

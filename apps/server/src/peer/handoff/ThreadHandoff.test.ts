@@ -867,19 +867,29 @@ it.live('a "No project" thread moves with only its conversation once its user ac
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-      const laptopFolder = path.join(root, "laptop-scratch");
+      const laptopScratch = path.join(root, "laptop-scratch");
+      const laptopFolder = path.join(laptopScratch, "experiment");
       const boxScratch = path.join(root, "box-scratch");
       const boxOther = path.join(root, "box-notes");
-      for (const folder of [laptopFolder, boxScratch, boxOther]) {
+      const boxRepo = path.join(root, "box-repo");
+      for (const folder of [laptopScratch, laptopFolder, boxScratch, boxOther, boxRepo]) {
         yield* fileSystem.makeDirectory(folder);
       }
       yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      const remoteUrl = "https://github.com/acme/experiment.git";
+      yield* git(boxRepo, ["init", "--quiet", "--initial-branch=main"]);
+      yield* git(boxRepo, ["commit", "--quiet", "--allow-empty", "-m", "Initial commit"]);
+      yield* git(boxRepo, ["remote", "add", "origin", remoteUrl]);
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(
         boxScratch,
         path.join(root, "box-state"),
         turns,
-        [projectAt("project:box-notes", boxOther), projectAt("project:box-scratch", boxScratch)],
+        [
+          projectAt("project:box-notes", boxOther),
+          projectAt("project:box-scratch", boxScratch),
+          projectAt("project:box-repo", boxRepo),
+        ],
         box,
         { projectId: "project:box-scratch", root: boxScratch },
       );
@@ -889,7 +899,7 @@ it.live('a "No project" thread moves with only its conversation once its user ac
         undefined,
         undefined,
         undefined,
-        undefined,
+        [projectAt("project:laptop", laptopScratch)],
         undefined,
         undefined,
         "project:laptop",
@@ -908,6 +918,20 @@ it.live('a "No project" thread moves with only its conversation once its user ac
       yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
       yield* git(laptopFolder, ["add", "notes.md"]);
       yield* git(laptopFolder, ["commit", "--quiet", "-m", "First commit"]);
+
+      const [noRemote] = yield* a.handoff.options(threadId);
+      expect(noRemote).toMatchObject({
+        projectId: null,
+        projectSelectionRequired: true,
+        projectChoices: [expect.objectContaining({ id: ProjectId.make("project:box-repo") })],
+      });
+      yield* git(laptopFolder, ["remote", "add", "origin", remoteUrl]);
+      const [gitMatch] = yield* a.handoff.options(threadId);
+      expect(gitMatch).toMatchObject({
+        projectId: ProjectId.make("project:box-repo"),
+        reason: null,
+      });
+      expect(gitMatch).not.toHaveProperty("conversationOnly");
 
       yield* a.handoff.start({
         threadId,

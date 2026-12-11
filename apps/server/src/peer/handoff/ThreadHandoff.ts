@@ -316,21 +316,24 @@ const make = Effect.gen(function* () {
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    projectId: ProjectId,
+    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
+    conversationOnly: boolean,
   ) {
-    const here = yield* projects.getById(projectId).pipe(
+    const here = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
-    const scratch = yield* managedFolders.isScratchProject(projectId);
+    const scratch = yield* managedFolders.isScratchProject(thread.projectId);
+    const matchScratch = scratch && conversationOnly;
+    const cwd = scratch ? (thread.worktreePath ?? here?.workspaceRoot) : here?.workspaceRoot;
     // The project's own identity reads blank while its cache is cold.
     const key =
-      here === undefined || scratch
+      cwd === undefined || matchScratch
         ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
+        : (yield* repositoryIdentities.resolve(cwd, { refresh: scratch }))?.canonicalKey;
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
-    // Without a repository to match on, the user picks from every project there.
-    const everyProject: Array<ThreadHandoffProjectChoice> = [];
+    // Without a repository to match on, offer compatible projects for this move.
+    const choices: Array<ThreadHandoffProjectChoice> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const page: {
@@ -347,10 +350,12 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fromRemote));
       for (const listed of page.projects) {
         const { id, title, workspaceRoot, repositoryIdentity, isScratch } = listed;
+        if (listed.archivedAt != null || (!conversationOnly && (isScratch || !repositoryIdentity)))
+          continue;
         const choice = { id, title, workspaceRoot, ...(isScratch ? { isScratch } : {}) };
-        if (listed.archivedAt == null) everyProject.push(choice);
+        choices.push(choice);
         if (
-          scratch
+          matchScratch
             ? isScratch === true
             : key !== undefined && repositoryIdentity?.canonicalKey === key
         ) {
@@ -366,7 +371,7 @@ const make = Effect.gen(function* () {
         projectId: null,
         projectSelectionRequired: true,
         reason: "Choose the destination project for this thread.",
-        ...(everyProject.length > 0 ? { projectChoices: everyProject } : {}),
+        projectChoices: choices,
       } as const;
     }
     return {
@@ -376,7 +381,7 @@ const make = Effect.gen(function* () {
         matches.length === 0
           ? `No project there has this repository (${key}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
-      ...(matches.length > 1 ? { projectChoices: matches } : {}),
+      projectChoices: matches,
     } as const;
   });
 
@@ -384,11 +389,12 @@ const make = Effect.gen(function* () {
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    projectId: ProjectId,
+    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
+    conversationOnly: boolean,
     requested: ProjectId | undefined,
   ) {
     if (requested !== undefined) return requested;
-    const match = yield* inspectRemoteProject(scope, environmentId, projectId);
+    const match = yield* inspectRemoteProject(scope, environmentId, thread, conversationOnly);
     if (match.projectId !== null) return match.projectId;
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
   });
@@ -623,7 +629,8 @@ const make = Effect.gen(function* () {
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
-        thread.projectId,
+        thread,
+        handoff.conversationOnly === true,
         handoff.projectId,
       );
       const project = yield* projects.getById(thread.projectId).pipe(
@@ -895,7 +902,8 @@ const make = Effect.gen(function* () {
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
               link.environmentId,
-              records.thread.projectId,
+              records.thread,
+              conversationOnly,
             ).pipe(
               Effect.map((match) => ({
                 ...destination,
@@ -1100,7 +1108,8 @@ const make = Effect.gen(function* () {
       const projectId = yield* remoteProject(
         scopeFor(thread),
         input.environmentId,
-        thread.projectId,
+        thread,
+        input.conversationOnly === true,
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
