@@ -9101,6 +9101,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
                   Effect.map(({ cwd }) => cwd),
                   Effect.orElseSucceed(() => undefined),
+                  withAppServerDeadline("thread/read"),
                   Effect.flatMap(readMcpServerNames),
                 ),
               ]).pipe(
