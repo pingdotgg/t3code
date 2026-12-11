@@ -2,26 +2,20 @@ import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
+  promptTitle,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import type {
-  EnvironmentId,
-  OrchestrationV2Subagent,
-  ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-
-const PROMPT_TITLE_LIMIT = 80;
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
 
@@ -36,25 +30,6 @@ export interface SubagentRowPresentation {
   readonly runsOn: string | null;
 }
 
-/**
- * Where an agent's thread opens: here, or in the linked environment that runs
- * it. Null when there is no thread, or this app is not connected to that
- * environment.
- */
-export function subagentThreadTarget(
-  subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">,
-  environmentId: EnvironmentId,
-  isKnownEnvironment: (environmentId: EnvironmentId) => boolean,
-): { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null {
-  if (subagent.childThreadId !== null) {
-    return { environmentId, threadId: subagent.childThreadId };
-  }
-  const remote = subagent.remoteChild;
-  return remote !== undefined && isKnownEnvironment(remote.environmentId)
-    ? { environmentId: remote.environmentId, threadId: remote.threadId }
-    : null;
-}
-
 function rowTitle(
   subagent: Pick<OrchestrationV2Subagent, "title" | "prompt">,
   resolve: MessageResolver,
@@ -63,9 +38,7 @@ function rowTitle(
   if (title) return formatSubagentDisplayTitle(title);
   const prompt = subagent.prompt.trim();
   if (prompt.length === 0) return resolve(msg("Subagent"));
-  return prompt.length > PROMPT_TITLE_LIMIT
-    ? `${prompt.slice(0, PROMPT_TITLE_LIMIT - 3)}...`
-    : prompt;
+  return promptTitle(prompt);
 }
 
 function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
@@ -82,19 +55,19 @@ function rowStatusLabel(
   switch (status) {
     case "pending":
     case "running":
-      return resolve(msg("Working", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Working`);
     case "waiting":
-      return resolve(msg("Waiting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Waiting`);
     case "idle":
-      return resolve(msg("Idle", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Idle`);
     case "completed":
-      return resolve(msg("Completed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Completed`);
     case "failed":
-      return resolve(msg("Failed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Failed`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Cancelled`);
     case "interrupted":
-      return resolve(msg("Interrupted", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Interrupted`);
   }
 }
 
@@ -109,7 +82,7 @@ export function resolveSubagentRowPresentation(
   const live = isActiveSubagentStatus(subagent.status);
   return {
     title: rowTitle(subagent, resolve),
-    detail: subagentDetailPreview(subagent),
+    detail: subagentCardPreview(subagent),
     statusLabel: rowStatusLabel(subagent.status, resolve),
     tone: rowTone(subagent.status),
     live,
@@ -153,7 +126,7 @@ export function workflowRail(
       title:
         items.length === 0
           ? resolve(msg("Agents"))
-          : resolve(msg("Other", { $context: "group of agents outside any workflow phase" })),
+          : resolve(msg({ context: "group of agents outside any workflow phase" })`Other`),
       members: group.unphasedMembers,
     });
   }
@@ -200,7 +173,8 @@ export function workflowMemberMetadata(
   const effortChoice = provider?.models
     .find((candidate) => candidate.slug === slug)
     ?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
-      descriptor.type === "select" && REASONING_EFFORT_OPTION_IDS.includes(descriptor.id)
+      descriptor.type === "select" &&
+      (descriptor.role === "reasoning" || REASONING_EFFORT_OPTION_IDS.includes(descriptor.id))
         ? descriptor.options
         : [],
     )
@@ -217,54 +191,7 @@ export function workflowMemberDetail(
   member: Pick<RuntimeSubagent, "status" | "progress" | "result" | "error">,
 ) {
   return {
-    detail: subagentCardDetail(subagentDetailPreview(member)),
+    detail: subagentCardPreview(member),
     error: member.status === "failed" ? subagentCardDetail(member.error) : null,
   };
-}
-
-export function resolveSubagentStopTarget(
-  subagent: Pick<
-    OrchestrationV2Subagent,
-    | "id"
-    | "threadId"
-    | "childThreadId"
-    | "status"
-    | "origin"
-    | "driver"
-    | "runId"
-    | "nativeTaskRef"
-    | "workflow"
-  >,
-) {
-  if (!isActiveSubagentStatus(subagent.status)) return null;
-  if (subagent.workflow !== undefined) {
-    return subagent.status === "running" &&
-      subagent.origin === "provider_native" &&
-      subagent.driver === "claudeAgent" &&
-      Boolean(subagent.nativeTaskRef?.nativeId)
-      ? {
-          kind: "workflow" as const,
-          input: { threadId: subagent.threadId, subagentId: subagent.id },
-        }
-      : null;
-  }
-  if (subagent.origin === "app_owned" && subagent.childThreadId !== null) {
-    return {
-      kind: "subagent" as const,
-      input: { threadId: subagent.threadId, subagentId: subagent.id },
-    };
-  }
-  if (
-    subagent.origin === "provider_native" &&
-    subagent.driver === "claudeAgent" &&
-    subagent.runId !== null &&
-    subagent.nativeTaskRef?.strength === "strong" &&
-    subagent.nativeTaskRef.nativeId !== null
-  ) {
-    return {
-      kind: "subagent" as const,
-      input: { threadId: subagent.threadId, subagentId: subagent.id },
-    };
-  }
-  return null;
 }

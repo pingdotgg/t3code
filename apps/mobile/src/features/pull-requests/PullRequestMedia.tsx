@@ -1,8 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
+import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
 import { createContext, useContext, useState } from "react";
 import {
   pullRequestMediaSource,
   pullRequestImageSource,
+  pullRequestMediaUri,
   type PullRequestMediaLocation,
 } from "./pullRequestMediaSource";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -12,6 +17,7 @@ import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { VideoAttachmentTile } from "../../components/VideoAttachmentTile";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
@@ -26,18 +32,25 @@ export const PullRequestMediaVisibleContext = createContext(true);
 
 export const PullRequestMediaContext = createContext<PullRequestMediaLocation | null>(null);
 
+const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
+
 export function usePullRequestMediaUrl(url: string) {
   const context = useContext(PullRequestMediaContext);
   const source = pullRequestMediaSource(url, context);
   const resource = "resource" in source ? (source.resource ?? null) : null;
   const asset = useAssetUrlState(context?.environmentId ?? null, resource);
   const refresh = useRefreshAssetUrl(context?.environmentId ?? null, resource);
+  const { uri, proxied, unavailable } = pullRequestMediaUri(url, resource !== null, asset);
   return {
-    uri: asset._tag === "Success" ? asset.url : resource ? null : url,
-    cacheKey: context && resource ? assetImageCacheKey(context.environmentId, resource) : undefined,
-    unavailable: resource !== null && asset._tag === "Failure",
-    source,
-    resolvePlaybackUri: resource ? async () => (await refresh()) ?? null : undefined,
+    uri,
+    cacheKey:
+      context && resource && proxied
+        ? assetImageCacheKey(context.environmentId, resource)
+        : undefined,
+    unavailable,
+    // Media the server will not proxy plays and previews from its own URL, as it shows inline.
+    source: proxied ? source : { uri: url },
+    resolvePlaybackUri: resource && proxied ? async () => (await refresh()) ?? null : undefined,
   };
 }
 
@@ -54,8 +67,37 @@ export function PullRequestMedia(props: {
   const withGallery = useFilePreviewGallery();
   const [image, setImage] = useState<FilePreviewSource | null>(null);
   const [video, setVideo] = useState<VideoPreviewSource | null>(null);
-  const name = props.caption || new URL(props.url).pathname.split("/").pop() || gt("Attachment");
-  if (props.kind === "image")
+  const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
+  const kind = props.kind === "unknown" ? knownKind : props.kind;
+  const detected = useAtomValue(pullRequestMediaKind(kind === null ? media.uri : null));
+  const detectedKind = detected._tag === "Success" ? detected.value : null;
+  if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
+  const name =
+    props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt`Attachment`;
+  if (kind === null) {
+    return (
+      <Pressable
+        accessibilityRole="link"
+        onPress={() => void tryOpenWebLink(props.url, "pull-request")}
+      >
+        <AppText numberOfLines={1} className="text-accent">
+          {name}
+        </AppText>
+      </Pressable>
+    );
+  }
+  if (kind === "image" && props.compact) {
+    const source = { ...pullRequestImageSource(props.url, context), name };
+    return (
+      <PullRequestImageAttachment
+        url={props.url}
+        caption={name}
+        source={source}
+        gallery={[source]}
+      />
+    );
+  }
+  if (kind === "image")
     return (
       <>
         <ThreadMarkdownImageView
@@ -77,6 +119,21 @@ export function PullRequestMedia(props: {
         <FilePreviewModal source={image} onRequestClose={() => setImage(null)} />
       </>
     );
+  const videoMime =
+    videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ?? "video/mp4";
+  const videoActionsSource = {
+    reference: mediaUrlReference(props.url),
+    name,
+    mimeType: videoMime,
+    ...media.source,
+  };
+  const videoPreviewSource: VideoPreviewSource = {
+    type: "media",
+    ...media.source,
+    name,
+    mimeType: videoMime,
+    actionsSource: videoActionsSource,
+  };
   return (
     <View style={props.compact ? { width: 176 } : undefined}>
       {props.compact ? (
@@ -84,17 +141,9 @@ export function PullRequestMedia(props: {
           name={name}
           sourceIdentifier={props.url}
           thumbnailSource={visible ? media.uri : null}
+          actionsSource={{ ...videoActionsSource, sourceIdentifier: props.url }}
           style={{ width: 176, height: 112, borderRadius: 16 }}
-          onPress={() =>
-            setVideo({
-              type: "media",
-              ...media.source,
-              name,
-              mimeType:
-                videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ??
-                "video/mp4",
-            })
-          }
+          onPress={() => setVideo(videoPreviewSource)}
         />
       ) : (
         <MediaVideoPlayer
@@ -105,6 +154,7 @@ export function PullRequestMedia(props: {
           thumbnailVisible={visible}
           visible={visible}
           resolvePlaybackUri={media.resolvePlaybackUri}
+          actionsSource={videoActionsSource}
         />
       )}
       <VideoPreviewModal source={video} onRequestClose={() => setVideo(null)} />
@@ -125,7 +175,7 @@ export function PullRequestImageAttachment(props: {
     <>
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={gt("View attachment: {caption}", { caption: props.caption })}
+        accessibilityLabel={gt`View attachment: ${{ caption: props.caption }}`}
         onPress={() => setPreview({ ...props.source, gallery: props.gallery })}
         className="gap-2 active:opacity-70"
         style={{ width: 176 }}

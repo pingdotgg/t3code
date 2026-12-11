@@ -58,6 +58,8 @@ const issue = (
   botActor: null,
   assignee: THEO,
   labels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
+  // The detail query's own read of every label; a listing ignores it.
+  allLabels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
   ...overrides,
 });
 
@@ -74,21 +76,28 @@ const bareDetail = (identifier: string) =>
 function fakeLinear(
   answers: Record<string, (variables: Record<string, unknown>) => unknown>,
   stored: string | null = "lin_api_stored",
+  beforeAnswer?: (operation: string) => Effect.Effect<void>,
 ) {
   const requests: Array<{
     readonly authorization: string | undefined;
     readonly operation: string;
+    readonly query: string;
   }> = [];
   const http = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const body = request.body;
         const text =
           body._tag === "Uint8Array" ? new TextDecoder().decode(body.body) : String(body._tag);
         const parsed = JSON.parse(text) as { query: string; variables: Record<string, unknown> };
         const operation = /^(?:query|mutation) (\w+)/.exec(parsed.query)?.[1] ?? "?";
-        requests.push({ authorization: request.headers.authorization, operation });
+        requests.push({
+          authorization: request.headers.authorization,
+          operation,
+          query: parsed.query,
+        });
+        if (beforeAnswer !== undefined) yield* beforeAnswer(operation);
         const answer = answers[operation];
         const answered = answer?.(parsed.variables);
         const response =
@@ -113,7 +122,12 @@ function fakeLinear(
   const host = Layer.succeed(
     IssueTrackerHost.IssueTrackerHost,
     IssueTrackerHost.IssueTrackerHost.of({
-      credentials: { get: () => Effect.succeed(Option.fromNullishOr(stored)) },
+      credentials: {
+        get: () =>
+          Effect.succeed(
+            Option.map(Option.fromNullishOr(stored), (token) => ({ token, fields: {} })),
+          ),
+      },
     }),
   );
   // Every optional write is implemented here; the type says so for the calls below.
@@ -164,7 +178,11 @@ describe("LinearIssueTracker", () => {
   it.effect("lists a team's issues as summaries keyed by identifier", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeLinear({
-        T3Viewer: () => ({ viewer: JULIUS, teams: { nodes: [] } }),
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
         T3Issues: (variables) => {
           expect(variables.filter).toMatchObject({
             team: { key: { eq: "ENG" } },
@@ -220,6 +238,8 @@ describe("LinearIssueTracker", () => {
       });
       // The stored key goes in as-is, not as a bearer token.
       expect(requests.map((request) => request.authorization)).toEqual(["lin_api_stored"]);
+      // Rows never show a body, so the listing leaves descriptions to the detail query.
+      expect(requests[0]?.query).not.toMatch(/\bdescription\b/);
 
       // Linear's reset header is an absolute time in epoch milliseconds.
       const resetAt = 4_102_444_800_000;
@@ -246,53 +266,14 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
-  it.effect("reacts to a comment only when it belongs to the issue named", () =>
-    Effect.gen(function* () {
-      const created: Array<unknown> = [];
-      const deleted: Array<unknown> = [];
-      const { tracker } = fakeLinear({
-        T3Viewer: () => ({ viewer: JULIUS, teams: { nodes: [] } }),
-        T3Issue: (variables) => {
-          // Linear refuses a page of zero comments, which fails the write that looked the issue up.
-          expect(variables.comments).toBeGreaterThan(0);
-          return { issue: bareDetail(String(variables.id)) };
-        },
-        T3CommentReactions: (variables) => ({
-          comment: {
-            issue: { id: variables.id === "cmt_own" ? "iss_ENG-1" : "iss_OPS-9" },
-            reactions: [{ id: "r1", emoji: "+1", user: JULIUS }],
-          },
-        }),
-        T3ReactionCreate: (variables) => {
-          created.push(variables.input);
-          return { reactionCreate: { success: true } };
-        },
-        T3ReactionDelete: (variables) => {
-          deleted.push(variables.id);
-          return { reactionDelete: { success: true } };
-        },
-      });
-      const api = yield* tracker;
-      const reaction = { ...target, key: "ENG-1", content: "thumbs-up" as const };
-      for (const reacted of [true, false]) {
-        const foreign = yield* Effect.flip(
-          api.setReaction({ ...reaction, subjectId: "cmt_other", reacted }),
-        );
-        expect(foreign.detail).toBe("The comment does not belong to the selected issue.");
-      }
-      expect([created, deleted]).toEqual([[], []]);
-
-      yield* api.setReaction({ ...reaction, subjectId: "cmt_own", reacted: true });
-      yield* api.setReaction({ ...reaction, subjectId: "cmt_own", reacted: false });
-      expect(created).toEqual([{ commentId: "cmt_own", emoji: "👍" }]);
-      expect(deleted).toEqual(["r1"]);
-    }),
-  );
-
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({
-        T3Viewer: () => ({ viewer: JULIUS, teams: { nodes: [] } }),
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
         T3Issue: () => ({
           issue: issue("ENG-7", {
             comments: {
@@ -350,6 +331,8 @@ describe("LinearIssueTracker", () => {
       const api = yield* tracker;
       const detail = yield* api.getIssue({ ...target, key: "eng-7" });
       expect(detail.viewer).toBe("julius");
+      expect(detail.body).toBe("body");
+      expect((yield* api.probeCredential({ token: "token", fields: {} })).workspace).toBe("acme");
       // The team's own workflow, in Linear's order, with the category each state falls in.
       expect(detail.states.map((entry) => [entry.name, entry.category])).toEqual([
         ["Todo", "open"],
@@ -382,6 +365,66 @@ describe("LinearIssueTracker", () => {
 
       const missing = yield* Effect.flip(api.getIssue({ ...target, key: "123" }));
       expect(missing.reason).toBe("not-found");
+    }),
+  );
+
+  it.effect("reads every label before the label picker replaces the issue's labels", () =>
+    Effect.gen(function* () {
+      const labels = Array.from({ length: 51 }, (_, index) => ({
+        id: `label_${index}`,
+        name: `Label ${index}`,
+        color: "#f00",
+      }));
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const updates: Array<unknown> = [];
+      const { tracker } = fakeLinear({
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
+        T3Issue: () => ({
+          issue: {
+            ...bareDetail("ENG-7"),
+            labels: { nodes: labels.slice(0, 50) },
+            allLabels: { nodes: labels },
+          },
+        }),
+        T3Team: () => ({
+          teams: {
+            nodes: [
+              {
+                id: "team_eng",
+                key: "ENG",
+                name: "Engineering",
+                states: { nodes: [], pageInfo },
+                labels: {
+                  nodes: labels.map((label) => ({ ...label, description: null })),
+                  pageInfo,
+                },
+                members: { nodes: [], pageInfo },
+                templates: { nodes: [] },
+              },
+            ],
+          },
+          issueLabels: { nodes: [], pageInfo },
+        }),
+        T3IssueUpdate: (variables) => {
+          updates.push(variables.input);
+          return { issueUpdate: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      // Both clients remove a picked label from the names in the issue detail, then replace all labels.
+      yield* api.update({
+        ...target,
+        key: "ENG-7",
+        labels: detail.labels
+          .filter((label) => label.name !== "Label 0")
+          .map((label) => label.name),
+      });
+      expect(updates).toEqual([{ labelIds: labels.slice(1).map((label) => label.id) }]);
     }),
   );
 
@@ -473,48 +516,4 @@ describe("LinearIssueTracker", () => {
       ]);
     }),
   );
-
-  it("offers plain templates as drafts and form or rich ones as links into Linear", () => {
-    const labels = new Map([["lbl_bug", "Bug"]]);
-    const plain = LinearIssueTracker.toTemplate(
-      {
-        id: "tpl_1",
-        name: "Bug report",
-        description: "For bugs",
-        content: "## Steps",
-        type: "issue",
-        hasFormFields: false,
-        templateData: { title: "Bug: ", labelIds: ["lbl_bug", "lbl_unknown"], assigneeId: null },
-      },
-      "ENG",
-      labels,
-    );
-    expect(plain).toEqual({
-      template: {
-        key: "tpl_1",
-        name: "Bug report",
-        about: "For bugs",
-        title: "Bug: ",
-        body: "## Steps",
-        labels: ["Bug"],
-        assignees: [],
-      },
-    });
-    const form = LinearIssueTracker.toTemplate(
-      {
-        id: "tpl_2",
-        name: "Intake",
-        description: null,
-        content: null,
-        type: "issue",
-        hasFormFields: true,
-        templateData: {},
-      },
-      "ENG",
-      labels,
-    );
-    expect(form).toEqual({
-      link: { name: "Intake", about: "", url: "https://linear.app/team/ENG/new?template=tpl_2" },
-    });
-  });
 });

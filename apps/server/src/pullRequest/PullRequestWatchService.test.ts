@@ -12,9 +12,10 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -22,7 +23,6 @@ import {
   type PullRequestTestThread,
   v2PullRequestThread,
 } from "../orchestration-v2/testkit/pullRequestFixtures.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestWatchService from "./PullRequestWatchService.ts";
 import type { PullRequestTarget } from "./pullRequestTarget.ts";
@@ -114,6 +114,15 @@ interface HarnessOptions {
   readonly project?: OrchestrationProjectShell | null;
   readonly readFailure?: PullRequestService.PullRequestError;
   readonly readState?: PullRequestSummary["state"];
+  readonly readChecksState?: PullRequestSummary["checksState"];
+  /** Holds only the first project lookup, so a later call can finish first. */
+  readonly holdProject?: {
+    readonly reached: Deferred.Deferred<void>;
+    readonly release: Deferred.Deferred<void>;
+  };
+  /** Holds every summary read until this many reads are in flight at once. */
+  readonly holdReadsUntil?: number;
+  readonly snoozedUntil?: string;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -122,32 +131,63 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
+  let projectLookups = 0;
+  const { holdReadsUntil } = options;
+  let reads = 0;
+  const readsArrived = yield* Deferred.make<void>();
   const dependencies = Layer.mergeAll(
-    Layer.mock(ProjectService.ProjectService)({
-      getShell: () => Effect.succeed(Option.fromNullishOr(project)),
-    }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
-        Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
+        Effect.succeed(
+          id === thread?.id
+            ? {
+                ...v2PullRequestThread(thread),
+                ...(options.snoozedUntil !== undefined && {
+                  snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
+                }),
+              }
+            : null,
+        ),
       dispatch: (command) =>
         Ref.update(commands, (recorded) => [...recorded, command]).pipe(
           Effect.as({ sequence: 1, storedEvents: [] }),
         ),
     }),
     Layer.mock(PullRequestService.PullRequestService)({
+      addressedProject: () =>
+        (options.holdProject === undefined || projectLookups++ > 0
+          ? Effect.void
+          : Deferred.succeed(options.holdProject.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(options.holdProject.release)),
+            )
+        ).pipe(Effect.as(project ?? undefined)),
       summary: (input) =>
-        options.readFailure !== undefined
-          ? Effect.fail(options.readFailure)
-          : Effect.succeed({
-              ...input,
-              provider: SourceControlProviderKind.make("github"),
-              title: "Pull request",
-              url: `https://github.com/${input.repository}/pull/${input.number}`,
-              state: options.readState ?? "open",
-              headBranch: "feature",
-              baseBranch: "main",
-              updatedAt: "2026-08-20T00:00:00.000Z",
-            }),
+        (holdReadsUntil === undefined
+          ? Effect.void
+          : Effect.suspend(() =>
+              ++reads >= holdReadsUntil
+                ? Deferred.succeed(readsArrived, undefined)
+                : Deferred.await(readsArrived),
+            )
+        ).pipe(
+          Effect.andThen(() =>
+            options.readFailure !== undefined
+              ? Effect.fail(options.readFailure)
+              : Effect.succeed({
+                  ...input,
+                  provider: SourceControlProviderKind.make("github"),
+                  title: "Pull request",
+                  url: `https://github.com/${input.repository}/pull/${input.number}`,
+                  state: options.readState ?? "open",
+                  ...(options.readChecksState !== undefined && {
+                    checksState: options.readChecksState,
+                  }),
+                  headBranch: "feature",
+                  baseBranch: "main",
+                  updatedAt: "2026-08-20T00:00:00.000Z",
+                }),
+          ),
+        ),
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
   );
@@ -164,21 +204,28 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 describe("PullRequestWatchService", () => {
   it.effect("links an unlinked watch even while the host has a transient read failure", () =>
     Effect.gen(function* () {
-      for (const options of [
-        {},
-        {
-          readFailure: new PullRequestOperationError({
-            operation: "summary",
-            detail: "The host is temporarily unavailable.",
-          }),
-        },
-      ]) {
+      const cases: ReadonlyArray<readonly [HarnessOptions, boolean | undefined]> = [
+        [{ readChecksState: "pending" }, true],
+        [{ readChecksState: "failing" }, false],
+        [{}, false],
+        [
+          {
+            readFailure: new PullRequestOperationError({
+              operation: "summary",
+              detail: "The host is temporarily unavailable.",
+            }),
+          },
+          undefined,
+        ],
+      ];
+      for (const [options, checksPending] of cases) {
         const harness = yield* makeHarness(options);
         const result = yield* harness.setWatching(true, {
           url: "https://github.com/t3tools/t3code/pull/9",
         });
         expect(result).toMatchObject({ number: 9, wasWatching: false });
-        expect(yield* Ref.get(harness.commands)).toMatchObject([
+        const commands = yield* Ref.get(harness.commands);
+        expect(commands).toMatchObject([
           {
             type: "thread.pull-request.watch",
             number: 9,
@@ -186,37 +233,30 @@ describe("PullRequestWatchService", () => {
             link: { url: "https://github.com/t3tools/t3code/pull/9", source: "agent" },
           },
         ]);
+        const [command] = commands;
+        expect(command?.type === "thread.pull-request.watch" ? command.checksPending : null).toBe(
+          checksPending,
+        );
       }
     }),
   );
 
-  it.effect("reports a missing hosting CLI before saving a watch and still allows unwatch", () =>
+  it.effect("tells the caller when the checks already passed, since no wake will report it", () =>
     Effect.gen(function* () {
-      const missing = new PullRequestUnavailableError({
-        reason: "cli-missing",
-        provider: SourceControlProviderKind.make("gitlab"),
-        requirement: "Install glab on the T3 server's PATH.",
+      const harness = yield* makeHarness({ readChecksState: "passing" });
+      const result = yield* harness.setWatching(true, {
+        url: "https://github.com/t3tools/t3code/pull/9",
       });
-      const harness = yield* makeHarness({ readFailure: missing });
-      const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/42" };
-      const error = yield* harness.setWatching(true, target).pipe(Effect.flip);
-      expect(error).toEqual(missing);
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
-
-      yield* harness.setWatching(false, target);
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", watching: false },
-      ]);
+      expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
     }),
   );
 
-  it.effect("rejects merged PRs and keeps an active watch usable without hosting access", () =>
+  it.effect("reports merged PRs without watching and keeps an active watch usable offline", () =>
     Effect.gen(function* () {
       const freshMerged = yield* makeHarness({ readState: "merged" });
-      const freshError = yield* freshMerged
-        .setWatching(true, { repository: "t3tools/t3code", number: 1 })
-        .pipe(Effect.flip);
-      expect(freshError).toMatchObject({ _tag: "PullRequestNotOpenError", state: "merged" });
+      expect(
+        yield* freshMerged.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
+      ).toMatchObject({ number: 1, watching: false, wasWatching: false, state: "merged" });
       expect(yield* Ref.get(freshMerged.commands)).toEqual([]);
 
       const watch = {
@@ -239,10 +279,9 @@ describe("PullRequestWatchService", () => {
           makeLink(3, { headBranch: "watched", watch }),
         ]),
       });
-      const error = yield* harness
-        .setWatching(true, { repository: "t3tools/t3code", number: 1 })
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "PullRequestNotOpenError", state: "merged" });
+      expect(
+        yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
+      ).toMatchObject({ number: 1, watching: false, state: "merged" });
       expect(
         yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 3 }),
       ).toMatchObject({ watching: true, wasWatching: true });
@@ -256,18 +295,25 @@ describe("PullRequestWatchService", () => {
     }),
   );
 
-  it.effect("watches a pull request saved as closed, since it may have reopened", () =>
+  it.effect("watches a PR linked before a repository rename on its existing link", () =>
     Effect.gen(function* () {
-      const closed = makeLink(1, { headBranch: "closed" });
-      const harness = yield* makeHarness({
-        readState: "closed",
-        thread: makeThread([
-          { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
-        ]),
+      // link_pull_request on the old name stores the old repository with the URL the host reports.
+      const linked = makeLink(9, {
+        repository: "t3tools/old-name",
+        url: "https://github.com/t3tools/new-name/pull/9",
+        source: "agent",
+        headBranch: "feature",
       });
-      yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 });
+      const harness = yield* makeHarness({ thread: makeThread([linked]) });
+      yield* harness.setWatching(true, { url: "https://github.com/t3tools/new-name/pull/9" });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", number: 1, watching: true },
+        {
+          type: "thread.pull-request.watch",
+          host: "github.com",
+          repository: "t3tools/old-name",
+          number: 9,
+          watching: true,
+        },
       ]);
     }),
   );
@@ -289,6 +335,41 @@ describe("PullRequestWatchService", () => {
         .pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "PullRequestWatchFromSubagentError" });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("does not end a watch silently on a thread snoozed with no end time", () =>
+    Effect.gen(function* () {
+      const watch = {
+        startedAt: "2026-08-20T00:00:00.000Z",
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: "2026-08-20T00:00:00.000Z",
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const harness = yield* makeHarness({
+        thread: makeThread([makeLink(3, { headBranch: "approved", watch })]),
+        snoozedUntil: "9999-12-31T23:59:59.000Z",
+      });
+      const result = yield* harness.setWatching(false, {
+        repository: "t3tools/t3code",
+        number: 3,
+      });
+      expect(result).toMatchObject({ wasWatching: true });
+      // The watch was the only thing that could bring this thread back, so ending it must either
+      // wake the thread or tell the agent it is still snoozed.
+      const wokeThread = (yield* Ref.get(harness.commands)).some(
+        (command) => command.type === "thread.unsnooze",
+      );
+      const toldStillSnoozed = JSON.stringify(result).toLowerCase().includes("snooze");
+      expect({ wokeThread, toldStillSnoozed }).not.toEqual({
+        wokeThread: false,
+        toldStillSnoozed: false,
+      });
     }),
   );
 });

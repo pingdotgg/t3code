@@ -1,8 +1,10 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { ReadAloudSection } from "./ReadAloudSection";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
+import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { Linking, Platform, useWindowDimensions, View } from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
@@ -19,9 +21,11 @@ import {
   type MicrophoneKind,
   microphoneEntryKey,
 } from "../../lib/microphonePriority";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import {
@@ -31,8 +35,8 @@ import {
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import { LocalModelChoice } from "./VoiceModelSection";
-import { CloudVoiceChoice } from "./CloudVoiceSection";
+import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
+import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
@@ -76,14 +80,14 @@ function useMicrophonePermission() {
 const KINDS: Record<
   MicrophoneKind,
   {
-    readonly label: string;
+    readonly label: string | Msg;
     readonly row: string;
     readonly rowDescription: string;
     readonly icon: AppSymbolName;
   }
 > = {
   wired: {
-    label: msg("Wired", { $context: "microphone connection type" }),
+    label: msg({ context: "microphone connection type" })`Wired`,
     row: msg("Other wired"),
     rowDescription: msg("Headsets and USB microphones not listed here"),
     icon: "cable.connector",
@@ -98,7 +102,7 @@ const KINDS: Record<
     icon: "headphones",
   },
   builtIn: {
-    label: msg("Built-in", { $context: "microphone connection type" }),
+    label: msg({ context: "microphone connection type" })`Built-in`,
     row: msg("Built-in microphone"),
     rowDescription: msg("The microphone on this device"),
     icon: "iphone",
@@ -156,22 +160,19 @@ function EnvironmentChoice({
       disabled={!usable}
       description={
         environment.connection.phase !== "connected"
-          ? gt("Not connected")
+          ? gt`Not connected`
           : !usable
-            ? gt("Transcription unavailable")
-            : (environment.displayUrl ?? gt("Send finished recordings to this environment."))
+            ? gt`Transcription unavailable`
+            : (environment.displayUrl ?? gt`Send finished recordings to this environment.`)
       }
       separated
       onPress={() => {
         if (selected) return;
         if (!local) return onCloudOnly();
         Dialog.confirm({
-          title: gt("Send microphone audio to {environment}?", { environment: environment.label }),
-          message: gt(
-            "Finished recordings will be sent to {destination} for transcription. You can switch back to This device at any time.",
-            { destination: environment.displayUrl ?? environment.label },
-          ),
-          confirmText: gt("Use environment"),
+          title: gt`Send microphone audio to ${{ environment: environment.label }}?`,
+          message: gt`Finished recordings will be sent to ${{ destination: environment.displayUrl ?? environment.label }} for transcription. You can switch back to This device at any time.`,
+          confirmText: gt`Use environment`,
           onConfirm: () => saveDestination(environment.environmentId),
         });
       }}
@@ -179,49 +180,47 @@ function EnvironmentChoice({
   );
 }
 
-/** How the selected environment transcribes: its own model or a cloud provider. */
-function EnvironmentMethodSection({
+/** Where the chosen environment's models and cloud provider are managed. */
+function EnvironmentMethodSections({
   environment,
   grant,
-  cloudOpen,
-  onCloudOpenChange,
 }: {
   environment: EnvironmentPresentation;
   grant: VoiceGrant | null;
-  cloudOpen: boolean;
-  onCloudOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
+  const [cloudOpen, setCloudOpen] = useState(false);
   const id = environment.environmentId;
   const destination = grant?.destination.environmentId === id ? grant.destination : null;
   const cloudCapable =
     environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
     destination?.kind === "cloud";
   return (
-    <SettingsSection title={gt("Method on {environment}", { environment: environment.label })}>
-      <LocalModelChoice
-        environmentId={id}
-        label={environment.label}
-        selected={destination?.kind === "environment"}
-        // The user already agreed to send audio to this environment.
-        onSelect={() => saveDestination(id)}
-      />
-      {cloudCapable ? (
-        <CloudVoiceChoice
-          environment={environment}
-          active={destination?.kind === "cloud" ? destination : null}
-          open={cloudOpen}
-          onOpenChange={onCloudOpenChange}
+    <>
+      <SettingsSection title={gt`Models`}>
+        <LocalModelChoice
+          environmentId={id}
+          label={environment.label}
+          selected={destination?.kind === "environment"}
+          // The user already agreed to send audio to this environment.
+          onSelect={() => saveDestination(id)}
         />
+      </SettingsSection>
+      {cloudCapable ? (
+        <SettingsSection title={gt`Cloud provider`}>
+          <CloudVoiceChoice
+            environment={environment}
+            active={destination?.kind === "cloud" ? destination : null}
+            open={cloudOpen}
+            onOpenChange={setCloudOpen}
+          />
+        </SettingsSection>
       ) : null}
-    </SettingsSection>
+    </>
   );
 }
 
-export function SettingsVoiceRouteScreen() {
-  const gt = useGT();
-  const m = useMessages();
-  const transcriber = useAtomValue(localVoiceTranscriberAtom);
+function useGrantEnvironment() {
   const grant = useAtomValue(voiceGrantAtom);
   const { environments, isReady } = useEnvironments();
   const grantEnvironment = grant
@@ -229,6 +228,15 @@ export function SettingsVoiceRouteScreen() {
         (environment) => environment.environmentId === grant.destination.environmentId,
       )
     : undefined;
+  return { grant, environments, isReady, grantEnvironment };
+}
+
+export function SettingsVoiceRouteScreen() {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const transcriber = useAtomValue(localVoiceTranscriberAtom);
+  const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
   // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
@@ -237,55 +245,32 @@ export function SettingsVoiceRouteScreen() {
       environment.environmentId === cloudSheet &&
       environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true,
   );
-  const methodEnvironment = sheetEnvironment ?? grantEnvironment;
   const insets = useSafeAreaInsets();
-  const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
-  const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
-  const entries = deviceMicrophoneOrder(
-    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,
-  );
   const { permission, request: requestPermission } = useMicrophonePermission();
-  const [drag, setDrag] = useState<{ readonly key: string; readonly translation: number } | null>(
-    null,
+  const destination = grant?.destination;
+  const status = !destination ? (
+    <VoiceStatusRow
+      label={gt`On-device transcription`}
+      description={
+        transcriber === "checking"
+          ? gt`Checking…`
+          : transcriber === null
+            ? gt`Not available on this device`
+            : gt`Ready`
+      }
+    />
+  ) : !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind === "cloud" ? (
+    <CloudVoiceStatus environment={grantEnvironment} active={destination} />
+  ) : (
+    <EnvironmentVoiceStatus
+      key={grantEnvironment.environmentId}
+      environmentId={grantEnvironment.environmentId}
+      label={grantEnvironment.label}
+    />
   );
-  const [rowHeight, setRowHeight] = useState(0);
-  // Each drop remounts the rows so the new order and the cleared offsets land in one frame.
-  const [drops, setDrops] = useState(0);
-
-  // Transforms apply to the stored order, so a device recorded meanwhile is kept.
-  const move = (key: string, steps: number) =>
-    savePreferences({
-      transform: (current) => {
-        const next = [...deviceMicrophoneOrder(current.microphones)];
-        const from = next.findIndex((entry) => microphoneEntryKey(entry) === key);
-        const to = Math.min(next.length - 1, Math.max(0, from + steps));
-        if (from === -1 || from === to) return {};
-        const [moved] = next.splice(from, 1);
-        next.splice(to, 0, moved!);
-        return { microphones: next };
-      },
-    });
-  const forget = (key: string) =>
-    savePreferences({
-      transform: (current) => ({
-        microphones: deviceMicrophoneOrder(current.microphones).filter(
-          (entry) => microphoneEntryKey(entry) !== key,
-        ),
-      }),
-    });
-  const dropSteps = (from: number, translation: number) =>
-    rowHeight === 0
-      ? 0
-      : Math.min(entries.length - 1, Math.max(0, from + Math.round(translation / rowHeight))) -
-        from;
-
-  const dragFrom =
-    drag === null ? -1 : entries.findIndex((entry) => microphoneEntryKey(entry) === drag.key);
-  const dragTo = drag === null ? -1 : dragFrom + dropSteps(dragFrom, drag.translation);
 
   return (
-    <SettingsScreen title={gt("Voice")}>
+    <SettingsScreen title={gt`Voice`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -293,10 +278,10 @@ export function SettingsVoiceRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection title={gt("Transcribe on")}>
+        <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
-            label={gt("This device")}
-            description={gt("Audio stays on this device and is transcribed here.")}
+            label={gt`This device`}
+            description={gt`Audio stays on this device and is transcribed here.`}
             selected={!grant && !sheetEnvironment}
             onPress={() => {
               setCloudSheet(null);
@@ -318,8 +303,8 @@ export function SettingsVoiceRouteScreen() {
             ))}
           {isReady && grant && !grantEnvironment ? (
             <ListChoiceRow
-              label={gt("Previously selected environment")}
-              description={gt("No longer paired")}
+              label={gt`Previously selected environment`}
+              description={gt`No longer paired`}
               separated
               selected
               disabled
@@ -327,40 +312,128 @@ export function SettingsVoiceRouteScreen() {
             />
           ) : null}
         </SettingsSection>
-        {hasEnvironmentVoiceCapture && methodEnvironment ? (
-          <EnvironmentMethodSection
-            environment={methodEnvironment}
-            grant={grant}
-            cloudOpen={cloudSheet === methodEnvironment.environmentId}
-            onCloudOpenChange={(open) =>
-              setCloudSheet(open ? methodEnvironment.environmentId : null)
+        {status ? (
+          <SettingsSection
+            footer={!grant && transcriber === null ? m(UNAVAILABLE_EXPLANATION) : undefined}
+          >
+            {status}
+          </SettingsSection>
+        ) : null}
+        {sheetEnvironment ? (
+          <CloudVoiceSheet
+            environment={sheetEnvironment}
+            active={
+              destination?.kind === "cloud" &&
+              destination.environmentId === sheetEnvironment.environmentId
+                ? destination
+                : null
             }
+            onClose={() => setCloudSheet(null)}
           />
         ) : null}
-        {!grant && transcriber === null ? (
-          <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
-        ) : null}
         {permission === "ask" || permission === "denied" ? (
-          <>
-            <SettingsSection title={gt("Microphone access")}>
-              <SettingsActionRow
-                icon="mic"
-                label={permission === "ask" ? gt("Allow microphone access") : gt("Open Settings")}
-                onPress={
-                  permission === "ask" ? requestPermission : () => void Linking.openSettings()
-                }
-              />
-            </SettingsSection>
-            <Text className="px-2 text-sm text-foreground-muted">
-              {permission === "ask"
-                ? gt("Allow microphone access to record and to see your microphones.")
-                : gt("Turn on microphone access for {product} in Settings to use voice input.", {
-                    product: "T3 Code",
-                  })}
-            </Text>
-          </>
+          <SettingsSection
+            title={gt`Microphone access`}
+            footer={
+              permission === "ask"
+                ? gt`Allow microphone access to record and to see your microphones.`
+                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+            }
+          >
+            <SettingsActionRow
+              icon="mic"
+              label={permission === "ask" ? gt`Allow microphone access` : gt`Open Settings`}
+              onPress={permission === "ask" ? requestPermission : () => void Linking.openSettings()}
+            />
+          </SettingsSection>
         ) : null}
-        <SettingsSection title={gt("Preferred order")}>
+        <SettingsSection>
+          <ListRow
+            icon="slider.horizontal.3"
+            label={gt`Advanced`}
+            description={gt`Models, cloud providers, microphones, and read aloud`}
+            onPress={() => navigation.navigate("SettingsVoiceAdvanced")}
+          />
+        </SettingsSection>
+      </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+export function SettingsVoiceAdvancedRouteScreen() {
+  const gt = useGT();
+  const { grant, environments, grantEnvironment } = useGrantEnvironment();
+  const insets = useSafeAreaInsets();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const entries = deviceMicrophoneOrder(
+    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,
+  );
+  const [drag, setDrag] = useState<{ readonly key: string; readonly translation: number } | null>(
+    null,
+  );
+  const [rowHeight, setRowHeight] = useState(0);
+  // Each drop remounts the rows so the new order and the cleared offsets land in one frame.
+  const [drops, setDrops] = useState(0);
+
+  // Transforms apply to the stored order, so a device recorded meanwhile is kept.
+  const move = (key: string, steps: number) => {
+    void savePreferences({
+      transform: (current) => {
+        const next = [...deviceMicrophoneOrder(current.microphones)];
+        const from = next.findIndex((entry) => microphoneEntryKey(entry) === key);
+        const to = Math.min(next.length - 1, Math.max(0, from + steps));
+        if (from === -1 || from === to) return {};
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved!);
+        return { microphones: next };
+      },
+    });
+  };
+  const forget = (key: string) => {
+    void savePreferences({
+      transform: (current) => ({
+        microphones: deviceMicrophoneOrder(current.microphones).filter(
+          (entry) => microphoneEntryKey(entry) !== key,
+        ),
+      }),
+    });
+  };
+  const dropSteps = (from: number, translation: number) =>
+    rowHeight === 0
+      ? 0
+      : Math.min(entries.length - 1, Math.max(0, from + Math.round(translation / rowHeight))) -
+        from;
+
+  const dragFrom =
+    drag === null ? -1 : entries.findIndex((entry) => microphoneEntryKey(entry) === drag.key);
+  const dragTo = drag === null ? -1 : dragFrom + dropSteps(dragFrom, drag.translation);
+
+  return (
+    <SettingsScreen title={gt`Advanced`}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-3 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {!hasEnvironmentVoiceCapture ? null : grantEnvironment ? (
+          <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
+        ) : environments.length > 0 ? (
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Choose an environment under Transcribe on to manage its models and cloud provider.`}
+          </Text>
+        ) : null}
+        <SettingsSection
+          title={gt`Microphones`}
+          footer={
+            Platform.OS === "android"
+              ? gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.`
+              : gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.`
+          }
+        >
           {entries.map((entry, index) => {
             const key = microphoneEntryKey(entry);
             const shift =
@@ -394,15 +467,7 @@ export function SettingsVoiceRouteScreen() {
             );
           })}
         </SettingsSection>
-        <Text className="px-2 text-sm text-foreground-muted">
-          {Platform.OS === "android"
-            ? gt(
-                "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
-              )
-            : gt(
-                "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.",
-              )}
-        </Text>
+        <ReadAloudSection />
       </ScrollView>
     </SettingsScreen>
   );
@@ -443,15 +508,10 @@ function MicrophoneRow(props: {
     <View className="flex-row items-center bg-grouped-card">
       <View
         accessible
-        accessibilityLabel={gt("{title}, {kind}, {position} of {count}", {
-          title,
-          kind: m(kind.label),
-          position: props.position,
-          count: props.count,
-        })}
+        accessibilityLabel={gt`${{ title }}, ${{ kind: m(kind.label) }}, ${{ position: props.position }} of ${{ count: props.count }}`}
         accessibilityActions={
           onForget
-            ? [{ name: "forget", label: gt("Forget", { $context: "verb, forget a microphone" }) }]
+            ? [{ name: "forget", label: gt({ context: "verb, forget a microphone" })`Forget` }]
             : undefined
         }
         onAccessibilityAction={({ nativeEvent }) => {
@@ -494,10 +554,10 @@ function MicrophoneRow(props: {
           fullSwipeWidth={windowWidth - 40}
           onDelete={onForget}
           primaryAction={{
-            accessibilityLabel: gt("Forget {title}", { title }),
+            accessibilityLabel: gt`Forget ${{ title }}`,
             destructive: true,
             icon: "trash",
-            label: gt("Forget", { $context: "verb, forget a microphone" }),
+            label: gt({ context: "verb, forget a microphone" })`Forget`,
             onPress: onForget,
           }}
           secondaryAction={null}

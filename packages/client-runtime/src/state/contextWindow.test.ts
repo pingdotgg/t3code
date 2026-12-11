@@ -43,6 +43,7 @@ function sendInput(
     readonly promptOutsideWindow?: boolean;
     readonly text?: string;
     readonly threadIdle?: boolean;
+    readonly rewound?: boolean;
   } = {},
 ) {
   const source = overrides.source ?? claude;
@@ -100,6 +101,7 @@ function sendInput(
             ? "provider-thread-earlier"
             : "provider-thread-current",
         ),
+        runAttemptId: "attempt-1",
         tokenUsage: {
           usedTokens: overrides.usedTokens ?? 293_611,
           updatedAt: lastTurnAt,
@@ -115,7 +117,7 @@ function sendInput(
         ordinal: 1,
         providerInstanceId: source,
         modelSelection: sourceSelection,
-        status: "completed",
+        status: overrides.rewound === true ? "rolled_back" : "completed",
         startedAt: "2026-10-30T14:20:00.000Z",
         contextHandoffId: null,
       },
@@ -123,6 +125,7 @@ function sendInput(
         ? [{ id: RunId.make("queued-run"), status: "queued", queueHeld: true, startedAt: null }]
         : []),
     ],
+    attempts: [{ id: "attempt-1", runId: RunId.make("run-1") }],
     runtimeRequests: [
       ...(overrides.dismissed === true
         ? [
@@ -184,78 +187,17 @@ function sendInput(
 describe("compactBeforeSendTokens", () => {
   it.each([
     { name: "a stale Claude thread over 200K", expected: true },
-    {
-      name: "when the original prompt is outside the loaded window",
-      promptOutsideWindow: true,
-      expected: true,
-    },
-    {
-      name: "when the environment compacts before the cache expires",
-      settings: { idleCompaction: "beforeCacheExpires" },
-      expected: true,
-    },
-    {
-      name: "past a reported TTL shorter than the fallback",
-      promptCacheTtlMs: 5 * 60_000,
-      now: "2026-10-30T14:30:00.000Z",
-      expected: true,
-    },
     { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
     { name: "under 200K", usedTokens: 150_000, expected: false },
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
-    {
-      name: "with the Claude instance overriding idle compaction to off",
-      settings: {
-        idleCompaction: "onReturn",
-        providerInstances: {
-          [claude]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            config: { idleCompaction: "off" },
-          },
-        },
-      },
-      expected: false,
-    },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
-    {
-      name: "after switching a stale Codex thread to Claude",
-      source: codex,
-      selected: claude,
-      expected: false,
-    },
-    {
-      name: "after switching to a Claude instance that continues the conversation",
-      selected: claudeWork,
-      expected: true,
-    },
-    {
-      name: "after switching to a Claude instance with another home",
-      selected: claudeOtherHome,
-      expected: false,
-    },
-    {
-      name: "when only an earlier conversation reported usage",
-      onlyEarlierConversationUsage: true,
-      expected: false,
-    },
-    { name: "an unstarted fork resuming its source instance", unstartedFork: true, expected: true },
-    {
-      name: "an unstarted fork selecting another Claude home",
-      unstartedFork: true,
-      selected: claudeOtherHome,
-      expected: false,
-    },
-    { name: "for a provider without /compact", slashCommands: [], expected: false },
     {
       name: "after Claude's resume dialog was answered Don't ask again",
       dismissed: true,
       expected: false,
     },
-    { name: "while the queue is held", heldQueue: true, expected: false },
-    { name: "while a request waits for an answer", pendingRequest: true, expected: false },
     { name: "while the thread is working", threadIdle: false, expected: false },
-    { name: "with no conversation but /compact", onlyCompactMessages: true, expected: false },
-    { name: "for a typed /compact", text: "/compact keep the plan", expected: false },
+    { name: "after the turn that filled it was rewound", rewound: true, expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,

@@ -6,8 +6,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Headers from "effect/http/Headers";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ApnsEnvironment, type ApnsCredentials } from "../Config.ts";
+import { aggregateExpiresAt } from "./agentActivityAggregate.ts";
 import { MAX_SUMMARY_TEXT_LENGTH, truncateText } from "./agentActivityPayloads.ts";
 import type { ApnsLiveActivityAlert, ApnsNotificationPayload } from "./apnsDeliveryJobs.ts";
 import type { ApnsJwtEncodingError, ApnsJwtSigningError } from "./apnsJwt.ts";
@@ -18,7 +20,7 @@ export { ApnsJwtEncodingError, ApnsJwtSigningError } from "./apnsJwt.ts";
 const LIVE_ACTIVITY_NAME = "AgentActivity";
 // Bound sending and reading separately so neither stage can hold a batch open.
 const APNS_HTTP_STAGE_TIMEOUT = "10 seconds";
-// Event-only updates can leave healthy agents silent for minutes.
+// Hosts re-publish working threads every few minutes, so a card that stops hearing from one is stale.
 const STALE_AFTER_SECONDS = 10 * 60;
 const DISMISS_AFTER_SECONDS = 5 * 60;
 // Without final content, the card freezes at stale state; dismiss it promptly.
@@ -198,10 +200,21 @@ function buildLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLive
         event: input.event,
         ...(input.event === "update" && input.alert ? liveActivityAlertPayload(input.alert) : {}),
         "content-state": contentState(state),
-        "stale-date": timestamp + STALE_AFTER_SECONDS,
+        "stale-date": staleDateSeconds(state, timestamp),
       },
     },
   };
+}
+
+// Hosts do not re-publish waiting threads, since a fresh time would alert again. A card with
+// nothing working gets no further push, so it stays current for as long as the relay shows its rows.
+function staleDateSeconds(state: RelayAgentActivityAggregateState, nowSeconds: number): number {
+  const staleAt = nowSeconds + STALE_AFTER_SECONDS;
+  if (state.activities.some((row) => row.phase === "running" || row.phase === "starting")) {
+    return staleAt;
+  }
+  const expiresAtSeconds = Math.floor(aggregateExpiresAt(state) / 1_000);
+  return expiresAtSeconds > staleAt ? expiresAtSeconds : staleAt;
 }
 
 function notificationThreadId(notification: ApnsNotificationPayload): string {
@@ -234,6 +247,16 @@ function makePushNotificationRequest(input: {
       },
     },
   };
+}
+
+// The request URL ends in the device token. The client span records the URL,
+// and so does an HTTP client error's message, so neither reaches telemetry.
+const withoutClientSpan = Effect.provideService(HttpClient.TracerDisabledWhen, () => true);
+
+function causeWithoutRequestUrl(cause: unknown): unknown {
+  return HttpClientError.isHttpClientError(cause)
+    ? new Error(cause.reason._tag, { cause: cause.reason.cause })
+    : cause;
 }
 
 function apnsReasonFromBody(body: string): string | undefined {
@@ -289,6 +312,7 @@ const make = Effect.gen(function* () {
       }),
       HttpClientRequest.bodyJson(input.request.payload),
       Effect.flatMap(httpClient.execute),
+      withoutClientSpan,
       Effect.timeout(APNS_HTTP_STAGE_TIMEOUT),
       Effect.mapError(
         (cause) =>
@@ -300,7 +324,7 @@ const make = Effect.gen(function* () {
             tokenSuffix: input.request.token.slice(-8),
             stage: "send",
             status: null,
-            cause,
+            cause: causeWithoutRequestUrl(cause),
           }),
       ),
     );
@@ -316,7 +340,7 @@ const make = Effect.gen(function* () {
             tokenSuffix: input.request.token.slice(-8),
             stage: "read-response",
             status: response.status,
-            cause,
+            cause: causeWithoutRequestUrl(cause),
           }),
       ),
     );
@@ -351,6 +375,7 @@ const make = Effect.gen(function* () {
         }),
         HttpClientRequest.bodyJson(input.request.payload),
         Effect.flatMap(httpClient.execute),
+        withoutClientSpan,
         Effect.timeout(APNS_HTTP_STAGE_TIMEOUT),
         Effect.mapError(
           (cause) =>
@@ -362,7 +387,7 @@ const make = Effect.gen(function* () {
               tokenSuffix: input.request.token.slice(-8),
               stage: "send",
               status: null,
-              cause,
+              cause: causeWithoutRequestUrl(cause),
             }),
         ),
       );
@@ -378,7 +403,7 @@ const make = Effect.gen(function* () {
               tokenSuffix: input.request.token.slice(-8),
               stage: "read-response",
               status: response.status,
-              cause,
+              cause: causeWithoutRequestUrl(cause),
             }),
         ),
       );

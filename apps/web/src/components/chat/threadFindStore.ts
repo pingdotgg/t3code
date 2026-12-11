@@ -3,16 +3,23 @@ import type {
   OrchestrationV2SearchThreadResult,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  findMessagePhrase,
   findSearchTokenRanges,
-  messagePhrase,
+  isMessagePhraseMatch,
+  isMessageWordAt,
+  isMessageWordStartAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
 import { create } from "zustand";
+import type { ThemeAppearance } from "~/themePalette";
+import { rightPanelHostRef } from "../../rightPanelStore";
+import { isThreadPoppedOut } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
+  readonly theme: ThemeAppearance;
   readonly base: OrchestrationV2SearchThreadResult;
   readonly baseNavigationId: number;
   readonly activeIndex: number;
@@ -53,17 +60,20 @@ interface ThreadFindTimeline {
   readonly navigate: () => void;
 }
 
-let attachedTimeline: ThreadFindTimeline | null = null;
+// One per mounted timeline, as a side chat shows its own beside the thread's.
+const attachedTimelines = new Set<ThreadFindTimeline>();
 
 function timelineFor(threadKey: string): ThreadFindTimeline | null {
-  return attachedTimeline?.threadKey === threadKey ? attachedTimeline : null;
+  let found: ThreadFindTimeline | null = null;
+  for (const timeline of attachedTimelines) if (timeline.threadKey === threadKey) found = timeline;
+  return found;
 }
 
 /** Attaches the timeline showing a thread; returns the detach. */
 export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => void {
-  attachedTimeline = timeline;
+  attachedTimelines.add(timeline);
   return () => {
-    if (attachedTimeline === timeline) attachedTimeline = null;
+    attachedTimelines.delete(timeline);
   };
 }
 
@@ -103,6 +113,8 @@ export function openThreadFind(threadKey: string): void {
       : {}),
   });
 }
+
+const NEAR_LENGTH = 120;
 
 export interface PendingThreadFind {
   readonly query: string;
@@ -146,9 +158,16 @@ export function closeThreadFind(): void {
   useThreadFindStore.setState(CLOSED_THREAD_FIND);
 }
 
+/** Closes find if it is open in `threadKey`, leaving another thread's find alone. */
+export function closeThreadFindIn(threadKey: string): void {
+  if (useThreadFindStore.getState().threadKey === threadKey) closeThreadFind();
+}
+
 /**
  * Find belongs to the thread it was opened in: a route showing anything else
- * closes it. Settings and Usage draw over the thread, so they keep it.
+ * closes it. Settings and Usage draw over the thread, so they keep it, a
+ * side chat is shown by its parent's route while its pane is open there, and a
+ * thread in its own window does not follow the main window's route.
  */
 export function retainThreadFindForRoute(route: {
   readonly modalPage: boolean;
@@ -156,8 +175,12 @@ export function retainThreadFindForRoute(route: {
 }): void {
   if (route.modalPage) return;
   const { threadKey } = useThreadFindStore.getState();
+  if (threadKey === null) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
-  if (threadKey !== null && threadKey !== shownKey) closeThreadFind();
+  const findRef = parseScopedThreadKey(threadKey);
+  if (findRef && isThreadPoppedOut(findRef)) return;
+  const hostKey = findRef ? scopedThreadKey(rightPanelHostRef(findRef)) : threadKey;
+  if (threadKey !== shownKey && hostKey !== shownKey) closeThreadFind();
 }
 
 /** Whether find is open in `thread`, as long as find is available there. */
@@ -167,32 +190,44 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 }
 
 /**
- * The find a message search result opens, at the matched message: the whole
- * query when the snippet holds it as typed ("vp run dev"), else its longest
- * word, as the most telling ("sidebar" in "fix sidebar"), written as the
- * snippet writes it ("Café" for "cafe", since find matches accents).
+ * The find a message search result opens, on the snippet's hit: the whole query
+ * when the snippet holds it as typed ("vp run dev"), else its longest word in the snippet
+ * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
  */
 export function findForMessageMatch(
-  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId">,
+  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
   query: string,
 ): PendingThreadFind {
-  const start = match.messageId ? { start: { entryId: match.messageId, occurrence: 0 } } : {};
-  // Apostrophes are straight in the query; straightening keeps offsets.
-  const together = messagePhrase(query)?.exec(match.snippet.replace(/[\u2018\u2019]/g, "'"));
-  if (together) {
-    return {
-      query: match.snippet.slice(together.index, together.index + together[0].length),
-      ...start,
-    };
-  }
-  const word =
-    messageSearchTokens(query).long.reduce(
-      (longest, token) => (token.length > longest.length ? token : longest),
-      "",
-    ) || query;
-  const ranges = findSearchTokenRanges(match.snippet, word);
-  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria".
+  const { snippet, messageId, quality } = match;
+  // The snippet collapses paragraph breaks, which find does not search across.
+  const together = quality === undefined || isMessagePhraseMatch(quality);
+  const tokens = messageSearchTokens(query);
+  const long = tokens.long.toSorted((a, b) => b.length - a.length);
+  const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
+  const words = findSearchTokenRanges(snippet, word);
   const shown =
-    ranges.find((range) => !/[\p{L}\p{N}]/u.test(match.snippet[range.end] ?? "")) ?? ranges[0];
-  return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
+    (tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
+    (together ? findMessagePhrase(snippet, query) : null) ??
+    // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
+    words.find((range) => isMessageWordAt(snippet, range)) ??
+    words.find((range) => isMessageWordStartAt(snippet, range)) ??
+    words[0];
+  if (!shown)
+    return { query: word, ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}) };
+  return {
+    query: snippet.slice(shown.start, shown.end),
+    ...(messageId
+      ? {
+          start: {
+            entryId: messageId,
+            occurrence: 0,
+            // The message can hold the same text earlier, as in "décafé, then café".
+            near: {
+              before: snippet.slice(0, shown.start).slice(-NEAR_LENGTH),
+              after: snippet.slice(shown.end, shown.end + NEAR_LENGTH),
+            },
+          },
+        }
+      : {}),
+  };
 }
