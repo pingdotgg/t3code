@@ -193,6 +193,7 @@ beforeEach(() => {
     innerHeight: 800,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
+    requestAnimationFrame: (callback: (time: number) => void) => requestAnimationFrame(callback),
   });
   vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
     callback(0);

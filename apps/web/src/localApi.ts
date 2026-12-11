@@ -11,8 +11,19 @@ import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 import { m } from "./i18n/messages";
+import { focusedWindow } from "./threadPopoutStore";
 
 let cachedApi: LocalApi | undefined;
+
+/**
+ * The desktop bridge when app context menus should be native: only on a macOS client. Windows,
+ * Linux and the browser draw the in-app menu. Electron still owns text editing, spellcheck and
+ * embedded browser menus on every platform.
+ */
+function nativeContextMenuBridge() {
+  const bridge = window.desktopBridge;
+  return bridge?.getClientPlatform() === "darwin" ? bridge : undefined;
+}
 
 export function createLocalApi(): LocalApi {
   return {
@@ -63,14 +74,16 @@ export function createLocalApi(): LocalApi {
         position?: { x: number; y: number },
         source?: ContextMenuSource,
       ): Promise<T | null> => {
-        if (window.desktopBridge) {
-          return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
+        const bridge = nativeContextMenuBridge();
+        if (bridge) {
+          return bridge.showContextMenu(items, position, source) as Promise<T | null>;
         }
-        return showContextMenuFallback(items, position, source);
+        // A pop-out is drawn by this page, so the menu must open in the window the user is in.
+        return showContextMenuFallback(items, position, source, focusedWindow().document);
       },
       // Unlike native menus, the DOM fallback needs dismissal when underlying state disappears.
       close: async () => {
-        if (!window.desktopBridge) {
+        if (!nativeContextMenuBridge()) {
           dismissContextMenu();
         }
       },
