@@ -8492,6 +8492,7 @@
   "2015dc02d7941a79": "Captura de pantalla no disponible",
   "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
   "235efc13ab0959f1": ["Abrir ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Imagen adjunta, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Imagen adjunta, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto no disponible, ", ["label"]],
   "37f1cbba3275d771": "Esta instalación usa la arquitectura correcta.",
