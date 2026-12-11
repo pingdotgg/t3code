@@ -189,7 +189,8 @@ function entryView(
     return { view: { kind: "image", url: image.url }, revoke: image.revoke };
   }
   const none = { view: { kind: "unsupported" } as const, revoke: () => undefined };
-  if (!["text", "markdown", "html", "mermaid", "unsupported"].includes(kind)) return none;
+  if (!["text", "markdown", "html", "mermaid", "ipynb", "rtf", "unsupported"].includes(kind))
+    return none;
   try {
     const text = decodeFilePreviewText(bytes);
     return {
