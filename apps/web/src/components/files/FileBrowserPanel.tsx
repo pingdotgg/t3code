@@ -206,7 +206,7 @@ export default function FileBrowserPanel({
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
   const pathSearch = useProjectPathSearch(
-    { environmentId, cwd: hostFolder ? null : cwd, query: query.slice(0, 256) },
+    { environmentId, cwd: hostFolder ? null : cwd, query: query.trim().slice(0, 256) },
     200,
     undefined,
     messages,
