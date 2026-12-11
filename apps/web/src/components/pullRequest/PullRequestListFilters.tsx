@@ -605,9 +605,10 @@ export function PullRequestFiltersMenu({
   const gt = useGT();
   const resolve = useMessages();
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
+  const showsServerFilter = serverOptions.length > 2;
   const filterCount = [
     involvement !== "all",
-    server,
+    showsServerFilter && server,
     projectId,
     filters.draft,
     filters.review,
@@ -723,7 +724,7 @@ export function PullRequestFiltersMenu({
           options={resolveFilterOptions(CHECKS_OPTIONS, resolve)}
           onChange={(checks) => updateFilter("checks", checks)}
         />
-        {serverOptions.length > 2 ? (
+        {showsServerFilter ? (
           <>
             <MenuSeparator />
             <PullRequestFilterRadioSubmenu
