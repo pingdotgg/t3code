@@ -106,6 +106,48 @@ const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`
  */
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
+const C_QUOTE_ESCAPES: Readonly<Record<string, number>> = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  "\\": 92,
+};
+// Git C-quotes a patch header path holding special or (under core.quotePath) non-ASCII bytes.
+// Anything it cannot decode stays quoted, so it matches no real path.
+const unquoteGitPath = (value: string): string => {
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return value;
+  const quoted = new TextEncoder().encode(value.slice(1, -1));
+  const bytes: Array<number> = [];
+  for (let index = 0; index < quoted.length; index++) {
+    if (quoted[index] !== 92) {
+      bytes.push(quoted[index]!);
+      continue;
+    }
+    const next = String.fromCharCode(quoted[index + 1] ?? 0);
+    const octal = /^[0-3][0-7]{2}$/.exec(
+      String.fromCharCode(...quoted.subarray(index + 1, index + 4)),
+    );
+    if (octal !== null) {
+      bytes.push(Number.parseInt(octal[0], 8));
+      index += 3;
+      continue;
+    }
+    const escaped = C_QUOTE_ESCAPES[next];
+    if (escaped === undefined) return value;
+    bytes.push(escaped);
+    index += 1;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return value;
+  }
+};
 const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
@@ -7427,13 +7469,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           else if (mode[1] === "new") modes[1] = mode[2]!;
           else modes = mode[1] === "new file" ? ["000000", mode[2]!] : [mode[2]!, "000000"];
         } else if (line.startsWith("rename from ")) {
-          renamed[0] = line.slice("rename from ".length);
+          renamed[0] = unquoteGitPath(line.slice("rename from ".length));
         } else if (line.startsWith("rename to ")) {
-          renamed[1] = line.slice("rename to ".length);
+          renamed[1] = unquoteGitPath(line.slice("rename to ".length));
         } else if (/^Binary files .* differ$/.test(line)) binary = true;
       }
       if (binary !== content.binary || oids === null) return false;
-      // Git C-quotes unusual paths here; those fail the comparison and drop the fingerprint.
       const [renamedFrom, renamedTo] = renamed;
       if (
         file.previousPath === null

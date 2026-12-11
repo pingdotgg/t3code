@@ -3016,6 +3016,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps a file read's fingerprint for a rename between C-quoted paths", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const body = Array.from({ length: 20 }, (_, line) => `line ${line}`).join("\n");
+        yield* writeTextFile(cwd, "café.txt", `${body}\n`);
+        yield* git(cwd, ["add", "café.txt"]);
+        yield* git(cwd, ["commit", "-m", "Add café"]);
+        yield* git(cwd, ["mv", "café.txt", "señor.txt"]);
+        yield* writeTextFile(cwd, "señor.txt", `${body}\nmore\n`);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+          includeFileFingerprints: true,
+        });
+        const stat = preview.sources[0]!.files?.find((file) => file.path === "señor.txt");
+        assert.equal(stat?.previousPath, "café.txt");
+        assert.isDefined(stat?.fingerprint);
+        const patch = yield* driver.getReviewDiffPreview({
+          cwd,
+          includeFileFingerprints: true,
+          file: {
+            sourceKind: "working-tree",
+            path: stat!.path,
+            previousPath: stat!.previousPath,
+            ...(stat!.changeType ? { changeType: stat!.changeType } : {}),
+          },
+        });
+        assert.include(patch.sources[0]!.diff, 'rename to "se\\303\\261or.txt"');
+        assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat!.fingerprint);
+      }),
+    );
+
     it.effect(
       "attaches stable per-file fingerprints when includeFileFingerprints is requested",
       () =>
