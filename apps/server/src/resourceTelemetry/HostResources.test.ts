@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -405,39 +406,74 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("runs Windows PowerShell by absolute system path when discovering fixed drives", () =>
-    Effect.gen(function* () {
-      setup();
-      const commands: Array<string> = [];
-      const winLayer = HostResources.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            FileSystem.layerNoop({}),
-            Layer.succeed(HostProcess.Platform, "win32"),
-            Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
-            NativeTelemetryClient.layerTest(),
-            layerConfig,
-            Layer.succeed(
-              ChildProcessSpawner.ChildProcessSpawner,
-              ChildProcessSpawner.make((command) => {
-                if (command._tag === "StandardCommand") commands.push(command.command);
-                return Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "NotFound",
-                    module: "ChildProcess",
-                    method: "spawn",
-                  }),
-                );
-              }),
+  it.effect(
+    "lists every fixed Windows drive even when PowerShell outlasts the sample deadline",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        host.disksByPath = {
+          "C:\\": { bavail: 100, blocks: 1000, bsize: 1024 },
+          "D:\\": { bavail: 400, blocks: 500, bsize: 1024 },
+        };
+        const commands: Array<string> = [];
+        const winLayer = HostResources.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({}),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+              NativeTelemetryClient.layerTest(),
+              layerConfig,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make((command) => {
+                  if (command._tag === "StandardCommand") commands.push(command.command);
+                  const handle = ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(1),
+                    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                    exitStatus: Effect.succeed({
+                      _tag: "Exited",
+                      code: ChildProcessSpawner.ExitCode(0),
+                    }),
+                    isRunning: Effect.succeed(false),
+                    kill: () => Effect.void,
+                    unref: Effect.succeed(Effect.void),
+                    stdin: Sink.drain,
+                    stdout: Stream.make(
+                      new TextEncoder().encode("C:\\\tWindows\r\nD:\\\tDev Drive\r\n"),
+                    ),
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                  });
+                  // A cold Windows PowerShell start can take longer than one sample may wait.
+                  return Effect.sleep("3 seconds").pipe(Effect.as(handle));
+                }),
+              ),
             ),
           ),
-        ),
-      );
-      yield* read.pipe(Effect.provide(winLayer));
-      expect(commands).toEqual([
-        String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
-      ]);
-    }),
+        );
+        yield* Effect.gen(function* () {
+          const hostResources = yield* HostResources.HostResources;
+          // Small steps let the mocked filesystem promises settle between clock moves.
+          const advance = (steps: number) =>
+            Effect.repeat(TestClock.adjust("100 millis"), { times: steps - 1 });
+          const first = yield* Effect.forkChild(hostResources.read);
+          yield* advance(25);
+          expect((yield* Fiber.join(first)).disks).toBeUndefined();
+          yield* advance(60);
+          const second = yield* Effect.forkChild(hostResources.read);
+          yield* advance(25);
+          expect((yield* Fiber.join(second)).disks).toEqual([
+            { mount: "C:\\", label: "Windows", freeBytes: 100 * 1024, totalBytes: 1000 * 1024 },
+            { mount: "D:\\", label: "Dev Drive", freeBytes: 400 * 1024, totalBytes: 500 * 1024 },
+          ]);
+        }).pipe(Effect.provide(winLayer));
+        expect(commands).toEqual([
+          String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+        ]);
+      }),
   );
 });
 
