@@ -178,7 +178,7 @@ const setup = Effect.fn(function* (
           ? 2n
           : 0n;
   const cacheFileSystem: FileSystem.FileSystem = {
-    ...fileSystem,
+    ...(options.fake?.fileSystem ?? fileSystem),
     stat: (target) =>
       fileSystem
         .stat(target)
@@ -194,7 +194,7 @@ const setup = Effect.fn(function* (
       Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
-        ...process.env,
+        ...(options.fake?.env ?? process.env),
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_CONFIG_NOSYSTEM: "1",
       }),
@@ -502,6 +502,43 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       // The snapshot command ignored SIGTERM and finished; whatever it made must be gone.
       yield* fake.until(() => fake.snapshotted().some((copy) => copy.includes(".cow-")));
       assert.deepStrictEqual(NodeFS.readdirSync(fixture.worktrees), ["base"]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rolls back a snapshot worktree with one subvolume delete", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const fake = yield* fakeBtrfs({
+        directory: yield* fileSystem.makeTempDirectoryScoped({ prefix: "fake-btrfs-" }),
+        btrfs: "full",
+        reflink: true,
+      });
+      const fixture = yield* setup({ fake });
+      sh(fixture.repo, ["config", "core.hooksPath", ".githooks"]);
+      NodeFS.mkdirSync(NodePath.join(fixture.repo, ".githooks"));
+      NodeFS.writeFileSync(
+        NodePath.join(fixture.repo, ".githooks", "post-index-change"),
+        "#!/bin/sh\n",
+        { mode: 0o755 },
+      );
+      sh(fixture.repo, ["add", "-A"]);
+      sh(fixture.repo, ["commit", "-qm", "tracked hooks"]);
+      yield* fixture.build(yield* fixture.create("base", "main", false));
+
+      const created = yield* fixture
+        .create("fallback")
+        .pipe(Effect.provideService(HostProcess.Platform, "linux"));
+      assert.include(fake.commands(), `btrfs subvolume delete ${created}`);
+      assert.isTrue(fixture.checkedOutWithGit("fallback"));
+      assert.equal(sh(created, ["status", "--porcelain"]), "");
+      assert.deepStrictEqual(NodeFS.readdirSync(fixture.worktrees).toSorted(), [
+        "base",
+        "fallback",
+      ]);
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(NodePath.join(fixture.repo, ".git", "worktrees")).toSorted(),
+        ["base", "fallback"],
+      );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
