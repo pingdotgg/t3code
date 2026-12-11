@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../test/render";
 import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
@@ -145,5 +145,44 @@ describe("project action editor removed elsewhere", () => {
 
     await expect.element(page.getByText("Script not found.")).toBeVisible();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe("project action editor focus", () => {
+  it("focuses the name field on open and returns focus to the opener on close", async () => {
+    setup();
+    function Harness() {
+      const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+          >
+            Add action
+          </button>
+          <ProjectScriptEditorDialog
+            environmentId={EnvironmentId.make("test")}
+            request={request}
+            scripts={[]}
+            onSubmit={onSubmit}
+            onClose={() => setRequest(null)}
+            onDelete={onDelete}
+          />
+        </>
+      );
+    }
+    await using _screen = await render(
+      <StrictMode>
+        <Harness />
+      </StrictMode>,
+    );
+    const opener = page.getByRole("button", { name: "Add action" });
+    await opener.click();
+    await expect.element(page.getByLabelText("Name")).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(opener).toHaveFocus();
   });
 });
