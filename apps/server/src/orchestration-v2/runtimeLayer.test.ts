@@ -104,6 +104,10 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ThreadWorktreePromotionService from "../project/ThreadWorktreePromotionService.ts";
+import * as WorktreeSetup from "../project/WorktreeSetupTracker.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -11457,7 +11461,13 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
       namedProjectsRoot: "/projects",
     }),
   ),
-  Layer.provide(Layer.mock(ThreadWorktreePromotionService.ThreadWorktreePromotionService)({})),
+  Layer.provide(ThreadWorktreePromotionService.layer),
+  Layer.provide(WorktreeSetup.layer),
+  Layer.provide(VcsStatusBroadcaster.layer),
+  Layer.provide(BackgroundPolicy.layer),
+  Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerGitWorkflowTest),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
 );
