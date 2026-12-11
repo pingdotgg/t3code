@@ -158,7 +158,10 @@ describe("closeNonPrivateNetworkConnections", () => {
 });
 
 describe("headlessServeOutput", () => {
-  const output = (serviceManaged: boolean) =>
+  const output = (
+    serviceManaged: boolean,
+    config: Partial<ServerConfig.ServerConfig["Service"]> = {},
+  ) =>
     Effect.gen(function* () {
       let issued = 0;
       const text = yield* headlessServeOutput({ serviceManaged }).pipe(
@@ -178,7 +181,13 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.map(ServerConfig.ServerConfig, (base) => ({ ...base, ...config })),
+            ).pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }),
+              ),
               Layer.provide(NodeServices.layer),
             ),
           ),
@@ -209,6 +218,15 @@ describe("headlessServeOutput", () => {
           "",
         ].join("\n"),
       );
+    }),
+  );
+
+  it.effect("does not hand out a loopback pairing URL when Tailscale Serve is enabled", () =>
+    Effect.gen(function* () {
+      const { text } = yield* output(false, { tailscaleServeEnabled: true });
+      const pairingUrl = text.match(/^Pairing URL: (\S+)$/mu)?.[1];
+      expect(pairingUrl).toBeDefined();
+      expect(new URL(pairingUrl ?? "").hostname).not.toBe("127.0.0.1");
     }),
   );
 });
