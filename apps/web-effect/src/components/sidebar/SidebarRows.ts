@@ -95,6 +95,7 @@ import {
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
 import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
+import { GroupDragImage, groupDragImage } from "./groupDragImage.ts";
 import { LeaseRowNearViewport } from "./sidebarRowLease.ts";
 import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
 
@@ -1652,19 +1653,22 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
     ctx.model.menu.section === section;
   // apps/web: a heading drags its members with it, within Pinned or Active.
   const sortable = section === "pinned" || section === "active";
+  const draggable = sortable && ctx.props.shortcutsDisabled !== true;
   const li = h.li
     .key(`heading:${heading.id}`)
     .class("group/heading flex h-9 shrink-0 list-none items-center gap-1 pt-1");
   return (
     (
-      sortable && ctx.props.shortcutsDisabled !== true
-        ? li.draggable(
-            {
-              [GROUP_DRAG_TYPE]: heading.id,
-              [THREADS_DRAG_TYPE]: members.map((member) => threadKey(member.ref)).join("\n"),
-            },
-            { effectAllowed: "move" },
-          )
+      draggable
+        ? li
+            .draggable(
+              {
+                [GROUP_DRAG_TYPE]: heading.id,
+                [THREADS_DRAG_TYPE]: members.map((member) => threadKey(member.ref)).join("\n"),
+              },
+              { effectAllowed: "move" },
+            )
+            .onMount(GroupDragImage({}))
         : li
     )
       .dropTarget({
@@ -1730,6 +1734,7 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
           .attr("aria-haspopup", "menu")
           .attr("aria-expanded", menuOpen ? "true" : "false")
           .children(LucideIcon(h, Ellipsis, { size: 16 })),
+        draggable && groupDragImage(h, group.name, members.length),
       )
   );
 }
