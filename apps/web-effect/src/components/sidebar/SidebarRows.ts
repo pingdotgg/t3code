@@ -218,6 +218,18 @@ type H = Html.H<SidebarMessage>;
 export const THREAD_DRAG_TYPE = "application/x-t3-thread";
 /** Drag data carries the heading's id, `group:<section>:<group id>`; it moves within its section. */
 const GROUP_DRAG_TYPE = "application/x-t3-thread-group";
+/** apps/web: a heading dropped outside the list adds its members as context; one `threadKey` a line. */
+export const THREADS_DRAG_TYPE = "application/x-t3-threads";
+export const threadsOfDragData = (
+  data: Readonly<Record<string, string>>,
+): ReadonlyArray<ScopedThreadRef> => {
+  const many = data[THREADS_DRAG_TYPE];
+  const keys = many === undefined ? [data[THREAD_DRAG_TYPE]] : many.split("\n");
+  return keys.flatMap((key) => {
+    const thread = threadOfDomKey(key);
+    return thread === undefined ? [] : [thread];
+  });
+};
 const draggedGroupIn = (section: SidebarSection, data: Readonly<Record<string, string>>) => {
   const prefix = `group:${section}:`;
   const id = data[GROUP_DRAG_TYPE];
@@ -1646,7 +1658,13 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
   return (
     (
       sortable && ctx.props.shortcutsDisabled !== true
-        ? li.draggable({ [GROUP_DRAG_TYPE]: heading.id }, { effectAllowed: "move" })
+        ? li.draggable(
+            {
+              [GROUP_DRAG_TYPE]: heading.id,
+              [THREADS_DRAG_TYPE]: members.map((member) => threadKey(member.ref)).join("\n"),
+            },
+            { effectAllowed: "move" },
+          )
         : li
     )
       .dropTarget({

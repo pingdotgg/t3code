@@ -119,7 +119,7 @@ import {
 import { importPastedContext, pastedForeignThreads } from "./composer/contextPaste.ts";
 import { formatContextWindowTokens } from "./thread/details/usageLogic.ts";
 import { SnapShotDetails } from "./thread/SnapShotDetails.ts";
-import { THREAD_DRAG_TYPE, threadOfDomKey } from "./sidebar/SidebarRows.ts";
+import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE, threadsOfDragData } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
@@ -10826,15 +10826,15 @@ export const ComposerNoDeps = ComposerDef.make({
               .dropTarget({
                 accepts:
                   props.parentTakesFileDrops === true
-                    ? [THREAD_DRAG_TYPE]
-                    : ["Files", THREAD_DRAG_TYPE],
+                    ? [THREAD_DRAG_TYPE, THREADS_DRAG_TYPE]
+                    : ["Files", THREAD_DRAG_TYPE, THREADS_DRAG_TYPE],
               })
               .on("drop", ({ files, data }) => {
                 if (files.length > 0) return ComposerMessage.DroppedFiles({ files: [...files] });
-                const thread = threadOfDomKey(data[THREAD_DRAG_TYPE]);
-                return thread === undefined
+                const threads = threadsOfDragData(data);
+                return threads.length === 0
                   ? ComposerMessage.LeftDropZone()
-                  : ComposerMessage.DroppedThreads({ threads: [thread] });
+                  : ComposerMessage.DroppedThreads({ threads: [...threads] });
               })
               .on("dragenter", ComposerMessage.EnteredDropZone())
               .on("dragleave", ComposerMessage.LeftDropZone())

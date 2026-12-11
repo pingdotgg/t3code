@@ -61,7 +61,7 @@ import type {
   SendPromptInput,
 } from "./domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
-import { THREAD_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
+import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import { Toast } from "./ui/index.ts";
 import { Toaster, ToasterRelay } from "./ui/Toaster.ts";
@@ -1735,12 +1735,11 @@ it.effect("a staged file opens its preview with Remove, and a video gets a play 
 
 const decodeThreadShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 
-it.effect("a thread from a linked machine dropped on the composer becomes a mention", () => {
-  const linkedMachine = EnvironmentId.make("linked-machine");
-  const thread = decodeThreadShell({
-    id: "thread-9",
+const linkedThreadShell = (id: string, title: string) =>
+  decodeThreadShell({
+    id,
     projectId: "proj-9",
-    title: "Linked work",
+    title,
     providerInstanceId: "codex",
     modelSelection: { instanceId: "codex", model: "gpt-5" },
     runtimeMode: "full-access",
@@ -1748,7 +1747,7 @@ it.effect("a thread from a linked machine dropped on the composer becomes a ment
     branch: null,
     worktreePath: null,
     activeProviderThreadId: null,
-    lineage: { rootThreadId: "thread-9", parentThreadId: null, relationshipToParent: null },
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
     forkedFrom: null,
     createdBy: "user",
     creationSource: "web",
@@ -1769,6 +1768,10 @@ it.effect("a thread from a linked machine dropped on the composer becomes a ment
     lastVisitedAt: null,
     deletedAt: null,
   });
+
+it.effect("a thread from a linked machine dropped on the composer becomes a mention", () => {
+  const linkedMachine = EnvironmentId.make("linked-machine");
+  const thread = linkedThreadShell("thread-9", "Linked work");
   const shellState = Stream.succeed({
     ...EMPTY_SHELL_STATE,
     snapshot: Option.some({
@@ -1803,6 +1806,61 @@ it.effect("a thread from a linked machine dropped on the composer becomes a ment
       )} `,
     );
     yield* play.expect(Locator.text("Loading thread context…")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, Layer.merge(shells, linked)),
+    ),
+  );
+});
+
+it.effect("a thread group heading dropped on the composer adds every member, as apps/web", () => {
+  const linkedMachine = EnvironmentId.make("linked-machine");
+  const threads = [
+    linkedThreadShell("thread-8", "Launch notes"),
+    linkedThreadShell("thread-9", "Launch docs"),
+  ];
+  const shellState = Stream.succeed({
+    ...EMPTY_SHELL_STATE,
+    snapshot: Option.some({
+      schemaVersion: 1,
+      snapshotSequence: 0,
+      projects: [],
+      threads,
+      archivedThreads: [],
+    }),
+  });
+  const shells = Layer.succeed(
+    EnvironmentShells.EnvironmentShells,
+    EnvironmentShells.EnvironmentShells.of({
+      changes: () => shellState,
+      quietChanges: () => shellState,
+    }),
+  );
+  const linked = LinkedEnvironmentsFixtures.makeMemory(
+    new Map([[memoryEnvironmentId, new Map([[linkedMachine, "Laptop"]])]]),
+  );
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
+      data: {
+        [THREADS_DRAG_TYPE]: threads
+          .map((thread) => threadKey({ environmentId: linkedMachine, threadId: thread.id }))
+          .join("\n"),
+      },
+    });
+    yield* expectDraft(
+      play,
+      `${threads
+        .map((thread) =>
+          formatComposerContextReference(
+            threadContextRecord(
+              { environmentId: linkedMachine, threadId: thread.id },
+              thread.title,
+            ),
+          ),
+        )
+        .join(" ")} `,
+    );
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, Layer.merge(shells, linked)),
