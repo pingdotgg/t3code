@@ -381,6 +381,8 @@ export interface ServerBrowserViewer {
   readonly output: Queue.Dequeue<ServerBrowserViewerOutput>;
   readonly input: (message: unknown) => Effect.Effect<void>;
   readonly setPaused: (paused: boolean) => Effect.Effect<void>;
+  /** Changes the frame size cap without detaching, so control stays with this viewer. */
+  readonly setFrameCap: (maxWidth: number, maxHeight: number) => Effect.Effect<void>;
 }
 
 export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effect<void>;
@@ -2852,7 +2854,7 @@ const make = Effect.gen(function* () {
               { phase: next, x, y },
             ),
           );
-        void encoder
+        return encoder
           ?.evaluate(
             ([px, py, click]) =>
               (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(px, py, click),
@@ -2860,10 +2862,14 @@ const make = Effect.gen(function* () {
           )
           .catch(constVoid);
       };
-      show("move");
-      await sleepUntil(Date.now() + AGENT_CURSOR_MOVE_MS);
+      // A recording dispatches only once its cursor glide lands, so the video and the page agree.
+      // The glide starts when the encoder page runs the call, so the wait starts after it has.
+      // A closing or stalled encoder never answers, so that wait is capped at one glide.
+      const glideMs = encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS;
+      await Promise.race([show("move"), sleepUntil(Date.now() + glideMs)]);
+      await sleepUntil(Date.now() + glideMs);
       if (phase !== "click") return;
-      show("click");
+      void show("click");
       await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
 
@@ -3769,8 +3775,8 @@ const make = Effect.gen(function* () {
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let viewerClosed = false;
     let liveFrameGeneration = 0;
-    const maxWidth = Math.max(1, Math.round(input.maxWidth));
-    const maxHeight = Math.max(1, Math.round(input.maxHeight));
+    let maxWidth = Math.max(1, Math.round(input.maxWidth));
+    let maxHeight = Math.max(1, Math.round(input.maxHeight));
     const startScreencast = (scale: number) => {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
@@ -4050,9 +4056,32 @@ const make = Effect.gen(function* () {
           }
         }),
     );
+    const setFrameCap: ServerBrowserViewer["setFrameCap"] = Effect.fn("ServerBrowser.setFrameCap")(
+      (nextWidth: number, nextHeight: number) =>
+        Effect.promise(async () => {
+          nextWidth = Math.max(1, Math.round(nextWidth));
+          nextHeight = Math.max(1, Math.round(nextHeight));
+          if (viewerClosed || (nextWidth === maxWidth && nextHeight === maxHeight)) return;
+          maxWidth = nextWidth;
+          maxHeight = nextHeight;
+          if (streamPaused) return;
+          const currentStreamGeneration = streamGeneration;
+          const generationBeforeStart = liveFrameGeneration;
+          await startScreencast(screencastScale);
+          if (
+            !viewerClosed &&
+            !streamPaused &&
+            streamGeneration === currentStreamGeneration &&
+            liveFrameGeneration === generationBeforeStart
+          ) {
+            void pushStill(false);
+          }
+        }),
+    );
     return {
       output,
       setPaused,
+      setFrameCap,
       input: (raw: unknown) =>
         Effect.promise(async () => {
           if (!viewer.canOperate) return;

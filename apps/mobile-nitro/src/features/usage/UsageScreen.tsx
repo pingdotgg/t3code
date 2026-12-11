@@ -717,7 +717,8 @@ function CostShareBar(props: {
 }) {
   const theme = useTheme();
   const visible = props.segments.filter((segment) => segment.value > 0);
-  if (visible.length === 0) return null;
+  const total = visible.reduce((sum, segment) => sum + segment.value, 0);
+  if (total <= 0) return null;
   return (
     <View layout={{ gap: 12, padding: 16 }}>
       <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
@@ -734,7 +735,8 @@ function CostShareBar(props: {
         {visible.map((segment) => (
           <View
             key={segment.label}
-            layout={{ flex: segment.value }}
+            // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
+            layout={{ flex: (segment.value / total) * 100 }}
             style={{ background: segment.color, cornerRadius: 2 }}
           />
         ))}
