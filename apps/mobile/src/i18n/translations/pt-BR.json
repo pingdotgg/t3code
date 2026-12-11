@@ -14087,12 +14087,19 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
-      }
+      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
   ],
+  "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
+  "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
+  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desativado neste app."],
+  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
+  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
+  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
   "488894c9b68517b1": "Atualizações automáticas",
   "da7f101b5fff35ed": "Somente serviços em segundo plano e o app para desktop podem se atualizar sozinhos.",
   "3b34619a08bb00fa": "Instala atualizações quando nada está em execução e o app não é usado há 10 minutos."
