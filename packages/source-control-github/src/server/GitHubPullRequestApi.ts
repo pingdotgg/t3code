@@ -345,15 +345,34 @@ const isGitHubServerError = (error: unknown): boolean =>
 const isMissingPullRef = ({ path, type }: GraphQLClientError.GraphQLError): boolean =>
   type === "NOT_FOUND" && path?.join(".") === "repository.pullRequest.baseRef.compare";
 
+const isOptionalCoreField = (error: GraphQLClientError.GraphQLError): boolean => {
+  if (isMissingPullRef(error)) return true;
+  const { path, type } = error;
+  return (
+    (type === "FORBIDDEN" || type === "NOT_FOUND") &&
+    path !== undefined &&
+    path.length >= 7 &&
+    path[0] === "repository" &&
+    path[1] === "pullRequest" &&
+    path[2] === "commits" &&
+    path[3] === "nodes" &&
+    typeof path[4] === "number" &&
+    Number.isInteger(path[4]) &&
+    path[4] >= 0 &&
+    path[5] === "commit" &&
+    path[6] === "deployments"
+  );
+};
+
 const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
   error.reason.status === 200 &&
-  // A missing pull ref can come along; the retried read tolerates it.
+  // A deployment or comparison refusal can accompany the reviewer refusal.
   error.reason.errors.every((graphQlError) => {
     const { path, type } = graphQlError;
     return (
-      isMissingPullRef(graphQlError) ||
+      isOptionalCoreField(graphQlError) ||
       (type === "FORBIDDEN" &&
         path?.length === 6 &&
         path[0] === "repository" &&
@@ -367,24 +386,27 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
     );
   });
 
-const isMissingPullRefOnly = <E>(
-  error: E,
-): error is E &
-  GraphQLClientError.GraphQLClientError & { readonly reason: GraphQLClientError.ResponseError } =>
-  isGraphQlClientError(error) &&
-  error.reason._tag === "ResponseError" &&
-  error.reason.status === 200 &&
-  error.reason.errors.every(isMissingPullRef);
+const isOptionalFieldError =
+  (accepts: (error: GraphQLClientError.GraphQLError) => boolean) =>
+  <E>(
+    error: E,
+  ): error is E &
+    GraphQLClientError.GraphQLClientError & { readonly reason: GraphQLClientError.ResponseError } =>
+    isGraphQlClientError(error) &&
+    error.reason._tag === "ResponseError" &&
+    error.reason.status === 200 &&
+    error.reason.errors.length > 0 &&
+    error.reason.errors.every(accepts);
 
-/**
- * GitHub can lack `refs/pull/<number>/head` for a pull request it otherwise answers, and then
- * fails only the comparison against it. The rest of that answer stands, its comparison unknown.
- */
-const toleratingMissingPullRef =
-  <A, R2>(decode: (data: unknown) => Effect.Effect<A, Schema.SchemaError, R2>) =>
+// An unavailable comparison or deployment must not hide an otherwise readable pull request.
+const toleratingOptionalFields =
+  <A, R2>(
+    decode: (data: unknown) => Effect.Effect<A, Schema.SchemaError, R2>,
+    accepts = isMissingPullRef,
+  ) =>
   <E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.catchIf(isMissingPullRefOnly, (error) =>
+      Effect.catchIf(isOptionalFieldError(accepts), (error) =>
         decode(error.reason.data).pipe(Effect.mapError(() => error)),
       ),
     );
@@ -1663,7 +1685,7 @@ export const make = Effect.gen(function* () {
           requestedReviewers,
           mergeQueue: input.host.toLowerCase() === "github.com",
         })
-        .pipe(toleratingMissingPullRef(decodePullRequestCore));
+        .pipe(toleratingOptionalFields(decodePullRequestCore, isOptionalCoreField));
     return SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((allowReserve) =>
         readRequestedReviewers(input, 100, read).pipe(
@@ -2960,7 +2982,7 @@ export const make = Effect.gen(function* () {
             headRef: `refs/pull/${input.number}/head`,
           })
           .pipe(
-            toleratingMissingPullRef(decodePullRequestActionState),
+            toleratingOptionalFields(decodePullRequestActionState),
             graphql({ ...target, allowReserve: true }),
             Effect.map((result) => result.repository),
             Effect.flatMap(found(target)),

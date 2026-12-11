@@ -393,6 +393,7 @@ describe("pull request detail decoding", () => {
               nodes: [
                 {
                   commit: {
+                    deployments: { nodes: [] },
                     statusCheckRollup: {
                       contexts: {
                         nodes: rollup,
@@ -412,6 +413,55 @@ describe("pull request detail decoding", () => {
     rollup: ReadonlyArray<Record<string, unknown>>,
     pullRequest?: Record<string, unknown>,
   ) => expectSuccess(decodePullRequestCoreJson(coreJson(rollup, pullRequest)));
+
+  it("keeps the newest deployment per environment without reviving an older preview URL", () => {
+    const deployment = (environment: string, state: string, environmentUrl: string | null) => ({
+      environment,
+      createdAt: "2026-07-05T00:00:00Z",
+      latestStatus: { state, environmentUrl, logUrl: "https://example.com/log" },
+    });
+    const detail = detailOf([], {
+      commits: {
+        nodes: [
+          {
+            commit: {
+              statusCheckRollup: null,
+              deployments: {
+                nodes: [
+                  deployment("Preview", "IN_PROGRESS", null),
+                  deployment("Production", "SUCCESS", "https://example.com"),
+                  deployment("Preview", "SUCCESS", "https://old.example.com"),
+                  deployment("Unsafe", "SUCCESS", "javascript:alert(1)"),
+                  {
+                    environment: "No status",
+                    createdAt: "2026-07-05T00:00:00Z",
+                    latestStatus: null,
+                  },
+                  null,
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(detail.deployments).toEqual([
+      {
+        environment: "Preview",
+        state: "in-progress",
+        url: null,
+        logUrl: "https://example.com/log",
+      },
+      {
+        environment: "Production",
+        state: "success",
+        url: "https://example.com",
+        logUrl: "https://example.com/log",
+      },
+      { environment: "Unsafe", state: "success", url: null, logUrl: "https://example.com/log" },
+      { environment: "No status", state: "unknown", url: null, logUrl: null },
+    ]);
+  });
 
   it.each([
     [{}, true],

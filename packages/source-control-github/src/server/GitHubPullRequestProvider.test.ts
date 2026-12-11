@@ -15,6 +15,7 @@ import { gitHubViewerPermissions, make } from "./GitHubPullRequestProvider.ts";
 import type { GitHubReviewThreadComments } from "./gitHubPullRequestJson.ts";
 
 const coreFields = {
+  deployments: [],
   maintainerCanModify: true,
   canEditMaintainerEdits: false,
   reviewRequestTeams: [],
