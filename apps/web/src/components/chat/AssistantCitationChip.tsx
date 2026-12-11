@@ -55,6 +55,32 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
   };
 }
 
+/** The part of the timeline left visible by the composer, which floats over its bottom. */
+function visibleTimelineRect(viewport: HTMLElement, composer: Element | null | undefined) {
+  const bounds = viewport.getBoundingClientRect();
+  const composerTop = composer?.getBoundingClientRect().top ?? bounds.bottom;
+  const bottom = Math.max(bounds.top, Math.min(bounds.bottom, composerTop));
+  return new DOMRect(bounds.left, bounds.top, bounds.width, bottom - bounds.top);
+}
+
+/** Floating UI reads a rect boundary on every position update, so getters keep it current. */
+function liveBoundary(read: () => DOMRect) {
+  return {
+    get x() {
+      return read().x;
+    },
+    get y() {
+      return read().y;
+    },
+    get width() {
+      return read().width;
+    },
+    get height() {
+      return read().height;
+    },
+  };
+}
+
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
 /**
@@ -204,6 +230,7 @@ export function AssistantCitationChip({
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
+  const [commentTrigger, setCommentTrigger] = useState<HTMLButtonElement | null>(null);
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
@@ -247,30 +274,25 @@ export function AssistantCitationChip({
     if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
     const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(document, citation);
     if (!anchor) return;
-    const stopObserving = observeAssistantCitationCommentSource({
+    return observeAssistantCitationCommentSource({
       anchor,
       citation,
       onUnavailable: onSourceUnavailable,
     });
-    if (!sourceAnchor) return stopObserving;
-    // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
-    const { range, viewport } = sourceAnchor;
-    const checkInView = () => {
-      const rects = range.getClientRects();
-      const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
-      const bounds = viewport.getBoundingClientRect();
-      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) onSourceUnavailable();
-    };
-    checkInView();
-    viewport.addEventListener("scroll", checkInView, { capture: true, passive: true });
-    return () => {
-      viewport.removeEventListener("scroll", checkInView, { capture: true });
-      stopObserving();
-    };
   }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+  const visibleTimeline = (anchor: AssistantCitationSourceAnchor) =>
+    visibleTimelineRect(
+      anchor.viewport,
+      commentTrigger?.closest('[data-chat-composer-stack="true"]'),
+    );
   const popupAnchor = activeSourceAnchor
     ? {
-        contextElement: activeSourceAnchor.source,
+        // Base UI hides a popover whose anchor leaves its context element's clipping
+        // ancestors. The message lane clips, so a pinned anchor would hide; the lane's
+        // parent leaves the timeline as the clip and scroll ancestor.
+        contextElement:
+          activeSourceAnchor.source.closest(".chat-content-lane")?.parentElement ??
+          activeSourceAnchor.source,
         getBoundingClientRect: () => {
           const rects = activeSourceAnchor.range.getClientRects();
           const rect =
@@ -281,9 +303,18 @@ export function AssistantCitationChip({
           const bounds = activeSourceAnchor.source.getBoundingClientRect();
           const left = Math.min(Math.max(rect.left, bounds.left), bounds.right);
           const right = Math.max(Math.min(rect.right, bounds.right), left);
-          return new DOMRect(left, rect.top, right - left, rect.height);
+          // A quote scrolled out of view pins the popup to the timeline edge it left by.
+          // The pinned anchor keeps 1px inside the timeline: Base UI hides a popover
+          // whose anchor is zero-height on a clipping edge.
+          const timeline = visibleTimeline(activeSourceAnchor);
+          const top = Math.min(Math.max(rect.top, timeline.top), timeline.bottom - 1);
+          const bottom = Math.min(Math.max(rect.bottom, top + 1), timeline.bottom);
+          return new DOMRect(left, top, right - left, bottom - top);
         },
       }
+    : undefined;
+  const popupBoundary = activeSourceAnchor
+    ? liveBoundary(() => visibleTimeline(activeSourceAnchor))
     : undefined;
   const label = assistantCitationLabel(citation);
   const composerSourceLink = (
@@ -318,6 +349,7 @@ export function AssistantCitationChip({
           }}
         >
           <PopoverTrigger
+            ref={setCommentTrigger}
             aria-label={citation.comment ? gt`Edit citation comment` : gt`Add comment to citation`}
             data-citation-comment-trigger="true"
             render={<ContextChipAction />}
@@ -332,6 +364,7 @@ export function AssistantCitationChip({
               side={activeSourceAnchor ? "bottom" : "top"}
               align="end"
               anchor={popupAnchor}
+              collisionBoundary={popupBoundary}
               initialFocus={() => {
                 const input = commentInputRef.current;
                 if (input) {
