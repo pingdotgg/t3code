@@ -570,11 +570,22 @@ type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
 function QueuedMessageText({
   text,
+  expanded,
   className,
 }: {
   readonly text: string;
+  readonly expanded: boolean;
   readonly className: string;
 }) {
+  // Folded, a chip past the clip would still take focus; its link opens once the row is.
+  if (!expanded) {
+    const plain = assistantCitationsToPlainText(text);
+    return (
+      <p className={className} dir={markdownProseDirection(plain)}>
+        {plain}
+      </p>
+    );
+  }
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const { citation, start, end } of collectAssistantCitations(text)) {
@@ -712,6 +723,7 @@ function QueuedMessage(props: {
           // Folded to one line; Show more reads it in full, like a sent turn, before it is sent.
           <QueuedMessageText
             text={props.previewText}
+            expanded={expanded}
             className={cn(
               "min-w-0",
               expanded
