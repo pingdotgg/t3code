@@ -13,6 +13,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
@@ -1107,6 +1108,91 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
           ),
         ),
         Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  ),
+);
+
+it.effect("t3_pending_request respond unwraps quoted question ids before dispatching", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const dispatchedAnswers: Array<unknown> = [];
+    const requestId = RuntimeRequestId.make("request:quoted-key");
+    const callRespond = (answers: Record<string, unknown>) =>
+      server
+        .callTool({
+          name: "t3_pending_request",
+          arguments: {
+            action: "respond",
+            threadId,
+            requestId,
+            answers,
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(
+            ThreadManagement.ThreadManagementService,
+            ThreadManagement.ThreadManagementService.of({
+              getThreadShell: (id: ThreadId) =>
+                Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+              getProjectThreadRecords: () =>
+                Effect.succeed({
+                  thread: {
+                    id: threadId,
+                    projectId: "project",
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    deletedAt: null,
+                  },
+                  runtimeRequests: [
+                    {
+                      id: requestId,
+                      kind: "user_input",
+                      status: "pending",
+                    },
+                  ],
+                  turnItems: [
+                    {
+                      type: "user_input_request",
+                      requestId,
+                      questions: [
+                        {
+                          id: "0",
+                          header: "Question",
+                          question: "Allow the backend change?",
+                          options: [],
+                        },
+                      ],
+                    },
+                  ],
+                } as never),
+              dispatch: (command: { readonly answers?: unknown }) =>
+                Effect.sync(() => {
+                  dispatchedAnswers.push(command.answers);
+                  return { sequence: 11 } as never;
+                }),
+            } as never),
+          ),
+        );
+
+    const quoted = yield* callRespond({ '"0"': "Allow the backend change" });
+    expect(quoted.isError).toBe(false);
+    expect(dispatchedAnswers).toEqual([{ "0": "Allow the backend change" }]);
+
+    const unknown = yield* callRespond({ '"99"': "Allow the backend change" });
+    expect(unknown.isError).toBe(false);
+    expect(dispatchedAnswers).toEqual([
+      { "0": "Allow the backend change" },
+      { '"99"': "Allow the backend change" },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
       ),
     ),
   ),
