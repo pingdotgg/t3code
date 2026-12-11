@@ -136,20 +136,18 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
     const home = yield* HostProcess.HomeDirectory;
     const platform = yield* HostProcess.Platform;
     const launchHome = piHome(environment, home, platform);
-    const sessionDirArg = config === undefined ? undefined : piLaunchSessionDir(config.launchArgs);
-    const launchDir =
-      sessionDirArg === undefined ? undefined : expandHomePath(sessionDirArg, launchHome);
-    // --session-dir moves only T3-launched sessions; terminal sessions stay in Pi's own directory.
-    return [
-      ...(launchDir !== undefined && path.isAbsolute(launchDir)
-        ? [{ dir: path.resolve(launchDir) }]
-        : []),
-      { dir: resolvePiSessionsDir(environment, launchHome, path) },
-    ];
+    const terminal = { dir: resolvePiSessionsDir(environment, launchHome, path) };
+    const launch = config && piLaunchDirectory(config.launchArgs);
+    if (!launch || (launch.agentDir && environment.PI_CODING_AGENT_SESSION_DIR)) return [terminal];
+    // Relative launch paths depend on the turn's workspace, which usage doesn't know.
+    const expanded = expandHomePath(launch.sessionDir ?? launch.agentDir, launchHome);
+    if (!path.isAbsolute(expanded)) return [terminal];
+    const dir = launch.sessionDir ? path.resolve(expanded) : path.resolve(expanded, "sessions");
+    return dir === terminal.dir ? [terminal] : [{ dir }, terminal];
   }),
 };
 
-export function piLaunchSessionDir(launchArgs: string): string | undefined {
+export function piLaunchDirectory(launchArgs: string) {
   const resolved = resolvePiLaunchArgs(launchArgs);
   if (!resolved.ok) return undefined;
   let sessionDir: string | undefined;
@@ -159,7 +157,9 @@ export function piLaunchSessionDir(launchArgs: string): string | undefined {
     index += 1;
     if (arg === "--session-dir") sessionDir = resolved.args[index] || undefined;
   }
-  return sessionDir;
+  if (sessionDir) return { sessionDir };
+  const agentDir = resolved.environment.PI_CODING_AGENT_DIR;
+  return agentDir ? { agentDir } : undefined;
 }
 
 /** The home Pi resolves `~` against: the instance's HOME (USERPROFILE on Windows), else the host's. */
