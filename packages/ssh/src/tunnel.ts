@@ -691,12 +691,17 @@ elif ! ensure_remote_node_path; then
   fi
   exit 1
 fi
+# Writing the owner runs only once noclobber has created the file, so a failed
+# write (a full disk) removes this launch's own empty lock and never another's.
+claim_launch_lock() {
+  (set -C; { printf '%s\\n' "$$" || { rm -f "$1"; exit 1; }; } >"$1") 2>/dev/null
+}
 # Recovery runs under its own lock and re-reads the owner there, so a waiter
 # that judged an earlier lock stale cannot remove its successor's lock. No
 # launch removes another's recovery lock: only SIGKILL inside these lines
 # leaves one behind, and the wait below then fails naming it.
 discard_stale_launch_lock() {
-  (set -C; printf '%s\\n' "$$" >"$LAUNCH_BREAK_LOCK") 2>/dev/null || return 1
+  claim_launch_lock "$LAUNCH_BREAK_LOCK" || return 1
   if [ "$(cat "$LAUNCH_LOCK" 2>/dev/null || true)" = "$1" ]; then
     rm -f "$LAUNCH_LOCK"
   fi
@@ -708,7 +713,7 @@ discard_stale_launch_lock() {
 # replacing one.
 LAUNCH_LOCK_WAITED=0
 LAUNCH_LOCK_UNOWNED=0
-while ! (set -C; printf '%s\\n' "$$" >"$LAUNCH_LOCK") 2>/dev/null; do
+while ! claim_launch_lock "$LAUNCH_LOCK"; do
   LAUNCH_LOCK_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null || true)"
   if [ -n "$LAUNCH_LOCK_OWNER" ]; then
     LAUNCH_LOCK_UNOWNED=0
