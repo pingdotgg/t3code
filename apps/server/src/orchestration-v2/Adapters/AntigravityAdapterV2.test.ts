@@ -5127,6 +5127,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
         const usageSent = yield* Deferred.make<void>();
         const pendingReplyHeld = yield* Deferred.make<void>();
+        const replyVerified = yield* Deferred.make<void>();
         const instanceId = ProviderInstanceId.make("antigravity-silent-verify-test");
         const selfInvocation = yield* resolveSelfInvocation();
         const baseFlavor = makeAntigravityAcpAdapterFlavor({
@@ -5195,7 +5196,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
             hasPendingReply: () =>
               Effect.sync(() => pendingReply).pipe(
                 Effect.tap((pending) =>
-                  pending ? Deferred.succeed(pendingReplyHeld, undefined) : Effect.void,
+                  Deferred.succeed(pending ? pendingReplyHeld : replyVerified, undefined),
                 ),
               ),
           },
@@ -5271,6 +5272,8 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           update: { sessionUpdate: "usage_update", used: 9100, size: 1048576 },
         });
         yield* TestClock.adjust("10 seconds");
+        // The verifier reads background activity from disk before it takes the permit.
+        yield* Deferred.await(replyVerified);
 
         // The next turn (such as a recurring scheduled run) replaces the wedged agy process.
         // Calling startTurn immediately also proves turn 1 already settled within the grace window.

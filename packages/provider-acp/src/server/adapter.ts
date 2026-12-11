@@ -11188,6 +11188,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             verifyGeneration: number,
             dispatched: Deferred.Deferred<void, never>,
             activitySeq: number,
+            backgroundActivity: AcpPromptBackgroundActivity | undefined,
           ) {
             const retired = yield* runRuntimeCallbackAtGeneration(
               runtimeGeneration,
@@ -11274,6 +11275,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* finalizeTurn(context, "completed");
                   return "detached" as const;
                 }
+                // Recycling would kill native swarm work; the inactivity watchdog keeps tracking it.
+                if (backgroundActivity !== undefined) return "skipped" as const;
                 context.unsettledReplyVerifyFiber = undefined;
                 openAgentRequests.clear();
                 yield* quarantineNativeTransportAtGeneration(runtimeGeneration);
@@ -11329,6 +11332,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const activitySeq = promptActivitySeq;
           context.unsettledReplyVerifyFiber = yield* Effect.gen(function* () {
             yield* Effect.sleep(Duration.millis(unsettledReplyVerifyGraceMillis));
+            // Read before the permit so Stop and the next turn never wait on it. This check
+            // leaves `lastBackgroundProgressTokens` to the inactivity watchdog.
+            const backgroundActivity = yield* readPromptBackgroundActivity(context.nativeThreadId);
             yield* runtimeTransitionPermit.withPermit(
               retireFinishedSilentPrompt(
                 context,
@@ -11336,6 +11342,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 verifyGeneration,
                 dispatched,
                 activitySeq,
+                backgroundActivity,
               ),
             );
           }).pipe(
@@ -11399,7 +11406,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         );
 
-        const promptHeldByOpenWork = Effect.fn("AcpAdapterV2.promptHeldByOpenWork")(function* (
+        const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ) {
@@ -11448,7 +11455,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   activity.progressTokens.some(
                     (token) => previousTokens?.includes(token) !== true,
                   ));
-              if (backgroundAdvanced || (yield* promptHeldByOpenWork(context))) {
+              if (backgroundAdvanced || (yield* promptInactivityPaused(context))) {
                 context.lastProgressAt = now;
                 return "rearm" as const;
               }
