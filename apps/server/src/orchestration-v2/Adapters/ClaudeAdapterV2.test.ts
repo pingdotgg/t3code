@@ -5405,7 +5405,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
 
-    it.effect("holds a Stop over a repeated start, and lets the next run ask", () =>
+    it.effect.each([
+      { when: "in its turn", later: false },
+      { when: "in a later turn", later: true },
+    ])("holds a Stop over a start repeated $when, and lets the next run ask", ({ later }) =>
       Effect.gen(function* () {
         const stopSent = yield* Deferred.make<void>();
         const harness = yield* makeWakeHarnessWithOptions({
@@ -5413,23 +5416,38 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         });
         yield* startTurn(harness, 1);
         yield* harness.offerAndWait(childStarted);
+        if (later) {
+          yield* endLaunchTurn(harness);
+          yield* startTurn(harness, 2);
+        }
         const canUseTool = harness.getOpenedOptions()!.canUseTool;
+        const repeatStart = (uuid: number) =>
+          harness.offerAndWait(taskFrame("task_started", uuid, { is_backgrounded: true }));
+        // The same start again is no new launch, so an open request stays with its owner.
+        const open = yield* ask(harness, canUseTool, { agentID: CHILD_TASK_ID });
+        yield* repeatStart(17);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: open.pending!.runtimeRequest.id,
+          decision: "accept",
+        });
+        assert.equal((yield* Fiber.join(open.answer))?.behavior, "allow");
+
         const stopping = yield* harness.runtime.stopSubagent!({
           providerThread: harness.providerThread,
           nativeTaskId: CHILD_TASK_ID,
         }).pipe(Effect.exit, Effect.forkScoped);
         yield* Deferred.await(stopSent);
         // Claude took the Stop and has not ended the subagent yet. It reports the same start again.
-        yield* harness.offerAndWait(taskFrame("task_started", 14, { is_backgrounded: true }));
+        yield* repeatStart(14);
         yield* denied(harness, canUseTool, { agentID: CHILD_TASK_ID });
         yield* harness.offerAndWait(
           taskFrame("task_notification", 15, { status: "stopped", summary: "Stopped" }),
         );
         assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopping)));
-        yield* endLaunchTurn(harness);
+        if (!later) yield* endLaunchTurn(harness);
         yield* denied(harness, canUseTool, { agentID: CHILD_TASK_ID });
 
-        // Claude starts the task again with no turn running. Nobody stopped that run.
+        // Claude starts the task again. Nobody stopped that run.
         yield* harness.offerAndWait(
           taskFrame("task_started", 16, { is_backgrounded: true, run_id: "0002" }),
         );

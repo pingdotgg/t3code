@@ -6153,6 +6153,8 @@ interface ActiveClaudeSubagent {
   // Counts the times this task ended and started again. Workflow members of an earlier count
   // belong to a run that ended.
   readonly workflowGeneration: number;
+  // It started again with no turn running, so no run shows it until a turn sees that start.
+  readonly awaitsTurn?: true;
   nextChildItemOrdinal: number;
   // Keyed on Claude's per-run id so a resumed run's result never replaces an earlier one.
   resultNativeItemId: string;
@@ -9700,8 +9702,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     )
                   : undefined));
           const model = input.model ?? priorTask?.model ?? null;
+          // A start repeated for a task that still runs is the same launch in any turn, so the
+          // task keeps its run, turn and launch. One that ended, or that SendMessage launches
+          // again, moves to this turn.
           const movesToCurrentRun =
-            input.reopen === true && input.status === "running" && existingSubagent !== undefined;
+            isReopen ||
+            resumeToolUseId !== null ||
+            (input.reopen === true && existingSubagent?.awaitsTurn === true);
           const task = {
             ...(priorTask ?? {
               id: nodeId,
@@ -9785,6 +9792,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message: input.workflowFrame,
             }),
             workflowGeneration: (existingSubagent?.workflowGeneration ?? 0) + (isReopen ? 1 : 0),
+            ...(existingSubagent?.awaitsTurn === true && !movesToCurrentRun
+              ? { awaitsTurn: true as const }
+              : {}),
             nextChildItemOrdinal: existingSubagent?.nextChildItemOrdinal ?? 100,
             resultNativeItemId:
               existingSubagent === undefined
@@ -11990,6 +12000,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     launch: { ...registered.launch },
                     startedWorkflowRuns: new Map(),
                     workflowGeneration: registered.workflowGeneration + 1,
+                    awaitsTurn: true,
                     task: {
                       ...withoutEndedClaudeRun(registered.task),
                       status: "running",
