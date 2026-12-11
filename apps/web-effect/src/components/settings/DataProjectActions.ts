@@ -86,6 +86,11 @@ const Overlay = Schema.Literals(["none", "import", "icon", "delete"]);
 export const DataProjectActionsModel = Schema.Struct({
   settings: Schema.NullOr(ScriptSettings),
   draft: Schema.NullOr(ScriptDraft),
+  /**
+   * The edited action was deleted elsewhere. A new one with its name gets its id, so the draft
+   * stays unsaveable rather than overwrite it, as apps/web.
+   */
+  draftRemoved: Schema.Boolean,
   overlay: Overlay,
   fileScripts: Schema.NullOr(SettingsDataApi.DataT3FileScripts),
   keybindings: Schema.Array(SettingsDataApi.DataKeybinding),
@@ -328,6 +333,7 @@ export const DataProjectActions = Html.component({
       const base = $.set({
         settings: null,
         draft: null,
+        draftRemoved: false,
         overlay: "none",
         fileScripts: null,
         keybindings: [],
@@ -344,7 +350,16 @@ export const DataProjectActions = Html.component({
           );
     },
     update: {
-      ReceivedScriptSettings: ($, { settings }) => $.evolve({ settings }),
+      ReceivedScriptSettings: ($, { settings }) => {
+        const editingId = $.model.draft?.editingId ?? null;
+        return $.evolve({
+          settings,
+          draftRemoved:
+            $.model.draftRemoved ||
+            (editingId !== null &&
+              !currentScripts(settings, $.props).scripts.some((script) => script.id === editingId)),
+        });
+      },
       SucceededReadFileScripts: ($, { fileScripts }) => $.evolve({ fileScripts }),
       FailedReadFileScripts: ($) => $.evolve({ fileScripts: { status: "missing", scripts: [] } }),
       ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
@@ -355,7 +370,7 @@ export const DataProjectActions = Html.component({
       PressedDeleteScript: ($) => $.evolve({ overlay: "delete" }),
       RequestedCloseDeleteDialog: ($) => $.evolve({ overlay: "none" }),
       PressedAddScript: ($) =>
-        $.evolve({ draft: EMPTY_SCRIPT_DRAFT, overlay: "none", error: null }),
+        $.evolve({ draft: EMPTY_SCRIPT_DRAFT, draftRemoved: false, overlay: "none", error: null }),
       PressedEditScript: ($, { scriptId }) => {
         const script = currentScripts($.model.settings, $.props).scripts.find(
           (entry) => entry.id === scriptId,
@@ -363,6 +378,7 @@ export const DataProjectActions = Html.component({
         return script
           ? $.evolve({
               draft: scriptDraftFor(script, shortcutFor($.model.keybindings, script.id) ?? ""),
+              draftRemoved: false,
               overlay: "none",
               error: null,
             })
@@ -415,6 +431,7 @@ export const DataProjectActions = Html.component({
         const m = messagesFor($.reads.i18n.locale);
         if (!draft.name.trim()) return $.evolve({ error: m(msg("Name is required.")) });
         if (!draft.command.trim()) return $.evolve({ error: m(msg("Command is required.")) });
+        if ($.model.draftRemoved) return $.evolve({ error: m(msg("Script not found.")) });
         const saved = saveScriptDraft(currentScripts(settings, $.props).scripts, draft);
         if (saved === null) return $.model;
         const patch = scriptsPatch(settings, $.props, saved.scripts);
