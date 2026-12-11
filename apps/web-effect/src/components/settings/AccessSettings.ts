@@ -23,6 +23,7 @@ import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
 import {
+  Check,
   ChevronRight,
   Ellipsis,
   Pencil,
@@ -245,6 +246,14 @@ class CopyAgentsText extends Command.Service<CopyAgentsText>()(
   );
 }
 
+// apps/web useCopyToClipboard's default timeout.
+export const WaitBeforeCopyReset = Command.make(
+  "settings/AccessSettings/WaitBeforeCopyReset",
+  { args: { copy: Schema.Number } },
+  ({ copy }) =>
+    Effect.sleep("2 seconds").pipe(Effect.as(AccessSettingsMessage.ElapsedCopyFeedback({ copy }))),
+);
+
 class SaveServerSettings extends Command.Service<SaveServerSettings>()(
   "settings/AccessSettings/SaveServerSettings",
   {
@@ -311,6 +320,7 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     error: Schema.NullOr(Schema.String),
   },
+  ElapsedCopyFeedback: { copy: Schema.Number },
   PressedRevoke: { action: AccessAction, id: Schema.String, title: Schema.NullOr(Schema.String) },
   PressedApproveDevice: { id: Schema.String },
   ToggledTurnOnApproval: { checked: Schema.Boolean },
@@ -760,7 +770,13 @@ interface PairingRowContext {
   readonly nowMs: number;
   readonly canWrite: boolean;
   readonly canCopy: boolean;
+  /** The value last copied, whose button says Copied for a moment. */
+  readonly copied: string | null;
 }
+
+/** apps/web's copy button label: a check and "Copied" for a moment after a copy. */
+const copyLabel = (h: H, copied: boolean, label: string, m: Messages) =>
+  copied ? [LucideIcon(h, Check, { size: 14 }), m(msg("Copied"))] : [label];
 
 const PairingLinkRow = (
   h: H,
@@ -850,7 +866,9 @@ const PairingLinkRow = (
                     size: "xs",
                     variant: "outline",
                     onPress: AccessSettingsMessage.PressedCopy({ text: credential, label: "code" }),
-                  }).children(m(msg("Copy code")))
+                  }).children(
+                    ...copyLabel(h, context.copied === credential, m(msg("Copy code")), m),
+                  )
                 : null
               : Button(h, {
                   size: "xs",
@@ -933,13 +951,15 @@ const PairingLinkRow = (
                       onPress: AccessSettingsMessage.PressedCopy({ text: qrUrl, label: "link" }),
                     })
                       .class("shrink-0")
-                      .children(m(msg("Copy link"))),
+                      .children(...copyLabel(h, context.copied === qrUrl, m(msg("Copy link")), m)),
                   ),
                 Button(h, {
                   size: "xs",
                   variant: "ghost",
                   onPress: AccessSettingsMessage.PressedCopy({ text: credential, label: "code" }),
-                }).children(m(msg("Copy code only"))),
+                }).children(
+                  ...copyLabel(h, context.copied === credential, m(msg("Copy code only")), m),
+                ),
               ),
               qrShareable
                 ? h.div
@@ -979,6 +999,7 @@ const RevealDialog = (
   value: string,
   credential: string | null,
   canCopy: boolean,
+  copied: string | null,
   m: Messages,
 ) => {
   const isUrl = value !== credential;
@@ -1049,7 +1070,7 @@ const RevealDialog = (
               ? Button(h, {
                   variant: "outline",
                   onPress: AccessSettingsMessage.PressedCopy({ text: credential, label: "code" }),
-                }).children(m(msg("Copy code")))
+                }).children(...copyLabel(h, copied === credential, m(msg("Copy code")), m))
               : null,
           ),
         ],
@@ -1519,6 +1540,7 @@ const AuthorizedClients = (
     nowMs: model.nowMs,
     canWrite,
     canCopy: canCopyToClipboard(),
+    copied: model.copied?.text ?? null,
   };
   const linkRow = (link: AgentsPairingLink) =>
     PairingLinkRow(h, context, link, credentialFor(link.id), model.sharing === link.id, m);
@@ -1718,6 +1740,8 @@ const AccessSettingsModel = Schema.Struct({
   shareEndpoint: Schema.NullOr(Schema.String),
   /** A pairing link or code shown to copy by hand, when the clipboard cannot. */
   reveal: Schema.NullOr(Schema.String),
+  /** The value a copy button just copied; `copy` tells a newer copy's reset from an older one's. */
+  copied: Schema.NullOr(Schema.Struct({ text: Schema.String, copy: Schema.Number })),
   /** The default endpoint picked under Network access on this device. */
   defaultEndpointKey: Schema.NullOr(Schema.String),
   revoking: Schema.NullOr(Schema.String),
@@ -1769,6 +1793,7 @@ export const AccessSettings = Html.component({
     sharing: null,
     shareEndpoint: null,
     reveal: null,
+    copied: null,
     creating: false,
     revoking: null,
     pendingConnectRevoke: null,
@@ -1789,6 +1814,7 @@ export const AccessSettings = Html.component({
       sharing: null,
       shareEndpoint: null,
       reveal: null,
+      copied: null,
       defaultEndpointKey: defaultEndpointKey.read(),
       revoking: null,
       pendingConnectRevoke: null,
@@ -2002,6 +2028,8 @@ export const AccessSettings = Html.component({
       PickedShareEndpoint: ($, { endpointId }) => $.evolve({ shareEndpoint: endpointId }),
       PressedReveal: ($, { value }) => $.evolve({ reveal: value }),
       ClosedReveal: ($) => $.evolve({ reveal: null }),
+      ElapsedCopyFeedback: ($, { copy }) =>
+        $.model.copied?.copy === copy ? $.evolve({ copied: null }) : $.model,
       ToggledShare: ($, { id }) => $.evolve({ sharing: (sharing) => (sharing === id ? null : id) }),
       PressedCopy: ($, { text, label }) =>
         $.run(
@@ -2046,7 +2074,10 @@ export const AccessSettings = Html.component({
         );
       },
       CompletedCopy: ($, { label, text, error }) => {
-        if (error === null) return $.model;
+        if (error === null) {
+          const copy = ($.model.copied?.copy ?? 0) + 1;
+          return $.evolve({ copied: { text, copy } }).run(WaitBeforeCopyReset.make({ copy }));
+        }
         const m = messagesFor($.reads.i18n.locale);
         const available = canCopyToClipboard();
         // apps/web shows the value that failed to copy, so it can be copied by hand.
@@ -2186,6 +2217,7 @@ export const AccessSettings = Html.component({
               model.reveal,
               model.created?.credential ?? null,
               canCopyToClipboard(),
+              model.copied?.text ?? null,
               m,
             ),
         AsyncResult.isSuccess(access) && grantsScope(grants, AuthAccessReadScope)
