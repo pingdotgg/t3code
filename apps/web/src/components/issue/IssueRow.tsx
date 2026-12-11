@@ -121,6 +121,7 @@ function IssueRowImpl({
             </>
           }
           updatedAt={entry.updatedAt}
+          layout="page"
         />
       </button>
     </div>
