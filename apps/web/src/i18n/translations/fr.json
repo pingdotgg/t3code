@@ -23540,7 +23540,7 @@
   "2025b1aabd5bc8cd": "Style de citation de sélection",
   "7f1425c500b77520": "Citation",
   "8e94d923411f15f5": "Citation Markdown",
-  "3d9cb11a2f8a0b27": "Choisissez si la citation du texte sélectionné insère une puce de citation ou une citation en bloc Markdown.",
+  "ca6587d19bc24c42": "Choisissez si la citation du texte sélectionné insère une puce de citation ou une citation en bloc Markdown. Maintenez Shift en cliquant pour utiliser l’autre format.",
   "b54d35f290552c32": "Réinitialiser le style de citation de sélection à la valeur par défaut",
   "5f66ea28a35bf90e": "citer citation markdown bloc de citation sélection réponse"
 }

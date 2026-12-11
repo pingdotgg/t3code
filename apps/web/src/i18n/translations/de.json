@@ -23503,7 +23503,7 @@
   "2025b1aabd5bc8cd": "Zitatstil für Auswahl",
   "7f1425c500b77520": "Zitat-Chip",
   "8e94d923411f15f5": "Markdown-Zitat",
-  "3d9cb11a2f8a0b27": "Legt fest, ob beim Zitieren markierten Nachrichtentexts ein Zitat-Chip oder ein Markdown-Blockzitat eingefügt wird.",
+  "ca6587d19bc24c42": "Legt fest, ob beim Zitieren markierten Nachrichtentexts ein Zitat-Chip oder ein Markdown-Blockzitat eingefügt wird. Halte beim Klicken Shift gedrückt, um das andere Format zu verwenden.",
   "b54d35f290552c32": "Zitatstil für Auswahl auf Standard zurücksetzen",
   "5f66ea28a35bf90e": "zitieren zitat markdown blockzitat auswahl antwort"
 }

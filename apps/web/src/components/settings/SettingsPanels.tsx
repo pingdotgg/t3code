@@ -1351,7 +1351,7 @@ export function ChatSettingsPanel() {
         />
         <SettingsRow
           {...setting("selection-quote-style")}
-          description={gt`Choose whether quoting selected message text inserts a citation chip or a Markdown blockquote.`}
+          description={gt`Choose whether quoting selected message text inserts a citation chip or a Markdown blockquote. Hold Shift while clicking to use the other format.`}
           resetAction={
             settings.selectionQuoteStyle !== DEFAULT_UNIFIED_SETTINGS.selectionQuoteStyle ? (
               <SettingResetButton

@@ -23133,7 +23133,7 @@
   "2025b1aabd5bc8cd": "Selection quote style",
   "7f1425c500b77520": "Citation",
   "8e94d923411f15f5": "Markdown quote",
-  "3d9cb11a2f8a0b27": "Choose whether quoting selected message text inserts a citation chip or a Markdown blockquote.",
+  "ca6587d19bc24c42": "Choose whether quoting selected message text inserts a citation chip or a Markdown blockquote. Hold Shift while clicking to use the other format.",
   "b54d35f290552c32": "Reset selection quote style to default",
   "5f66ea28a35bf90e": "cite quote markdown blockquote selection reply"
 }

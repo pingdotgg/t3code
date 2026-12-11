@@ -7,7 +7,15 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
-import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { useClientSettings } from "~/hooks/useSettings";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
@@ -269,8 +277,12 @@ export function AssistantSelectionToolbar({
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const citeOrQuote = () => {
-    if (quoteAsMarkdown) {
+  const citeOrQuote = (event: MouseEvent<HTMLButtonElement>) => {
+    const canSwapToCite = selection.kind === "assistant" && !citationTooLong && Boolean(onCite);
+    const useMarkdown = quoteAsMarkdown
+      ? !(event.shiftKey && canSwapToCite)
+      : event.shiftKey && Boolean(onQuoteMarkdown);
+    if (useMarkdown) {
       const range = selection.kind === "assistant" ? selection.sourceAnchor.range : selection.range;
       const markdown = serializeSelectionRangeToMarkdown(range) ?? range.toString().trim();
       if (!markdown || !onQuoteMarkdown?.(markdown)) return false;
