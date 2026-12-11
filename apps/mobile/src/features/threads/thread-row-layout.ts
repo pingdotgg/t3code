@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
-  removeSidebarRowItem,
   resolveSidebarRowLayout,
-  withoutSidebarRowItem,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -35,29 +33,21 @@ function useStoredThreadRowLayout() {
 /** The thread list card layout saved on this device, resolved against mobile's defaults. */
 export function useThreadRowLayout() {
   const stored = useStoredThreadRowLayout();
-  // The thread list does not track terminals, and the project icon belongs to the folder header.
-  return useMemo(
-    () =>
-      withoutSidebarRowItem(
-        removeSidebarRowItem(
-          resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
-          "projectIcon",
-        ),
-        "terminals",
-      ),
-    [stored],
-  );
+  return useMemo(() => resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT), [stored]);
 }
 
 /**
- * A folder row reads the same saved lines as a card. A thread with no branch or pull request
- * leaves their items out, and an empty line folds instead of holding a blank row.
+ * A folder row reads the same saved lines as a card, without the project items the folder header
+ * already shows. A thread with no branch or pull request leaves those items out, and an empty line
+ * folds instead of holding a blank row.
  */
 export function withoutMissingFolderRowItems(
   layout: SidebarRowLayout,
   input: { readonly hasBranch: boolean; readonly hasPullRequest: boolean },
 ): SidebarRowLayout {
   const keep = (token: SidebarRowToken) =>
+    token.id !== "projectIcon" &&
+    token.id !== "projectName" &&
     (token.id !== "branch" || input.hasBranch) &&
     (token.id !== "pullRequest" || input.hasPullRequest);
   const shape = (tokens: ReadonlyArray<SidebarRowToken>) =>
