@@ -715,7 +715,11 @@ describe("PullRequestSyncReactor", () => {
 
       yield* Effect.gen(function* () {
         const reactor = yield* startAndSweep(fixture);
-        assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
+        // This server has not read its open and unsynced links yet, so the first sweep does.
+        assert.deepStrictEqual(
+          (yield* Ref.getAndSet(fixture.summaryCalls, [])).map((call) => call.number).toSorted(),
+          [5, 7],
+        );
 
         const threadId = ThreadId.make("settled");
         const at = DateTime.makeUnsafe(NOW);
@@ -773,6 +777,203 @@ describe("PullRequestSyncReactor", () => {
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect("reads a settled thread's open pull request on the slow cadence until it merges", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const state = yield* Ref.make<PullRequestSummary["state"]>("open");
+      const settled = {
+        settledOverride: "settled",
+        settledAt: "2026-08-21T00:00:00.000Z",
+      } as const;
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("merged", {
+            ...settled,
+            pullRequests: [makeLink(1, { state: "merged", mergedAt: "2026-08-27T00:00:00.000Z" })],
+          }),
+          makeThread("closed", {
+            ...settled,
+            pullRequests: [makeLink(2, { state: "closed", closedAt: NOW })],
+          }),
+          makeThread("queued", { ...settled, pullRequests: [makeLink(3, { state: "open" })] }),
+        ]),
+        summary: (input) =>
+          Ref.get(state).pipe(
+            Effect.map((current) =>
+              makeSummary(input, current === "merged" ? { state: current, mergedAt: NOW } : {}),
+            ),
+          ),
+      });
+      const readNumbers = Effect.map(Ref.getAndSet(fixture.summaryCalls, []), (calls) =>
+        calls.map((call) => call.number),
+      );
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        assert.deepStrictEqual(yield* readNumbers, [3]);
+
+        yield* sweepFor(fixture, reactor, 29);
+        assert.deepStrictEqual(yield* readNumbers, []);
+
+        yield* Ref.set(state, "merged");
+        yield* sweepAgain(fixture, reactor);
+        assert.deepStrictEqual(yield* readNumbers, [3]);
+        const synced = yield* Ref.get(fixture.syncCommands);
+        assert.deepStrictEqual(
+          synced.map((command) => [command.number, command.snapshot.state]),
+          [[3, "merged"]],
+        );
+
+        yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, synced));
+        yield* sweepFor(fixture, reactor, 60);
+        assert.deepStrictEqual(yield* readNumbers, []);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect(
+    "reconciles a settled thread's open PR even when an active thread already holds its merged snapshot",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("active", {
+              pullRequests: [makeLink(9, { state: "merged", mergedAt: NOW })],
+            }),
+            makeThread("settled", {
+              settledOverride: "settled",
+              settledAt: "2026-08-21T00:00:00.000Z",
+              pullRequests: [makeLink(9, { state: "open" })],
+            }),
+          ]),
+          summary: (input) =>
+            Effect.succeed(makeSummary(input, { state: "merged", mergedAt: NOW })),
+        });
+        const readNumbers = Effect.map(Ref.getAndSet(fixture.summaryCalls, []), (calls) =>
+          calls.map((call) => call.number),
+        );
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          assert.deepStrictEqual(yield* readNumbers, [9]);
+          const synced = yield* Ref.get(fixture.syncCommands);
+          assert.deepStrictEqual(
+            synced.map((command) => [command.threadId, command.number, command.snapshot.state]),
+            [[ThreadId.make("settled"), 9, "merged"]],
+          );
+
+          yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, synced));
+          yield* sweepFor(fixture, reactor, 60);
+          assert.deepStrictEqual(yield* readNumbers, []);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect(
+    "persists a settled thread's merged snapshot and avoids hot-looping when stack lookup fails",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("settled", {
+              settledOverride: "settled",
+              settledAt: "2026-08-21T00:00:00.000Z",
+              pullRequests: [makeLink(10, { state: "open" })],
+            }),
+          ]),
+          summary: (input) =>
+            Effect.succeed(makeSummary(input, { state: "merged", mergedAt: NOW })),
+          stack: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "stack",
+                detail: "stack lookup unavailable",
+              }),
+            ),
+        });
+        const readNumbers = Effect.map(Ref.getAndSet(fixture.summaryCalls, []), (calls) =>
+          calls.map((call) => call.number),
+        );
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          assert.deepStrictEqual(yield* readNumbers, [10]);
+          const synced = yield* Ref.get(fixture.syncCommands);
+          assert.deepStrictEqual(
+            synced.map((command) => [command.threadId, command.number, command.snapshot.state]),
+            [[ThreadId.make("settled"), 10, "merged"]],
+          );
+
+          yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, synced));
+          yield* sweepFor(fixture, reactor, 60);
+          assert.deepStrictEqual(yield* readNumbers, []);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect(
+    "defers saving a newly supplied mergedAt on an active thread until stack lookup recovers",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const stackFails = yield* Ref.make(true);
+        const stack: PullRequestStack = {
+          id: "stack-recover",
+          number: 11,
+          url: "https://github.com/owner/repository/stack/11",
+          base: "main",
+          layers: [
+            { number: 11, headBranch: "layer-1", state: "merged" },
+            { number: 12, headBranch: "layer-2", state: "open" },
+          ],
+        };
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("active", {
+              pullRequests: [makeLink(11, { state: "merged", mergedAt: null })],
+            }),
+          ]),
+          summary: (input) =>
+            Effect.succeed(makeSummary(input, { state: "merged", mergedAt: NOW })),
+          stack: () =>
+            Ref.get(stackFails).pipe(
+              Effect.flatMap((fail) =>
+                fail
+                  ? Effect.fail(
+                      new PullRequestOperationError({
+                        operation: "stack",
+                        detail: "temporary stack outage",
+                      }),
+                    )
+                  : Effect.succeed(stack),
+              ),
+            ),
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          assert.deepStrictEqual(yield* Ref.get(fixture.syncCommands), []);
+          assert.deepStrictEqual(yield* Ref.get(fixture.linkCommands), []);
+
+          yield* Ref.set(stackFails, false);
+          yield* sweepAgain(fixture, reactor);
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.linkCommands)).map((command) => command.number),
+            [12],
+          );
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.syncCommands)).map((command) => [
+              command.number,
+              command.snapshot.mergedAt,
+            ]),
+            [[11, NOW]],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect("auto-links missing native stack layers on active threads only", () =>

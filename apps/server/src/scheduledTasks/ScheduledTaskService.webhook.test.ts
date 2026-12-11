@@ -184,6 +184,7 @@ const withService = <A, E>(
               deletedAt: null,
               archivedAt: null,
               settledOverride: null,
+              settledAt: null,
               activeRunId: chat.running ? `run:${threadId}` : null,
               latestRunRequestedAt: now,
               latestRunCompletedAt: chat.running ? null : now,

@@ -118,6 +118,11 @@ const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
+const isThreadArchivedError = Schema.is(
+  ThreadManagementService.ThreadManagementThreadArchivedError,
+);
+const ARCHIVED_THREAD_PAUSED =
+  "Paused because its thread is archived. Unarchive it or pick another destination, then turn the task back on.";
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
@@ -444,6 +449,11 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
 function threadMovedAway(cause: Cause.Cause<unknown>): boolean {
   const failure = Cause.squash(cause);
   return isOrchestratorThreadMovedError(failure) && failure.state === "departed";
+}
+
+/** An archived thread refuses every run until it is unarchived. */
+function threadArchived(cause: Cause.Cause<unknown>): boolean {
+  return isThreadArchivedError(Cause.squash(cause));
 }
 
 function webhookPath(taskId: string, token: string): string {
@@ -1087,7 +1097,10 @@ export const layer = Layer.effect(
         shell.latestRunCompletedAt,
       ].flatMap((moment) => (moment == null ? [] : [DateTime.toEpochMillis(moment)]));
       return Option.some<RunActivity>({
-        closed: shell.archivedAt !== null || shell.settledOverride === "settled",
+        closed:
+          shell.archivedAt !== null ||
+          shell.settledOverride === "settled" ||
+          shell.settledAt !== null,
         running:
           shell.activeRunId !== null ||
           backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []),
@@ -1620,7 +1633,9 @@ export const layer = Layer.effect(
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         const threadId = runSucceeded ? result.value : null;
-        const moved = result._tag === "Failure" && threadMovedAway(result.cause);
+        const archived = result._tag === "Failure" && threadArchived(result.cause);
+        // A thread that moved away or was archived refuses every later run, so the task pauses.
+        const refused = archived || (result._tag === "Failure" && threadMovedAway(result.cause));
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1629,18 +1644,19 @@ export const layer = Layer.effect(
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
-          // A save that pointed the task at another thread mid-run is not refused by this move.
-          const movedOff = moved && scheduleSource.threadId === active.threadId;
+          // A save that pointed the task at another thread mid-run is not refused by this run.
+          const paused = refused && scheduleSource.threadId === active.threadId;
+          const runError = paused && archived ? ARCHIVED_THREAD_PAUSED : lastRunError;
           const completed: ScheduledTask = {
             ...scheduleSource,
-            enabled: scheduleSource.enabled && !movedOff,
+            enabled: scheduleSource.enabled && !paused,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt: movedOff
+            nextRunAt: paused
               ? null
               : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
             lastRunStatus,
-            lastRunError,
+            lastRunError: runError,
             runCount: scheduleSource.runCount + 1,
           };
           if (current === null) return { recorded: completed, written: false };
@@ -1652,9 +1668,9 @@ export const layer = Layer.effect(
             completedAtIso: completed.updatedAt,
             nextRunAtIso: completed.nextRunAt,
             status: lastRunStatus,
-            error: lastRunError,
+            error: runError,
             startedAtIso,
-            disable: movedOff,
+            disable: paused,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });
           let written = false;
