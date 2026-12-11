@@ -113,4 +113,14 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.assistantText).toBe("--force: Skips the check.");
   });
+
+  it("keeps paragraphs inside a definition's details apart", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>",
+    });
+    expect(preview?.assistantText).toBe("Term One. Two.");
+  });
 });

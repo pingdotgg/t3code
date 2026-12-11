@@ -111,6 +111,25 @@ const INLINE_PARENTS = new Set([
   "time",
 ]);
 
+// Blocks stay apart even inside an element whose inline children run together, like paragraphs in a dd.
+const BLOCK_CHILDREN = new Set([
+  "p",
+  "div",
+  "pre",
+  "blockquote",
+  "ul",
+  "ol",
+  "dl",
+  "table",
+  "details",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+
 function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
@@ -136,8 +155,16 @@ function markdownNodeText(node: Nodes): string {
       opening.value = opening.value.slice(alert[0].length);
     }
   }
-  const separator = node.type === "element" && INLINE_PARENTS.has(node.tagName) ? "" : " ";
-  const text = node.children.map(markdownNodeText).join(separator);
+  const text =
+    node.type === "element" && INLINE_PARENTS.has(node.tagName)
+      ? node.children
+          .map((child) =>
+            child.type === "element" && BLOCK_CHILDREN.has(child.tagName)
+              ? ` ${markdownNodeText(child)} `
+              : markdownNodeText(child),
+          )
+          .join("")
+      : node.children.map(markdownNodeText).join(" ");
   // A thread autolink's only text is its URL.
   return node.type === "element" && node.tagName === "a" && parseThreadLinkHref(text) !== null
     ? "a thread"
