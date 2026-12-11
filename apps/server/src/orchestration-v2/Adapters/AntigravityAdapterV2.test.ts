@@ -2034,6 +2034,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       readonly reached: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     };
+    /** Subagent reconciliation pauses here once armed, holding the runtime callback permit. */
+    readonly reconcileGate?: {
+      readonly armed: Ref.Ref<boolean>;
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+      /** Offered each time a prompt or steer is about to queue for that permit. */
+      readonly promptsQueued: Queue.Queue<void>;
+    };
     /** Finalization pauses here between marking the turn finalized and clearing it. */
     readonly finalizeGate?: {
       readonly reached: Deferred.Deferred<void>;
@@ -2075,6 +2083,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
+  let responseSent: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
@@ -2089,6 +2098,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
       terminate = input.onTermination;
+      responseSent = input.onOutgoingResponse;
       return makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
@@ -2175,6 +2185,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
   const finalizeGate = options?.finalizeGate;
+  const reconcileGate = options?.reconcileGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
   const baseFlavor =
     options === undefined
@@ -2196,6 +2207,24 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...(options?.hasPendingReply === undefined
               ? {}
               : { hasPendingReply: () => options.hasPendingReply!() }),
+            ...(reconcileGate === undefined
+              ? {}
+              : {
+                  watchPromptOutcome: () =>
+                    Queue.offer(reconcileGate.promptsQueued, undefined).pipe(
+                      Effect.as(() => Effect.succeed("completed" as const)),
+                    ),
+                  subagentsOutlivingPrompt: () => Effect.succeed([]),
+                  outlivingSubagentsAtWork: () =>
+                    Effect.gen(function* () {
+                      if (yield* Ref.get(reconcileGate.armed)) {
+                        yield* Ref.set(reconcileGate.armed, false);
+                        yield* Deferred.succeed(reconcileGate.reached, undefined);
+                        yield* Deferred.await(reconcileGate.release);
+                      }
+                      return [];
+                    }),
+                }),
             ...(finalizeGate === undefined
               ? {}
               : {
@@ -2359,6 +2388,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         : requestPermission(...args),
     cancels: () => cancels,
     prompts,
+    /** The transport wrote the answer to this agent request. */
+    responseSent: (requestId: string) =>
+      Effect.suspend(() => responseSent?.(requestId) ?? Effect.die("no response hook")),
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
     runtimeDies: Effect.suspend(
       () =>
@@ -3044,6 +3076,116 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ["message-steer-2", "pending"],
         ],
       );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Reading a long parent inbox holds the permit that auto-approved answers and steers share.
+  // agy refuses a steer that reaches it while a permission it asked for is unanswered.
+  it.effect("sends a steer after the answer to a permission that reconciliation delayed", () =>
+    Effect.gen(function* () {
+      const reconcileGate = {
+        armed: yield* Ref.make(false),
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+        promptsQueued: yield* Queue.unbounded<void>(),
+      };
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.28", holdsFirstPrompt: true },
+        { reconcileGate },
+      );
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* Queue.take(reconcileGate.promptsQueued);
+
+      yield* Ref.set(reconcileGate.armed, true);
+      yield* opened.send(opened.usage).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(reconcileGate.reached);
+      const requestPermission = (toolCallId: string, requestId: string) =>
+        opened
+          .requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: { toolCallId, kind: "read", title: "read notes.txt", status: "pending" },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId, method: "session/request_permission" },
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+      // One permission is waiting when the steer is submitted, one arrives behind the steer.
+      const earlier = yield* requestPermission("call_read_1", "permission-1");
+      const steer = yield* opened.session
+        .steerTurn(steerInput(opened, providerTurnId, "message-steer-ordered"))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.take(reconcileGate.promptsQueued);
+      const later = yield* requestPermission("call_read_2", "permission-2");
+      assert.lengthOf(opened.prompts, 1);
+
+      yield* Deferred.succeed(reconcileGate.release, undefined);
+      const allowed = { outcome: { outcome: "selected", optionId: "allow" } };
+      assert.deepEqual(yield* Fiber.join(earlier), allowed);
+      assert.deepEqual(yield* Fiber.join(later), allowed);
+      assert.lengthOf(opened.prompts, 1, "the steer waits for the permission answers to be sent");
+      yield* opened.responseSent("permission-1");
+      yield* opened.responseSent("permission-2");
+      yield* Fiber.join(steer);
+      assert.lengthOf(opened.prompts, 2);
+      assert.isFalse(
+        (yield* Queue.clear(opened.events)).some((event) => event.type === "turn.terminal"),
+        "the steered turn is still open",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("sends a steer at once while an approval card waits for the user", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.28", holdsFirstPrompt: true },
+        { runtimeMode: "approval-required" },
+      );
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* opened
+        .requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "call_edit",
+              kind: "edit",
+              title: "edit notes.txt",
+              status: "pending",
+            },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          },
+          { requestId: "permission-card", method: "session/request_permission" },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* opened.until((event) => event.type === "runtime_request.updated");
+      yield* opened.session.steerTurn(steerInput(opened, providerTurnId, "message-steer-card"));
+      assert.lengthOf(opened.prompts, 2);
     }).pipe(Effect.provide(layerSession)),
   );
 

@@ -3168,6 +3168,53 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           >(),
         );
         const pendingRuntimeRequests = yield* Ref.make(new Map<string, PendingRuntimeRequest>());
+        // Permission requests the agent still waits on and no person has been asked about,
+        // from arrival until the answer is on the transport. An agent can refuse a steer
+        // while one is open, so a steer goes out after them.
+        const unansweredAutoPermissions = new Map<string, Deferred.Deferred<void>>();
+        const autoPermissionSettled = (transportRequestId: string) =>
+          Effect.suspend(() => {
+            const answered = unansweredAutoPermissions.get(transportRequestId);
+            if (answered === undefined) return Effect.void;
+            unansweredAutoPermissions.delete(transportRequestId);
+            return Deferred.succeed(answered, undefined).pipe(Effect.asVoid);
+          });
+        const trackingAutoPermission =
+          (transportRequestId: string) =>
+          <A, E, R>(handle: Effect.Effect<A, E, R>) =>
+            Effect.suspend(() => {
+              unansweredAutoPermissions.set(transportRequestId, Deferred.makeUnsafe<void>());
+              return handle.pipe(
+                Effect.ensuring(
+                  Effect.gen(function* () {
+                    const sending = unansweredAutoPermissions.has(transportRequestId)
+                      ? (yield* Ref.get(nativeResponseAcknowledgements)).get(transportRequestId)
+                      : undefined;
+                    if (sending === undefined) {
+                      return yield* autoPermissionSettled(transportRequestId);
+                    }
+                    yield* Deferred.await(sending.acknowledgement).pipe(
+                      Effect.exit,
+                      Effect.andThen(autoPermissionSettled(transportRequestId)),
+                      Effect.forkIn(sessionScope),
+                    );
+                  }),
+                ),
+              );
+            });
+        const awaitAutoPermissionAnswers = (context: ActiveAcpTurn) =>
+          Effect.suspend(() => {
+            const unanswered = [...unansweredAutoPermissions.values()];
+            return unanswered.length === 0
+              ? Effect.void
+              : Effect.raceFirst(
+                  Effect.forEach(unanswered, (answered) => Deferred.await(answered), {
+                    concurrency: "unbounded",
+                    discard: true,
+                  }),
+                  Deferred.await(context.completed),
+                ).pipe(Effect.asVoid);
+          });
         const emitNativeResponseLifecycle =
           options.testHooks?.onNativeResponseLifecycle ?? (() => Effect.void);
         const nextElicitationOrdinal = yield* Ref.make(0);
@@ -9343,6 +9390,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   handlerGeneration,
                   (context) =>
                     applySteerBoundaryPermissionRequest(context, params).pipe(
+                      Effect.andThen(autoPermissionSettled(transportRequestId)),
                       Effect.as({
                         nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
                         nativeMethod: "session/request_permission",
@@ -9447,6 +9495,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (Option.isNone(admitted)) {
                 return yield* Effect.never;
               }
+              if (admitted.value._tag === "Pending") {
+                yield* autoPermissionSettled(transportRequestId);
+              }
               if (admitted.value._tag === "Immediate") {
                 const response = admitted.value.response;
                 const checked = yield* runRuntimeCallbackAtGeneration(
@@ -9527,6 +9578,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
               ),
               holdingAgentRequest(handlerGeneration),
+              trackingAutoPermission(requestContext.requestId),
             ),
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
@@ -12508,6 +12560,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
+                    yield* awaitAutoPermissionAnswers(context);
                     if (trackedSteer === undefined) {
                       return yield* runtime.prompt(payload, {
                         dispatched,
