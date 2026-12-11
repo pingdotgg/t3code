@@ -875,7 +875,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func showSaveOptions() {
         guard let navigationController, navigationController.topViewController === self else { return }
-        let page = SettingsList(style: .plain)
+        let page = SettingsList(style: .insetGrouped)
         page.title = title
         page.sections = [saveOptions(on: page)]
         navigationController.pushViewController(page, animated: true)

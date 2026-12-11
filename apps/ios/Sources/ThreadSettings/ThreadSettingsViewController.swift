@@ -22,7 +22,7 @@ final class ThreadSettingsViewController: SettingsList {
         self.supportsAutoSettle = supportsAutoSettle
         preferences = ThreadPreferences(thread)
         knownTags = preferences.tags
-        super.init(style: .plain)
+        super.init(style: .insetGrouped)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -131,7 +131,7 @@ final class ThreadSettingsViewController: SettingsList {
     }
 
     private func showTools() {
-        let pane = SettingsPane(style: .plain)
+        let pane = SettingsPane(style: .insetGrouped)
         pane.title = String(localized: "Tools")
         let search = UISearchController(searchResultsController: nil)
         search.obscuresBackgroundDuringPresentation = false
