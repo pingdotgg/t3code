@@ -12,6 +12,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -20,6 +21,7 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
+const SIGN_IN_STATUS_WAIT = "3 seconds";
 
 export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
@@ -119,6 +121,23 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
 
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
+
+  /**
+   * Whether an HTTP server T3 holds no grant for needs one: it names an OAuth client, or it has no
+   * headers of its own and offers an OAuth sign-in (a dynamic registration server names none).
+   */
+  const awaitsSignIn = (server: ResolvedMcpServer) =>
+    server.transport.type !== "http"
+      ? Effect.succeed(false)
+      : server.transport.oauth !== undefined
+        ? Effect.succeed(true)
+        : server.transport.headers.length > 0
+          ? Effect.succeed(false)
+          : oauth.status(server).pipe(
+              // Session start waits on this; too slow to answer leaves the server as it was.
+              Effect.timeoutOption(SIGN_IN_STATUS_WAIT),
+              Effect.map((status) => Option.getOrUndefined(status) === "signedOut"),
+            );
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
@@ -159,6 +178,7 @@ const make = Effect.gen(function* () {
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];
+    const unsigned: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
       if (upstream === undefined) {
@@ -167,6 +187,7 @@ const make = Effect.gen(function* () {
       }
       candidates.set(server.name, upstream);
       if (!(yield* oauth.holdsToken(server))) {
+        unsigned.push(server);
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
@@ -200,7 +221,13 @@ const make = Effect.gen(function* () {
       };
       yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
     }
-    return agentTools(servers, input.tools.disabledSkills);
+    const awaitingSignIn = yield* Effect.filter(unsigned, awaitsSignIn, {
+      concurrency: "unbounded",
+    });
+    const tools = agentTools(servers, input.tools.disabledSkills);
+    return awaitingSignIn.length === 0
+      ? tools
+      : { ...tools, awaitingSignIn: awaitingSignIn.map((server) => server.name) };
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (

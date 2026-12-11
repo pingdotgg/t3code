@@ -1305,14 +1305,22 @@ export function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
-  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
-  // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
-  // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
-  // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
-  const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
+  // ACP can't hand an agent an OAuth client or sign-in, so a server that needs one only refuses
+  // it, and some agents then fail session/new. Once T3 signs in, the gateway routes it.
+  const awaitingSignIn = new Set(session.tools?.awaitingSignIn);
+  const sourceServers = (session.tools?.servers ?? []).filter(
+    (server) =>
+      server.transport.type !== "http" ||
+      isRouted(server) ||
+      (server.transport.oauth === undefined && !awaitingSignIn.has(server.name)),
+  );
+  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
+  // gets only that list, so the user's servers would otherwise be lost.
+  const userServers = acpUserMcpServers(sourceServers, resolveCommand);
+  // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
+  // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
     ...acpUserMcpServers(
       sourceServers.filter((server) => !isRouted(server)),

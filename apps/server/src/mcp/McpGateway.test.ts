@@ -425,6 +425,8 @@ it.live("points every agent at the gateway while Labs is on", () =>
       // Servers T3 holds no sign-in for keep their own; stdio servers stay direct.
       const docs = tools.servers.find((server) => server.name === "docs")?.transport;
       assert.strictEqual(docs?.type === "http" ? docs.url : undefined, `${upstream.base}/mcp`);
+      // It names no client, but offers an OAuth sign-in: agents learn it waits on one.
+      assert.deepStrictEqual(tools.awaitingSignIn, ["docs"]);
       assert.strictEqual(
         tools.servers.find((server) => server.name === "files")?.transport.type,
         "stdio",
