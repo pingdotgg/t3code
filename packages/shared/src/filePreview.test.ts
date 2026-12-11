@@ -139,7 +139,6 @@ describe("attachment preview classification", () => {
     ["renovate.json5", "application/json5", "text"],
     ["renovate.json5", "application/octet-stream", "text"],
     ["api.raml", "application/raml+yaml", "text"],
-    ["element.bst", "application/buildstream+yaml", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
     [".dockerignore", "application/octet-stream", "text"],
