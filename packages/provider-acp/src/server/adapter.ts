@@ -2155,6 +2155,11 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
+  /** Outcome of the latest prompt that settled while superseded, kept for a refused steer. */
+  supersededPromptSettle: {
+    readonly sequence: number;
+    readonly settle: Effect.Effect<void>;
+  } | null;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
@@ -11518,6 +11523,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            /** A steer into a still-open prompt: if the agent refuses it, that prompt keeps the turn. */
+            readonly onSteerRefused?: Effect.Effect<void> | undefined;
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
@@ -11529,6 +11536,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ) {
               context.appContextOffered = settle.appContext.before;
             }
+          };
+          const parkSupersededSettle = (settleTurn: Effect.Effect<void>) => {
+            if ((context.supersededPromptSettle?.sequence ?? 0) > sequence) return;
+            context.supersededPromptSettle = { sequence, settle: settleTurn };
           };
           return prompt(superseded).pipe(
             // Settle the wire before the completion callback's permit so a settled-soft
@@ -11602,216 +11613,250 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   } else {
                     rollbackOfferedAppContext();
                   }
-                  if (context.finalized || followsAgentWorkState || superseded()) return;
-                  yield* cancelUnsettledReplyVerification(context);
-                  // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
-                  const outcome =
-                    settle.checkPromptOutcome === undefined ||
-                    context.interrupted ||
-                    result.stopReason === "error" ||
-                    result.stopReason === "cancelled"
-                      ? undefined
-                      : yield* settle.checkPromptOutcome(result);
-                  const hiddenFailure = outcome === "completed" ? undefined : outcome;
-                  const resumeWith = hiddenFailure?.resumeWith;
-                  if (
-                    hiddenFailure !== undefined &&
-                    resumeWith !== undefined &&
-                    steersWithPrompt &&
-                    !context.outcomeResumed
-                  ) {
-                    context.outcomeResumed = true;
-                    yield* reportProviderRetry({
-                      sessionId: context.nativeThreadId,
-                      failure: hiddenFailure.failure,
-                    });
-                    yield* steerWithPrompt(
-                      {
-                        threadId: context.input.threadId,
-                        runId: context.input.runId,
-                        providerThread: context.input.providerThread,
-                        providerTurnId: context.providerTurnId,
-                        message: { ...context.input.message, text: resumeWith, attachments: [] },
-                      },
-                      false,
-                    ).pipe(
-                      Effect.catchCause(() =>
-                        runRuntimeCallbackAtGeneration(
-                          settle.generation,
-                          Effect.gen(function* () {
-                            if (context.finalized || context.interrupted) return;
-                            yield* requireRuntimeRestart;
-                            yield* terminalizeOpenForegroundTools(context, "failed");
-                            yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
-                              childTurnsContinue: hasSurvivingBackgroundWork(context),
-                              threadDisposition: hiddenFailure.threadDisposition,
-                            });
-                          }),
+                  if (context.finalized || followsAgentWorkState) return;
+                  const settleTurn = Effect.gen(function* () {
+                    yield* cancelUnsettledReplyVerification(context);
+                    // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
+                    const outcome =
+                      settle.checkPromptOutcome === undefined ||
+                      context.interrupted ||
+                      result.stopReason === "error" ||
+                      result.stopReason === "cancelled"
+                        ? undefined
+                        : yield* settle.checkPromptOutcome(result);
+                    const hiddenFailure = outcome === "completed" ? undefined : outcome;
+                    const resumeWith = hiddenFailure?.resumeWith;
+                    if (
+                      hiddenFailure !== undefined &&
+                      resumeWith !== undefined &&
+                      steersWithPrompt &&
+                      !context.outcomeResumed
+                    ) {
+                      context.outcomeResumed = true;
+                      yield* reportProviderRetry({
+                        sessionId: context.nativeThreadId,
+                        failure: hiddenFailure.failure,
+                      });
+                      yield* steerWithPrompt(
+                        {
+                          threadId: context.input.threadId,
+                          runId: context.input.runId,
+                          providerThread: context.input.providerThread,
+                          providerTurnId: context.providerTurnId,
+                          message: { ...context.input.message, text: resumeWith, attachments: [] },
+                        },
+                        false,
+                      ).pipe(
+                        Effect.catchCause(() =>
+                          runRuntimeCallbackAtGeneration(
+                            settle.generation,
+                            Effect.gen(function* () {
+                              if (context.finalized || context.interrupted) return;
+                              yield* requireRuntimeRestart;
+                              yield* terminalizeOpenForegroundTools(context, "failed");
+                              yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
+                                childTurnsContinue: hasSurvivingBackgroundWork(context),
+                                threadDisposition: hiddenFailure.threadDisposition,
+                              });
+                            }),
+                          ),
                         ),
-                      ),
-                      Effect.forkIn(sessionScope),
-                    );
-                    return;
-                  }
-                  if (hiddenFailure !== undefined) {
-                    yield* requireRuntimeRestart;
-                  }
-                  const failure =
-                    hiddenFailure?.failure ??
-                    (context.interrupted
-                      ? undefined
-                      : stopReasonFailure(result.stopReason, result.error));
-                  const status =
-                    failure !== undefined
-                      ? "failed"
-                      : result.stopReason === "cancelled"
-                        ? context.interrupted
-                          ? "interrupted"
-                          : "cancelled"
-                        : "completed";
-                  if (defersFinalizeForBackgroundWork && !context.interrupted) {
-                    context.promptSettled = true;
-                    context.promptSettledStatus = status;
-                    for (const [taskId, completion] of context.backgroundCommands) {
-                      if (completion === null) continue;
-                      yield* finishRegisteredBackgroundTool({ taskId, ...completion });
+                        Effect.forkIn(sessionScope),
+                      );
+                      return;
                     }
-                  }
-                  if (failure !== undefined) {
-                    yield* terminalizeOpenForegroundTools(context, "failed");
-                    // Unlike an RPC failure, the agent survives an idle error, so its
-                    // background tools and subagents keep reporting to this run.
-                    yield* finalizeTurn(context, "failed", failure, {
-                      childTurnsContinue: hasSurvivingBackgroundWork(context),
-                      ...(hiddenFailure === undefined
-                        ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
-                    });
-                    return;
-                  }
-                  yield* reconcileOutlivingSubagents(context);
-                  if (context.finalized) return;
-                  const deferredBackgroundWork =
-                    defersFinalizeForBackgroundWork &&
-                    !context.interrupted &&
-                    hasDeferredBackgroundWork(context);
-                  const pendingReply =
-                    !deferredBackgroundWork &&
-                    defersFinalizeForBackgroundWork &&
-                    status === "completed" &&
-                    !context.interrupted &&
-                    flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
-                      : false;
-                  const pendingSteerReply =
-                    !pendingReply &&
-                    deferredBackgroundWork &&
-                    status === "completed" &&
-                    !context.interrupted &&
-                    context.pendingPromptSteers.length > 0 &&
-                    flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
-                      : false;
-                  if (context.finalized) return;
-                  if (deferredBackgroundWork || pendingReply) {
-                    if (!pendingReply && !pendingSteerReply) {
-                      yield* settlePendingPromptSteers(context, status);
+                    if (hiddenFailure !== undefined) {
+                      yield* requireRuntimeRestart;
                     }
-                    yield* closeTextStreams(context);
-                    yield* schedulePostSettleHoldExpiry(context);
-                    if (pendingReply || pendingSteerReply) {
-                      context.replyOpen = true;
-                      context.steerBoundary?.onReplyResumed?.();
-                      if (pendingReply) yield* scheduleDeferredFinalize(context);
+                    const failure =
+                      hiddenFailure?.failure ??
+                      (context.interrupted
+                        ? undefined
+                        : stopReasonFailure(result.stopReason, result.error));
+                    const status =
+                      failure !== undefined
+                        ? "failed"
+                        : result.stopReason === "cancelled"
+                          ? context.interrupted
+                            ? "interrupted"
+                            : "cancelled"
+                          : "completed";
+                    if (defersFinalizeForBackgroundWork && !context.interrupted) {
+                      context.promptSettled = true;
+                      context.promptSettledStatus = status;
+                      for (const [taskId, completion] of context.backgroundCommands) {
+                        if (completion === null) continue;
+                        yield* finishRegisteredBackgroundTool({ taskId, ...completion });
+                      }
                     }
-                    yield* (
-                      options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void
-                    );
-                    return;
-                  }
-                  if (status === "cancelled") {
-                    // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
-                    context.promptSettled = true;
-                    context.promptSettledStatus = status;
-                    const generation = context.backgroundFinalizeGeneration;
-                    yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
-                      Effect.andThen(
-                        Effect.suspend(() =>
-                          context.finalized || context.backgroundFinalizeGeneration !== generation
-                            ? Effect.void
-                            : finalizeTurn(context, status),
+                    if (failure !== undefined) {
+                      yield* terminalizeOpenForegroundTools(context, "failed");
+                      // Unlike an RPC failure, the agent survives an idle error, so its
+                      // background tools and subagents keep reporting to this run.
+                      yield* finalizeTurn(context, "failed", failure, {
+                        childTurnsContinue: hasSurvivingBackgroundWork(context),
+                        ...(hiddenFailure === undefined
+                          ? {}
+                          : { threadDisposition: hiddenFailure.threadDisposition }),
+                      });
+                      return;
+                    }
+                    yield* reconcileOutlivingSubagents(context);
+                    if (context.finalized) return;
+                    const deferredBackgroundWork =
+                      defersFinalizeForBackgroundWork &&
+                      !context.interrupted &&
+                      hasDeferredBackgroundWork(context);
+                    const pendingReply =
+                      !deferredBackgroundWork &&
+                      defersFinalizeForBackgroundWork &&
+                      status === "completed" &&
+                      !context.interrupted &&
+                      flavor.hasPendingReply !== undefined
+                        ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                        : false;
+                    const pendingSteerReply =
+                      !pendingReply &&
+                      deferredBackgroundWork &&
+                      status === "completed" &&
+                      !context.interrupted &&
+                      context.pendingPromptSteers.length > 0 &&
+                      flavor.hasPendingReply !== undefined
+                        ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                        : false;
+                    if (context.finalized) return;
+                    if (deferredBackgroundWork || pendingReply) {
+                      if (!pendingReply && !pendingSteerReply) {
+                        yield* settlePendingPromptSteers(context, status);
+                      }
+                      yield* closeTextStreams(context);
+                      yield* schedulePostSettleHoldExpiry(context);
+                      if (pendingReply || pendingSteerReply) {
+                        context.replyOpen = true;
+                        context.steerBoundary?.onReplyResumed?.();
+                        if (pendingReply) yield* scheduleDeferredFinalize(context);
+                      }
+                      yield* (
+                        options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void
+                      );
+                      return;
+                    }
+                    if (status === "cancelled") {
+                      // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
+                      context.promptSettled = true;
+                      context.promptSettledStatus = status;
+                      const generation = context.backgroundFinalizeGeneration;
+                      yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
+                        Effect.andThen(
+                          Effect.suspend(() =>
+                            context.finalized || context.backgroundFinalizeGeneration !== generation
+                              ? Effect.void
+                              : finalizeTurn(context, status),
+                          ),
                         ),
-                      ),
-                      Effect.forkIn(sessionScope),
-                      Effect.asVoid,
+                        Effect.forkIn(sessionScope),
+                        Effect.asVoid,
+                      );
+                      return;
+                    }
+                    yield* finalizeTurn(context, status);
+                  });
+                  if (superseded()) {
+                    parkSupersededSettle(
+                      Effect.gen(function* () {
+                        if (context.finalized) return;
+                        yield* Deferred.succeed(context.promptWireSettled, undefined);
+                        yield* settleTurn;
+                      }),
                     );
                     return;
                   }
-                  yield* finalizeTurn(context, status);
+                  yield* settleTurn;
                 }),
               ).pipe(
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
                 Effect.asVoid,
               ),
             ),
-            Effect.catchCause((cause) =>
-              runRuntimeCallbackAtGeneration(
-                settle.generation,
-                Effect.gen(function* () {
-                  rollbackOfferedAppContext();
-                  if (context.finalized || superseded()) return;
-                  const error = Cause.findError(cause);
-                  // Native close rejects prompts cancelled before insertion with -32800.
-                  const interrupted =
-                    context.interrupted ||
-                    (pendingStopCloseTurn === context &&
-                      Result.isSuccess(error) &&
-                      error.success._tag === "AcpRequestError" &&
-                      error.success.code === -32800);
-                  const failure = Cause.squash(cause);
-                  // A resumed prompt stands in for an outcome failure, which always restarts.
-                  if (
-                    !interrupted &&
-                    (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
-                    yield* requireRuntimeRestart;
+            Effect.catchCause((cause) => {
+              const settleFailure: Effect.Effect<void> = Effect.gen(function* () {
+                rollbackOfferedAppContext();
+                if (context.finalized) return;
+                if (superseded()) {
+                  parkSupersededSettle(settleFailure);
+                  return;
+                }
+                const error = Cause.findError(cause);
+                // An agent that answered with an error may still finish tools it started,
+                // never pending ones; any other failure means its process or pipe is gone.
+                const agentAnswered =
+                  Result.isSuccess(error) && error.success._tag === "AcpRequestError";
+                // The agent refused a steer into a prompt it still runs. That prompt keeps the
+                // turn and settles it, now or with the outcome it already returned.
+                if (settle.onSteerRefused !== undefined && agentAnswered && !context.interrupted) {
+                  context.promptSequence = sequence - 1;
+                  const steered = context.supersededPromptSettle;
+                  context.supersededPromptSettle = null;
+                  yield* settle.onSteerRefused;
+                  yield* Effect.logWarning("orchestration-v2.acp-steer-refused", {
+                    driver,
+                    providerSessionId: input.providerSessionId,
+                    providerThreadId: context.input.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    cause,
+                  });
+                  if (steered?.sequence === sequence - 1) yield* steered.settle;
+                  return;
+                }
+                // Native close rejects prompts cancelled before insertion with -32800.
+                const interrupted =
+                  context.interrupted ||
+                  (pendingStopCloseTurn === context &&
+                    Result.isSuccess(error) &&
+                    error.success._tag === "AcpRequestError" &&
+                    error.success.code === -32800);
+                const failure = Cause.squash(cause);
+                // A resumed prompt stands in for an outcome failure, which always restarts.
+                if (
+                  !interrupted &&
+                  (context.outcomeResumed ||
+                    flavor.restartRuntimeAfterPromptError?.(failure) === true)
+                ) {
+                  yield* requireRuntimeRestart;
+                }
+                if (!interrupted) {
+                  yield* terminalizeOpenForegroundTools(context, "failed", {
+                    unstartedOnly: agentAnswered,
+                  });
+                  if (!agentAnswered) {
+                    yield* terminalizeOpenSubagents(context, "failed");
+                    yield* clearTerminatedBackgroundWork();
                   }
-                  // An agent that answered with an error may still finish tools it started,
-                  // never pending ones; any other failure means its process or pipe is gone.
-                  const agentAnswered =
-                    Result.isSuccess(error) && error.success._tag === "AcpRequestError";
-                  if (!interrupted) {
-                    yield* terminalizeOpenForegroundTools(context, "failed", {
-                      unstartedOnly: agentAnswered,
-                    });
-                    if (!agentAnswered) {
-                      yield* terminalizeOpenSubagents(context, "failed");
-                      yield* clearTerminatedBackgroundWork();
-                    }
-                  }
-                  yield* finalizeTurn(
-                    context,
-                    interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
-                      makeProviderFailure({
-                        cause: failure,
-                        class: "provider_error",
-                      }),
-                  ).pipe(
-                    Effect.andThen(
-                      Effect.logWarning("orchestration-v2.acp-prompt-failed", {
-                        driver,
-                        providerSessionId: input.providerSessionId,
-                        providerThreadId: context.input.providerThread.id,
-                        providerTurnId: context.providerTurnId,
-                        cause,
-                      }),
-                    ),
-                  );
-                }),
-              ).pipe(Effect.asVoid),
-            ),
+                }
+                yield* finalizeTurn(
+                  context,
+                  interrupted ? "interrupted" : "failed",
+                  flavor.promptFailure?.(failure) ??
+                    makeProviderFailure({
+                      cause: failure,
+                      class: "provider_error",
+                    }),
+                ).pipe(
+                  Effect.andThen(
+                    Effect.logWarning("orchestration-v2.acp-prompt-failed", {
+                      driver,
+                      providerSessionId: input.providerSessionId,
+                      providerThreadId: context.input.providerThread.id,
+                      providerTurnId: context.providerTurnId,
+                      cause,
+                    }),
+                  ),
+                );
+              });
+              return runRuntimeCallbackAtGeneration(settle.generation, settleFailure).pipe(
+                Effect.asVoid,
+              );
+            }),
           );
         };
 
@@ -12049,6 +12094,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
+              supersededPromptSettle: null,
               outcomeResumed: false,
               promptSentAt: null,
               promptStarted,
@@ -12452,6 +12498,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // Once the open prompt has settled, the steer goes out as a plain prompt.
                   const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
                   const trackedSteer = pendingSteer;
+                  const returnSteerToPending = Effect.gen(function* () {
+                    if (context.finalized) return;
+                    if (trackedSteer !== undefined) {
+                      const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+                      if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                      if (yield* Deferred.isDone(trackedSteer.dispatched)) {
+                        if (trackedSteer.released) {
+                          trackedSteer.released = false;
+                          trackedSteer.pendingEmitted = false;
+                        }
+                        yield* emitPendingSteer(context, trackedSteer);
+                      }
+                    } else if (yield* Deferred.isDone(dispatched)) {
+                      yield* emitSteerStatus(context, turnInput.message.messageId, "pending");
+                    }
+                  });
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
@@ -12532,29 +12594,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ).pipe(
                         Effect.tapError(() =>
                           trackSteer && context.steerBoundary !== undefined && superseded()
-                            ? runRuntimeCallbackAtGeneration(
-                                generation,
-                                Effect.gen(function* () {
-                                  if (context.finalized) return;
-                                  if (trackedSteer !== undefined) {
-                                    const idx = context.pendingPromptSteers.indexOf(trackedSteer);
-                                    if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
-                                    if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                                      if (trackedSteer.released) {
-                                        trackedSteer.released = false;
-                                        trackedSteer.pendingEmitted = false;
-                                      }
-                                      yield* emitPendingSteer(context, trackedSteer);
-                                    }
-                                  } else if (yield* Deferred.isDone(dispatched)) {
-                                    yield* emitSteerStatus(
-                                      context,
-                                      turnInput.message.messageId,
-                                      "pending",
-                                    );
-                                  }
-                                }),
-                              )
+                            ? runRuntimeCallbackAtGeneration(generation, returnSteerToPending)
                             : Effect.void,
                         ),
                       ),
@@ -12564,6 +12604,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
+                      // Orchestration sends a steer still pending when the run ends as a follow-up.
+                      onSteerRefused:
+                        trackSteer && !previousPromptSettled && !wasPromptSettled
+                          ? returnSteerToPending
+                          : undefined,
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
