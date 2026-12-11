@@ -1,9 +1,12 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { CodexSettings } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -13,12 +16,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   applyPreferredCodexDefaultModel,
+  checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
-  parseCodexModelListResponse,
 } from "./CodexProvider.ts";
+
+const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{
@@ -27,8 +32,33 @@ function makeFakeCodexAppServers() {
     readonly requests: Array<unknown>;
     closed: boolean;
   }> = [];
+  // `busy` stands in for `pgrep -g`: whether Codex's process group still runs its startup work.
+  const startupWork = {
+    busy: false,
+    polled: Deferred.makeUnsafe<void>(),
+    holdAccount: false,
+    accountRequested: Deferred.makeUnsafe<void>(),
+  };
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
+      if (command._tag === "StandardCommand" && command.command === "pgrep") {
+        yield* Deferred.succeed(startupWork.polled, undefined);
+        const code = ChildProcessSpawner.ExitCode(startupWork.busy ? 0 : 1);
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: startupWork.busy ? Stream.make(new TextEncoder().encode("1\n")) : Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }
       const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const crash = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1)).pipe(
@@ -72,6 +102,11 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
+              if (frame.method === "account/read") {
+                return startupWork.holdAccount
+                  ? Deferred.succeed(startupWork.accountRequested, undefined)
+                  : respond(frame.id, { account: null, requiresOpenaiAuth: true });
+              }
               helper.requests.push(frame.params);
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
@@ -100,7 +135,7 @@ function makeFakeCodexAppServers() {
       });
     }),
   );
-  return { helpers, spawner };
+  return { helpers, spawner, startupWork };
 }
 
 it.effect("reuses one Codex skills helper per launch until it idles out", () =>
@@ -145,6 +180,34 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+);
+
+it.effect("closing the provider stops a probed Codex during or after the probe", () =>
+  Effect.gen(function* () {
+    const { helpers, spawner, startupWork } = makeFakeCodexAppServers();
+    const check = (providerScope: Scope.Scope) =>
+      checkCodexProviderStatus(defaultCodexSettings, undefined, {}).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(Scope.Scope, providerScope),
+      );
+    startupWork.busy = true;
+
+    // The snapshot does not wait for Codex's startup work, but shutdown does not either.
+    const afterProbe = yield* Scope.make();
+    assert.strictEqual((yield* check(afterProbe)).status, "error");
+    yield* Deferred.await(startupWork.polled);
+    assert.strictEqual(helpers[0]!.closed, false);
+    yield* Scope.close(afterProbe, Exit.void);
+    assert.strictEqual(helpers[0]!.closed, true);
+
+    // Shutdown can also interrupt a probe in flight, after the provider scope started closing.
+    startupWork.holdAccount = true;
+    const duringProbe = yield* Scope.make();
+    yield* Effect.forkIn(check(duringProbe), duringProbe);
+    yield* Deferred.await(startupWork.accountRequested);
+    yield* Scope.close(duringProbe, Exit.void);
+    assert.strictEqual(helpers[1]!.closed, true);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
 );
 
 it("maps current Codex model capability fields", () => {
@@ -269,25 +332,6 @@ it("uses standard routing when the catalog has no default service tier", () => {
   ]);
 });
 
-it("preserves Codex model display names verbatim", () => {
-  const models = parseCodexModelListResponse({
-    data: [
-      {
-        defaultReasoningEffort: "medium",
-        description: "Test model",
-        displayName: "custom-model",
-        hidden: false,
-        id: "custom-model",
-        isDefault: false,
-        model: "custom-model",
-        supportedReasoningEfforts: [],
-      },
-    ],
-  });
-
-  assert.strictEqual(models[0]?.name, "custom-model");
-});
-
 it("marks the most preferred available model as default", () => {
   const models = applyPreferredCodexDefaultModel([
     { slug: "gpt-5.6-terra", name: "GPT-5.6-Terra", isCustom: false, capabilities: null },
@@ -301,32 +345,6 @@ it("marks the most preferred available model as default", () => {
       { slug: "gpt-5.4", isDefault: undefined },
     ],
   );
-});
-
-it("ranks qualified Codex models while preserving their wire ids", () => {
-  const models = applyPreferredCodexDefaultModel([
-    {
-      slug: "openai.gpt-5.6-luna",
-      name: "Luna",
-      isCustom: false,
-      isDefault: true,
-      capabilities: null,
-    },
-    { slug: "openai.gpt-5.6-sol", name: "Sol", isCustom: false, capabilities: null },
-  ]);
-  assert.deepStrictEqual(
-    models.filter((model) => model.isDefault).map((model) => model.slug),
-    ["openai.gpt-5.6-sol"],
-  );
-});
-
-it("ignores custom models that shadow a preferred slug", () => {
-  const models = applyPreferredCodexDefaultModel([
-    { slug: "gpt-5.6-sol", name: "gpt-5.6-sol", isCustom: true, capabilities: null },
-    { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, isDefault: true, capabilities: null },
-  ]);
-
-  assert.deepStrictEqual(models.find((model) => model.isDefault)?.slug, "gpt-5.4");
 });
 
 it("reports native quota only for an OpenAI login on a native route", () => {

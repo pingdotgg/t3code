@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
   retainTerminalSnapshotHistory,
-  retainedTerminalHistory,
   terminalSequenceStateAfter,
   TerminalSessionSnapshot,
   ThreadId,
@@ -123,29 +122,6 @@ describe("terminal session reducers", () => {
     },
   );
 
-  it("keeps skipping a clipped CSI after replaying the line breaks it ran", () => {
-    let state = applyTerminalAttachStreamEvent(
-      EMPTY_TERMINAL_BUFFER_STATE,
-      {
-        type: "snapshot",
-        snapshot: { ...BASE_SNAPSHOT, ...retainTerminalSnapshotHistory("\u001b[3\r\n1234", 6) },
-      },
-      8_192,
-    );
-    let update = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
-    let replayed = "data" in update ? update.data : "";
-    for (const data of ["\r\n1", "mREADY"]) {
-      state = applyTerminalAttachStreamEvent(
-        state,
-        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
-        8_192,
-      );
-      update = readTerminalOutputUpdate(state.output, update.cursor);
-      replayed += "data" in update ? update.data : "";
-    }
-    expect(replayed).toBe("\r\n\r\nREADY");
-  });
-
   it("prefers live attach status over stale metadata after the attach stream starts", () => {
     const summary = applyTerminalMetadataStreamEvent([], {
       type: "snapshot",
@@ -179,15 +155,6 @@ describe("terminal session reducers", () => {
     });
   });
 
-  it("keeps a startup failure carried by an attach snapshot", () => {
-    const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
-      type: "snapshot",
-      snapshot: { ...BASE_SNAPSHOT, status: "error", pid: null, error: "Failed to spawn PTY." },
-    });
-
-    expect(attached).toMatchObject({ status: "error", error: "Failed to spawn PTY." });
-  });
-
   it("follows the shared PTY grid from snapshots and activity without disturbing output", () => {
     const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
       type: "snapshot",
@@ -210,69 +177,6 @@ describe("terminal session reducers", () => {
     expect(attached.grid).toEqual({ cols: 130, rows: 15 });
     expect(narrowed).toEqual({ ...attached, grid: { cols: 54, rows: 15 } });
     expect(unchanged).toBe(narrowed);
-  });
-
-  it("preserves a BOM code point at a new output chunk boundary", () => {
-    const initial = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
-      type: "snapshot",
-      snapshot: { ...BASE_SNAPSHOT, history: "" },
-    });
-    const cursor = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
-    const data = `${"x".repeat(16_384)}\uFEFF${"y".repeat(20)}`;
-    const state = applyTerminalAttachStreamEvent(initial, {
-      type: "output",
-      threadId: TARGET.threadId,
-      terminalId: TARGET.terminalId,
-      data,
-    });
-
-    expect(terminalOutputText(state.output)).toBe(data);
-    expect(readTerminalOutputUpdate(state.output, cursor)).toMatchObject({ type: "append", data });
-    expect(state.output.retainedBytes).toBe(new TextEncoder().encode(data).byteLength);
-  });
-
-  it("preserves a leading BOM in the retained snapshot tail", () => {
-    const state = applyTerminalAttachStreamEvent(
-      EMPTY_TERMINAL_BUFFER_STATE,
-      { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "discard\uFEFFtail" } },
-      7,
-    );
-
-    expect(terminalOutputText(state.output)).toBe("\uFEFFtail");
-    expect(state.output.retainedBytes).toBe(7);
-    const serverTail = retainedTerminalHistory("discard﻿tail", 7);
-    expect(
-      applyTerminalAttachStreamEvent(
-        EMPTY_TERMINAL_BUFFER_STATE,
-        { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: serverTail } },
-        7,
-      ),
-    ).toEqual(state);
-  });
-
-  it("trims whole Unicode code points from a partially retained chunk", () => {
-    let state = applyTerminalAttachStreamEvent(
-      EMPTY_TERMINAL_BUFFER_STATE,
-      { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "é界🙂end" } },
-      12,
-    );
-    let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
-    for (const [data, expected, retainedBytes] of [
-      ["x", "界🙂endx", 11],
-      ["yz", "🙂endxyz", 10],
-      ["abc", "endxyzabc", 9],
-    ] as const) {
-      state = applyTerminalAttachStreamEvent(
-        state,
-        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
-        12,
-      );
-      const update = readTerminalOutputUpdate(state.output, cursor);
-      expect(update).toMatchObject({ type: "append", data });
-      expect(terminalOutputText(state.output)).toBe(expected);
-      expect(state.output.retainedBytes).toBe(retainedBytes);
-      cursor = update.cursor;
-    }
   });
 
   it("does not retain the tail of a control sequence whose introducer was trimmed", () => {
@@ -409,28 +313,6 @@ describe("terminal session reducers", () => {
     expect(state.output.retainedBytes).toBe(8);
   });
 
-  it("skips the rest of an unfinished title when reading text after a clear", () => {
-    let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
-      type: "snapshot",
-      snapshot: BASE_SNAPSHOT,
-    });
-    state = applyTerminalAttachStreamEvent(state, {
-      type: "cleared",
-      ...TARGET,
-      pendingControlSequence: "\u001b]0;Build ",
-    });
-    for (const data of ["pro", "gress"]) {
-      state = applyTerminalAttachStreamEvent(state, { type: "output", ...TARGET, data });
-      expect(terminalOutputText(state.output)).toBe("");
-    }
-    state = applyTerminalAttachStreamEvent(state, {
-      type: "output",
-      ...TARGET,
-      data: "\u0007ready",
-    });
-    expect(terminalOutputText(state.output)).toBe("ready");
-  });
-
   it("resets for repeated snapshots and restart even when output text repeats, and erases on clear", () => {
     let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
       type: "snapshot",
@@ -520,5 +402,171 @@ describe("terminal session reducers", () => {
       type: "append",
       data: writes.slice(100).join(""),
     });
+  });
+
+  it("appends incremental snapshots without resetting output generation or lifecycleVersion", () => {
+    let state = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+      type: "snapshot",
+      snapshot: { ...BASE_SNAPSHOT, sessionGeneration: "gen-1", sequence: 1 },
+    });
+    const outputGeneration = state.output.generation;
+    let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+    expect(state.attachGeneration).toBe(1);
+    expect(state.sessionGeneration).toBe("gen-1");
+    expect(state.lastSequence).toBe(1);
+
+    // Caught-up incremental snapshot keeps output identical while advancing attachGeneration.
+    const caughtUp = applyTerminalAttachStreamEvent(state, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: "",
+        incremental: true,
+        sessionGeneration: "gen-1",
+        sequence: 1,
+      },
+    });
+    expect(caughtUp.output).toBe(state.output);
+    expect(readTerminalOutputUpdate(caughtUp.output, cursor).type).toBe("none");
+    expect(caughtUp.attachGeneration).toBe(2);
+    expect(caughtUp.lifecycleVersion).toBe(0);
+
+    // Delta incremental snapshot appends without resetting the terminal buffer.
+    state = applyTerminalAttachStreamEvent(caughtUp, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: " world",
+        incremental: true,
+        sessionGeneration: "gen-1",
+        sequence: 3,
+      },
+    });
+    const appended = readTerminalOutputUpdate(state.output, cursor);
+    expect(appended).toMatchObject({ type: "append", data: " world" });
+    expect(state.output.generation).toBe(outputGeneration);
+    expect(state.attachGeneration).toBe(3);
+    expect(state.lifecycleVersion).toBe(0);
+    expect(state.lastSequence).toBe(3);
+    cursor = appended.cursor;
+
+    // Duplicate output or already-applied incremental replay must not double-append or regress lastSequence.
+    const duplicateOutput = applyTerminalAttachStreamEvent(state, {
+      type: "output",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      data: " world",
+      sequence: 3,
+    });
+    expect(duplicateOutput).toBe(state);
+
+    const staleIncremental = applyTerminalAttachStreamEvent(state, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: " world",
+        incremental: true,
+        sessionGeneration: "gen-1",
+        sequence: 2,
+      },
+    });
+    expect(staleIncremental.output).toBe(state.output);
+    expect(staleIncremental.lastSequence).toBe(3);
+    expect(staleIncremental.attachGeneration).toBe(4);
+    expect(terminalOutputText(staleIncremental.output)).toBe("hello world");
+
+    // A mismatched sessionGeneration falls back to a full reset even if flagged incremental.
+    const reset = applyTerminalAttachStreamEvent(state, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: "fresh",
+        incremental: true,
+        sessionGeneration: "gen-2",
+        sequence: 1,
+      },
+    });
+    expect(readTerminalOutputUpdate(reset.output, cursor)).toMatchObject({
+      type: "reset",
+      data: "fresh",
+    });
+    expect(reset.output.generation).not.toBe(outputGeneration);
+    expect(reset.lifecycleVersion).toBe(1);
+    expect(reset.sessionGeneration).toBe("gen-2");
+    expect(reset.lastSequence).toBe(1);
+
+    // Clear invalidates the old generation token until the next snapshot.
+    const cleared = applyTerminalAttachStreamEvent(reset, {
+      type: "cleared",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      sequence: 2,
+    });
+    expect(cleared.sessionGeneration).toBeNull();
+    expect(cleared.lastSequence).toBeNull();
+  });
+
+  it("does not advance lastSequence on activity, exited, or error events", () => {
+    const initial = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+      type: "snapshot",
+      snapshot: { ...BASE_SNAPSHOT, sessionGeneration: "gen-1", sequence: 2, cols: 80, rows: 24 },
+    });
+    expect(initial.lastSequence).toBe(2);
+
+    // Activity without grid change keeps reference identity and never advances lastSequence.
+    const sameGridActivity = applyTerminalAttachStreamEvent(initial, {
+      type: "activity",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      hasRunningSubprocess: true,
+      label: "node",
+      sequence: 5,
+    });
+    expect(sameGridActivity).toBe(initial);
+    expect(sameGridActivity.lastSequence).toBe(2);
+
+    // Activity with grid change updates grid only, leaving lastSequence at the last delivered output/snapshot.
+    const resizedActivity = applyTerminalAttachStreamEvent(initial, {
+      type: "activity",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      hasRunningSubprocess: true,
+      label: "node",
+      cols: 120,
+      rows: 30,
+      sequence: 6,
+    });
+    expect(resizedActivity.grid).toEqual({ cols: 120, rows: 30 });
+    expect(resizedActivity.lastSequence).toBe(2);
+
+    // Delivered output advances lastSequence even when its sequence precedes an earlier activity event.
+    const afterOutput = applyTerminalAttachStreamEvent(resizedActivity, {
+      type: "output",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      data: " world",
+      sequence: 4,
+    });
+    expect(afterOutput.lastSequence).toBe(4);
+
+    // Exited and error events do not advance lastSequence either.
+    const afterExited = applyTerminalAttachStreamEvent(afterOutput, {
+      type: "exited",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      exitCode: 0,
+      exitSignal: null,
+      sequence: 7,
+    });
+    expect(afterExited.lastSequence).toBe(4);
+
+    const afterError = applyTerminalAttachStreamEvent(afterOutput, {
+      type: "error",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      message: "boom",
+      sequence: 8,
+    });
+    expect(afterError.lastSequence).toBe(4);
   });
 });

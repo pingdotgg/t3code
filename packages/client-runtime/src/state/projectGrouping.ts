@@ -13,6 +13,9 @@ import { normalizeProjectPathForComparison, preferredPathSeparator } from "./pro
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+/** The English title the server gives a new scratch project; shown translated. */
+export const SCRATCH_PROJECT_TITLE = "No project";
+
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
 export interface ProjectGroupingSettings {
@@ -522,16 +525,21 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       }),
     );
     const projects = entries.map((entry) => entry.winner);
+    const pickableProjects = projects.filter(isPickableProjectMember);
+    const candidates = pickableProjects.length > 0 ? pickableProjects : projects;
     const representative =
       (preferredEnvironmentId
         ? selectGroupDefaultProject(
-            projects.filter((project) => project.environmentId === preferredEnvironmentId),
+            candidates.filter((project) => project.environmentId === preferredEnvironmentId),
           )
-        : undefined) ?? selectGroupDefaultProject(projects)!;
+        : undefined) ?? selectGroupDefaultProject(candidates)!;
     return {
       key,
       label:
-        input.groupScratchProjects && representative.isScratch
+        representative.isScratch &&
+        (input.groupScratchProjects ||
+          representative.hasCustomTitle !== true ||
+          representative.title === SCRATCH_PROJECT_TITLE)
           ? resolve(msg("No project"))
           : members.length > 1
             ? deriveProjectGroupLabel({
@@ -544,7 +552,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
-      archived: !members.some(({ project }) => isPickableProjectMember(project)),
+      archived: pickableProjects.length === 0,
     };
   });
 }

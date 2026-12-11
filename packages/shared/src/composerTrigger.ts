@@ -1,4 +1,5 @@
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -84,13 +85,25 @@ export function isPathWord(
   return /[/\\]/.test(text.slice(wordStart + 1, wordEnd));
 }
 
+// News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
+const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
+const CURRENCY_AMOUNT_QUERY = new RegExp(
+  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?[+%]?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$`,
+  "u",
+);
+
 /**
- * `$5`, `€9.99` and `$10k` are money, not skills. Matches the amounts the inline skill
- * token regexes already refuse to render as skills, plus the punctuation prose puts after
- * one (`$10k.`, `($5)`).
+ * `$5`, `€9.99` and `$10k` are money, not skills, as are prices as prose writes them
+ * (`$5-10`, `$1,000+`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
+ * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
  */
-export function isCurrencyAmountQuery(query: string): boolean {
-  return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
+function isCurrencyAmountQuery(query: string): boolean {
+  return CURRENCY_AMOUNT_QUERY.test(query);
+}
+
+/** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
+function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
@@ -102,6 +115,45 @@ export function detectComposerPullRequestTrigger(token: string, cursor: number) 
     kind: "pull-request" as const,
     query,
     rangeStart: cursor - query.length - 1,
+    rangeEnd: cursor,
+  };
+}
+
+// Skill chips also start right after full-width punctuation, as in `请用，$review`.
+const SKILL_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  "u",
+);
+
+/** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
+export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = SKILL_TRIGGER_PATTERN.exec(token);
+  if (!match) return undefined;
+  const query = match[1] ?? "";
+  if (isCurrencyAmountQuery(query)) return null;
+  return {
+    kind: "skill" as const,
+    query,
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
+}
+
+// File chips also start right after full-width punctuation, as in `请看，@src`.
+const PATH_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@(\S*)$`,
+  "u",
+);
+
+export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = PATH_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  if (isLineReferenceQuery(query)) return null;
+  return {
+    kind: "path" as const,
+    query,
+    rangeStart: tokenStart + match.index,
     rangeEnd: cursor,
   };
 }
@@ -131,26 +183,9 @@ export function detectComposerTrigger(
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
-    return {
-      kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (!token.startsWith("@")) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function replaceTextRange(
@@ -180,6 +215,6 @@ export function isClearComposerCommand(text: string): boolean {
 
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  return match ? { prompt: match[1]?.trim() ?? "" } : null;
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
