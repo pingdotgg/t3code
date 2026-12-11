@@ -853,10 +853,19 @@ export function Composer(props: {
       settle(failure, false);
       return;
     }
-    clearDraft();
-    editor.current?.blur();
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
+    if (props.onSend) {
+      // The text stays until the receiver leaves this screen; the thread's composer reads the
+      // stored draft, so only that clears. Held until it answers, so a running upload finishes.
+      clearComposerDraft(composerKey);
+      const failure = await props.onSend(text, sending, context);
+      if (failure === null) release();
+      else settle(failure);
+      return;
+    }
+    clearDraft();
+    editor.current?.blur();
     if (sideChat) {
       const started = await startSideChat({
         source: props.threadRef,
@@ -876,13 +885,6 @@ export function Composer(props: {
         title: m(msg("Side chat")),
         subtitle: "",
       });
-      return;
-    }
-    if (props.onSend) {
-      // Held until it answers, so an upload already running finishes for its send.
-      const failure = await props.onSend(text, sending, context);
-      if (failure === null) release();
-      else settle(failure);
       return;
     }
     if (approvals.length > 0) {
