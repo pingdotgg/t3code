@@ -65,7 +65,7 @@ export function ProviderAuthenticationSection({
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { id: string; message: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
@@ -117,7 +117,6 @@ export function ProviderAuthenticationSection({
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
-  const shownError = error ?? query.error ?? (pending ? null : statusMessage);
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
   const selectedMethodId = auth?.methods?.some((method) => method.id === methodId) ? methodId : "";
@@ -150,6 +149,18 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+
+  const actionError =
+    typeof error === "string"
+      ? error
+      : auth?.phase === "waiting" && error?.id === draftId
+        ? error.message
+        : null;
+  const shownError = actionError ?? query.error ?? (pending ? null : statusMessage);
+
+  function setLinkError(message: string) {
+    setError({ id: draftId, message });
+  }
 
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -214,7 +225,7 @@ export function ProviderAuthenticationSection({
   async function openBrowser() {
     if (!url || readOnly) return;
     if (!isWebUrl(url)) {
-      setError(gt`This sign-in link is not a web address, so it was not opened.`);
+      setLinkError(gt`This sign-in link is not a web address, so it was not opened.`);
       return;
     }
     const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
@@ -231,7 +242,7 @@ export function ProviderAuthenticationSection({
       setError(null);
     } catch {
       pending?.close();
-      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+      setLinkError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
     }
   }
 
@@ -328,7 +339,7 @@ export function ProviderAuthenticationSection({
                     await copied;
                     if (interaction?.type === "browser" && interaction.requiresConsent)
                       await send({ type: "browser", action: "accept" });
-                  })().catch(() => setError(gt`Could not copy the sign-in link.`));
+                  })().catch(() => setLinkError(gt`Could not copy the sign-in link.`));
                 }}
               >
                 <CopyIcon />
