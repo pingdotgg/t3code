@@ -6,6 +6,7 @@ import {
   NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type Project,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -299,7 +300,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     },
     { preconnect: () => {} },
   );
-  const project = {
+  const currentProject = yield* Ref.make<Project>({
     id: PROJECT_ID,
     title: "Project",
     workspaceRoot: "/workspace",
@@ -308,7 +309,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     createdAt: NOW,
     updatedAt: NOW,
     deletedAt: null,
-  };
+  });
   const relay = yield* AgentAwarenessRelay.make.pipe(
     Effect.provide(EnvironmentKeys.layer),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
@@ -321,20 +322,32 @@ const makeTestRelay = Effect.fnUntraced(function* (
       create: unused,
       bootstrap: unused,
       update: unused,
+      finishClone: unused,
       delete: unused,
       getByWorkspaceRoot: unused,
       workspaceScanDirectory: unused,
-      snapshot: Effect.succeed({ projects: [project], updatedAt: NOW }),
+      snapshot: Ref.get(currentProject).pipe(
+        Effect.map((project) => ({ projects: [project], updatedAt: NOW })),
+      ),
       listPage: unused,
       getShell: unused,
       listShells: unused,
       topologyRevision: Effect.succeed(0),
-      getById: () => Effect.succeedSome(project),
+      getById: () => Ref.get(currentProject).pipe(Effect.asSome),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    currentProject,
+    shellReads,
+    publications,
+    catchUp,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
@@ -579,6 +592,80 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect(
+    "re-publishes a long running thread every few minutes so its card never goes stale",
+    () =>
+      Effect.gen(function* () {
+        const { relay, publications } = yield* makeTestRelay({
+          respond: (attempt) =>
+            attempt === 3
+              ? new Response("unavailable", { status: 503 })
+              : Response.json({ ok: true, deliveries: [] }),
+        });
+        yield* relay.start();
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+
+        yield* TestClock.adjust("3 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+
+        yield* TestClock.adjust("1 minute");
+        yield* relay.drain;
+        assert.equal(publications.length, 2);
+        assert.equal(publications[1]?.state?.phase, "running");
+        assert.notEqual(publications[1]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+
+        // A heartbeat the relay rejects is retried, not left for the next sweep.
+        yield* TestClock.adjust("4 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, 3);
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 4);
+        assert.equal(publications[3]?.state?.phase, "running");
+      }),
+  );
+
+  it.effect(
+    "re-reads a waiting thread without repeating its alert, so renames still reach it",
+    () =>
+      Effect.gen(function* () {
+        const { relay, currentShell, currentProject, publications } = yield* makeTestRelay();
+        yield* relay.start();
+        yield* Ref.set(
+          currentShell,
+          shell({
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("parent-request"),
+              kind: "command",
+              createdAt: DateTime.makeUnsafe(NOW),
+            },
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
+        const before = publications.length;
+        // A later thread event moves the thread's time without changing the wait.
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : { ...thread, updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z") },
+        );
+        yield* TestClock.adjust("12 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, before);
+
+        // A project rename emits no thread event; the sweep picks it up with the wait's own time.
+        yield* Ref.update(currentProject, (project) => ({ ...project, title: "Renamed project" }));
+        yield* TestClock.adjust("4 minutes");
+        yield* relay.drain;
+        assert.equal(publications.length, before + 1);
+        assert.equal(publications[before]?.state?.projectTitle, "Renamed project");
+        assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+      }),
+  );
+
   it.effect.each(["completed"] as const)(
     "publishes a tombstone when a %s thread is settled through a domain event",
     (status) =>
@@ -809,7 +896,8 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(catchUp.activitySnapshotReads, 2);
 
     const readsBeforeIdle = secretReads.length;
-    yield* TestClock.adjust("10 minutes");
+    // Stay under the heartbeat interval: a running thread is re-published every few minutes.
+    yield* TestClock.adjust("3 minutes");
     assert.equal(catchUp.activitySnapshotReads, 2);
     assert.equal(secretReads.length, readsBeforeIdle);
 

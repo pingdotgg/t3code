@@ -12,7 +12,14 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
   event: { payload: unknown },
-  ctx: { model: { provider: string; serviceTiers?: ReadonlyArray<{ id: string }> } },
+  ctx: {
+    model: {
+      provider: string;
+      id?: string;
+      api?: string;
+      serviceTiers?: ReadonlyArray<{ id: string }>;
+    };
+  },
 ) => Record<string, unknown> | undefined;
 
 type CommandHandler = (args: string) => Promise<void>;
@@ -694,8 +701,21 @@ describe("Pi service tier", () => {
     assert.isUndefined(hook({ payload }, { model: fastOnly }));
     assert.isUndefined(hook({ payload }, { model: { provider: "anthropic" } }));
 
+    await hook.setServiceTier("fast");
+    const opus = { provider: "anthropic", id: "claude-opus-5-5", api: "anthropic-messages" };
+    assert.deepEqual(hook({ payload }, { model: opus }), { ...payload, speed: "fast" });
+    assert.isUndefined(hook({ payload }, { model: { ...opus, serviceTiers: [] } }));
+    assert.isUndefined(
+      hook({ payload }, { model: { ...opus, serviceTiers: [{ id: "priority" }] } }),
+    );
+    const sonnet = { provider: "anthropic", id: "claude-sonnet-4", api: "anthropic-messages" };
+    assert.isUndefined(hook({ payload }, { model: sonnet }));
+    const advertisedFast = { ...sonnet, serviceTiers: [{ id: "fast" }] };
+    assert.deepEqual(hook({ payload }, { model: advertisedFast }), { ...payload, speed: "fast" });
+
     await hook.setServiceTier("");
     assert.isUndefined(hook({ payload }, { model: sol }));
+    assert.isUndefined(hook({ payload }, { model: opus }));
   });
 });
 
@@ -737,7 +757,7 @@ describe("Pi skill references", () => {
         { name: "skill:beta", source: "skill", sourceInfo: { path: beta } },
       ]);
       const text =
-        "Please use the $alpha philosophy, then $beta and $alpha\n```ts\n  const x = 1;\n```";
+        "Please use the $alpha philosophy，＄beta。 And $alpha.\n```ts\n  const x = 1;\n```";
       const images = [{ type: "image", data: "fixture" }];
       const result = await hook({ text, images }, { ui: { notify: assert.fail } });
       assert.equal(result?.action, "transform");
@@ -746,6 +766,10 @@ describe("Pi skill references", () => {
       assert.equal(result?.text.split("BETA_INSTRUCTIONS").length, 2);
       assert.include(result?.text ?? "", `References are relative to ${directory}.`);
       assert.strictEqual(result?.images, images);
+      const fullWidthOnly = await hook({ text: "＄beta" }, { ui: { notify: assert.fail } });
+      assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
+      const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
+      assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
@@ -760,8 +784,8 @@ describe("Pi skill references", () => {
       "/skill:alpha use $alpha",
       "Hello",
       "$missing",
-      "Use $alpha, then continue",
       "Use ($alpha)",
+      "Use the formula $alpha$ here.",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }

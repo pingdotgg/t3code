@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpClient, McpProtocol } from "effect/ai";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { getDomain } from "tldts";
+import { parse } from "tldts";
 
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
@@ -49,14 +49,16 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
 
 /**
  * The server's own address, port included, then its registrable domain on the default port
- * (for `example.com:8443` too):
- * `mcp.axiom.co` serves no favicon, `axiom.co` does, and `mcp.example.co.uk` falls back to
- * `example.co.uk`, never `co.uk`.
+ * (for `example.com:8443` too): `mcp.axiom.co` falls back to `axiom.co`, never a suffix such as
+ * `co.uk` or `vercel.app`, and a name under no listed suffix, like `app.localhost`, has none.
  */
 export function faviconCandidates(url: URL): ReadonlyArray<string> {
   const own = `${url.protocol}//${url.host}/favicon.ico`;
-  const domain = getDomain(url.hostname);
-  const fallback = domain === null ? undefined : `${url.protocol}//${domain}/favicon.ico`;
+  const { domain, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
+  const fallback =
+    domain === null || !(isIcann || isPrivate)
+      ? undefined
+      : `${url.protocol}//${domain}/favicon.ico`;
   return fallback === undefined || fallback === own ? [own] : [own, fallback];
 }
 
