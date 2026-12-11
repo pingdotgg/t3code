@@ -1314,6 +1314,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
   return (lease === null ? row : row.onMount(lease))
     .key(threadKey(thread.ref))
     .attr("data-thread-item", threadKey(thread.ref))
+    .attr("data-sidebar-section", pinned ? "pinned" : "active")
     .class("list-none py-0.5")
     .children(
       rowSurface(h, view, state, thread, pinned ? "pinned" : "active")
@@ -1479,6 +1480,7 @@ export function SlimRow(
   const lease = shows(view.layout, "pullRequest") ? rowLease(thread, view.livePullRequest) : null;
   return (lease === null ? row : row.onMount(lease))
     .key(`${section}:${key}`)
+    .attr("data-sidebar-section", section)
     .class("list-none", outline === null ? "" : "relative ps-5")
     .children(
       outline === null

@@ -47,6 +47,7 @@ import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
+import { observeSidebarListMotion } from "./sidebar/sidebarListMotion.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
@@ -716,6 +717,14 @@ const TrackSidebarResize = Mount.makeStream(
         );
       }),
     ),
+);
+
+/** apps/web's list motion: rows slide to new places and fade in and out (sidebarListMotion). */
+const AnimateSidebarList = Mount.make("AnimateSidebarList", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => observeSidebarListMotion(node)),
+    (stop) => Effect.sync(stop),
+  ).pipe(Effect.andThen(Effect.never)),
 );
 
 /** Reports the natural width of the header's title, which the sidebar's minimum follows. */
@@ -2250,6 +2259,20 @@ export const SidebarNoDeps = SidebarDef.make({
             .children(
               h.ul
                 .attr("id", "sidebar-thread-list")
+                .onMount(AnimateSidebarList())
+                // Rows move without animating when the list changes shape, and not at all while
+                // a drag or search results hold it.
+                .attr(
+                  "data-motion",
+                  model.dragging !== null || derived.searching
+                    ? "off"
+                    : [
+                        h.reads.workingExpanded,
+                        h.reads.snoozedExpanded,
+                        h.reads.settledExpanded,
+                        nothingActive,
+                      ].join(":"),
+                )
                 .attr("role", derived.searching ? "listbox" : "presentation")
                 .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
                 // overflow-x-hidden: touch hit areas (Button's 44px ::after) at the right edge
