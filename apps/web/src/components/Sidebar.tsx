@@ -3976,7 +3976,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (item.kind === "thread") {
-                        // Project folders render ungrouped active rows and keep their drag IDs.
+                        // Project folders draw ungrouped active rows in their own place below.
                         if (projectFolders !== null && item.section === "active" && !item.group)
                           continue;
                         if (!item.hidden)
