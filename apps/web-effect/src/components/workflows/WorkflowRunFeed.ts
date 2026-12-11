@@ -234,6 +234,8 @@ export const revisionOf = (snapshot: WorkflowRunsSnapshot, runId: string) => {
   ].join("|");
 };
 
+const wholeSeconds = (ms: number) => Math.max(1000, Math.round(ms / 1000) * 1000);
+
 const elapsedOf = (beat: WorkflowBeat) => Math.max(0, beat.endMs - beat.startMs);
 
 type StepTone = "working" | "input" | "done" | "failed" | "quiet";
@@ -434,7 +436,7 @@ export const WorkflowRunFeed = Html.component({
         h.isRunning(AnswerWorkflowQuestion);
       const ranMs = ended
         ? Date.parse(run.endedAt ?? run.updatedAt) - Date.parse(run.startedAt)
-        : Math.max(1000, Math.round((clockMs - Date.parse(run.startedAt)) / 1000) * 1000);
+        : wholeSeconds(clockMs - Date.parse(run.startedAt));
 
       const feed: ReadonlyArray<WorkflowFeedRow> | null =
         steps === undefined
@@ -642,7 +644,9 @@ export const WorkflowRunFeed = Html.component({
           : !Number.isFinite(resumes)
             ? m(msg("waits for you to resume it"))
             : resumes > clockMs
-              ? m(msg`tries again by itself in ${{ duration: formatDuration(resumes - clockMs) }}`)
+              ? m(
+                  msg`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - clockMs)) }}`,
+                )
               : m(msg("about to try again by itself"));
         const kept = (steps ?? []).some((step) => step.status === "completed");
         return h.section
