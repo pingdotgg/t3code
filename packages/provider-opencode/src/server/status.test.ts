@@ -760,7 +760,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
     }),
   );
 
-  it.effect("tells a 1.x user to install OpenCode 2 once 2.x has converted the database", () =>
+  it.effect("points a 1.x user to OpenCode 2 when its database looks converted by 2.x", () =>
     Effect.gen(function* () {
       for (const error of [
         // 1.19.6 against a database 2.5.1 converted.
@@ -771,7 +771,8 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
         runtimeMock.state.inventoryError = new Error(error);
         const snapshot = yield* checkProvider(makeOpenCodeSettings());
         NodeAssert.equal(snapshot.status, "error");
-        NodeAssert.match(snapshot.message ?? "", /OpenCode 2 has converted the shared/);
+        NodeAssert.match(snapshot.message ?? "", /install OpenCode 2/);
+        NodeAssert.ok(snapshot.message?.endsWith(error.split("\n").at(-1)!));
       }
     }),
   );
