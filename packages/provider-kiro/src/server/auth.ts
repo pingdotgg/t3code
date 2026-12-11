@@ -508,7 +508,10 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
                     );
                   }
                   yield* flow.stopSessions;
-                  yield* options.credentials
+                }),
+              ).pipe(
+                Effect.andThen(() =>
+                  options.credentials
                     .set(new TextEncoder().encode(encodeStoredCredentials(stored)))
                     .pipe(
                       Effect.mapError(() =>
@@ -517,9 +520,8 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
                           "Could not save Kiro credentials securely. Try again.",
                         ),
                       ),
-                    );
-                }),
-              ).pipe(
+                    ),
+                ),
                 Effect.tapError((error) =>
                   publish(ownerSessionId, makeApiKeyWaitingState(flow, error.detail)),
                 ),

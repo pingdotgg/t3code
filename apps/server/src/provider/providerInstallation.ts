@@ -376,6 +376,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     }
     const entries = yield* readEntries(input.instanceId, "remove-install");
     const protectedPaths = yield* providerBinaryPaths(entries).pipe(
+      Effect.mapError(
+        (detail) =>
+          new ProviderSetupError({
+            instanceId: input.instanceId,
+            operation: "remove-install",
+            detail,
+          }),
+      ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );

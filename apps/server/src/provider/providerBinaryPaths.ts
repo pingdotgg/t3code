@@ -16,9 +16,22 @@ export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
 ) {
   const paths: string[] = [];
   const home = yield* HostProcess.HomeDirectory;
+  const windows = (yield* HostProcess.Platform) === "win32";
   for (const entry of Object.values(entries)) {
     if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) continue;
     const binary = expandHomePath(entry.config.binaryPath.trim(), home);
+    if (
+      !binary.includes("/") &&
+      !(windows && binary.includes("\\")) &&
+      entry.environment?.some(
+        ({ name, value }) =>
+          (windows ? name.toUpperCase() : name) === "PATH" && typeof value !== "string",
+      )
+    ) {
+      return yield* Effect.fail(
+        "A custom provider command uses a secret PATH. Set its full executable path before removing a managed CLI.",
+      );
+    }
     paths.push(binary);
     const resolved = yield* resolveCommandPath(binary, {
       env: yield* mergeProviderInstanceEnvironment(entry.environment),

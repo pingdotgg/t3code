@@ -833,9 +833,9 @@ describe("KiroAuth", () => {
     ),
   );
 
-  it.effect(
-    "clears saved API key credentials before onAuthenticated when device-code login succeeds",
-    () =>
+  it.effect.each([false, true])(
+    "only completes device login after clearing the stored key (removal fails: %s)",
+    (failRemove) =>
       Effect.gen(function* () {
         const events: Array<string> = [];
         let capturedEnv: ChildProcess.CommandOptions["env"];
@@ -851,6 +851,7 @@ describe("KiroAuth", () => {
           );
         });
         const store = makeMemoryCredentials({
+          failRemove,
           initial: encoder.encode(JSON.stringify({ kiroApiKey: "stale-api-key" })),
         });
         const credentials: ProviderCredentials = {
@@ -887,106 +888,14 @@ describe("KiroAuth", () => {
         );
 
         assert.isUndefined(capturedEnv?.KIRO_API_KEY);
+        if (failRemove) {
+          assert.strictEqual(terminal.phase, "failed");
+          assert.deepEqual(events, ["remove"]);
+          return;
+        }
         assert.strictEqual(terminal.phase, "succeeded");
         assert.strictEqual(store.removes(), 1);
         assert.deepEqual(events, ["remove", "onCredentialsChanged:null", "onAuthenticated"]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(SecureRandom.layerWebCrypto),
-        Effect.provideService(HostProcess.Platform, "darwin"),
-      ),
-  );
-
-  it.effect(
-    "fails device-code login without calling onAuthenticated if clearing stored API key fails",
-    () =>
-      Effect.gen(function* () {
-        let cleared = false;
-        let authenticated = false;
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeCliHandle({
-              stdout: "Open https://auth.kiro.dev/device and enter code: ABCD-EFGH\n",
-              code: 0,
-            }),
-          ),
-        );
-        const store = makeMemoryCredentials({ failRemove: true });
-        const auth = yield* makeKiroAuth({
-          instanceId,
-          binaryPath: "kiro-cli",
-          readProcessEnv: Effect.succeed({ PATH: "/usr/bin" }),
-          credentials: store.credentials,
-          onCredentialsChanged: () =>
-            Effect.sync(() => {
-              cleared = true;
-            }),
-          onAuthenticated: Effect.sync(() => {
-            authenticated = true;
-          }),
-          onSignedOut: Effect.void,
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-
-        yield* auth.controller.start(owner, Effect.void, "kiro-device-code");
-        const terminal = yield* auth.controller.subscribe(owner).pipe(
-          Stream.filter(
-            (state) =>
-              state.phase === "succeeded" ||
-              state.phase === "failed" ||
-              state.phase === "cancelled",
-          ),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-        );
-
-        assert.strictEqual(terminal.phase, "failed");
-        assert.isFalse(cleared);
-        assert.isFalse(authenticated);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(SecureRandom.layerWebCrypto),
-        Effect.provideService(HostProcess.Platform, "darwin"),
-      ),
-  );
-
-  it.effect(
-    "publishes succeeded state even if respond is interrupted during post-lock completion",
-    () =>
-      Effect.gen(function* () {
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(makeCliHandle({ code: 1, stdout: '{"account":null}\n' })),
-        );
-        const store = makeMemoryCredentials();
-        const onAuthenticatedStarted = yield* Deferred.make<void>();
-        const auth = yield* makeKiroAuth({
-          instanceId,
-          binaryPath: "kiro-cli",
-          readProcessEnv: Effect.succeed({ PATH: "/usr/bin" }),
-          credentials: store.credentials,
-          onCredentialsChanged: () => Effect.void,
-          onAuthenticated: Deferred.succeed(onAuthenticatedStarted, undefined).pipe(
-            Effect.andThen(Effect.never),
-          ),
-          onSignedOut: Effect.void,
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-
-        const started = yield* auth.controller.start(owner, Effect.void, "kiro-api-key");
-        const respondFiber = yield* Effect.forkChild(
-          auth.controller.respond!(owner, {
-            instanceId,
-            flowId: started.flowId!,
-            interactionId: started.interaction!.id,
-            response: { type: "credentials", values: { KIRO_API_KEY: "saved-key" } },
-          }),
-        );
-        yield* Deferred.await(onAuthenticatedStarted);
-        yield* Fiber.interrupt(respondFiber);
-
-        const settled = yield* auth.controller
-          .subscribe(owner)
-          .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-        assert.strictEqual(settled.phase, "succeeded");
-        assert.isFalse(yield* auth.controller.isChangingCredentials!);
       }).pipe(
         Effect.scoped,
         Effect.provide(SecureRandom.layerWebCrypto),
@@ -1035,9 +944,9 @@ describe("KiroAuth", () => {
       ),
   );
 
-  it.effect(
-    "clears verifying state to idle when logout starts during post-lock respond verification and fails",
-    () =>
+  it.effect.each(["interrupt", "failed logout"] as const)(
+    "keeps the correct sign-in state after %s during account refresh",
+    (action) =>
       Effect.gen(function* () {
         const spawner = ChildProcessSpawner.make(() =>
           Effect.succeed(makeCliHandle({ code: 1, stdout: '{"account":null}\n' })),
@@ -1073,6 +982,15 @@ describe("KiroAuth", () => {
           .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
         assert.strictEqual(verifying.phase, "verifying");
 
+        if (action === "interrupt") {
+          yield* Fiber.interrupt(respondFiber);
+          const settled = yield* auth.controller
+            .subscribe(owner)
+            .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+          assert.strictEqual(settled.phase, "succeeded");
+          assert.isFalse(yield* auth.controller.isChangingCredentials!);
+          return;
+        }
         const error = yield* Effect.flip(auth.controller.logout(Effect.void));
         assert.strictEqual(error.operation, "logout");
 
