@@ -886,7 +886,7 @@ function MessageImage(props: {
   if (resolved.kind === "file-link") {
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
-        <Text fontSize={15} lineHeight={22} color={theme.primary}>
+        <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
           {resolved.label}
         </Text>
       </Pressable>

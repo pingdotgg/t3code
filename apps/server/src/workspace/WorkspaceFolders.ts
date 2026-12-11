@@ -260,13 +260,12 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const names = (yield* fileSystem
-    .readDirectory(root)
-    .pipe(
-      Effect.mapError(
-        () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
-      ),
-    )).toSorted();
+  const names = (yield* fileSystem.readDirectory(root).pipe(
+    Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+      () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
+    ),
+  )).toSorted();
   // The first workspace file that reads is used: a broken one must not hide a valid one after it.
   let codeWorkspaceFile: string | null = null;
   let listed: ReadonlyArray<{ readonly path: string; readonly name: string }> | null = null;
@@ -441,13 +440,12 @@ const make = Effect.gen(function* () {
   const { exists, realPath, classify } = yield* folderProbes;
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
-    const row = yield* projects
-      .get(projectId)
-      .pipe(
-        Effect.mapError(
-          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
-        ),
-      );
+    const row = yield* projects.get(projectId).pipe(
+      Effect.mapError(
+        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+        () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+      ),
+    );
     if (Option.isNone(row)) {
       return yield* new WorkspaceFoldersError({
         operation: "list",

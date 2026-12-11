@@ -317,7 +317,9 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   yield* fs.exists(path.join(baseDir, "userdata/server-runtime.json")).pipe(
     Effect.filterOrFail((recorded) => recorded),
     Effect.retry({ schedule: Schedule.spaced(Duration.millis(100)), times: 3_000 }),
-    Effect.mapError(() => new MetricsError({ message: "server never recorded its runtime state" })),
+    Effect.mapError(
+      (cause) => new MetricsError({ message: "server never recorded its runtime state", cause }),
+    ),
   );
 
   const cli = (args: ReadonlyArray<string>, allowExit: ReadonlyArray<number> = [0]) =>
