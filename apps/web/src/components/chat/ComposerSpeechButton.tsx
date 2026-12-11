@@ -283,7 +283,12 @@ function ComposerSpeechDownload(props: {
  * While a draft records, a full row of level bars stands in for its text. It subscribes to the
  * level itself, so the editor around it does not re-render many times a second.
  */
-export function ComposerDictationLevel(props: { ownerKey: string; live: boolean }) {
+export function ComposerDictationLevel(props: {
+  ownerKey: string;
+  live: boolean;
+  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. */
+  size?: "row" | "pill";
+}) {
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
@@ -292,8 +297,29 @@ export function ComposerDictationLevel(props: { ownerKey: string; live: boolean 
       revision={levels}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
       fadeEdges
-      className={cn("h-8 w-full text-foreground", !props.live && "opacity-50")}
+      className={cn(
+        "text-foreground",
+        props.size === "pill" ? "h-5 w-40 shrink-0" : "h-8 w-full",
+        !props.live && "opacity-50",
+      )}
     />
+  );
+}
+
+/**
+ * The level meter for a draft that already had text when dictation began. It floats above the
+ * composer, so the text stays readable while its transcript is on the way.
+ */
+export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+  return (
+    // The capsule is translucent; this backs it so the conversation under it does not show through.
+    <div className="rounded-full bg-popover shadow-lg">
+      <VoiceInputPill>
+        <span className="flex items-center px-3">
+          <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
+        </span>
+      </VoiceInputPill>
+    </div>
   );
 }
 

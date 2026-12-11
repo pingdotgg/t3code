@@ -55,6 +55,7 @@ import {
   threadEnvironment,
   threadFamilies,
 } from "../../state/threads.ts";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -640,21 +641,24 @@ export function ThreadStatusPills(props: {
             ? props.onOpenAgents()
             : navigation.push("ThreadAgents", props.threadRef)
         }
-        layout={{
-          height: 44,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: 12,
-          borderWidth: 1,
-        }}
-        style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
       >
-        <Icon name="person.2" size={13} color={theme.foreground} />
-        <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-          {agents.label}
-        </Text>
+        <GlassSurface
+          cornerRadius={22}
+          interactive
+          layout={{
+            height: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 12,
+          }}
+        >
+          <Icon name="person.2" size={13} color={theme.foreground} />
+          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+            {agents.label}
+          </Text>
+        </GlassSurface>
       </Pressable>
       <QueuedPill target={props.threadRef} count={props.queuedCount} />
     </View>
