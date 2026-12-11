@@ -49,6 +49,8 @@ const encodeInput = Schema.encodeSync(inputWire);
 const summaryWire = Schema.toCodecJson(UsageSummary);
 const decodeSummary = Schema.decodeUnknownSync(summaryWire);
 const encodeSummary = Schema.encodeSync(summaryWire);
+const decodeInputStrict = Schema.decodeUnknownSync(UsageSummaryInput);
+const decodeSummaryStrict = Schema.decodeUnknownSync(UsageSummary);
 
 describe("UsageSummaryInput", () => {
   it("keeps the legacy input shape when limitEstimate is omitted", () => {
@@ -67,9 +69,7 @@ describe("UsageSummaryInput", () => {
   });
 
   it.each([null, "", "true", 0])("rejects a non-Boolean limitEstimate: %j", (limitEstimate) => {
-    expect(() => Schema.decodeUnknownSync(UsageSummaryInput)({ ...input, limitEstimate })).toThrow(
-      /limitEstimate/,
-    );
+    expect(() => decodeInputStrict({ ...input, limitEstimate })).toThrow(/limitEstimate/);
   });
 });
 
@@ -171,9 +171,7 @@ describe("UsageSummary", () => {
   it.each([null, false, {}, { accounts: null }, { accounts: {} }])(
     "rejects a malformed estimate: %j",
     (limitEstimate) => {
-      expect(() => Schema.decodeUnknownSync(UsageSummary)({ ...summary, limitEstimate })).toThrow(
-        /limitEstimate/,
-      );
+      expect(() => decodeSummaryStrict({ ...summary, limitEstimate })).toThrow(/limitEstimate/);
     },
   );
 
