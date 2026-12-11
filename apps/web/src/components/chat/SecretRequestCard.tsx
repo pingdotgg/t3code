@@ -32,6 +32,7 @@ import {
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
+  KeyRoundIcon,
   LockIcon,
   MinusIcon,
   ShieldCheckIcon,
@@ -179,16 +180,11 @@ function PendingSecretRequestForm(props: {
       onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
     />
   );
-  const saveButton = (
-    <Button type="submit" disabled={submitting || !canSave}>
-      <T>Save securely</T>
-    </Button>
-  );
 
   return (
     <form
       data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
+      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
       autoComplete="off"
       // On click, not pointerdown: the mousedown that follows a pointerdown
@@ -202,42 +198,54 @@ function PendingSecretRequestForm(props: {
         document.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5">
+        <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p className="text-sm font-medium text-foreground">{item.label}</p>
+          <p className="min-w-0 grow basis-36 text-sm font-medium wrap-anywhere text-foreground">
+            {item.label}
+          </p>
         ) : (
-          <label htmlFor={inputId(0)} className="text-sm font-medium text-foreground">
+          <label
+            htmlFor={inputId(0)}
+            className="min-w-0 grow basis-36 text-sm font-medium wrap-anywhere text-foreground"
+          >
             {item.label}
           </label>
         )}
+        <p
+          id={privacyId}
+          className="ms-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+        >
+          <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
+          {secretRequestPrivacyNote(item, messages)}
+        </p>
+      </div>
+      <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
         {item.reason.trim() ? (
-          <p className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
+          <p className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
             {item.reason}
           </p>
         ) : null}
-      </div>
-      {link !== null ? (
-        <div className="flex min-w-0 flex-col items-start gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
-          >
-            <T>
-              Open <Var>{link.host}</Var>
-            </T>
-            <ExternalLinkIcon aria-hidden />
-          </Button>
-          {/* A link found in the reason is already shown there. */}
-          {item.url !== undefined ? (
-            <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{item.url}</p>
-          ) : null}
-        </div>
-      ) : null}
-      {multiple ? (
-        <div className="flex min-w-0 flex-col gap-2.5">{inputs.map(field)}</div>
-      ) : (
-        <div className="flex min-w-0 items-center gap-2">
+        {link !== null ? (
+          <div className="flex min-w-0 flex-col items-start gap-1.5 px-1">
+            <Button
+              variant="outline"
+              size="sm"
+              render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
+            >
+              <T>
+                Open <Var>{link.host}</Var>
+              </T>
+              <ExternalLinkIcon aria-hidden />
+            </Button>
+            {/* A link found in the reason is already shown there. */}
+            {item.url !== undefined ? (
+              <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{item.url}</p>
+            ) : null}
+          </div>
+        ) : null}
+        {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {sources.length > 0 ? (
             <SecretSourceSelect
               value={source?.id ?? null}
@@ -250,57 +258,51 @@ function PendingSecretRequestForm(props: {
               }}
             />
           ) : null}
-          <div className="min-w-0 flex-1">
-            {source === null ? (
-              inputs.map(field)
-            ) : (
-              <Input
-                id={inputId(0)}
-                font="mono"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                placeholder={source.referencePlaceholder}
-                value={reference}
-                disabled={submitting}
-                aria-invalid={error !== null || undefined}
-                aria-describedby={describedBy}
-                onChange={(event) => {
-                  setReference(event.currentTarget.value);
-                  setError(null);
-                }}
-              />
-            )}
+          {multiple ? null : (
+            <div className="min-w-40 flex-1">
+              {source === null ? (
+                inputs.map(field)
+              ) : (
+                <Input
+                  id={inputId(0)}
+                  font="mono"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  placeholder={source.referencePlaceholder}
+                  value={reference}
+                  disabled={submitting}
+                  aria-invalid={error !== null || undefined}
+                  aria-describedby={describedBy}
+                  onChange={(event) => {
+                    setReference(event.currentTarget.value);
+                    setError(null);
+                  }}
+                />
+              )}
+            </div>
+          )}
+          {/* One group, so a narrow pane wraps both buttons together. */}
+          <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+            <Button type="submit" disabled={submitting || !canSave}>
+              <T>Save securely</T>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost-muted"
+              disabled={submitting}
+              onClick={() => void send({ type: "decline" })}
+            >
+              <T>Decline</T>
+            </Button>
           </div>
-          {saveButton}
         </div>
-      )}
-      {error !== null ? (
-        <p id={errorId} role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <p
-          id={privacyId}
-          className="flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-          {secretRequestPrivacyNote(item, messages)}
-        </p>
-        <div className="ms-auto flex shrink-0 items-center gap-2">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            disabled={submitting}
-            onClick={() => void send({ type: "decline" })}
-          >
-            <T>Decline</T>
-          </Button>
-          {multiple ? saveButton : null}
-        </div>
+        {error !== null ? (
+          <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
       </div>
     </form>
   );
@@ -376,7 +378,10 @@ function SecretRequestField(props: {
   if (props.label === undefined) return control;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={props.id} className="text-xs font-medium text-muted-foreground">
+      <label
+        htmlFor={props.id}
+        className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
+      >
         {props.label}
       </label>
       {control}
