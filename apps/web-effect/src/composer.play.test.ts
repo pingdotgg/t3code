@@ -45,7 +45,12 @@ import { currentPlatform } from "./lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { AppNoDeps } from "./components/App.ts";
-import { Composer, ComposerProps } from "./components/Composer.ts";
+import {
+  Composer,
+  ComposerMessage,
+  ComposerProps,
+  takeInVoiceText,
+} from "./components/Composer.ts";
 import { AppRoute } from "./routes.ts";
 import type { PendingQuestion } from "./model.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
@@ -840,6 +845,43 @@ it.effect(
       assert.strictEqual(job?.stage, "transcription");
       assert.strictEqual(job === null ? null : yield* job.text, "hello world");
       yield* owners.endDetached(key);
+    }),
+);
+
+it.effect(
+  "a transcript its composer takes in settles the job with it, so leaving at once hands nothing on",
+  () =>
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const key = "draft:took-in";
+      const owner: VoiceOwner = {
+        key,
+        thread: null,
+        label: null,
+        voice: "transcribing",
+        error: null,
+        target: { _tag: "Prompt" },
+        transcript: null,
+        presented: true,
+        detached: false,
+      };
+      const claim = yield* Effect.forkDetach(Stream.runDrain(owners.claim(owner, Stream.empty)));
+      const draft = yield* Effect.forkDetach(
+        Stream.runDrain(owners.draft(key, Effect.succeed(false))),
+      );
+      yield* Effect.yieldNow;
+      const text = yield* owners.transcribe(key, "transcription", Effect.succeed("hello world"));
+      // The message the composer's update adds the text with, as its Stop command ends.
+      const message = yield* takeInVoiceText(
+        key,
+        ComposerMessage.SucceededStopVoice({ text, cleanUp: false }),
+      );
+      assert.strictEqual(message._tag, "SucceededStopVoice");
+      // The composer leaves before any later step of its own could run.
+      yield* Fiber.interrupt(claim);
+      yield* Fiber.interrupt(draft);
+      assert.isNull(Option.getOrNull(yield* Stream.runHead(owners.owner)));
+      assert.isNull(yield* owners.takeJob(key));
     }),
 );
 

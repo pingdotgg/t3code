@@ -1135,6 +1135,31 @@ const transcribeFor = <E extends ComposerApi.VoiceCaptureError | AppleSpeechErro
     ? work
     : Effect.flatMap(VoiceOwners, (owners) => owners.transcribe(key, stage, work));
 
+/**
+ * The message that carries a finished job's text into the composer, settling the job of `key` in
+ * the same step. The runtime hands a command's message to `update` as the command ends, so no step
+ * remains in which the composer could take the text in, leave, and the indicator add it again. A
+ * transcript that goes on to cleanup stays the job until the cleanup replaces it.
+ */
+export const takeInVoiceText = Effect.fn("Composer.takeInVoiceText")(function* (
+  key: string | null,
+  message: ComposerMessage,
+) {
+  if (key === null) return message;
+  if (message._tag === "SucceededStopVoice" && message.cleanUp) return message;
+  yield* (yield* VoiceOwners).settle(key);
+  return message;
+});
+
+const stopVoiceMessage = (
+  key: string | null,
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+  text: string,
+) =>
+  Effect.flatMap(cleansUp(core, text), (cleanUp) =>
+    takeInVoiceText(key, ComposerMessage.SucceededStopVoice({ text, cleanUp })),
+  );
+
 /** Transcribes the recording a failed transcription kept, as finishing it did. */
 class RetryVoice extends Command.Service<RetryVoice>()("t3/ComposerRetryVoice", {
   args: { key: Schema.NullOr(Schema.String), recording: Schema.String },
@@ -1146,11 +1171,7 @@ class RetryVoice extends Command.Service<RetryVoice>()("t3/ComposerRetryVoice", 
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       return ({ key, recording }) =>
         transcribeFor(key, "transcription", retryDictation(api, core, recording)).pipe(
-          Effect.flatMap((text) =>
-            Effect.map(cleansUp(core, text), (cleanUp) =>
-              ComposerMessage.SucceededStopVoice({ text, cleanUp }),
-            ),
-          ),
+          Effect.flatMap((text) => stopVoiceMessage(key, core, text)),
           Effect.catch((error) =>
             Effect.succeed(ComposerMessage.FailedVoice({ error: voiceErrorOf(error) })),
           ),
@@ -1169,11 +1190,7 @@ class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       return ({ key }) =>
         transcribeFor(key, "transcription", finishDictation(api, core)).pipe(
-          Effect.flatMap((text) =>
-            Effect.map(cleansUp(core, text), (cleanUp) =>
-              ComposerMessage.SucceededStopVoice({ text, cleanUp }),
-            ),
-          ),
+          Effect.flatMap((text) => stopVoiceMessage(key, core, text)),
           Effect.catch((error) =>
             Effect.succeed(ComposerMessage.FailedVoice({ error: voiceErrorOf(error) })),
           ),
@@ -1255,9 +1272,10 @@ class CleanUpVoice extends Command.Service<CleanUpVoice>()("t3/ComposerCleanUpVo
           "cleanup",
           cleanUpTranscript(api, core, transcript, { text: draft, selection: { start, end } }),
         ).pipe(
-          Effect.match({
-            onSuccess: (text) => ComposerMessage.SucceededCleanUpVoice({ text }),
-            onFailure: () => ComposerMessage.FailedCleanUpVoice(),
+          Effect.matchEffect({
+            onSuccess: (text) =>
+              takeInVoiceText(key, ComposerMessage.SucceededCleanUpVoice({ text })),
+            onFailure: () => Effect.succeed(ComposerMessage.FailedCleanUpVoice()),
           }),
         );
     }),
@@ -9566,7 +9584,7 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     SucceededStopVoice: ($, { text, cleanUp }) => {
       if ($.model.voice !== "transcribing") return $.run(...settleVoiceJob($.props));
-      if (!cleanUp) return insertTranscript($, text).run(...settleVoiceJob($.props));
+      if (!cleanUp) return insertTranscript($, text);
       const comment = $.model.voiceTarget === "comment" ? $.model.citationComment : null;
       const question = comment === null ? voiceQuestionOf($.model, $.props) : null;
       const draft = comment?.draft ?? question?.customAnswer ?? $.model.draft;
@@ -9588,9 +9606,7 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     SucceededCleanUpVoice: ($, { text }) =>
-      ($.model.voice === "cleaning" ? insertTranscript($, text) : $).run(
-        ...settleVoiceJob($.props),
-      ),
+      $.model.voice === "cleaning" ? insertTranscript($, text) : $.model,
     FailedCleanUpVoice: ($) => {
       if ($.model.voice !== "cleaning") return $.model;
       const m = messagesFor($.reads.i18n.locale);
