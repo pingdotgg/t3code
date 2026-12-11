@@ -2049,7 +2049,7 @@ export const DiffPanelNoDeps = Html.component({
             .class("max-w-full")
             .class(headerSha !== null ? "min-w-0 shrink" : undefined)
             .children(
-              h.span.class("truncate").children(label),
+              h.span.class("truncate").attr("dir", textDirection(label)).children(label),
               lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
             ),
           headerSha === null
