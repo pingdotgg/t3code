@@ -124,8 +124,12 @@ function TimelineBody({
   );
 }
 
-function ActorName({ actor }: { actor: PullRequestActor | null }) {
-  return <span className="font-semibold text-foreground">{actor?.login ?? "ghost"}</span>;
+function ActorName({ actor, className }: { actor: PullRequestActor | null; className?: string }) {
+  return (
+    <span className={cn("font-semibold text-foreground", className)}>
+      {actor?.login ?? "ghost"}
+    </span>
+  );
 }
 
 function TimelineMarker({
@@ -743,10 +747,15 @@ function LifecycleEvent({
     <div className="relative mb-2 pl-12 [contain-intrinsic-block-size:32px] [content-visibility:auto]">
       <IconMarker icon={presentation.icon} />
       <div className="flex min-h-8 min-w-0 items-center gap-1.5 text-xs">
-        {event.actor ? <ActorName actor={event.actor} /> : null}
-        <span className="min-w-0 truncate font-semibold text-foreground">{presentation.label}</span>
-        <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
-          <RelativeTime timestamp={event.at} />
+        {/* A long login gives way first; the label truncates only when the pane is narrower. */}
+        {event.actor ? <ActorName actor={event.actor} className="min-w-0 truncate" /> : null}
+        <span className="flex max-w-full shrink-0 grow items-center gap-1.5">
+          <span className="min-w-0 truncate font-semibold text-foreground">
+            {presentation.label}
+          </span>
+          <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
+            <RelativeTime timestamp={event.at} />
+          </span>
         </span>
       </div>
     </div>
