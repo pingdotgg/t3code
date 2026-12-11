@@ -42,10 +42,11 @@ it("disposes the stream tokenizer when streaming finishes without clearing an ac
       return tokenizer;
     });
 
+  const fenceLanguage = "ts";
   const renderBlock = (code: string, isStreaming: boolean) => (
     <Suspense fallback={null}>
       <SuspenseShikiCodeBlock
-        className="language-ts"
+        className={`language-${fenceLanguage}`}
         code={code}
         themeName="pierre-light"
         isStreaming={isStreaming}
@@ -63,27 +64,16 @@ it("disposes the stream tokenizer when streaming finishes without clearing an ac
   expect(disposeSpies).toHaveLength(1);
   expect(disposeSpies[0]).not.toHaveBeenCalled();
 
-  const textWalker = document.createTreeWalker(
-    document.querySelector(".chat-markdown-shiki")!,
-    NodeFilter.SHOW_TEXT,
-  );
-  let fooNode: Text | null = null;
-  while (textWalker.nextNode()) {
-    const node = textWalker.currentNode as Text;
-    if (node.data.includes("foo")) {
-      fooNode = node;
-      break;
-    }
-  }
-  expect(fooNode).not.toBeNull();
-  const startOffset = fooNode!.data.indexOf("foo");
+  const selectedText = document
+    .createTreeWalker(document.querySelector(".chat-markdown-shiki")!, NodeFilter.SHOW_TEXT)
+    .nextNode()!;
   const range = document.createRange();
-  range.setStart(fooNode!, startOffset);
-  range.setEnd(fooNode!, startOffset + "foo".length);
-  const selection = window.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(range);
-  expect(selection?.toString()).toBe("foo");
+  range.selectNodeContents(selectedText);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const selected = selection.toString();
+  expect(selected).not.toBe("");
 
   await screen.rerender(renderBlock("const x = foo\n();\n", false));
 
@@ -91,5 +81,6 @@ it("disposes the stream tokenizer when streaming finishes without clearing an ac
     expect(document.querySelector(".chat-markdown-shiki")?.textContent).toContain("();");
     expect(disposeSpies[0]).toHaveBeenCalled();
   });
-  expect(window.getSelection()?.toString()).toBe("foo");
+  expect(selectedText.isConnected).toBe(true);
+  expect(window.getSelection()?.toString()).toBe(selected);
 });

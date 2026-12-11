@@ -367,7 +367,7 @@ function UncachedShikiCodeBlock({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- frees the live stream tokenizer once streaming finishes while keeping completed line nodes intact
   useEffect(() => {
     if (!isStreaming) incrementalHighlight?.dispose();
-  }, [incrementalHighlight, isStreaming, highlighted]);
+  }, [incrementalHighlight, isStreaming]);
 
   return typeof highlighted === "string" ? (
     <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: highlighted }} />
