@@ -23315,5 +23315,14 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "10f13755fe24e3a9": "Mover a barra lateral para a direita",
+  "e0231df98204bb7d": "Mover a barra lateral para a esquerda",
+  "504d151a0ef95af9": "Esquerda",
+  "b99901a25373950a": "Direita",
+  "e7dc3c1711196f45": "Posição da barra lateral",
+  "9fd24ac7565ef1b7": "Restaurar a posição da barra lateral para o padrão",
+  "68ba713d5395eba3": "Esquerda (padrão)",
+  "ef0c758a8ed0c8e1": "Escolha em qual lado da janela a barra lateral aparece.",
+  "a58160e017b0b174": "barra lateral lado mover esquerda direita posição layout"
 }

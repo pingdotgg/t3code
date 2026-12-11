@@ -510,6 +510,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "sidebar-position",
+    title: msg("Sidebar position"),
+    to: "/settings/general",
+    searchTerms: [msg("sidebar side move left right position layout")],
+  },
+  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "/settings/general",

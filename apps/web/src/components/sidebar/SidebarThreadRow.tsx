@@ -138,6 +138,7 @@ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
+import { useSidebarSide } from "../ui/sidebar";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -813,6 +814,7 @@ const NO_INTENT_PREFETCH = {
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
+  const tooltipSide = useSidebarSide() === "right" ? "left" : "right";
   const messages = useMessages();
   const {
     isRenaming,
@@ -1323,7 +1325,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         status={prStatus}
         onOpenList={openLinkedItems}
         onOpenPullRequest={handlePrClick}
-        side="right"
+        side={tooltipSide}
       />
     ) : null;
   // The line folds on rows with no issues, so the badge must stay null outside the component.
@@ -1342,7 +1344,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         issues={thread.issues ?? []}
         liveStatus={leaseLiveStatus}
         onOpenList={openLinkedItems}
-        side="right"
+        side={tooltipSide}
         onActivate={() => {
           if (!props.isRouteThread) onThreadActivate(threadRef);
         }}
@@ -1987,7 +1989,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   (variantAction === "unsettle" || !showSnoozeButton) ? null : variantAction ===
                   "unsettle" ? (
                   <SharedTooltipTrigger
-                    side="right"
+                    side={tooltipSide}
                     render={
                       <button
                         type="button"
@@ -2030,7 +2032,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ) : null}
                     {props.settlementSupported ? (
                       <SharedTooltipTrigger
-                        side="right"
+                        side={tooltipSide}
                         render={
                           <button
                             type="button"
@@ -2205,7 +2207,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ) : null}
                     {props.settlementSupported ? (
                       <SharedTooltipTrigger
-                        side="right"
+                        side={tooltipSide}
                         render={
                           <button
                             type="button"

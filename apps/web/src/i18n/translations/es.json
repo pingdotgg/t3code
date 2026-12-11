@@ -23307,5 +23307,14 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "10f13755fe24e3a9": "Mover la barra lateral a la derecha",
+  "e0231df98204bb7d": "Mover la barra lateral a la izquierda",
+  "504d151a0ef95af9": "Izquierda",
+  "b99901a25373950a": "Derecha",
+  "e7dc3c1711196f45": "Posición de la barra lateral",
+  "9fd24ac7565ef1b7": "Restablecer la posición de la barra lateral por defecto",
+  "68ba713d5395eba3": "Izquierda (por defecto)",
+  "ef0c758a8ed0c8e1": "Elige en qué lado de la ventana aparece la barra lateral.",
+  "a58160e017b0b174": "barra lateral lado mover izquierda derecha posición diseño"
 }

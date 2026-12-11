@@ -23414,5 +23414,14 @@
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "10f13755fe24e3a9": "Déplacer la barre latérale à droite",
+  "e0231df98204bb7d": "Déplacer la barre latérale à gauche",
+  "504d151a0ef95af9": "Gauche",
+  "b99901a25373950a": "Droite",
+  "e7dc3c1711196f45": "Position de la barre latérale",
+  "9fd24ac7565ef1b7": "Réinitialiser la position de la barre latérale par défaut",
+  "68ba713d5395eba3": "Gauche (par défaut)",
+  "ef0c758a8ed0c8e1": "Choisissez de quel côté de la fenêtre la barre latérale s’affiche.",
+  "a58160e017b0b174": "barre latérale côté déplacer gauche droite position disposition"
 }

@@ -23377,5 +23377,14 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "10f13755fe24e3a9": "Seitenleiste nach rechts verschieben",
+  "e0231df98204bb7d": "Seitenleiste nach links verschieben",
+  "504d151a0ef95af9": "Links",
+  "b99901a25373950a": "Rechts",
+  "e7dc3c1711196f45": "Seitenleistenposition",
+  "9fd24ac7565ef1b7": "Seitenleistenposition auf Standard zurücksetzen",
+  "68ba713d5395eba3": "Links (Standard)",
+  "ef0c758a8ed0c8e1": "Wähle aus, auf welcher Seite des Fensters die Seitenleiste angezeigt wird.",
+  "a58160e017b0b174": "seitenleiste seite verschieben links rechts position layout"
 }

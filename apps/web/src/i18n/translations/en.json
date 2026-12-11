@@ -23007,5 +23007,14 @@
   "906ff163a619191c": "Use a pairing code instead",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate script",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "10f13755fe24e3a9": "Move sidebar to right",
+  "e0231df98204bb7d": "Move sidebar to left",
+  "504d151a0ef95af9": "Left",
+  "b99901a25373950a": "Right",
+  "e7dc3c1711196f45": "Sidebar position",
+  "9fd24ac7565ef1b7": "Reset sidebar position to default",
+  "68ba713d5395eba3": "Left (default)",
+  "ef0c758a8ed0c8e1": "Choose which side of the window the sidebar appears on.",
+  "a58160e017b0b174": "sidebar side move left right position layout"
 }

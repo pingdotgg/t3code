@@ -651,7 +651,7 @@ function PullRequestBadge({
   );
 }
 
-type ThreadLinkBadgeSide = "top" | "right";
+type ThreadLinkBadgeSide = "top" | "left" | "right";
 
 function ThreadLinkBadge({
   control,
@@ -676,7 +676,7 @@ function ThreadLinkBadge({
     <SharedTooltipTrigger
       render={control}
       side={side}
-      {...(side === "right" ? { align: "start" as const } : {})}
+      {...(side !== "top" ? { align: "start" as const } : {})}
       sideOffset={0}
       holdPositionOnExit={side === "right"}
       variant="glass"

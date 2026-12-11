@@ -25,6 +25,7 @@ import {
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
+  SidebarPosition,
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
@@ -153,6 +154,12 @@ const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string
   turn: msg("Text appears once the agent finishes its turn."),
   paragraph: msg("Each paragraph or code block appears as soon as it is complete."),
 };
+
+const SIDEBAR_POSITION_LABELS: Record<SidebarPosition, string | Msg> = {
+  left: msg({ context: "sidebar position" })`Left`,
+  right: msg({ context: "sidebar position" })`Right`,
+};
+const isSidebarPosition = Schema.is(SidebarPosition);
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
   updated_at: msg("Last user message"),
@@ -554,6 +561,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
+    ...(settings.sidebarPosition !== DEFAULT_UNIFIED_SETTINGS.sidebarPosition
+      ? [gt`Sidebar position`]
+      : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]
       : []),
@@ -758,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+      sidebarPosition: DEFAULT_UNIFIED_SETTINGS.sidebarPosition,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
@@ -909,6 +920,42 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
+        <SettingsRow
+          {...setting("sidebar-position")}
+          description={<T>Choose which side of the window the sidebar appears on.</T>}
+          resetAction={
+            settings.sidebarPosition !== DEFAULT_UNIFIED_SETTINGS.sidebarPosition ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sidebar position to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarPosition: DEFAULT_UNIFIED_SETTINGS.sidebarPosition,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.sidebarPosition}
+              onValueChange={(value) => {
+                if (isSidebarPosition(value)) {
+                  updateSettings({ sidebarPosition: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt`Sidebar position`}>
+                <SelectValue>{m(SIDEBAR_POSITION_LABELS[settings.sidebarPosition])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="left">
+                  {gt({ context: "sidebar position" })`Left (default)`}
+                </SelectItem>
+                <SelectItem value="right">{m(SIDEBAR_POSITION_LABELS.right)}</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
         <SidebarNavigationSettings />
         <SettingsRow
           {...setting("project-grouping")}
@@ -920,6 +967,7 @@ export function GeneralSettingsPanel() {
                 ariaLabel={gt`Reset project grouping to default`}
                 onClick={() =>
                   updateSettings({
+                    sidebarPosition: DEFAULT_UNIFIED_SETTINGS.sidebarPosition,
                     sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
                   })
                 }

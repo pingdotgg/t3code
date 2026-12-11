@@ -78,6 +78,8 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -122,7 +124,7 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
@@ -1945,6 +1947,23 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+
+  const nextSidebarPosition = clientSettings.sidebarPosition === "right" ? "left" : "right";
+  actionItems.push({
+    kind: "action",
+    value: "action:move-sidebar",
+    searchTerms: ["sidebar", "position", "side", "move", "left", "right", "layout"],
+    title: nextSidebarPosition === "right" ? gt`Move sidebar to right` : gt`Move sidebar to left`,
+    icon:
+      nextSidebarPosition === "right" ? (
+        <PanelRightIcon className={ITEM_ICON_CLASS} />
+      ) : (
+        <PanelLeftIcon className={ITEM_ICON_CLASS} />
+      ),
+    run: async () => {
+      updateClientSettings({ sidebarPosition: nextSidebarPosition });
+    },
+  });
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

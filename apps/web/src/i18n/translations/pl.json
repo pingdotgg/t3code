@@ -24947,5 +24947,14 @@
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "10f13755fe24e3a9": "Przenieś pasek boczny na prawo",
+  "e0231df98204bb7d": "Przenieś pasek boczny na lewo",
+  "504d151a0ef95af9": "Po lewej",
+  "b99901a25373950a": "Po prawej",
+  "e7dc3c1711196f45": "Położenie paska bocznego",
+  "9fd24ac7565ef1b7": "Przywróć domyślne położenie paska bocznego",
+  "68ba713d5395eba3": "Po lewej (domyślne)",
+  "ef0c758a8ed0c8e1": "Wybierz, po której stronie okna wyświetlany jest pasek boczny.",
+  "a58160e017b0b174": "pasek boczny strona przenieś lewo prawo położenie układ"
 }

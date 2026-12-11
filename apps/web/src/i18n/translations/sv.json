@@ -23148,5 +23148,14 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "10f13755fe24e3a9": "Flytta sidofältet till höger",
+  "e0231df98204bb7d": "Flytta sidofältet till vänster",
+  "504d151a0ef95af9": "Vänster",
+  "b99901a25373950a": "Höger",
+  "e7dc3c1711196f45": "Sidofältets position",
+  "9fd24ac7565ef1b7": "Återställ sidofältets position till standard",
+  "68ba713d5395eba3": "Vänster (standard)",
+  "ef0c758a8ed0c8e1": "Välj på vilken sida av fönstret sidofältet visas.",
+  "a58160e017b0b174": "sidofält sida flytta vänster höger position layout"
 }
