@@ -354,36 +354,6 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
 
-/** A thread created with no model starts like one the user starts: on the new-thread default. */
-function withNewThreadDefault(
-  target: OrchestratorMcpTarget | undefined,
-  selection: ModelSelection | null,
-): OrchestratorMcpTarget | undefined {
-  if (
-    selection === null ||
-    target?.model !== undefined ||
-    target?.driverKind !== undefined ||
-    target?.environmentId !== undefined ||
-    (target?.providerInstanceId !== undefined && target.providerInstanceId !== selection.instanceId)
-  ) {
-    return target;
-  }
-  const requested = target?.options;
-  const options =
-    requested !== undefined && requested.length === 0
-      ? []
-      : [
-          ...new Map(
-            [...(selection.options ?? []), ...(requested ?? [])].map((option) => [
-              option.id,
-              option,
-            ]),
-          ).values(),
-        ];
-  // Always passed: an empty list clears the caller's options, so an unset default effort stays unset.
-  return { ...target, providerInstanceId: selection.instanceId, model: selection.model, options };
-}
-
 /**
  * Lists visible models, keeping pinned models and limiting large catalogs by default.
  * Whole provider words select the provider; partial words filter models when any match.
@@ -1563,37 +1533,6 @@ const make = Effect.gen(function* () {
       );
     return selection;
   });
-  /**
-   * The model a thread the user starts in this project gets: the project default, else the global
-   * one, skipping a default whose model is gone or whose instance this project disabled.
-   */
-  const newThreadDefaultSelection = Effect.fn("OrchestratorMcpService.newThreadDefaultSelection")(
-    function* (projectId: ProjectId, providers: ReadonlyArray<ServerProvider>) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-      );
-      const project = yield* projects.getById(projectId).pipe(
-        Effect.map(Option.getOrNull),
-        Effect.orElseSucceed(() => null),
-      );
-      const candidates = [
-        resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection,
-        settings.defaultModelSelection,
-      ];
-      return (
-        candidates.find(
-          (selection) =>
-            selection != null &&
-            resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-            providers.some(
-              (provider) =>
-                provider.instanceId === selection.instanceId &&
-                provider.models.some((model) => model.slug === selection.model),
-            ),
-        ) ?? null
-      );
-    },
-  );
   const secretRequests = yield* SecretRequests.SecretRequests;
 
   const requireCapability = (scope: McpInvocationScope) =>
@@ -1908,6 +1847,54 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /**
+   * Where a thread the user starts in this project would go: the project default, else the global
+   * one, each used only if it resolves as a target right now.
+   */
+  const newThreadDefaultTarget = Effect.fn("OrchestratorMcpService.newThreadDefaultTarget")(
+    function* (
+      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+      providers: ReadonlyArray<ServerProvider>,
+      cwd: string | undefined,
+    ) {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.option);
+      if (Option.isNone(settings)) return undefined;
+      const projectId = parent.thread.projectId;
+      const project = yield* projects.getById(projectId).pipe(
+        Effect.map(Option.getOrNull),
+        Effect.orElseSucceed(() => null),
+      );
+      for (const selection of [
+        resolveProjectSettings(settings.value, projectId, project).settings.defaultModelSelection,
+        settings.value.defaultModelSelection,
+      ]) {
+        if (
+          selection == null ||
+          !resolveProjectProviderInstanceEnabled(settings.value, projectId, selection.instanceId)
+        ) {
+          continue;
+        }
+        const target = {
+          providerInstanceId: selection.instanceId,
+          model: selection.model,
+          options: selection.options ?? [],
+        };
+        const usable = yield* resolveTargetRechecking({
+          parent,
+          target,
+          providers,
+          cwd,
+          exactOptions: true,
+        }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (usable) return target;
+      }
+      return undefined;
+    },
+  );
+
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
@@ -1916,6 +1903,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** A saved default is a whole selection, so its options replace the caller's. */
+    readonly exactOptions?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2046,10 +2035,9 @@ const make = Effect.gen(function* () {
       : undefined;
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
-        (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
-          selection.id,
-          selection,
-        ]),
+        (requestedOptions?.length === 0 || input.exactOptions === true ? [] : (options ?? [])).map(
+          (selection) => [selection.id, selection],
+        ),
       );
       if (antigravityTarget !== undefined && requestedOptions?.length !== 0) {
         selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
@@ -3642,7 +3630,10 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
-        const projectDefault = yield* newThreadDefaultSelection(parent.thread.projectId, providers);
+        // A call that names no target starts its thread where the user would start one.
+        const defaultTarget = input.threads.some((request) => request.target === undefined)
+          ? yield* newThreadDefaultTarget(parent, providers, cwd)
+          : undefined;
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3664,19 +3655,26 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              const startsOnDefault =
+                committedThread === null &&
+                request.target === undefined &&
+                defaultTarget !== undefined;
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
-                  committedThread === null
-                    ? withNewThreadDefault(request.target, projectDefault)
-                    : {
+                  committedThread !== null
+                    ? {
                         ...request.target,
                         providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
+                      }
+                    : startsOnDefault
+                      ? defaultTarget
+                      : request.target,
                 providers,
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                exactOptions: startsOnDefault,
               });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
