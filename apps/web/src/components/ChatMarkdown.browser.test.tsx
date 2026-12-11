@@ -304,7 +304,7 @@ it("reads from a clicked block or a selected point only while that reply is read
 
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
   const markdown =
-    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\n[^1]: The spec.";
+    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place.\n\n[^1]: The spec.";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd="/tmp/project" text={markdown} />
@@ -316,13 +316,17 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   });
   await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   const spoken = readAloudText(markdown, true);
-  const painted = async (word: string) => {
-    const at = spoken.indexOf(word);
+  const painted = async (word: string, at = spoken.indexOf(word)) => {
     await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
-    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String);
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
+      (range) =>
+        `${range.startContainer.parentElement?.closest("sup") ? "mark " : ""}${String(range)}`,
+    );
   };
   expect(await painted("tests")).toEqual(["tests"]);
   expect(await painted("This")).toEqual(["This"]);
+  // The mark is not said, so the spoken "1" is the reply's own.
+  expect(await painted("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
   readAloudController.stop();
   await reading;
 });
@@ -360,33 +364,6 @@ it.each([
   expect(await painted(spoken.lastIndexOf("line"), "line")).toEqual(["prose: line"]);
   expect(await painted(spoken.lastIndexOf("app.ts"), "app.ts")).toEqual(["prose: app.ts"]);
   expect(await painted(spoken.lastIndexOf("src"), "src")).toEqual(["prose: src"]);
-  readAloudController.stop();
-  await reading;
-});
-
-it("highlights a number the reply says, not a footnote mark showing the same number", async () => {
-  const markdown = "Cited[^1] in 1 place, see 2 more.\n\n[^1]: The spec.";
-  await using _screen = await render(
-    <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
-  );
-  const reading = readAloudController.start("reply", markdown, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "system",
-  });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
-  const spoken = readAloudText(markdown, true);
-  expect(spoken).toBe("Cited in 1 place, see 2 more.\nThe spec.");
-  const painted = async (at: number, word: string) => {
-    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
-    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
-      (range) =>
-        `${range.startContainer.parentElement?.closest("sup") ? "mark" : "prose"}: ${String(range)}`,
-    );
-  };
-  // The mark is not said, so the spoken "1" is the reply's own.
-  expect(await painted(spoken.indexOf(" 1 ") + 1, "1")).toEqual(["prose: 1"]);
   readAloudController.stop();
   await reading;
 });

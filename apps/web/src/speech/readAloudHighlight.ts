@@ -304,7 +304,7 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight, sc
     }
   }
   if (matches[0]) return matches[0].element;
-  // A chip, footnote mark, or rendered formula can show an end word differently from how it is
+  // A chip or rendered formula can show an end word differently from how it is
   // spoken; the block still starts or ends with the other one.
   const edge = (text: string) => text.trim().replace(/[^\p{L}\p{N}]+$/u, "");
   return (
