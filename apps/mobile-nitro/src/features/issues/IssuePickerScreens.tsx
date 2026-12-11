@@ -2,6 +2,7 @@ import {
   issueAssigneeHeld,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
+  matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -46,11 +47,8 @@ export function IssueLabelsScreen() {
   const { detail, access, draft } = picker;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  const needle = query.trim().toLowerCase();
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (picker.candidates?.labels ?? []).filter((label) =>
-    `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingIssueLabels(picker.candidates?.labels ?? [], query);
   return (
     <IssueCandidatesScreen
       title={m(msg("Labels"))}

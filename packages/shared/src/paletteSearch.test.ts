@@ -518,6 +518,80 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
   });
+
+  it("ranks threads linked to the pull request or issue a query names first", () => {
+    const busy = { activityAt: NOW, pinned: true };
+    const url = "https://github.com/pingdotgg/t3code/pull/22889";
+    const issueUrl = "https://github.com/pingdotgg/t3code/issues/22889";
+    const pullRequest = (repository: string, number: number, link = "") => ({
+      number,
+      references: [
+        `${repository}#${number}`,
+        link || `https://github.com/${repository}/pull/${number}`,
+      ],
+    });
+    const issue = (displayKey: string, url: string) => ({
+      displayKey,
+      title: "Crash on start",
+      scope: "pingdotgg/t3code",
+      url,
+    });
+    const linked = [
+      thread("Shipped it", {
+        pullRequests: [pullRequest("pingdotgg/t3code", 22889, `${url}/files`)],
+      }),
+      thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
+    ];
+    const others = [
+      thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/t3code", 228890)] }),
+      thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
+      thread("Linear work", {
+        issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
+      }),
+    ];
+    const rankWith = (query: string) => {
+      // A pinned thread titled with the query, and one picked for it, both rank below.
+      const opens = {
+        openedAt: NOW,
+        score: 12,
+        picks: [{ at: NOW, query: foldSearchQuery(query) }],
+      };
+      return rankTitles(query, [
+        thread(query, busy),
+        thread(`Notes ${query}`, { opens }),
+        ...others,
+        ...linked,
+      ]);
+    };
+    for (const query of ["22889", "#22889", "pingdotgg/t3code#22889"]) {
+      expect(rankWith(query).slice(0, 2), query).toEqual(["Shipped it", "Crash report"]);
+    }
+    for (const query of ["pr 22889", url, `${url}/files?w=1`]) {
+      expect(rankWith(query)[0], query).toBe("Shipped it");
+      expect(rankWith(query)[1], query).not.toBe("Crash report");
+    }
+    for (const query of ["issue 22889", issueUrl]) {
+      expect(rankWith(query)[0], query).toBe("Crash report");
+      expect(rankWith(query)[1], query).not.toBe("Shipped it");
+    }
+    expect(rankWith("eng-41")[0]).toBe("Linear work");
+    // Malformed references, shorter numbers, and other items in a repo named "issues" name nothing.
+    const unlinked = ["Shipped it", "Crash report", "Repo named issues"];
+    for (const query of [
+      `${url}abc`,
+      "pingdotgg/t3code#22889 notes",
+      "2288",
+      "https://github.com/acme/issues/pull/8",
+    ]) {
+      expect(unlinked, query).not.toContain(rankWith(query)[0]);
+    }
+    expect(scoreThreadSearch("#22889", linked[1]!, NOW)?.explain?.()).toEqual({
+      field: "issue",
+      label: "Issue",
+      text: "#22889 Crash on start",
+      ranges: [{ start: 0, end: 6 }],
+    });
+  });
 });
 
 describe("rankMessageMatches", () => {
@@ -728,6 +802,13 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: together.indexOf("vp run dev"),
     });
+    // Find searches each paragraph apart, so a blank line parts the words.
+    expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);
+    expect(scoreMessageMatch("The alpha\n\nbravo update", '"alpha bravo"')).toBeNull();
+    // A heading renders as its own block; a shell comment in fenced code does not.
+    expect(scoreMessageMatch("# Quartz\nDiagnostics on", "quartz diagnostics")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("~~~\n# install\nnpm i\n~~~", "install npm")?.quality).toBe(1.25);
     // Near each other ranks above far apart.
     expect(scoreMessageMatch("dev notes: vp is slow, run it", "vp run dev")?.quality).toBe(1.1);
     const far = `run the tests. ${"More notes. ".repeat(10)}Then dev mode, then vp`;
