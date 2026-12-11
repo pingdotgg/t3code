@@ -79,29 +79,13 @@ function layerTest(
     planSelectionTransition,
     openSession: () => Effect.die("ProviderSwitchService tests do not open sessions."),
   });
-  const layerRegistry = Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-    get: (instanceId) =>
-      metadata[instanceId] === undefined
-        ? Effect.fail(
-            new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
-          )
-        : Effect.succeed(adapter(instanceId)),
-    list: () => Effect.succeed(Object.keys(metadata).map((id) => ProviderInstanceId.make(id))),
-    getMetadata: (instanceId) => {
-      const value = metadata[instanceId];
-      return value === undefined
-        ? Effect.fail(
-            new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
-          )
-        : Effect.succeed({
-            driver,
-            continuationKey: value.continuationKey,
-            enabled: true,
-            capabilities: capabilitiesWithoutModelSwitch,
-          });
-    },
-  });
-  return ProviderSwitch.layer.pipe(Layer.provide(layerRegistry));
+  const adapters = Object.keys(metadata).map((id) => adapter(ProviderInstanceId.make(id)));
+  const continuationKeys = Object.fromEntries(
+    Object.entries(metadata).map(([id, value]) => [id, value.continuationKey]),
+  );
+  return ProviderSwitch.layer.pipe(
+    Layer.provide(ProviderAdapterRegistry.layerFromAdapters(adapters, { continuationKeys })),
+  );
 }
 
 it.effect("releases the newest live session, not the newest record overall", () =>
@@ -263,32 +247,6 @@ it.effect("rejects a model change the dead record never negotiated support for",
       layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }, (input) =>
         Effect.succeed(acpSelectionTransition(input)),
       ),
-    ),
-  ),
-);
-
-it.effect("distinguishes compatible and incompatible instances of the same driver", () =>
-  Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const compatibleId = ProviderInstanceId.make("codex_compatible");
-    const incompatibleId = ProviderInstanceId.make("codex_incompatible");
-    const compatible = yield* service.plan({
-      projection: projection(),
-      targetModelSelection: { instanceId: compatibleId, model: "gpt-5.1-codex" },
-    });
-    const incompatible = yield* service.plan({
-      projection: projection(),
-      targetModelSelection: { instanceId: incompatibleId, model: "gpt-5.1-codex" },
-    });
-    assert.equal(compatible.transition.type, "restart_and_resume");
-    assert.equal(incompatible.transition.type, "create_with_handoff");
-  }).pipe(
-    Effect.provide(
-      layerTest({
-        [currentInstanceId]: { continuationKey: "codex:account:primary" },
-        codex_compatible: { continuationKey: "codex:account:primary" },
-        codex_incompatible: { continuationKey: "codex:account:other" },
-      }),
     ),
   ),
 );

@@ -294,13 +294,22 @@ export const ProviderEvents = {
       }),
     ),
 
-  approvalRequest: (threadId: ThreadId, input: { readonly id: string }) =>
+  approvalRequest: (
+    threadId: ThreadId,
+    input: { readonly id: string; readonly supportsFeedback?: boolean },
+  ) =>
     builder(
       threadId,
       `approval (${input.id})`,
       Effect.fn("Story.Provider.approvalRequest")(function* (turn) {
         const requestId = RuntimeRequestId.make(input.id);
-        const capability = { type: "live" as const, providerSessionId: turn.providerSessionId };
+        const capability = {
+          type: "live" as const,
+          providerSessionId: turn.providerSessionId,
+          ...(input.supportsFeedback === undefined
+            ? {}
+            : { supportsFeedback: input.supportsFeedback }),
+        };
         return {
           events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
           ingested: runtimeRequestIs(turn, requestId),

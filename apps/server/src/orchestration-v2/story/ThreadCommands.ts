@@ -97,6 +97,7 @@ interface SendOptions {
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
   readonly creationSource?: "web" | "mcp" | "provider";
+  readonly senderThreadId?: ThreadId;
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
 }
@@ -119,6 +120,7 @@ const dispatchMessage = (
   text,
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
+  ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   dispatchMode,
@@ -220,7 +222,7 @@ export const Thread = {
     }),
   }),
 
-  restart: (threadId: ThreadId, text: string): CommandBuilder => ({
+  restart: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `restart ${quote(text)}`,
     threadId,
@@ -235,7 +237,7 @@ export const Thread = {
         "restart",
         text,
         { type: "restart_active", targetRunId: runId },
-        {},
+        options,
       );
     }),
   }),
@@ -248,7 +250,10 @@ export const Thread = {
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
   }),
 
-  interrupt: (threadId: ThreadId): CommandBuilder => ({
+  interrupt: (
+    threadId: ThreadId,
+    options: { readonly holdQueue?: boolean } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "run.interrupt",
     threadId,
@@ -262,6 +267,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("interrupt"),
         threadId: tid,
         runId,
+        ...(options.holdQueue === undefined ? {} : { holdQueue: options.holdQueue }),
       };
     }),
   }),
@@ -562,18 +568,29 @@ export const Thread = {
       readonly branch?: string | null;
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
+      readonly continuation?: { readonly text: string };
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.metadata.update",
     threadId,
-    build: (ctx, tid) =>
-      Effect.succeed({
+    build: (ctx, tid) => {
+      const { continuation, ...rest } = fields;
+      return Effect.succeed({
         type: "thread.metadata.update",
         commandId: ctx.nextCommandId("metadata"),
         threadId: tid,
-        ...fields,
-      }),
+        ...rest,
+        ...(continuation === undefined
+          ? {}
+          : {
+              continuation: {
+                messageId: ctx.nextMessageId("continuation"),
+                text: continuation.text,
+              },
+            }),
+      });
+    },
   }),
 };
 

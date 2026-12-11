@@ -201,4 +201,62 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect(
+    "delivers approval decline with feedback to the provider and rejects responses to expired requests",
+    () => {
+      const t1 = Thread.ref("runtime-request-respond");
+      return story(
+        Story.runningTurn(t1, "run command"),
+        Story.emit(Provider.approvalRequest(t1, { id: "req-decline", supportsFeedback: true })),
+        Story.when(
+          Thread.respond(t1, "req-decline", {
+            decision: "decline",
+            feedback: "Use an explicit path.",
+          }),
+        ),
+        Story.call(Provider.respondToRuntimeRequest, {
+          threadId: t1,
+          requestId: "req-decline",
+          decision: "decline",
+          feedback: "Use an explicit path.",
+        }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+
+        // A pending live request expires when its session stream ends; responding afterwards is rejected.
+        Story.emit(Provider.approvalRequest(t1, { id: "req-expired", supportsFeedback: true })),
+        Story.emit(Provider.streamEnded(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        Story.when(
+          Thread.respond(t1, "req-expired", {
+            decision: "decline",
+            feedback: "Too late.",
+          }),
+        ),
+        Story.rejected("OrchestratorDispatchError", /is expired/),
+      );
+    },
+  );
+
+  it.effect("attributes an agent-sent steer to the sending thread", () => {
+    const t1 = Thread.ref("agent-steer-target");
+    const sender = Thread.ref("agent-steer-sender");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(
+        Thread.steer(t1, "What did the app report?", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+        }),
+      ),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: `[T3 Code: the agent in T3 thread "${sender}" sent this message, not the user.]\n\nWhat did the app report?`,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
 });
