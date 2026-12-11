@@ -4,7 +4,6 @@ import {
   truncateLongDiffLines,
 } from "@t3tools/source-control-core/server/diffFileRevisions";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { cloudflareDeploymentComments } from "./cloudflareDeploymentComments.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
 import * as Cache from "effect/Cache";
@@ -31,7 +30,6 @@ import {
   type PullRequestActor,
   type PullRequestReferenceCandidate,
   type PullRequestComment,
-  type PullRequestDeployment,
   type PullRequestCommit,
   type PullRequestFileViewed,
   type PullRequestInvolvement,
@@ -64,7 +62,6 @@ import {
 import {
   PullRequestActionState,
   PullRequestCore,
-  PullRequestDeploymentComments,
   PullRequestReadsGraphQLGroup,
 } from "./pullRequestReads.graphql.ts";
 import { PullRequestReviewsGraphQLGroup } from "./pullRequestReviews.graphql.ts";
@@ -607,7 +604,6 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly number: number;
-      readonly includeDeploymentComments?: boolean;
     }) => Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApiError>;
 
     readonly getPullRequestPreview: (input: {
@@ -1675,83 +1671,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const deploymentCommentsCache = yield* Cache.make({
-    capacity: 512,
-    timeToLive: "30 seconds",
-    lookup: (_key: string) => Effect.succeed(Option.none<ReadonlyArray<PullRequestDeployment>>()),
-  });
-  const readDeploymentComments = Effect.fn("GitHubPullRequestApi.readDeploymentComments")(
-    function* (input: {
-      readonly cwd: string;
-      readonly host: string;
-      readonly repository: string;
-      readonly number: number;
-      readonly headSha: string;
-    }) {
-      const host = normalizeHost(input.host);
-      const credential = yield* api.credential(host);
-      // App reads can fall back to a personal credential, which this cache key cannot identify.
-      const pinned =
-        credential.source === undefined || credential.source === "app"
-          ? null
-          : {
-              host,
-              token: credential.token,
-              credentialFingerprint: credential.fingerprint,
-              source: credential.source,
-              ...(credential.account === undefined ? {} : { account: credential.account }),
-            };
-      const { owner, name } = parseRepositorySelector(input.repository);
-      const key = [
-        host,
-        input.repository.toLowerCase(),
-        input.number,
-        input.headSha,
-        credential.fingerprint,
-      ].join("\0");
-      if (pinned !== null) {
-        const previous = yield* Cache.get(deploymentCommentsCache, key);
-        if (Option.isSome(previous)) return previous.value;
-      }
-      const comments: Array<Parameters<typeof cloudflareDeploymentComments>[0][number]> = [];
-      const readPage = (after: string | null) => {
-        const read = client
-          .PullRequestDeploymentComments({ owner, name, number: input.number, after })
-          .pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(PullRequestDeploymentComments.result)),
-            graphql({
-              ...input,
-              operation: "getPullRequestDeploymentComments",
-              allowReserve: false,
-            }),
-          );
-        return (
-          pinned === null
-            ? read
-            : read.pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned))
-        ).pipe(Effect.result);
-      };
-      let after: string | null = null;
-      for (let page = 0; page < 10; page++) {
-        const result: Effect.Success<ReturnType<typeof readPage>> = yield* readPage(after);
-        if (Result.isFailure(result)) return cloudflareDeploymentComments(comments, input.headSha);
-        const pr:
-          | NonNullable<PullRequestDeploymentComments.Result["repository"]>["pullRequest"]
-          | undefined = result.success.repository?.pullRequest;
-        if (pr == null || pr.headRefOid !== input.headSha) return [];
-        comments.push(...(pr.comments.nodes ?? []));
-        const next: string | null = pr.comments.pageInfo.endCursor;
-        if (!pr.comments.pageInfo.hasNextPage || next === null || next === after) break;
-        after = next;
-      }
-      const deployments = cloudflareDeploymentComments(comments, input.headSha);
-      if (pinned !== null) {
-        yield* Cache.set(deploymentCommentsCache, key, Option.some(deployments));
-      }
-      return deployments;
-    },
-  );
-
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     const operation = "getPullRequestDetail";
@@ -1789,27 +1708,6 @@ export const make = Effect.gen(function* () {
                   ),
               ),
             ),
-          ),
-          Effect.filterOrElse(
-            (core) =>
-              input.includeDeploymentComments !== true ||
-              core.headSha == null ||
-              !core.checks.some((check) => check.name.startsWith("Workers Builds:")),
-            (core) =>
-              readDeploymentComments({ ...input, headSha: core.headSha ?? "" }).pipe(
-                Effect.orElseSucceed(() => []),
-                Effect.map((fallback) => ({
-                  ...core,
-                  deployments: [
-                    ...new Map(
-                      [...fallback, ...core.deployments].map((deployment) => [
-                        deployment.environment,
-                        deployment,
-                      ]),
-                    ).values(),
-                  ],
-                })),
-              ),
           ),
         ),
       ),
