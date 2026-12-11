@@ -50,6 +50,64 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("omits a signed-out OAuth HTTP server and forwards the routed and credential-less ones", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("fx"),
+        endpoint,
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("pending"),
+              transport: {
+                type: "http",
+                url: "https://mcp.example.com/mcp",
+                headers: [],
+                oauth: { clientId: "client" },
+              },
+            },
+            {
+              name: McpServerName.make("signed-in"),
+              transport: {
+                type: "http",
+                url: `${endpoint}/up/signed-in`,
+                headers: [{ name: "Authorization", value: "Bearer session", sensitive: true }],
+              },
+            },
+            {
+              name: McpServerName.make("plain"),
+              transport: {
+                type: "http",
+                url: "https://plain.example.com/mcp",
+                headers: [{ name: "Authorization", value: "Bearer static", sensitive: true }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    // The pending sign-in holds no credential an agent could use over HTTP or the
+    // stdio bridge, so it reaches neither list. Routed servers bridge last.
+    expect(context.httpServers.map((server) => server.name)).toEqual([
+      "t3-code",
+      "signed-in",
+      "plain",
+    ]);
+    expect(context.servers.map((server) => server.name)).toEqual(["t3-code", "plain", "signed-in"]);
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
