@@ -118,6 +118,7 @@ import {
   Toast,
   Button,
 } from "../ui/index.ts";
+import { ACTIVE_ITEM_FORCED_COLORS } from "../ui/internal.ts";
 import { Shortcut as CommandShortcut } from "../ui/Command.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import {
@@ -2111,7 +2112,7 @@ function PaletteRow(
       item.disabled
         ? "cursor-default opacity-64"
         : options.active
-          ? "cursor-pointer bg-accent text-accent-foreground"
+          ? `cursor-pointer bg-accent text-accent-foreground ${ACTIVE_ITEM_FORCED_COLORS}`
           : "cursor-pointer",
     )
     .children(

@@ -61,6 +61,7 @@ import {
   Popover,
   Tooltip,
 } from "../../ui/index.ts";
+import { ACTIVE_ITEM_FORCED_COLORS } from "../../ui/internal.ts";
 import {
   isRuntimeModeValue,
   modelKey,
@@ -357,7 +358,9 @@ export const SuggestionDrawer = (
                   .attr("data-composer-item-id", item.id)
                   .class(
                     "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-sm outline-none",
-                    idx === options.index ? "bg-accent text-accent-foreground" : "",
+                    idx === options.index
+                      ? `bg-accent text-accent-foreground ${ACTIVE_ITEM_FORCED_COLORS}`
+                      : "",
                   )
                   .on("pointerenter", ComposerMessage.HoveredMenuItem({ index: idx }))
                   .on("click", ComposerMessage.PickedMenuItem({ id: item.id }))

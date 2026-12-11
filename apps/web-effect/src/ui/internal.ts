@@ -33,6 +33,13 @@ export const mergeClasses = (...tokens: ReadonlyArray<ClassToken>): string =>
 /** apps/web's popover and menu popups sit 4px from their trigger; the kit defaults to 0. */
 export const POPUP_SIDE_OFFSET = 4;
 
+/** apps/web's chosen row in Windows contrast themes: the system highlight, which themes keep. */
+export const FORCED_COLORS_SELECTED =
+  "forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]!";
+
+/** apps/web's CommandItem `active` row (the palette's and composer menu's own) in contrast themes. */
+export const ACTIVE_ITEM_FORCED_COLORS = `${FORCED_COLORS_SELECTED} forced-colors:[&_[data-slot=kbd]]:bg-transparent!`;
+
 /** `own` after a consumer's inline style, as the kit adds its own. */
 export const withStyle = (consumer: unknown, own: string): string =>
   typeof consumer !== "string" || consumer.trim() === ""
