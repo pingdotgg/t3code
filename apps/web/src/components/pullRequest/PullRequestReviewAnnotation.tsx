@@ -327,8 +327,10 @@ export function ReviewThreadCard({
   };
 
   const send = async (text: string) => {
-    const trimmed = text.trim();
-    if (trimmed.length === 0 || pending || sendingRef.current) return;
+    // Drop blank lines around the text but keep the first line's indentation: four spaces open
+    // an indented code block on the host, as visibleBody shows it.
+    const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
+    if (trimmed.trim().length === 0 || pending || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));
     sendingRef.current = false;
