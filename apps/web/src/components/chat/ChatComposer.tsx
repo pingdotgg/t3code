@@ -2490,7 +2490,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationActiveRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes dictation activity to the asynchronous blur check
   useEffect(() => {
-    dictationActiveRef.current = speechInput.state.phase !== "idle";
+    dictationActiveRef.current = speechInput.freezesEditor;
   });
   const speechUnavailableReason = useSpeechUnavailableReason(speechInput);
   // The level row stands in for an empty draft from the first sound until the transcript lands, so
