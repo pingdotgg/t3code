@@ -6,7 +6,7 @@ export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
 const SENTENCE_END = /(?<=[.!?؟．！？])(?<!\b(?:e[.．]g|i[.．]e)[.．])[\s\u200B]+|\n+/i;
-const WORD_SEPARATOR = /[\s\u200B\u2013\u2014/]+/;
+const WORD_SEPARATOR = /[\s\u200B\u2013\u2014]+/;
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -29,6 +29,13 @@ export function hasRightToLeftLetter(text: string): boolean {
   return RTL_LETTER.test(text);
 }
 
+// Slash-joined Latin is usually a path or mention, one reference however many segments it has.
+function words(text: string): string[] {
+  return text
+    .split(WORD_SEPARATOR)
+    .flatMap((word) => (RTL_LETTER.test(word) ? word.split("/") : word));
+}
+
 function wordDirection(word: string): TextDirection | undefined {
   const letter = LETTER.exec(word)?.[0];
   if (!letter) return undefined;
@@ -44,10 +51,8 @@ function wordDirection(word: string): TextDirection | undefined {
 export function textDirection(text: string): TextDirection | undefined {
   if (!RTL_LETTER.test(text)) return LETTER.test(text) ? "ltr" : undefined;
   return majority(
-    text
-      .split(SENTENCE_END)
-      .map((sentence) => majority(sentence.split(WORD_SEPARATOR).map(wordDirection))),
-    () => majority(text.split(WORD_SEPARATOR).map(wordDirection)),
+    text.split(SENTENCE_END).map((sentence) => majority(words(sentence).map(wordDirection))),
+    () => majority(words(text).map(wordDirection)),
   );
 }
 
