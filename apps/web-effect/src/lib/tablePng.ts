@@ -1,3 +1,5 @@
+import { textDirection } from "@t3tools/shared/textDirection";
+
 import { createCanvas, encodeCanvasOnThisThread } from "./imageCompressionCanvas.ts";
 
 // apps/web/src/components/chat/tablePng.ts, ported: apps/web encodes in its image worker, which
@@ -464,7 +466,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       ellipsis.done = true;
       pushTruncated(node, start, end, scope, ellipsis.right);
     } else if (rects.length === 1 && !/[\t\n\r\f]/.test(text)) {
-      pushText(text, firstRect, scope);
+      // One rect is one bidi level, so its letters give the direction layout used for it.
+      pushText(text, firstRect, scope, textDirection(text));
     } else {
       // Wrapped lines, bidi runs, and tabs: place each word where layout put it.
       for (const match of slice.matchAll(/\S+/g)) {
@@ -474,7 +477,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         const wordRects = range.getClientRects();
         const [wordRect] = wordRects;
         if (!wordRect) continue;
-        if (wordRects.length === 1) pushText(match[0], wordRect, scope);
+        if (wordRects.length === 1) pushText(match[0], wordRect, scope, textDirection(match[0]));
         else pushBrokenWord(node, wordStart, match[0], scope);
       }
     }
