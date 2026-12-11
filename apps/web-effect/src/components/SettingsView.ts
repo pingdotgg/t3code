@@ -87,11 +87,8 @@ import {
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SettingsDataAcrossEnvironments from "../services/SettingsDataAcrossEnvironments.ts";
 import * as SettingsDataApi from "../services/SettingsDataApi.ts";
-import {
-  CoreScopeSentence,
-  scopeProjectKey,
-  type ScopeEnvironment,
-} from "./settings/CoreScopeSentence.ts";
+import { scopeProjectKey, type ScopeEnvironment } from "./settings/CoreScopeSentence.ts";
+import { CoreScopeSentenceView } from "./settings/CoreScopeSentenceView.ts";
 import {
   CoreScopeNotice,
   scopeEnvironmentIds,
@@ -319,21 +316,9 @@ export const SettingsModel = Schema.Struct({
   scopeMenu: Schema.NullOr(Schema.Literals(["project", "environment", "checkout"])),
   /** The environments' order when the scope picker opened, so a pin does not move a row. */
   scopeEnvironmentOrder: Schema.Array(EnvironmentId),
-  /** The filter typed into a long scope menu. */
-  scopeQuery: Schema.String,
-  /** The open scope menu's highlighted row, which the thread pin shortcut pins. */
-  scopeHighlight: Schema.NullOr(Schema.String),
-  /** The scope row the arrow keys last moved to, which the open list scrolls to. */
-  scopeScroll: Schema.NullOr(Schema.String),
   /** The checkout (project id) of the project in scope; null is all of them. */
   checkoutScope: Schema.NullOr(Schema.String),
   availability: SettingsAvailabilityModel,
-  search: Schema.String,
-  searchResultIndex: Schema.Number,
-  /** Below md the nav is an icon rail; searching expands it over the page. */
-  compactSearchOpen: Schema.Boolean,
-  /** Below md, where the nav is an icon rail. */
-  narrow: Schema.Boolean,
   /** The row a search or palette jump brings into view; cleared once it is in view. */
   scrollTarget: Schema.String,
   serverSettings: Schema.NullOr(ServerSettings),
@@ -370,23 +355,12 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   OpenedAccessPicker: {},
   ClosedAccessPicker: {},
   ClosedScopeMenu: {},
-  HighlightedScopeRow: { value: Schema.NullOr(Schema.String), keyboard: Schema.Boolean },
-  UpdatedScopeQuery: { query: Schema.String },
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
-  UpdatedSearch: { value: Schema.String },
-  PressedKeyInSearch: { key: Schema.String },
-  PressedClearSearch: {},
-  PressedCompactSearch: {},
-  FocusedSearch: {},
-  /** Focus left the nav for somewhere outside it. */
-  LeftNav: {},
-  PressedEscapeInNav: {},
-  ChangedNarrow: { narrow: Schema.Boolean },
-  HoveredSearchResult: { index: Schema.Number },
   /** The pointer entered, or focus reached, a section's nav item. */
   IndicatedSection: { section: Schema.String },
-  PickedSearchResult: { id: Schema.String },
+  /** The nav's search picked a setting: its section opens with the setting in view. */
+  JumpedToSearchResult: { section: Schema.String, targetId: Schema.String },
   ReceivedServerSettings: { settings: ServerSettings },
   RevealedScrollTarget: { targetId: Schema.String },
   ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
@@ -712,14 +686,6 @@ function searchTargetNotice(
   );
 }
 
-const SettingsSearchInput = Html.ref("SettingsSearch", "input");
-const CompactSearchButton = Html.ref("SettingsCompactSearch", "button");
-/** `/` and the find shortcut select the search field's text, as apps/web's does. */
-const focusSearch = [
-  HtmlCommand.focus(SettingsSearchInput, () => Component.noop),
-  HtmlCommand.select(SettingsSearchInput, () => Component.noop),
-] as const;
-
 /** The page a route section shows; renamed sections show their new page, as apps/web redirects. */
 function resolveActiveSection(section: string): string {
   const renamed = renamedSettingsSection(section);
@@ -838,18 +804,374 @@ const prefetchSection = (props: SettingsProps, section: string) => {
   });
 };
 
+const SettingsSearchInput = Html.ref("SettingsSearch", "input");
+const CompactSearchButton = Html.ref("SettingsCompactSearch", "button");
+/** `/` and the find shortcut select the search field's text, as apps/web's does. */
+const focusSearch = [
+  HtmlCommand.focus(SettingsSearchInput, () => Component.noop),
+  HtmlCommand.select(SettingsSearchInput, () => Component.noop),
+] as const;
+
+const NavAvailability = Schema.Struct({
+  ...SettingsAvailabilityModel.fields,
+  cloud: Schema.optional(Schema.Boolean),
+  managedTunnel: Schema.optional(Schema.Boolean),
+  wsl: Schema.optional(Schema.Boolean),
+});
+
+const NavMessage = UiSchema.TaggedEnum({
+  UpdatedSearch: { value: Schema.String },
+  PressedKeyInSearch: { key: Schema.String },
+  PressedClearSearch: {},
+  PressedCompactSearch: {},
+  FocusedSearch: {},
+  /** Focus left the nav for somewhere outside it. */
+  LeftNav: {},
+  PressedEscapeInNav: {},
+  ChangedNarrow: { narrow: Schema.Boolean },
+  HoveredSearchResult: { index: Schema.Number },
+  /** The pointer entered, or focus reached, a section's nav item. */
+  IndicatedSection: { section: Schema.String },
+  PickedSearchResult: { id: Schema.String },
+  SelectedSection: { section: Schema.String },
+});
+
+const NavEvents = UiSchema.TaggedEnum({
+  SelectedSection: { section: Schema.String },
+  /** Warms the section's reads before it opens. */
+  IndicatedSection: { section: Schema.String },
+  PickedSearchResult: { section: Schema.String, targetId: Schema.String },
+});
+
+const NavDef = Html.component({
+  name: "SettingsNav",
+  props: Schema.Struct({ navSection: Schema.String, availability: NavAvailability }),
+  model: Schema.Struct({
+    search: Schema.String,
+    searchResultIndex: Schema.Number,
+    /** Below md the nav is an icon rail; searching expands it over the page. */
+    compactSearchOpen: Schema.Boolean,
+    /** Below md, where the nav is an icon rail. */
+    narrow: Schema.Boolean,
+  }),
+  message: NavMessage,
+  events: NavEvents,
+  reads: { i18n: I18n },
+});
+
+const navResults = ($: {
+  readonly model: { readonly search: string };
+  readonly props: { readonly availability: typeof NavAvailability.Type };
+  readonly reads: { readonly i18n: { readonly locale: string | undefined } };
+}) =>
+  searchSettings(
+    $.model.search,
+    availableSettingsSearchItems($.props.availability),
+    messagesFor($.reads.i18n.locale),
+  );
+
 const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
-  SettingsDef.update(($) => {
+  NavDef.update(($) =>
     // The narrow nav collapses to an icon strip with no room for results.
-    const step = $.evolve({
+    $.evolve({
       ...($.model.narrow ? { search: "", searchResultIndex: 0 } : {}),
       compactSearchOpen: false,
-      scrollTarget: picked.targetId ?? picked.id,
-    });
-    return resolveActiveSection($.props.section) === picked.to
-      ? step
-      : step.emit(SettingsEvents.SelectedSection({ section: picked.to }));
-  });
+    }).emit(
+      NavEvents.PickedSearchResult({ section: picked.to, targetId: picked.targetId ?? picked.id }),
+    ),
+  );
+
+/**
+ * apps/web's SettingsSidebarNav, which keeps its search as its own state: typing in it redraws the
+ * nav, not the page.
+ */
+const SettingsNav = NavDef.make({
+  init: () => ({ search: "", searchResultIndex: 0, compactSearchOpen: false, narrow: false }),
+  update: {
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchResultIndex: 0 }),
+    PressedKeyInSearch: ($, { key }) => {
+      const results = navResults($);
+      if (results.length === 0) return $;
+      const index = Math.min($.model.searchResultIndex, results.length - 1);
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        const next = (index + (key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
+        return $.evolve({ searchResultIndex: next }).emit(
+          NavEvents.IndicatedSection({ section: results[next]!.to }),
+        );
+      }
+      const picked = results[index];
+      return key === "Enter" && picked ? $.combine(jumpToSearchResult(picked)) : $;
+    },
+    PressedClearSearch: ($) =>
+      $.evolve({
+        search: "",
+        searchResultIndex: 0,
+      }).run(...focusSearch),
+    PressedCompactSearch: ($) => $.evolve({ compactSearchOpen: true }).run(...focusSearch),
+    FocusedSearch: ($) => ($.model.compactSearchOpen ? $ : $.evolve({ compactSearchOpen: true })),
+    LeftNav: ($) =>
+      $.model.compactSearchOpen && $.model.search.trim() === ""
+        ? $.evolve({ compactSearchOpen: false })
+        : $,
+    PressedEscapeInNav: ($) =>
+      $.model.search.trim() !== ""
+        ? $.evolve({ search: "", searchResultIndex: 0 }).run(...focusSearch)
+        : $.evolve({ compactSearchOpen: false }).run(
+            HtmlCommand.focus(CompactSearchButton, () => Component.noop),
+          ),
+    ChangedNarrow: ($, { narrow }) =>
+      narrow && !$.model.compactSearchOpen && $.model.search !== ""
+        ? $.evolve({ narrow, search: "", searchResultIndex: 0 })
+        : $.evolve({ narrow }),
+    HoveredSearchResult: ($, { index }) => {
+      const result = navResults($)[index];
+      const step = $.evolve({ searchResultIndex: index });
+      return result ? step.emit(NavEvents.IndicatedSection({ section: result.to })) : step;
+    },
+    IndicatedSection: ($, { section }) => $.emit(NavEvents.IndicatedSection({ section })),
+    PickedSearchResult: ($, { id }) => {
+      const picked = navResults($).find((item) => item.id === id);
+      return picked ? $.combine(jumpToSearchResult(picked)) : $;
+    },
+    SelectedSection: ($, { section }) =>
+      $.evolve({ compactSearchOpen: false }).emit(NavEvents.SelectedSection({ section })),
+  },
+  subscriptions: () => [
+    HtmlSubscription.onMediaQuery("(width < 48rem)", (narrow) =>
+      NavMessage.ChangedNarrow({ narrow }),
+    ),
+  ],
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n.locale);
+    const { navSection, availability } = h.props;
+    const query = model.search.trim();
+    const results =
+      query.length > 0 ? searchSettings(query, availableSettingsSearchItems(availability), m) : [];
+    const resultIndex = Math.min(model.searchResultIndex, Math.max(results.length - 1, 0));
+    const compactOpen = model.compactSearchOpen || query.length > 0;
+    return (
+      h.nav
+        .attrs(workspaceAreaAttrs("settings-nav", 0))
+        .attr("aria-label", m(msg("Settings sections")))
+        // Escape clears a search from anywhere in the nav (its Clear button too), then closes the
+        // narrow search, before it would reach the dialog and close Settings.
+        .on(
+          "keydown",
+          ({ key, composing }) =>
+            key === "Escape" &&
+            !composing &&
+            (query.length > 0 || (model.compactSearchOpen && model.narrow))
+              ? NavMessage.PressedEscapeInNav()
+              : undefined,
+          { preventDefault: true },
+        )
+        .on("focusout", ({ within }) => (within ? undefined : NavMessage.LeftNav()))
+        .class(
+          "flex w-60 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground max-md:w-14",
+          compactOpen
+            ? "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full"
+            : "",
+        )
+        .children(
+          // apps/web's SidebarContent: a scroller whose rows fade out at its bottom edge, above
+          // the (empty here) sidebar footer.
+          h.div
+            .class(
+              "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-2 [scrollbar-width:none] [mask-image:linear-gradient(to_bottom,black_calc(100%-0.75rem),transparent)]",
+            )
+            .children(
+              h.div
+                .class(
+                  "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
+                  // Kept focusable, so the "/" shortcut can open the narrow search.
+                  compactOpen ? "" : "max-md:sr-only",
+                )
+                .children(
+                  Icons.search(h, 16),
+                  h.input
+                    .attr("type", "text")
+                    .attr("placeholder", m(msg("Search")))
+                    .attr("aria-label", m(msg("Search settings")))
+                    .attr("role", "combobox")
+                    .attr("aria-autocomplete", "list")
+                    .attr("aria-expanded", results.length > 0 ? "true" : "false")
+                    .attr(
+                      "aria-controls",
+                      results.length > 0 ? "settings-search-results" : undefined,
+                    )
+                    .attr(
+                      "aria-activedescendant",
+                      results[resultIndex]
+                        ? `settings-search-result-${results[resultIndex].id}`
+                        : undefined,
+                    )
+                    .class(
+                      "min-w-0 flex-1 bg-transparent text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
+                    )
+                    .attr("data-settings-search", "")
+                    .ref(SettingsSearchInput)
+                    .on("focus", () => NavMessage.FocusedSearch())
+                    .value(model.search)
+                    .on("input", ({ value }) => NavMessage.UpdatedSearch({ value }))
+                    .on(
+                      "keydown",
+                      ({ key, composing }) =>
+                        !composing && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter")
+                          ? NavMessage.PressedKeyInSearch({ key })
+                          : undefined,
+                      { preventDefault: true },
+                    ),
+                  query.length > 0
+                    ? Button(h, {
+                        variant: "ghost-muted",
+                        size: "icon-micro",
+                        onPress: NavMessage.PressedClearSearch(),
+                      })
+                        .attr("aria-label", m(msg("Clear settings search")))
+                        .children(Icons.x(h, 11))
+                    : Kbd(h).class("max-md:hidden").children("/"),
+                ),
+              query.length > 0 && results.length === 0
+                ? h.p
+                    .attr("role", "status")
+                    .class("px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
+                    .children(m(msg("No settings found")))
+                : null,
+              query.length > 0
+                ? h.ul
+                    .attr("id", results.length > 0 ? "settings-search-results" : undefined)
+                    .attr("role", results.length > 0 ? "listbox" : undefined)
+                    .attr(
+                      "aria-label",
+                      results.length > 0 ? m(msg("Settings search results")) : undefined,
+                    )
+                    .class("flex w-full min-w-0 flex-col gap-1")
+                    .children(
+                      results.map((item, index) =>
+                        h.li
+                          .key(item.id)
+                          .attr("role", "presentation")
+                          .children(
+                            PlainButton(h, {
+                              onPress: NavMessage.PickedSearchResult({ id: item.id }),
+                            })
+                              .attr("id", `settings-search-result-${item.id}`)
+                              .attr("role", "option")
+                              .attr("aria-selected", index === resultIndex ? "true" : "false")
+                              .attr("tabindex", "-1")
+                              .class(
+                                "flex h-auto min-h-10 w-full items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs font-medium outline-hidden transition-[width,height,padding]",
+                                index === resultIndex
+                                  ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
+                                  : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                              )
+                              .on("pointerenter", NavMessage.HoveredSearchResult({ index }))
+                              .children(
+                                h.span
+                                  .class(
+                                    "flex h-5 shrink-0 items-center",
+                                    index === resultIndex
+                                      ? "text-sidebar-foreground"
+                                      : "text-(--sidebar-icon-color)",
+                                  )
+                                  .children(SettingsSectionIcon(h, item.to, 16)),
+                                h.span
+                                  .class("min-w-0 flex-1")
+                                  .children(
+                                    h.span
+                                      .class(
+                                        "block truncate text-sm font-medium text-sidebar-foreground",
+                                      )
+                                      .children(m(item.title)),
+                                    h.span
+                                      .class(
+                                        "block truncate text-2xs text-sidebar-muted-foreground/75",
+                                      )
+                                      .children(sectionLabel(item.to, m)),
+                                  ),
+                              ),
+                          ),
+                      ),
+                    )
+                : h.div.class("flex flex-col gap-4").children(
+                    compactOpen
+                      ? null
+                      : PlainButton(h, { onPress: NavMessage.PressedCompactSearch() })
+                          .ref(CompactSearchButton)
+                          .attr("aria-label", m(msg("Search settings")))
+                          .class(
+                            "flex h-8 w-full items-center rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground md:hidden",
+                          )
+                          .children(Icons.search(h, 16)),
+                    ...settingsNavGroups(availability).map((group, groupIndex) =>
+                      h.div
+                        .key(group.heading)
+                        .class("flex flex-col gap-1")
+                        .children(
+                          h.h3
+                            .attr("id", `settings-nav-group-${groupIndex}`)
+                            .class(
+                              "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+                              group.headingHidden ? "sr-only" : compactOpen ? "" : "max-md:sr-only",
+                            )
+                            .children(m(group.heading)),
+                          h.div
+                            .attr("role", "group")
+                            .attr("aria-labelledby", `settings-nav-group-${groupIndex}`)
+                            .class("flex flex-col gap-1")
+                            .children(
+                              group.sections.map((section) => {
+                                const isActive = navSection === section;
+                                const label = sectionLabel(section, m, SETTINGS_NAV_LABELS);
+                                const indicated = NavMessage.IndicatedSection({ section });
+                                return (
+                                  PlainButton(h, {
+                                    onPress: NavMessage.SelectedSection({ section }),
+                                  })
+                                    .key(section)
+                                    .on("pointerenter", indicated)
+                                    .on("focus", indicated)
+                                    // Safari and macOS Firefox don't focus a clicked button, so the
+                                    // search's blur would close the overlay before the click lands.
+                                    .on("mousedown", () => undefined, {
+                                      preventDefault: compactOpen ? "always" : false,
+                                    })
+                                    .attr("aria-current", isActive ? "page" : undefined)
+                                    .attr("data-settings-section", section)
+                                    .attr("title", label)
+                                    .class(
+                                      "group/nav-item flex h-8 w-full items-center gap-2 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-left text-sm font-medium transition",
+                                      isActive
+                                        ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
+                                        : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                                    )
+                                    .children(
+                                      h.span
+                                        .class(
+                                          "flex shrink-0",
+                                          isActive
+                                            ? "text-sidebar-foreground"
+                                            : "text-(--sidebar-icon-color) group-hover/nav-item:text-sidebar-foreground",
+                                        )
+                                        .children(SettingsSectionIcon(h, section, 16)),
+                                      h.span
+                                        .class("truncate", compactOpen ? "" : "max-md:sr-only")
+                                        .children(label),
+                                    )
+                                );
+                              }),
+                            ),
+                        ),
+                    ),
+                  ),
+            ),
+          hasCloudPublicConfig()
+            ? T3ConnectSidebarFooter(h, {})
+            : h.div.attr("aria-hidden", "true").class("h-3 shrink-0 max-md:hidden"),
+        )
+    );
+  },
+});
 
 const SettingsViewBase = SettingsDef.make({
   init: ($) => {
@@ -857,15 +1179,8 @@ const SettingsViewBase = SettingsDef.make({
       accessPickerOpen: false,
       scopeMenu: null,
       scopeEnvironmentOrder: [],
-      scopeQuery: "",
-      scopeHighlight: null,
-      scopeScroll: null,
       checkoutScope: null,
       availability: NO_ENVIRONMENT_AVAILABILITY,
-      search: "",
-      searchResultIndex: 0,
-      compactSearchOpen: false,
-      narrow: false,
       scrollTarget: "",
       serverSettings: null,
       favicons: {},
@@ -908,9 +1223,6 @@ const SettingsViewBase = SettingsDef.make({
     OpenedScopeMenu: ($, { menu }) =>
       $.evolve({
         scopeMenu: menu,
-        scopeQuery: "",
-        scopeHighlight: null,
-        scopeScroll: null,
         scopeEnvironmentOrder: ($.props.environments ?? []).map((env) => env.environmentId),
       }),
     PressedPinScopeEnvironment: ($, { environmentId, pinned }) =>
@@ -926,18 +1238,12 @@ const SettingsViewBase = SettingsDef.make({
             Toast.Owner,
             environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
           ),
-    ClosedScopeMenu: ($) =>
-      $.evolve({ scopeMenu: null, scopeQuery: "", scopeHighlight: null, scopeScroll: null }),
-    HighlightedScopeRow: ($, { value, keyboard }) =>
-      $.evolve(
-        keyboard ? { scopeHighlight: value, scopeScroll: value } : { scopeHighlight: value },
-      ),
-    UpdatedScopeQuery: ($, { query }) => $.evolve({ scopeQuery: query, scopeScroll: null }),
+    ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null }),
     PickedScopeCheckout: ($, { checkout }) =>
-      $.evolve({ scopeMenu: null, scopeQuery: "", checkoutScope: checkout }),
+      $.evolve({ scopeMenu: null, checkoutScope: checkout }),
     // The route's `?project=` holds the scope, as apps/web's does.
     PickedScopeProject: ($, { project }) =>
-      $.evolve({ scopeMenu: null, scopeQuery: "", checkoutScope: null }).run(
+      $.evolve({ scopeMenu: null, checkoutScope: null }).run(
         Router.patchSearch(
           AppRoute,
           AppRoute.SettingsSection({
@@ -947,45 +1253,6 @@ const SettingsViewBase = SettingsDef.make({
           { project: project ?? undefined },
         ).pipe(Command.asNoop),
       ),
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchResultIndex: 0 }),
-    PressedKeyInSearch: ($, { key }) => {
-      const results = searchSettings(
-        $.model.search,
-        availableSettingsSearchItems(availabilityOf($.model, $.queries)),
-        messagesFor($.reads.i18n.locale),
-      );
-      if (results.length === 0) return $;
-      const index = Math.min($.model.searchResultIndex, results.length - 1);
-      if (key === "ArrowDown" || key === "ArrowUp") {
-        const next = (index + (key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
-        return $.evolve({ searchResultIndex: next }).run(
-          prefetchSection($.props, results[next]!.to),
-        );
-      }
-      const picked = results[index];
-      return key === "Enter" && picked ? $.combine(jumpToSearchResult(picked)) : $;
-    },
-    PressedClearSearch: ($) =>
-      $.evolve({
-        search: "",
-        searchResultIndex: 0,
-      }).run(...focusSearch),
-    PressedCompactSearch: ($) => $.evolve({ compactSearchOpen: true }).run(...focusSearch),
-    FocusedSearch: ($) => ($.model.compactSearchOpen ? $ : $.evolve({ compactSearchOpen: true })),
-    LeftNav: ($) =>
-      $.model.compactSearchOpen && $.model.search.trim() === ""
-        ? $.evolve({ compactSearchOpen: false })
-        : $,
-    PressedEscapeInNav: ($) =>
-      $.model.search.trim() !== ""
-        ? $.evolve({ search: "", searchResultIndex: 0 }).run(...focusSearch)
-        : $.evolve({ compactSearchOpen: false }).run(
-            HtmlCommand.focus(CompactSearchButton, () => Component.noop),
-          ),
-    ChangedNarrow: ($, { narrow }) =>
-      narrow && !$.model.compactSearchOpen && $.model.search !== ""
-        ? $.evolve({ narrow, search: "", searchResultIndex: 0 })
-        : $.evolve({ narrow }),
     // Content still showing the old environment leaves a notice's jump for its remount.
     ReceivedJump: ($, { seq, targetId, checkout, environmentId }) =>
       environmentId !== undefined && environmentId !== ($.props.scope ?? null)
@@ -1018,23 +1285,12 @@ const SettingsViewBase = SettingsDef.make({
     },
     RevealedScrollTarget: ($, { targetId }) =>
       $.model.scrollTarget === targetId ? $.evolve({ scrollTarget: "" }) : $.model,
-    HoveredSearchResult: ($, { index }) => {
-      const result = searchSettings(
-        $.model.search,
-        availableSettingsSearchItems(availabilityOf($.model, $.queries)),
-        messagesFor($.reads.i18n.locale),
-      )[index];
-      const step = $.evolve({ searchResultIndex: index });
-      return result ? step.run(prefetchSection($.props, result.to)) : step;
-    },
     IndicatedSection: ($, { section }) => $.run(prefetchSection($.props, section)),
-    PickedSearchResult: ($, { id }) => {
-      const picked = searchSettings(
-        $.model.search,
-        availableSettingsSearchItems(availabilityOf($.model, $.queries)),
-        messagesFor($.reads.i18n.locale),
-      ).find((item) => item.id === id);
-      return picked ? $.combine(jumpToSearchResult(picked)) : $;
+    JumpedToSearchResult: ($, { section, targetId }) => {
+      const step = $.evolve({ scrollTarget: targetId });
+      return resolveActiveSection($.props.section) === section
+        ? step
+        : step.emit(SettingsEvents.SelectedSection({ section }));
     },
     ReceivedServerSettings: ($, { settings }) => $.evolve({ serverSettings: settings }),
     ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
@@ -1054,7 +1310,6 @@ const SettingsViewBase = SettingsDef.make({
             statusMessage: null,
             error: null,
             scrollTarget: "",
-            compactSearchOpen: false,
           }).emit(SettingsEvents.SelectedSection({ section })),
     ReceivedAvailability: ($, { availability }) => {
       const next = $.evolve({ availability });
@@ -1084,9 +1339,6 @@ const SettingsViewBase = SettingsDef.make({
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   subscriptions: ($) => [
-    HtmlSubscription.onMediaQuery("(width < 48rem)", (narrow) =>
-      SettingsMessage.ChangedNarrow({ narrow }),
-    ),
     Subscription.make(
       "settings-hash-target",
       Stream.unwrap(Effect.map(Router.Router, (router) => router.changes)).pipe(
@@ -1202,11 +1454,6 @@ const SettingsViewBase = SettingsDef.make({
     const summary = h.props.serverSummary;
     const activeSectionLabel = sectionLabel(activeSection, m);
     const showScope = !DEVICE_ONLY_SECTIONS.has(activeSection);
-    const query = model.search.trim();
-    const results =
-      query.length > 0 ? searchSettings(query, availableSettingsSearchItems(availability), m) : [];
-    const resultIndex = Math.min(model.searchResultIndex, Math.max(results.length - 1, 0));
-    const compactOpen = model.compactSearchOpen || query.length > 0;
     const changedDefaults = changedDeviceSettingLabels({
       client: loaded(h.queries.client),
       server: model.serverSettings,
@@ -1320,225 +1567,22 @@ const SettingsViewBase = SettingsDef.make({
 
     const body = h.div.class("relative flex min-h-0 flex-1").children(
       // Section rail and search, as apps/web's SettingsSidebarNav draws them.
-      h.nav
-        .attrs(workspaceAreaAttrs("settings-nav", 0))
-        .attr("aria-label", m(msg("Settings sections")))
-        // Escape clears a search from anywhere in the nav (its Clear button too), then closes the
-        // narrow search, before it would reach the dialog and close Settings.
-        .on(
-          "keydown",
-          ({ key, composing }) =>
-            key === "Escape" &&
-            !composing &&
-            (query.length > 0 || (model.compactSearchOpen && model.narrow))
-              ? SettingsMessage.PressedEscapeInNav()
-              : undefined,
-          { preventDefault: true },
-        )
-        .on("focusout", ({ within }) => (within ? undefined : SettingsMessage.LeftNav()))
-        .class(
-          "flex w-60 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground max-md:w-14",
-          compactOpen
-            ? "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full"
-            : "",
-        )
-        .children(
-          // apps/web's SidebarContent: a scroller whose rows fade out at its bottom edge, above
-          // the (empty here) sidebar footer.
-          h.div
-            .class(
-              "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-2 [scrollbar-width:none] [mask-image:linear-gradient(to_bottom,black_calc(100%-0.75rem),transparent)]",
-            )
-            .children(
-              h.div
-                .class(
-                  "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
-                  // Kept focusable, so the "/" shortcut can open the narrow search.
-                  compactOpen ? "" : "max-md:sr-only",
-                )
-                .children(
-                  Icons.search(h, 16),
-                  h.input
-                    .attr("type", "text")
-                    .attr("placeholder", m(msg("Search")))
-                    .attr("aria-label", m(msg("Search settings")))
-                    .attr("role", "combobox")
-                    .attr("aria-autocomplete", "list")
-                    .attr("aria-expanded", results.length > 0 ? "true" : "false")
-                    .attr(
-                      "aria-controls",
-                      results.length > 0 ? "settings-search-results" : undefined,
-                    )
-                    .attr(
-                      "aria-activedescendant",
-                      results[resultIndex]
-                        ? `settings-search-result-${results[resultIndex].id}`
-                        : undefined,
-                    )
-                    .class(
-                      "min-w-0 flex-1 bg-transparent text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
-                    )
-                    .attr("data-settings-search", "")
-                    .ref(SettingsSearchInput)
-                    .on("focus", () => SettingsMessage.FocusedSearch())
-                    .value(model.search)
-                    .on("input", ({ value }) => SettingsMessage.UpdatedSearch({ value }))
-                    .on(
-                      "keydown",
-                      ({ key, composing }) =>
-                        !composing && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter")
-                          ? SettingsMessage.PressedKeyInSearch({ key })
-                          : undefined,
-                      { preventDefault: true },
-                    ),
-                  query.length > 0
-                    ? Button(h, {
-                        variant: "ghost-muted",
-                        size: "icon-micro",
-                        onPress: SettingsMessage.PressedClearSearch(),
-                      })
-                        .attr("aria-label", m(msg("Clear settings search")))
-                        .children(Icons.x(h, 11))
-                    : Kbd(h).class("max-md:hidden").children("/"),
-                ),
-              query.length > 0 && results.length === 0
-                ? h.p
-                    .attr("role", "status")
-                    .class("px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
-                    .children(m(msg("No settings found")))
-                : null,
-              query.length > 0
-                ? h.ul
-                    .attr("id", results.length > 0 ? "settings-search-results" : undefined)
-                    .attr("role", results.length > 0 ? "listbox" : undefined)
-                    .attr(
-                      "aria-label",
-                      results.length > 0 ? m(msg("Settings search results")) : undefined,
-                    )
-                    .class("flex w-full min-w-0 flex-col gap-1")
-                    .children(
-                      results.map((item, index) =>
-                        h.li
-                          .key(item.id)
-                          .attr("role", "presentation")
-                          .children(
-                            PlainButton(h, {
-                              onPress: SettingsMessage.PickedSearchResult({ id: item.id }),
-                            })
-                              .attr("id", `settings-search-result-${item.id}`)
-                              .attr("role", "option")
-                              .attr("aria-selected", index === resultIndex ? "true" : "false")
-                              .attr("tabindex", "-1")
-                              .class(
-                                "flex h-auto min-h-10 w-full items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs font-medium outline-hidden transition-[width,height,padding]",
-                                index === resultIndex
-                                  ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
-                                  : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                              )
-                              .on("pointerenter", SettingsMessage.HoveredSearchResult({ index }))
-                              .children(
-                                h.span
-                                  .class(
-                                    "flex h-5 shrink-0 items-center",
-                                    index === resultIndex
-                                      ? "text-sidebar-foreground"
-                                      : "text-(--sidebar-icon-color)",
-                                  )
-                                  .children(SettingsSectionIcon(h, item.to, 16)),
-                                h.span
-                                  .class("min-w-0 flex-1")
-                                  .children(
-                                    h.span
-                                      .class(
-                                        "block truncate text-sm font-medium text-sidebar-foreground",
-                                      )
-                                      .children(m(item.title)),
-                                    h.span
-                                      .class(
-                                        "block truncate text-2xs text-sidebar-muted-foreground/75",
-                                      )
-                                      .children(sectionLabel(item.to, m)),
-                                  ),
-                              ),
-                          ),
-                      ),
-                    )
-                : h.div.class("flex flex-col gap-4").children(
-                    compactOpen
-                      ? null
-                      : PlainButton(h, { onPress: SettingsMessage.PressedCompactSearch() })
-                          .ref(CompactSearchButton)
-                          .attr("aria-label", m(msg("Search settings")))
-                          .class(
-                            "flex h-8 w-full items-center rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground md:hidden",
-                          )
-                          .children(Icons.search(h, 16)),
-                    ...settingsNavGroups(availability).map((group, groupIndex) =>
-                      h.div
-                        .key(group.heading)
-                        .class("flex flex-col gap-1")
-                        .children(
-                          h.h3
-                            .attr("id", `settings-nav-group-${groupIndex}`)
-                            .class(
-                              "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                              group.headingHidden ? "sr-only" : compactOpen ? "" : "max-md:sr-only",
-                            )
-                            .children(m(group.heading)),
-                          h.div
-                            .attr("role", "group")
-                            .attr("aria-labelledby", `settings-nav-group-${groupIndex}`)
-                            .class("flex flex-col gap-1")
-                            .children(
-                              group.sections.map((section) => {
-                                const isActive = navSection === section;
-                                const label = sectionLabel(section, m, SETTINGS_NAV_LABELS);
-                                const indicated = SettingsMessage.IndicatedSection({ section });
-                                return (
-                                  PlainButton(h, {
-                                    onPress: SettingsMessage.SelectedSection({ section }),
-                                  })
-                                    .key(section)
-                                    .on("pointerenter", indicated)
-                                    .on("focus", indicated)
-                                    // Safari and macOS Firefox don't focus a clicked button, so the
-                                    // search's blur would close the overlay before the click lands.
-                                    .on("mousedown", () => undefined, {
-                                      preventDefault: compactOpen ? "always" : false,
-                                    })
-                                    .attr("aria-current", isActive ? "page" : undefined)
-                                    .attr("data-settings-section", section)
-                                    .attr("title", label)
-                                    .class(
-                                      "group/nav-item flex h-8 w-full items-center gap-2 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-left text-sm font-medium transition",
-                                      isActive
-                                        ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
-                                        : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                                    )
-                                    .children(
-                                      h.span
-                                        .class(
-                                          "flex shrink-0",
-                                          isActive
-                                            ? "text-sidebar-foreground"
-                                            : "text-(--sidebar-icon-color) group-hover/nav-item:text-sidebar-foreground",
-                                        )
-                                        .children(SettingsSectionIcon(h, section, 16)),
-                                      h.span
-                                        .class("truncate", compactOpen ? "" : "max-md:sr-only")
-                                        .children(label),
-                                    )
-                                );
-                              }),
-                            ),
-                        ),
-                    ),
-                  ),
-            ),
-          hasCloudPublicConfig()
-            ? T3ConnectSidebarFooter(h, {})
-            : h.div.attr("aria-hidden", "true").class("h-3 shrink-0 max-md:hidden"),
-        ),
+      SettingsNav(h, {
+        props: { navSection, availability },
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "SelectedSection":
+              return SettingsMessage.SelectedSection({ section: event.section });
+            case "IndicatedSection":
+              return SettingsMessage.IndicatedSection({ section: event.section });
+            case "PickedSearchResult":
+              return SettingsMessage.JumpedToSearchResult({
+                section: event.section,
+                targetId: event.targetId,
+              });
+          }
+        },
+      }),
 
       h.div.class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background").children(
         h.header
@@ -1604,41 +1648,53 @@ const SettingsViewBase = SettingsDef.make({
                     accessPicker,
                     !showScope
                       ? null
-                      : CoreScopeSentence(h, m, {
-                          projects: h.props.projects,
-                          project: h.props.projectScope ?? null,
-                          checkout: model.checkoutScope,
-                          favicons: model.favicons,
-                          environments: scopeEnvironments,
-                          primaryEnvironmentId:
-                            (h.props.environments ?? []).find((env) => env.primary)
-                              ?.environmentId ??
-                            h.props.serverSummary?.environmentId ??
-                            null,
-                          environment:
-                            offlineScopeOf(h.props)?.environmentId ?? scopedEnvironmentOf(h.props),
-                          singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
-                          openMenu: model.scopeMenu,
-                          query: model.scopeQuery,
-                          onOpen: (menu) => SettingsMessage.OpenedScopeMenu({ menu }),
-                          onClose: () => SettingsMessage.ClosedScopeMenu(),
-                          onQuery: (query) => SettingsMessage.UpdatedScopeQuery({ query }),
-                          onPickCheckout: (checkout) =>
-                            SettingsMessage.PickedScopeCheckout({ checkout }),
-                          onPickProject: (project) =>
-                            SettingsMessage.PickedScopeProject({ project }),
-                          onPickEnvironment: (environmentId) =>
-                            SettingsMessage.SelectedEnvironment({ environmentId }),
-                          pinShortcut: shortcutLabelForCommand("thread.pin", {
+                      : CoreScopeSentenceView(h, {
+                          props: {
+                            projects: h.props.projects,
+                            project: h.props.projectScope ?? null,
+                            checkout: model.checkoutScope,
+                            favicons: model.favicons,
+                            environments: scopeEnvironments,
+                            primaryEnvironmentId:
+                              (h.props.environments ?? []).find((env) => env.primary)
+                                ?.environmentId ??
+                              h.props.serverSummary?.environmentId ??
+                              null,
+                            environment:
+                              offlineScopeOf(h.props)?.environmentId ??
+                              scopedEnvironmentOf(h.props),
+                            singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
+                            openMenu: model.scopeMenu,
+                            pinShortcut: shortcutLabelForCommand("thread.pin", {
+                              keybindings: keybindingsOf(h.queries.config),
+                            }),
                             keybindings: keybindingsOf(h.queries.config),
-                          }),
-                          onPinEnvironment: (environmentId, pinned) =>
-                            SettingsMessage.PressedPinScopeEnvironment({ environmentId, pinned }),
-                          highlighted: model.scopeHighlight,
-                          onHighlight: (value, keyboard) =>
-                            SettingsMessage.HighlightedScopeRow({ value, keyboard }),
-                          scrollKey: model.scopeScroll,
-                          keybindings: keybindingsOf(h.queries.config),
+                          },
+                          onEmit: (event) => {
+                            switch (event._tag) {
+                              case "OpenedMenu":
+                                return SettingsMessage.OpenedScopeMenu({ menu: event.menu });
+                              case "ClosedMenu":
+                                return SettingsMessage.ClosedScopeMenu();
+                              case "PickedProject":
+                                return SettingsMessage.PickedScopeProject({
+                                  project: event.project,
+                                });
+                              case "PickedEnvironment":
+                                return SettingsMessage.SelectedEnvironment({
+                                  environmentId: event.environmentId,
+                                });
+                              case "PickedCheckout":
+                                return SettingsMessage.PickedScopeCheckout({
+                                  checkout: event.checkout,
+                                });
+                              case "PressedPinEnvironment":
+                                return SettingsMessage.PressedPinScopeEnvironment({
+                                  environmentId: event.environmentId,
+                                  pinned: event.pinned,
+                                });
+                            }
+                          },
                         }),
                     model.error
                       ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))
