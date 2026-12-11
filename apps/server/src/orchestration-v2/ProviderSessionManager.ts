@@ -618,6 +618,13 @@ export const layerWithOptions = (
                 // provider: every one still known to be off stays off.
                 const lastTools = (yield* mcpSessions.read(threadId))?.tools;
                 const lastKnown = lastTools?.disabledSkills ?? [];
+                // The agent's own servers turned off don't depend on the project or thread.
+                const serversOff = yield* serverSettings.value.getSettings.pipe(
+                  Effect.map(
+                    (settings) => resolveAgentTools(settings, null).disabledAgentMcpServers,
+                  ),
+                  Effect.orElseSucceed(() => lastTools?.disabledAgentMcpServers),
+                );
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -629,11 +636,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
-                  tools: agentTools(
-                    [],
-                    [...lastKnown, ...threadOff],
-                    lastTools?.disabledAgentMcpServers,
-                  ),
+                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
             ),
