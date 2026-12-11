@@ -57,6 +57,9 @@ describe("Spec: Provider Event Ingestion", () => {
         Story.projection(t1, (p) => {
           const status = (id: string) =>
             p.runtimeRequests.find((request) => request.id === id)?.status;
+          // The provider reported only turn.terminal; the server ended the stored provider turn from it.
+          assert.equal(p.providerTurns[0]?.status, "completed");
+          assert.isNotNull(p.providerTurns[0]?.completedAt);
           // Only the provider process could answer the live question, and its turn is gone.
           assert.equal(status("q-live"), "cancelled");
           // A message-mode question is answered by the next user message, so it stays open.

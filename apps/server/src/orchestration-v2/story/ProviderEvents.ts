@@ -245,28 +245,22 @@ export const ProviderEvents = {
     threadId: ThreadId,
     options: { readonly retainRequests?: ReadonlyArray<string> } = {},
   ) =>
-    builder(
-      threadId,
-      "turn completed",
-      Effect.fn("Story.Provider.turnCompleted")(function* (turn) {
-        const now = yield* DateTime.now;
-        return {
-          events: [
-            { ...providerTurn(turn, "completed", now), ...retained(options.retainRequests) },
-            {
-              type: "turn.terminal",
-              driver: turn.driver,
-              providerThreadId: turn.providerThreadId,
-              providerTurnId: turn.providerTurnId,
-              runOrdinal: turn.runOrdinal,
-              status: "completed",
-              failure: null,
-              threadDisposition: "reusable",
-              ...retained(options.retainRequests),
-            },
-          ],
-          ingested: runIs(turn, "completed"),
-        };
+    builder(threadId, "turn completed", (turn) =>
+      Effect.succeed({
+        events: [
+          {
+            type: "turn.terminal",
+            driver: turn.driver,
+            providerThreadId: turn.providerThreadId,
+            providerTurnId: turn.providerTurnId,
+            runOrdinal: turn.runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+            ...retained(options.retainRequests),
+          },
+        ],
+        ingested: runIs(turn, "completed"),
       }),
     ),
 
@@ -277,14 +271,8 @@ export const ProviderEvents = {
       Effect.fn("Story.Provider.turnInterrupted")(function* (turn, ctx) {
         const { runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const run = runs.find((candidate) => candidate.id === turn.runId);
-        const now = yield* DateTime.now;
-        const interrupted = providerTurn(turn, "interrupted", now);
         return {
           events: [
-            {
-              ...interrupted,
-              providerTurn: { ...interrupted.providerTurn, ...options },
-            },
             {
               type: "turn.terminal",
               driver: turn.driver,
@@ -515,7 +503,6 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         return {
           events: [
-            providerTurn(turn, "failed", now),
             {
               type: "turn.terminal",
               driver: turn.driver,
