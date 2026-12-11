@@ -1,0 +1,295 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  AuthPreviewOperateScope,
+  AuthSessionId,
+  EXTERNAL_BROWSER_PROTOCOL_VERSION,
+  EXTERNAL_BROWSER_WS_ROUTE,
+  EnvironmentId,
+  PreviewTabId,
+  ProviderInstanceId,
+  ThreadId,
+  type AuthEnvironmentScope,
+  ExternalBrowserWsServerMessage,
+  type ExternalBrowserWsClientMessage,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
+import { HttpRouter } from "effect/http";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
+
+const environmentId = EnvironmentId.make("environment-1");
+const threadId = ThreadId.make("thread-1");
+const tabId = PreviewTabId.make("ext:tab-1");
+
+const agentScope = {
+  environmentId,
+  requestNamespace: "provider-session-1",
+  thread: {
+    threadId,
+    providerSessionId: "provider-session-1",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(["preview"] as const),
+  issuedAt: 1,
+};
+
+const layerDependencies = Layer.mergeAll(
+  ServerConfig.layerTest(process.cwd(), { prefix: "t3-external-browser-" }),
+  Layer.mock(ServerEnvironment.ServerEnvironment)({
+    getEnvironmentId: Effect.succeed(environmentId),
+  }),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+/** Starts a broker and gateway in `scope`; closing that scope stands in for a server restart. */
+const startGateway = Effect.fn(function* (scope: Scope.Scope) {
+  const context = yield* Layer.buildWithScope(
+    ExternalBrowserGateway.layer.pipe(Layer.provideMerge(PreviewAutomationBroker.layer)),
+    scope,
+  );
+  return {
+    gateway: Context.get(context, ExternalBrowserGateway.ExternalBrowserGateway),
+    broker: Context.get(context, PreviewAutomationBroker.PreviewAutomationBroker),
+  };
+});
+
+const decodeServerFrame = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ExternalBrowserWsServerMessage),
+);
+
+/** Plays the browser extension's socket: `send` feeds the gateway, `next` reads what it wrote. */
+const openSocket = Effect.fn(function* (
+  gateway: ExternalBrowserGateway.ExternalBrowserGateway["Service"],
+  sessionId: string,
+) {
+  const inbound = yield* Queue.unbounded<string>();
+  const sent = yield* Queue.unbounded<ExternalBrowserWsServerMessage>();
+  const socket = Socket.make({
+    reader: Effect.succeed({
+      pull: Queue.take(inbound).pipe(Effect.map((chunk) => [chunk] as const)),
+      upgrade: () => Effect.void,
+    }),
+    writer: Effect.succeed({
+      write: (chunk) => {
+        if (typeof chunk !== "string") return Effect.void;
+        const frame = decodeServerFrame(chunk);
+        // Heartbeat pings interleave with everything else, so the fake drops them.
+        return frame.type === "ping" ? Effect.void : Queue.offer(sent, frame).pipe(Effect.asVoid);
+      },
+      writeAll: () => Effect.void,
+    }),
+  });
+  const served = yield* gateway
+    .serveSocket({ sessionId, socket, destroyTransport: () => undefined, writableLength: () => 0 })
+    .pipe(Effect.forkScoped);
+  const send = (message: ExternalBrowserWsClientMessage) =>
+    Queue.offer(inbound, JSON.stringify(message)).pipe(Effect.asVoid);
+  // Frames are handled in order, so a pong means everything sent before the ping was applied.
+  const settle = send({ type: "ping" }).pipe(
+    Effect.andThen(Queue.take(sent)),
+    Effect.tap((frame) => Effect.sync(() => expect(frame.type).toBe("pong"))),
+  );
+  const hello = (clientId: string) =>
+    send({
+      type: "hello",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+      clientId,
+      label: "Chrome on laptop",
+      browserName: "Chrome",
+      os: "mac",
+      supportedOperations: ["status", "open", "navigate"],
+    });
+  return { send, settle, hello, next: Queue.take(sent), sent, served };
+});
+
+const connectExtension = Effect.fn(function* (
+  gateway: ExternalBrowserGateway.ExternalBrowserGateway["Service"],
+  clientId = "chrome-laptop",
+  sessionId = "session-1",
+) {
+  const extension = yield* openSocket(gateway, sessionId);
+  yield* extension.hello(clientId);
+  expect(yield* extension.next).toMatchObject({ type: "welcome", environmentId, sessionId });
+  return extension;
+});
+
+it.effect("a paired browser that says hello serves the agent's preview requests", () =>
+  Effect.gen(function* () {
+    const { gateway, broker } = yield* startGateway(yield* Effect.scope);
+    const extension = yield* connectExtension(gateway);
+
+    expect(yield* broker.listExternalHosts(environmentId)).toEqual([
+      expect.objectContaining({ clientId: "chrome-laptop", label: "Chrome on laptop" }),
+    ]);
+
+    const opened = yield* broker
+      .invoke<{ readonly tabId: string; readonly url: string }>({
+        scope: agentScope,
+        operation: "open",
+        input: { url: "https://example.com" },
+        browserHostId: "chrome-laptop",
+        allowExternalHost: true,
+      })
+      .pipe(Effect.forkScoped);
+    const request = yield* extension.next;
+    expect(request).toMatchObject({
+      type: "request",
+      request: { operation: "open", input: { url: "https://example.com" } },
+    });
+    if (request.type !== "request") return;
+    yield* extension.send({
+      type: "response",
+      requestId: request.request.requestId,
+      ok: true,
+      result: { tabId },
+      url: "https://example.com/",
+    });
+    expect(yield* Fiber.join(opened)).toEqual({ tabId, url: "https://example.com/" });
+  }).pipe(Effect.provide(layerDependencies)),
+);
+
+const makeAuth = (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  error?: EnvironmentAuth.ServerAuthCredentialError,
+) =>
+  Layer.merge(
+    Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+      authenticateWebSocketUpgrade: () =>
+        error
+          ? Effect.fail(error)
+          : Effect.succeed({
+              sessionId: AuthSessionId.make("extension-test"),
+              subject: "extension-test",
+              method: "bearer-access-token",
+              scopes,
+            }),
+    }),
+    Layer.mock(SessionStore.SessionStore, {
+      cookieName: "test",
+      legacyCookieName: undefined,
+      awaitInvalidation: () => Effect.never,
+    }),
+  );
+
+it.effect.each([
+  { session: "a preview operator without browser-host:serve", scopes: [AuthPreviewOperateScope] },
+  {
+    session: "no credential",
+    scopes: [],
+    error: new EnvironmentAuth.ServerAuthMissingCredentialError({}),
+  },
+])("refuses a browser host socket from $session", (testCase) =>
+  Effect.gen(function* () {
+    let served = 0;
+    const gateway = Layer.mock(ExternalBrowserGateway.ExternalBrowserGateway)({
+      serveSocket: () => {
+        served++;
+        return Effect.die("an unauthorized socket must not be served");
+      },
+    });
+    const handler = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          ExternalBrowserGateway.routeLayer.pipe(
+            Layer.provide(gateway),
+            Layer.provide(NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+            Layer.provideMerge(makeAuth(testCase.scopes, testCase.error)),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+    const response = yield* Effect.promise(() =>
+      handler.handler(
+        new Request(`http://t3.test${EXTERNAL_BROWSER_WS_ROUTE}`, {
+          headers: { upgrade: "websocket" },
+        }),
+      ),
+    );
+    expect(response.status).toBe(testCase.error ? 401 : 403);
+    expect(served).toBe(0);
+  }),
+);
+
+it.effect("another session cannot take over a connected browser's clientId", () =>
+  Effect.gen(function* () {
+    const { gateway } = yield* startGateway(yield* Effect.scope);
+    yield* connectExtension(gateway, "chrome-laptop", "session-owner");
+
+    const intruder = yield* openSocket(gateway, "session-intruder");
+    yield* intruder.hello("chrome-laptop");
+    yield* Fiber.join(intruder.served);
+
+    expect(yield* Queue.size(intruder.sent)).toBe(0);
+    expect((yield* gateway.snapshot).hosts).toEqual([
+      expect.objectContaining({ clientId: "chrome-laptop", sessionId: "session-owner" }),
+    ]);
+  }).pipe(Effect.provide(layerDependencies)),
+);
+
+it.effect("a thread stays bound to its browser across restarts until the thread is cleared", () =>
+  Effect.gen(function* () {
+    const first = yield* Scope.make();
+    const { gateway } = yield* startGateway(first);
+    yield* connectExtension(gateway).pipe(Scope.provide(first));
+    yield* gateway.bindThread({ threadId, clientId: "chrome-laptop" });
+    yield* Scope.close(first, Exit.void);
+
+    // The browser is offline after the restart, yet the thread must not fall back to built-in.
+    const restarted = yield* startGateway(yield* Effect.scope);
+    expect(yield* restarted.broker.getThreadBinding(threadId)).toBe("chrome-laptop");
+    yield* restarted.gateway.clearThread(threadId);
+
+    const again = yield* startGateway(yield* Effect.scope);
+    expect(yield* again.broker.getThreadBinding(threadId)).toBeNull();
+  }).pipe(Effect.provide(layerDependencies)),
+);
+
+it.effect("the user's decision on a new origin reaches the browser that asked", () =>
+  Effect.gen(function* () {
+    const { gateway } = yield* startGateway(yield* Effect.scope);
+    const extension = yield* connectExtension(gateway);
+    const approval = {
+      approvalId: "approval-1",
+      threadId,
+      tabId,
+      origin: "https://github.com",
+      url: "https://github.com/login",
+      requestedAt: "2026-12-08T00:00:00.000Z",
+    };
+    yield* extension.send({ type: "state", paused: false, tabs: [], pendingApprovals: [approval] });
+    yield* extension.settle;
+
+    expect((yield* gateway.snapshot).hosts[0]?.pendingApprovals).toEqual([
+      { ...approval, clientId: "chrome-laptop" },
+    ]);
+
+    yield* gateway.resolveOriginApproval({
+      clientId: "chrome-laptop",
+      approvalId: "approval-1",
+      decision: "deny",
+    });
+    expect(yield* extension.next).toEqual({
+      type: "originDecision",
+      approvalId: "approval-1",
+      decision: "deny",
+    });
+  }).pipe(Effect.provide(layerDependencies)),
+);
