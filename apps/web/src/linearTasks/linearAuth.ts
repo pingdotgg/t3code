@@ -7,9 +7,11 @@
 import * as Schema from "effect/Schema";
 
 export const LINEAR_CLIENT_ID = "8fc5f016948e1ccea845a017a75784b2";
-const RELAY_ORIGIN = "https://linear-oauth-relay.oddofrancesco000.workers.dev";
+export const RELAY_ORIGIN = "https://linear-oauth-relay.oddofrancesco000.workers.dev";
 const REDIRECT_URI = `${RELAY_ORIGIN}/callback`;
-const TOKEN_URL = "https://api.linear.app/oauth/token";
+// Linear's API goes through the relay: the desktop app strips the Origin header, so Linear
+// answers without the CORS header the app needs to read the response.
+const TOKEN_URL = `${RELAY_ORIGIN}/linear/token`;
 const STORAGE_KEY = "t3code:linear-tasks:session:v1";
 const POLL_INTERVAL_MS = 1500;
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -186,7 +188,7 @@ export async function signOutOfLinear() {
   const session = readStoredSession();
   storeSession(null);
   if (!session) return;
-  await fetch("https://api.linear.app/oauth/revoke", {
+  await fetch(`${RELAY_ORIGIN}/linear/revoke`, {
     method: "POST",
     headers: { authorization: `Bearer ${session.accessToken}` },
   }).catch(() => undefined);

@@ -1,9 +1,9 @@
 /** The few Linear GraphQL calls the tasks panel makes, signed with the device's OAuth token. */
 import * as Schema from "effect/Schema";
 
-import { currentSession, LinearAuthError } from "./linearAuth";
+import { currentSession, LinearAuthError, RELAY_ORIGIN } from "./linearAuth";
 
-const API_URL = "https://api.linear.app/graphql";
+const API_URL = `${RELAY_ORIGIN}/linear/graphql`;
 
 export type LinearStateType =
   | "triage"
