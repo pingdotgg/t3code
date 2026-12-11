@@ -365,7 +365,10 @@ it.effect(
 it.effect.each([
   [{ state: "closed" }, ""],
   [{ state: "stale" }, " The fence has expired but has not been released."],
-  [{ state: "unreadable", reason: "invalid JSON" }, " The fence record cannot be read."],
+  [
+    { state: "unreadable", reason: "invalid JSON" },
+    " The fence record cannot be read (invalid JSON).",
+  ],
 ] as const)("reports a launch fence refusal to the MCP client (%j)", ([fenceHold, detail]) =>
   Effect.gen(function* () {
     const { projectId, dependencies } = clientLaunchHarness({

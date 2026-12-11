@@ -846,6 +846,13 @@ const make = Effect.gen(function* () {
     );
     for (const shell of shells) {
       if (shell.id === thread.id || shell.archivedAt !== null || shell.deletedAt !== null) continue;
+      // The thread's own subagents move with it once stopped; `subagentsStillWork` refuses them.
+      if (
+        shell.lineage.relationshipToParent === "subagent" &&
+        shell.lineage.parentThreadId === thread.id
+      ) {
+        continue;
+      }
       const elsewhere = shell.worktreePath ?? project?.workspaceRoot;
       if (elsewhere === undefined || (yield* canonicalOf(elsewhere)) !== here) continue;
       const { runs } = yield* threads

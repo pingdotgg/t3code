@@ -3551,6 +3551,7 @@ it.effect(
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
       );

@@ -4107,6 +4107,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
     yield* persistHistory(threadId, terminalId, history);
     eventsActivated = true;
+    if (process) sessionStarted.openUnsafe();
     if (process && session.processEventDrainRunning) {
       runFork(drainProcessEvents(session, process.pid));
     }

@@ -817,10 +817,7 @@ it.live("a departure restarted mid-import and refused as already imported stays 
       const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
       const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
       yield* link(a, b, "full-access");
-      const outsideGit = yield* FileSystem.FileSystem.pipe(
-        Effect.flatMap((fileSystem) => fileSystem.makeTempDirectoryScoped()),
-      );
-      yield* seedThread(a, outsideGit);
+      yield* seedThread(a, laptopRepo);
       yield* seedRestartedDeparture(a);
       yield* a.handoff.settle(threadId);
       const departed = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;

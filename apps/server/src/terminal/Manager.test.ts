@@ -3199,8 +3199,17 @@ it.layer(
         }),
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
       yield* fixture.manager.open(openInput());
-      // One poll tick, after which the inspector has read `busy` for that tick.
-      const tick = TestClock.adjust("1 second").pipe(Effect.andThen(Queue.take(polls)));
+      // Advances until the inspector has read `busy`: a steady terminal is snapshotted only every
+      // few ticks, and the poll the opened shell wakes leaves an earlier read in the queue.
+      const tick = Queue.clear(polls).pipe(
+        Effect.andThen(
+          TestClock.adjust("1 second").pipe(
+            Effect.andThen(Queue.poll(polls)),
+            Effect.repeat({ until: Option.isSome }),
+          ),
+        ),
+        Effect.asVoid,
+      );
       return { ...fixture, sessionHost, busy, tick };
     });
 
