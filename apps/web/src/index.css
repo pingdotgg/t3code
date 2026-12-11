@@ -536,7 +536,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility dropdown-glass {
-  --dropdown-glass-surface: var(--popover);
+  --dropdown-glass-surface: var(--color-white);
+  @supports not (color: oklch(from white l c h / 1)) {
+    @variant dark {
+      --dropdown-glass-surface: color-mix(
+        in srgb,
+        var(--color-neutral-950) 97%,
+        var(--color-white)
+      );
+    }
+  }
   @supports (color: oklch(from white l c h / 1)) {
     --dropdown-glass-surface: oklch(from var(--popover) l c h / 1);
   }
