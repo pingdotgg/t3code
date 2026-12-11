@@ -21,8 +21,9 @@ export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never,
 const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string) => {
+  const withoutBom = input.startsWith("\uFEFF") ? input.slice(1) : input;
   // Match comments together so URLs stay inside blocks; whitespace keeps adjacent tokens apart.
-  let stripped = input.replace(
+  let stripped = withoutBom.replace(
     /("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
     (match, stringLiteral: string | undefined) => (stringLiteral ? match : " "),
   );
@@ -53,17 +54,20 @@ const prettyJsonString = SchemaGetter.parseJson<string>().pipe(
 export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
   Schema.String.pipe(Schema.decodeTo(schema, fromLenientJsonString));
 
+const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
+
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return trimmed;
   }
 
-  const start = trimmed.indexOf("{");
+  let start = trimmed.indexOf("{");
   if (start < 0) {
     return trimmed;
   }
 
+  let firstObject: string | undefined;
   let depth = 0;
   let inString = false;
   let escaping = false;
@@ -93,12 +97,21 @@ export function extractJsonObject(raw: string): string {
     if (char === "}") {
       depth -= 1;
       if (depth === 0) {
-        return trimmed.slice(start, index + 1);
+        const candidate = trimmed.slice(start, index + 1);
+        if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
+          return candidate;
+        }
+        firstObject ??= candidate;
+        start = trimmed.indexOf("{", index + 1);
+        if (start < 0) {
+          break;
+        }
+        index = start - 1;
       }
     }
   }
 
-  return trimmed.slice(start);
+  return firstObject ?? trimmed.slice(start);
 }
 
 export const fromJsonStringPretty = <S extends Schema.Top>(schema: S) =>

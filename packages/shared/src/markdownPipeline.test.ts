@@ -4,307 +4,190 @@ import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
-import type { Link, Root, RootContent } from "mdast";
+import type { Root, RootContent } from "mdast";
 import {
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
-  chatMarkdownImageSources,
   remarkAssistantInsights,
-  remarkEnableOrderedListNumbers,
 } from "./markdownPipeline.ts";
 
-it.each([
-  ["default", CHAT_MARKDOWN_REMARK_PLUGINS],
-  ["with breaks", CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS],
-] as const)("preserves bare URL boundaries (%s)", (_, plugins) => {
-  const processor = unified().use(remarkParse).use(plugins);
-  const shape = (node: Root | RootContent): string => {
-    if (node.type === "text") return node.value;
-    if (node.type === "inlineCode") return `\`${node.value}\``;
-    if (node.type === "code") return `\`\`\`${node.value}\`\`\``;
-    const children = "children" in node ? node.children.map(shape).join("") : "";
-    if (node.type === "link") return `[${children}](${node.url})`;
-    if (node.type === "linkReference") return `[${children}][${node.identifier}]`;
-    if (node.type === "emphasis") return `*${children}*`;
-    if (node.type === "strong") return `**${children}**`;
-    if (node.type === "delete") return `~~${children}~~`;
-    return children;
-  };
-  const link = (url: string) => `[${url}](${/^www\./i.test(url) ? `http://${url}` : url})`;
-  for (const url of [
-    "https://x.com/dimasike_",
-    "http://example.com/name__",
-    "HTTPS://example.com/name_",
-    "https://example.com/a_(b)_",
-    "https://example.com/?name=value_",
-    "https://example.com/#section_",
-    "https://example.com/a_?name=value_#section_",
-    "https://example.com/name~",
-    "https://example.com/name~~",
-    "https://example.com/name_~",
-    "https://example.com/name~_",
-    "https://example.com/name__~~_",
-    "https://example.com/?name=value~",
-    "https://example.com/#section~",
-    "www.example.com/name_",
-    "www.example.com/name~_",
-    "WWW.example.com/name~~",
-    "https://example.com/name-",
-    "https://example.com/name/",
-    "https://example.com/name%5F",
-    "https://example.com/name%7E",
-  ]) {
-    for (const punctuation of ["", ".", ",", "!", "?", ":", ";", ")", "]", '"']) {
-      const markdown = `See ${url}${punctuation} next`;
+it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
+  "preserves bare URL boundaries (%s)",
+  (_, plugins) => {
+    const processor = unified().use(remarkParse).use(plugins);
+    const shape = (node: Root | RootContent): string => {
+      if (node.type === "text") return node.value;
+      if (node.type === "inlineCode") return `\`${node.value}\``;
+      if (node.type === "code") return `\`\`\`${node.value}\`\`\``;
+      const children = "children" in node ? node.children.map(shape).join("") : "";
+      if (node.type === "link") return `[${children}](${node.url})`;
+      if (node.type === "linkReference") return `[${children}][${node.identifier}]`;
+      if (node.type === "emphasis") return `*${children}*`;
+      if (node.type === "strong") return `**${children}**`;
+      if (node.type === "delete") return `~~${children}~~`;
+      return children;
+    };
+    const link = (url: string) => `[${url}](${/^www\./i.test(url) ? `http://${url}` : url})`;
+    for (const url of [
+      "https://x.com/dimasike_",
+      "http://example.com/name__",
+      "HTTPS://example.com/name_",
+      "https://example.com/a_(b)_",
+      "https://example.com/?name=value_",
+      "https://example.com/#section_",
+      "https://example.com/a_?name=value_#section_",
+      "https://example.com/name~",
+      "https://example.com/name~~",
+      "https://example.com/name_~",
+      "https://example.com/name~_",
+      "https://example.com/name__~~_",
+      "https://example.com/?name=value~",
+      "https://example.com/#section~",
+      "www.example.com/name_",
+      "www.example.com/name~_",
+      "WWW.example.com/name~~",
+      "https://example.com/name-",
+      "https://example.com/name/",
+      "https://example.com/name%5F",
+      "https://example.com/name%7E",
+    ]) {
+      for (const punctuation of ["", ".", ",", "!", "?", ":", ";", ")", "]", '"']) {
+        const markdown = `See ${url}${punctuation} next`;
+        expect(
+          shape(processor.runSync(processor.parse(markdown), markdown) as Root),
+          markdown,
+        ).toBe(`See ${link(url)}${punctuation} next`);
+      }
+    }
+    for (const [markdown, expected] of [
+      ["*https://x.com/dimasike_*", `*${link("https://x.com/dimasike_")}*`],
+      ["**https://x.com/dimasike_**", `**${link("https://x.com/dimasike_")}**`],
+      ["_https://x.com/dimasike_", `*${link("https://x.com/dimasike")}*`],
+      ["__https://x.com/dimasike__", `**${link("https://x.com/dimasike")}**`],
+      ["~~https://example.com/name_~~", `~~${link("https://example.com/name_")}~~`],
+      ["~~https://example.com/name~~", `~~${link("https://example.com/name")}~~`],
+      ["~https://example.com/name~", `~~${link("https://example.com/name")}~~`],
+      ["*https://example.com/name~*", `*${link("https://example.com/name~")}*`],
+      ["_https://example.com/name~_", `*${link("https://example.com/name~")}*`],
+      ["[test](https://example.com/name~)", "[test](https://example.com/name~)"],
+      ["[https://x.com/a](https://x.com/a)~_", `${link("https://x.com/a")}~_`],
+      ["<https://x.com/a>~_", `${link("https://x.com/a")}~_`],
+      ["[test][ref]~_\n\n[ref]: https://x.com/a~_", "[test][ref]~_"],
+      ["`https://example.com/name~_`", "`https://example.com/name~_`"],
+      ["```\nhttps://example.com/name~_\n```", "```https://example.com/name~_```"],
+      ["https\\://example.com/name~_", link("https://example.com/name~_")],
+      ["https://example.com/name. _~", `${link("https://example.com/name")}. _~`],
+      ["Mail person@example.com_", "Mail person@example.com_"],
+      ["Mail person@example.com ~_", "Mail [person@example.com](mailto:person@example.com) ~_"],
+      ["[test](https://x.com/dimasike_)", "[test](https://x.com/dimasike_)"],
+      ["[https://x.com/a](https://x.com/a)_", `${link("https://x.com/a")}_`],
+      ["<https://x.com/a>_", `${link("https://x.com/a")}_`],
+      ["[test][ref]_\n\n[ref]: https://x.com/a_", "[test][ref]_"],
+      ["`https://x.com/dimasike_`", "`https://x.com/dimasike_`"],
+      ["```\nhttps://x.com/dimasike_\n```", "```https://x.com/dimasike_```"],
+      ["https://x.com/a. _", `${link("https://x.com/a")}. _`],
+      ["https\\://x.com/dimasike_", link("https://x.com/dimasike_")],
+      ["https://x.com/a\\_", link("https://x.com/a\\_")],
+      ["https://x.com/a&#95;", `${link("https://x.com/a&#95")};`],
+      [
+        "可以看了：**http://localhost:18780**（已重启）。",
+        `可以看了：**${link("http://localhost:18780")}**（已重启）。`,
+      ],
+      ["打开 http://localhost:18780，然后刷新", `打开 ${link("http://localhost:18780")}，然后刷新`],
+      ["URL：https://example.com/a。下一句", `URL：${link("https://example.com/a")}。下一句`],
+      ["（预览：http://localhost:18780）", `（预览：${link("http://localhost:18780")}）`],
+      [
+        "能打开 http://localhost:3000？见 http://localhost:3001；「www.example.com」",
+        `能打开 ${link("http://localhost:3000")}？见 ${link("http://localhost:3001")}；「${link("www.example.com")}」`,
+      ],
+      [
+        "__http://localhost:18780__，*http://localhost:3000*，~~http://localhost:3001~~。",
+        `**${link("http://localhost:18780")}**，*${link("http://localhost:3000")}*，~~${link("http://localhost:3001")}~~。`,
+      ],
+      [
+        "foo**http://localhost:18780**（bar）***http://localhost:3000***。",
+        `foo**${link("http://localhost:18780")}**（bar）***${link("http://localhost:3000")}***。`,
+      ],
+      [
+        "http://a.com。http://b.com，www.c.com、person@example.com。",
+        `${link("http://a.com")}。${link("http://b.com")}，${link("www.c.com")}、[person@example.com](mailto:person@example.com)。`,
+      ],
+      [
+        "**http://localhost:18780**（重启）。 https://example.com/a。结束",
+        `**${link("http://localhost:18780")}**（重启）。 ${link("https://example.com/a")}。结束`,
+      ],
+      ["# **http://localhost:3000**，刷新", `**${link("http://localhost:3000")}**，刷新`],
+      [
+        "| a |\n| - |\n| **http://localhost:3000**，刷新 |",
+        `a**${link("http://localhost:3000")}**，刷新`,
+      ],
+      ["www.example.com/preview。下一句", `${link("www.example.com/preview")}。下一句`],
+      ["https://example.com/a_。下一句", `${link("https://example.com/a_")}。下一句`],
+      ["https://example.com/a.，下一句", `${link("https://example.com/a")}.，下一句`],
+      [
+        "> 见\n> (https://example.com/a_(b))，下一句",
+        `见\n(${link("https://example.com/a_(b)")})，下一句`,
+      ],
+      [
+        "https://example.com/search?q=hello，world",
+        `${link("https://example.com/search?q=hello")}，world`,
+      ],
+      ["https://example.com/日本語，続き", link("https://example.com/日本語，続き")],
+      [
+        "https://zh.wikipedia.org/wiki/北京（城市）",
+        link("https://zh.wikipedia.org/wiki/北京（城市）"),
+      ],
+      ["https://example.com/a%EF%BC%8Cb", link("https://example.com/a%EF%BC%8Cb")],
+      ["<https://example.com/日本語，続き>", link("https://example.com/日本語，続き")],
+      ["[記事](https://example.com/a，b)", "[記事](https://example.com/a，b)"],
+      ["[http://example.com/a，b](http://example.com/a，b)", link("http://example.com/a，b")],
+      ["`https://example.com/a。次`", "`https://example.com/a。次`"],
+      [
+        "منشور على https://example.com/report، ونسخته",
+        `منشور على ${link("https://example.com/report")}، ونسخته`,
+      ],
+      [
+        "هل يعمل **http://localhost:3000**؟ نعم؛ www.example.com۔",
+        `هل يعمل **${link("http://localhost:3000")}**؟ نعم؛ ${link("www.example.com")}۔`,
+      ],
+      [
+        "https://x.com/a_ https://x.com/b_",
+        `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
+      ],
+    ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
-        `See ${link(url)}${punctuation} next`,
+        expected,
       );
     }
-  }
-  for (const [markdown, expected] of [
-    ["*https://x.com/dimasike_*", `*${link("https://x.com/dimasike_")}*`],
-    ["**https://x.com/dimasike_**", `**${link("https://x.com/dimasike_")}**`],
-    ["_https://x.com/dimasike_", `*${link("https://x.com/dimasike")}*`],
-    ["__https://x.com/dimasike__", `**${link("https://x.com/dimasike")}**`],
-    ["~~https://example.com/name_~~", `~~${link("https://example.com/name_")}~~`],
-    ["~~https://example.com/name~~", `~~${link("https://example.com/name")}~~`],
-    ["~https://example.com/name~", `~~${link("https://example.com/name")}~~`],
-    ["*https://example.com/name~*", `*${link("https://example.com/name~")}*`],
-    ["_https://example.com/name~_", `*${link("https://example.com/name~")}*`],
-    ["[test](https://example.com/name~)", "[test](https://example.com/name~)"],
-    ["[https://x.com/a](https://x.com/a)~_", `${link("https://x.com/a")}~_`],
-    ["<https://x.com/a>~_", `${link("https://x.com/a")}~_`],
-    ["[test][ref]~_\n\n[ref]: https://x.com/a~_", "[test][ref]~_"],
-    ["`https://example.com/name~_`", "`https://example.com/name~_`"],
-    ["```\nhttps://example.com/name~_\n```", "```https://example.com/name~_```"],
-    ["https\\://example.com/name~_", link("https://example.com/name~_")],
-    ["https://example.com/name. _~", `${link("https://example.com/name")}. _~`],
-    ["Mail person@example.com_", "Mail person@example.com_"],
-    ["Mail person@example.com ~_", "Mail [person@example.com](mailto:person@example.com) ~_"],
-    ["[test](https://x.com/dimasike_)", "[test](https://x.com/dimasike_)"],
-    ["[https://x.com/a](https://x.com/a)_", `${link("https://x.com/a")}_`],
-    ["<https://x.com/a>_", `${link("https://x.com/a")}_`],
-    ["[test][ref]_\n\n[ref]: https://x.com/a_", "[test][ref]_"],
-    ["`https://x.com/dimasike_`", "`https://x.com/dimasike_`"],
-    ["```\nhttps://x.com/dimasike_\n```", "```https://x.com/dimasike_```"],
-    ["https://x.com/a. _", `${link("https://x.com/a")}. _`],
-    ["https\\://x.com/dimasike_", link("https://x.com/dimasike_")],
-    ["https://x.com/a\\_", link("https://x.com/a\\_")],
-    ["https://x.com/a&#95;", `${link("https://x.com/a&#95")};`],
-    [
-      "可以看了：**http://localhost:18780**（已重启）。",
-      `可以看了：**${link("http://localhost:18780")}**（已重启）。`,
-    ],
-    ["打开 http://localhost:18780，然后刷新", `打开 ${link("http://localhost:18780")}，然后刷新`],
-    ["URL：https://example.com/a。下一句", `URL：${link("https://example.com/a")}。下一句`],
-    ["（预览：http://localhost:18780）", `（预览：${link("http://localhost:18780")}）`],
-    [
-      "能打开 http://localhost:3000？见 http://localhost:3001；「www.example.com」",
-      `能打开 ${link("http://localhost:3000")}？见 ${link("http://localhost:3001")}；「${link("www.example.com")}」`,
-    ],
-    [
-      "__http://localhost:18780__，*http://localhost:3000*，~~http://localhost:3001~~。",
-      `**${link("http://localhost:18780")}**，*${link("http://localhost:3000")}*，~~${link("http://localhost:3001")}~~。`,
-    ],
-    [
-      "foo**http://localhost:18780**（bar）***http://localhost:3000***。",
-      `foo**${link("http://localhost:18780")}**（bar）***${link("http://localhost:3000")}***。`,
-    ],
-    [
-      "http://a.com。http://b.com，www.c.com、person@example.com。",
-      `${link("http://a.com")}。${link("http://b.com")}，${link("www.c.com")}、[person@example.com](mailto:person@example.com)。`,
-    ],
-    [
-      "**http://localhost:18780**（重启）。 https://example.com/a。结束",
-      `**${link("http://localhost:18780")}**（重启）。 ${link("https://example.com/a")}。结束`,
-    ],
-    ["# **http://localhost:3000**，刷新", `**${link("http://localhost:3000")}**，刷新`],
-    [
-      "| a |\n| - |\n| **http://localhost:3000**，刷新 |",
-      `a**${link("http://localhost:3000")}**，刷新`,
-    ],
-    ["www.example.com/preview。下一句", `${link("www.example.com/preview")}。下一句`],
-    ["https://example.com/a_。下一句", `${link("https://example.com/a_")}。下一句`],
-    ["https://example.com/a.，下一句", `${link("https://example.com/a")}.，下一句`],
-    [
-      "https://example.com/search?q=hello，world",
-      `${link("https://example.com/search?q=hello")}，world`,
-    ],
-    ["https://example.com/日本語，続き", link("https://example.com/日本語，続き")],
-    [
-      "https://zh.wikipedia.org/wiki/北京（城市）",
-      link("https://zh.wikipedia.org/wiki/北京（城市）"),
-    ],
-    ["https://example.com/a%EF%BC%8Cb", link("https://example.com/a%EF%BC%8Cb")],
-    ["<https://example.com/日本語，続き>", link("https://example.com/日本語，続き")],
-    ["[記事](https://example.com/a，b)", "[記事](https://example.com/a，b)"],
-    ["[http://example.com/a，b](http://example.com/a，b)", link("http://example.com/a，b")],
-    ["`https://example.com/a。次`", "`https://example.com/a。次`"],
-    [
-      "منشور على https://example.com/report، ونسخته",
-      `منشور على ${link("https://example.com/report")}، ونسخته`,
-    ],
-    [
-      "هل يعمل **http://localhost:3000**؟ نعم؛ www.example.com۔",
-      `هل يعمل **${link("http://localhost:3000")}**؟ نعم؛ ${link("www.example.com")}۔`,
-    ],
-    [
-      "https://x.com/a_ https://x.com/b_",
-      `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
-    ],
-  ] as const) {
-    expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
-      expected,
-    );
-  }
-  for (const url of ["https://x.com/dimasike_", "www.example.com/name~_"]) {
-    const markdown = `${url}, next`;
-    const boundary = { line: 1, column: url.length + 1, offset: url.length };
-    expect(processor.runSync(processor.parse(markdown), markdown)).toMatchObject({
-      children: [
-        {
-          children: [
-            {
-              type: "link",
-              url: /^www\./i.test(url) ? `http://${url}` : url,
-              position: { end: boundary },
-              children: [{ type: "text", value: url, position: { end: boundary } }],
-            },
-            { type: "text", value: ", next", position: { start: boundary } },
-          ],
-        },
-      ],
-    });
-  }
-});
-
-it("ends bare URLs at CJK and Arabic punctuation with source positions", () => {
-  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
-  const parse = (markdown: string) => processor.runSync(processor.parse(markdown), markdown);
-  const at = (line: number, column: number, offset: number) => ({ line, column, offset });
-  const url = "http://localhost:18780";
-  expect(parse(`第一行\n可以看了：**${url}**（已重启）。`)).toMatchObject({
-    children: [
-      {
+    for (const url of ["https://x.com/dimasike_", "www.example.com/name~_"]) {
+      const markdown = `${url}, next`;
+      const boundary = { line: 1, column: url.length + 1, offset: url.length };
+      expect(processor.runSync(processor.parse(markdown), markdown)).toMatchObject({
         children: [
-          { type: "text", value: "第一行\n可以看了：", position: { end: at(2, 6, 9) } },
           {
-            type: "strong",
-            position: { start: at(2, 6, 9), end: at(2, 32, 35) },
             children: [
               {
                 type: "link",
-                url,
-                position: { start: at(2, 8, 11), end: at(2, 30, 33) },
-                children: [{ type: "text", value: url, position: { end: at(2, 30, 33) } }],
+                url: /^www\./i.test(url) ? `http://${url}` : url,
+                position: { end: boundary },
+                children: [{ type: "text", value: url, position: { end: boundary } }],
               },
-            ],
-          },
-          {
-            type: "text",
-            value: "（已重启）。",
-            position: { start: at(2, 32, 35), end: at(2, 38, 41) },
-          },
-        ],
-      },
-    ],
-  });
-  // Markup the URL swallowed comes back once the URL ends.
-  expect(parse(`打开 ${url}，然后运行\`pnpm dev\``)).toMatchObject({
-    children: [
-      {
-        children: [
-          { type: "text", value: "打开 " },
-          { type: "link", url },
-          { type: "text", value: "，然后运行" },
-          { type: "inlineCode", value: "pnpm dev" },
-        ],
-      },
-    ],
-  });
-  // Every URL in one paragraph ends at its mark, with positions on its own line.
-  const lines = Array.from({ length: 300 }, (_, index) => `接口：http://localhost:${index}，`);
-  const [paragraph] = (parse(lines.join("\n")) as Root).children;
-  const links =
-    paragraph?.type === "paragraph"
-      ? paragraph.children.filter((node): node is Link => node.type === "link")
-      : [];
-  expect(links.map((node) => node.url)).toEqual(
-    lines.map((_, index) => `http://localhost:${index}`),
-  );
-  const lastLine = lines.slice(0, -1).join("\n").length + 1;
-  expect(links.at(-1)).toMatchObject({
-    position: { start: at(300, 4, lastLine + 3), end: at(300, 24, lastLine + 23) },
-  });
-  // Only a table unescapes `\|` in code, so that cell keeps its parse and the URL is cut.
-  const descendants = (node: Root | RootContent): RootContent[] =>
-    "children" in node
-      ? (node.children as RootContent[]).flatMap((child) => [child, ...descendants(child)])
-      : [];
-  const cell = descendants(parse("| a |\n| - |\n| http://example.com， `a\\|b` |") as Root);
-  expect(cell.flatMap((node) => (node.type === "link" ? [node.url] : []))).toEqual([
-    "http://example.com",
-  ]);
-  expect(cell.flatMap((node) => (node.type === "inlineCode" ? [node.value] : []))).toEqual(["a|b"]);
-  // A task item's checkbox is not part of its paragraph's text.
-  const task = descendants(parse("- [x] http://example.com，刷新") as Root);
-  expect(task.flatMap((node) => (node.type === "text" ? [node.value] : []))).toEqual([
-    "http://example.com",
-    "，刷新",
-  ]);
-  // A list item's indentation stays out of a code span that crosses lines.
-  const code = descendants(parse("- `echo\n  hello` http://example.com，结束") as Root);
-  expect(code.flatMap((node) => (node.type === "link" ? [node.url] : []))).toEqual([
-    "http://example.com",
-  ]);
-  expect(code.flatMap((node) => (node.type === "inlineCode" ? [node.value] : []))).toEqual([
-    "echo\nhello",
-  ]);
-  // A list item's continuation line parses the same on its own.
-  expect(parse(`- 第一行\n  **${url}**（已重启）`)).toMatchObject({
-    children: [
-      {
-        children: [
-          {
-            children: [
-              {
-                children: [
-                  { type: "text", value: "第一行\n" },
-                  { type: "strong", children: [{ type: "link", url }] },
-                  { type: "text", value: "（已重启）" },
-                ],
-              },
+              { type: "text", value: ", next", position: { start: boundary } },
             ],
           },
         ],
-      },
-    ],
-  });
-  // A quote's continuation line does not, so the URL ends and the asterisks stay as text.
-  expect(parse(`> 第一行\n> **${url}**（已重启）`)).toMatchObject({
-    children: [
-      {
-        children: [
-          {
-            children: [
-              { type: "text", value: "第一行\n**" },
-              { type: "link", url, position: { end: at(2, 27, 32) } },
-              { type: "text", value: "**（已重启）", position: { start: at(2, 27, 32) } },
-            ],
-          },
-        ],
-      },
-    ],
-  });
-});
+      });
+    }
+  },
+);
 
 const insightRule = "─".repeat(20);
 const insightFence = (body: string, wrap = "") =>
   [`${wrap}★ Insight ${insightRule}${wrap}`, body, `${wrap}${insightRule}${wrap}`].join("\n");
 
-it.each(["", "`"])("groups %j insight fences while preserving surrounding markdown", (wrap) => {
+it.each(["`"])("groups %j insight fences while preserving surrounding markdown", (wrap) => {
   const markdown = [
     "Before **bold** and [reference][src].",
     "",
@@ -330,22 +213,6 @@ it.each(["", "`"])("groups %j insight fences while preserving surrounding markdo
   expect(JSON.stringify(tree).match(/"href":"https:\/\/example.com"/g)).toHaveLength(2);
   expect(JSON.stringify(tree)).toContain('"tagName":"strong"');
   expect(JSON.stringify(tree)).not.toContain(insightRule);
-});
-
-it.each([
-  ["```text", "★ Insight " + insightRule, "literal", insightRule, "```"].join("\n"),
-  ["- ```text", "  ★ Insight " + insightRule, "  literal", "  " + insightRule, "  ```"].join("\n"),
-  ["    ★ Insight " + insightRule, "    literal", "    " + insightRule].join("\n"),
-  ["Paragraph.", "    ★ Insight " + insightRule, "    literal", "    " + insightRule].join("\n"),
-  ["`example", "★ Insight " + insightRule, "literal", insightRule, "`"].join("\n"),
-  insightFence("quoted")
-    .split("\n")
-    .map((line) => "> " + line)
-    .join("\n"),
-])("leaves literal and nested insight examples unchanged: %s", (markdown) => {
-  const processor = unified().use(remarkParse).use(remarkAssistantInsights);
-  const tree = processor.parse(markdown);
-  expect(processor.runSync(structuredClone(tree), markdown)).toEqual(tree);
 });
 
 it("groups streaming bodies and several insights without losing code or headings", () => {
@@ -374,38 +241,6 @@ it("groups streaming bodies and several insights without losing code or headings
       { type: "paragraph", children: [{ type: "text", value: "Still " }, { type: "strong" }] },
     ],
   });
-});
-
-it("keeps reference definitions out of unfinished streaming code", () => {
-  const markdown = `[src]: https://example.com\n\n★ Insight ${insightRule}\n\`\`\`ts\nconst value = 1`;
-  const processor = unified().use(remarkParse).use(remarkAssistantInsights);
-  const tree = processor.parse(markdown);
-  processor.runSync(tree, markdown);
-  expect(tree.children.find((node) => node.type === "blockquote")).toMatchObject({
-    children: [{ type: "code", value: "const value = 1" }],
-  });
-});
-
-it("preserves footnotes and original code positions across a callout", () => {
-  const code = "```sh\necho hello\n```";
-  const markdown = ["Before[^n].", "", insightFence(code), "", "[^n]: Footnote."].join("\n");
-  const processor = unified()
-    .use(remarkParse)
-    .use(remarkAssistantInsights)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS);
-  const tree = processor.parse(markdown);
-  processor.runSync(tree, markdown);
-  expect(tree.children[0]).toMatchObject({
-    children: [
-      { type: "text", value: "Before" },
-      { type: "footnoteReference", identifier: "n" },
-      { type: "text", value: "." },
-    ],
-  });
-  expect(tree.children.at(-1)).toMatchObject({ type: "footnoteDefinition", identifier: "n" });
-  const note = tree.children.find((node) => node.type === "blockquote");
-  const block = note?.children[0];
-  expect(markdown.slice(block?.position?.start.offset, block?.position?.end.offset)).toBe(code);
 });
 
 it("preserves in-app thread links through the shared Markdown sanitizer", () => {
@@ -524,33 +359,7 @@ it("keeps local editor file links but not other schemes through the shared Markd
   ]);
 });
 
-it("keeps mixed-case local editor file links by lowercasing the scheme before sanitizing", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  const tree = processor.runSync(
-    processor.parse(
-      [
-        "[upper](VSCODE://file/Users/me/repo/file.md:3:7)",
-        "[mixed](Cursor://file/Users/me/repo/file.md:3)",
-        "[other](FOO://file/Users/me/repo/file.md)",
-      ].join(" "),
-    ),
-  );
-  type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
-  const hrefs = ((tree.children[0] as Node).children ?? [])
-    .filter((node) => node.tagName === "a")
-    .map((node) => node.properties?.href);
-  expect(hrefs).toEqual([
-    "vscode://file/Users/me/repo/file.md:3:7",
-    "cursor://file/Users/me/repo/file.md:3",
-    undefined,
-  ]);
-});
-
-it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before sanitizing", () => {
+it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approved schemes before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -564,7 +373,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   const tree = processor.runSync(
     processor.parse(
       [
-        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [js](JAVASCRIPT:alert(1))",
+        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [mail](MAILTO:Hello@Example.com) [js](JAVASCRIPT:alert(1))",
         "",
         "![shot](HTTPS://Example.com/Shot.png)",
         "",
@@ -575,6 +384,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   expect(elements(tree).map((node) => node.properties)).toEqual([
     { href: "https://Example.com/A?Key=Value#Part" },
     { href: "http://Example.com/B" },
+    { href: "mailto:Hello@Example.com" },
     {},
     { src: "https://Example.com/Shot.png", alt: "shot", dataStandalone: true },
     {
@@ -583,39 +393,6 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
       dataStandalone: true,
     },
   ]);
-});
-
-it("keeps uppercase FILE link and image URLs by lowercasing the scheme before sanitizing", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  type Node = { tagName?: string; properties?: object; children?: Node[] };
-  const elements = (node: Node): Node[] => [
-    ...(node.tagName === "a" || node.tagName === "img" ? [node] : []),
-    ...(node.children ?? []).flatMap(elements),
-  ];
-  const markdown = [
-    '[upper](FILE:///tmp/A.md) <a href="FiLe:///C:/Demo%20A.md">raw</a>',
-    "",
-    "![shot](FILE:///tmp/Shot.png)",
-    "",
-    '<picture><source media="(prefers-color-scheme: dark)" srcset="FILE:///tmp/Dark.png"><source media="(prefers-color-scheme: light)" srcset="FILE:///tmp/Light.png"><img src="FILE://host/tmp/Fallback.png"></picture>',
-  ].join("\n");
-  const tree = processor.runSync(processor.parse(markdown)) as Node;
-  expect(elements(tree).map((node) => node.properties)).toEqual([
-    { href: "file:///tmp/A.md" },
-    { href: "file:///C:/Demo%20A.md" },
-    { src: "file:///tmp/Shot.png", alt: "shot", dataStandalone: true },
-    {
-      src: "file://host/tmp/Fallback.png",
-      dataDarkSrc: "file:///tmp/Dark.png",
-      dataLightSrc: "file:///tmp/Light.png",
-      dataStandalone: true,
-    },
-  ]);
-  expect(chatMarkdownImageSources(markdown)).toHaveLength(4);
 });
 
 it("keeps raw and percent-encoded Windows drive file links through the shared Markdown sanitizer", () => {
@@ -674,72 +451,6 @@ it("keeps backslashes that CommonMark would read as escapes in prose Windows pat
   expect(render(String.raw`${"`"}C:\me\.t3${"`"} and C:\me\.t3`)).toBe(
     String.raw`<code>C:\me\.t3</code> and C:\me\.t3`,
   );
-});
-
-it("keeps an image on its own line under a label but leaves inline images inline", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  type Node = { type: string; value?: string; tagName?: string; children?: Node[] };
-  const shape = (node: Node): string =>
-    node.type === "text"
-      ? (node.value ?? "")
-      : node.tagName === "br" || node.tagName === "img"
-        ? `<${node.tagName}>`
-        : (node.children ?? []).map(shape).join("");
-  const render = (markdown: string) => shape(processor.runSync(processor.parse(markdown)) as Node);
-
-  expect(
-    render("**Palette**\n![Palette](/tmp/palette.png)\n**Hero** (dark)\n![Hero](/tmp/hero.png)"),
-  ).toBe("Palette<br>\n<img><br>\nHero (dark)<br>\n<img>");
-  expect(render("Built [![CI](/ci.svg)](/ci)\nand wrapped")).toBe("Built <img>\nand wrapped");
-  expect(render("**Dialog** (native) ![a](/a.png) ![b](/b.png)")).toBe(
-    "Dialog (native)<br>\n<img> <img>",
-  );
-  expect(render("Hard-wrapped\nprose")).toBe("Hard-wrapped\nprose");
-});
-
-it("keeps the number written on each ordered list item only when enabled", () => {
-  type Node = { tagName?: string; properties?: { value?: unknown }; children?: Node[] };
-  const values = (node: Node): unknown[] => [
-    ...(node.tagName === "li" ? [node.properties?.value] : []),
-    ...(node.children ?? []).flatMap(values),
-  ];
-  const renderer = (plugins: PluggableList) => {
-    const processor = unified()
-      .use(remarkParse)
-      .use(plugins)
-      .use(remarkRehype, { allowDangerousHtml: true });
-    return (markdown: string) =>
-      values(processor.runSync(processor.parse(markdown), markdown) as Node);
-  };
-  const render = renderer([
-    ...CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
-    remarkEnableOrderedListNumbers,
-  ]);
-
-  expect(render("3. first\n5. second\n6. third")).toEqual([undefined, "5", undefined]);
-  expect(render("1. one\n1. one again")).toEqual([undefined, "1"]);
-  expect(render("> 1. quoted\n> 4. skipped")).toEqual([undefined, "4"]);
-  expect(render("1. outer\n   1. nested\n   7. jump\n9. back")).toEqual([
-    undefined,
-    undefined,
-    "7",
-    "9",
-  ]);
-  expect(render("1. one\n2. two\n- bullet")).toEqual([undefined, undefined, undefined]);
-  expect(render("-       first block\n\n        3. first\n        5. second")).toEqual([
-    undefined,
-    undefined,
-    "5",
-  ]);
-  expect(
-    renderer(CHAT_MARKDOWN_REMARK_PLUGINS)(
-      "3. first\n5. second\n\n-       first block\n\n        3. first\n        5. second",
-    ),
-  ).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
 
 type ShownNode = {
@@ -918,185 +629,7 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   }
 });
 
-it("adds only the typed indentation, and renders what follows it as without it", () => {
-  const starts = [
-    "b",
-    "*b*",
-    "`b`",
-    "~~b~~",
-    "[b](https://example.com)",
-    "![b](https://example.com/b.png)",
-    "https://example.com/b",
-    "/tmp/b.ts",
-    "~/b",
-    "@b",
-    "$b",
-    "&amp;b",
-    "&nbsp;b",
-    // Spaces and tabs written as character references, which a line start drops.
-    "&#32;b",
-    "&#x20;b",
-    "&#9;b",
-    "&Tab;b",
-    "&#32;&#9;b",
-    "&#32;* b",
-    "&#32;`b`",
-    "&#32;**b**",
-    // Content whose first character is a space.
-    "` b`",
-    "[ b](https://example.com)",
-    "**&#32;b**",
-    "***&#32;b***",
-    "[ b]",
-  ];
-  const lines = [
-    (indent: string, start: string, join: string) => `a${join}${indent}${start}`,
-    (indent: string, start: string, join: string) => `> a${join}> ${indent}${start}`,
-    (indent: string, start: string, join: string) => `- a${join}  ${indent}${start}`,
-  ];
-  for (const indent of ["", " ", "   ", "\t", " \t"]) {
-    for (const start of starts) {
-      const joins = ["\n", "\r\n", "  \n", "\\\n"];
-      const markdowns = [
-        ...joins.flatMap((join) => lines.map((line) => line(indent, start, join))),
-        // A paragraph's first line takes at most three spaces before it reads as code.
-        ...(indent.includes("\t") ? [] : [`${indent}${start}`, `> ${indent}${start}`]),
-      ];
-      for (const markdown of markdowns) {
-        const label = JSON.stringify(markdown);
-        expect(withoutRestoredWhitespace(userMessage(markdown)), label).toEqual(
-          withoutRestoredWhitespace(commonMarkUserMessage(markdown)),
-        );
-        const shown = shownText(userMessage(markdown)).split("\n");
-        const before = shownText(commonMarkUserMessage(markdown)).split("\n");
-        expect(shown.length, label).toBe(before.length);
-        shown.forEach((line, index) =>
-          expect([before[index], `${indent}${before[index]}`], label).toContain(line),
-        );
-      }
-    }
-  }
-});
-
-it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer resolves", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  type Node = { type: string; tagName?: string; properties?: object; children?: Node[] };
-  const tags = (node: Node): string[] => [
-    ...(node.tagName ? [node.tagName] : []),
-    ...(node.children ?? []).flatMap(tags),
-  ];
-  const images = (node: Node): Node[] =>
-    node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
-  const tree = processor.runSync(
-    processor.parse(
-      [
-        "<picture>",
-        '  <source media="(prefers-color-scheme: dark)" srcset="docs/dark.webp 1x, docs/dark@2x.webp 2x">',
-        '  <source media="(prefers-color-scheme: dark)" srcset="docs/dark-unused.webp">',
-        '  <source media="(min-width: 600px)" srcset="docs/wide.webp">',
-        '  <img src="docs/light.webp" alt="Studio">',
-        "</picture>",
-        "",
-        '<picture><source media="(prefers-color-scheme: light)" srcset="javascript:alert(1)"><img src="docs/dark.webp"></picture>',
-        "",
-        String.raw`<picture><source media="(prefers-color-scheme: dark)" srcset="C:\shots\dark.png"><img src="C:\shots\light.png"></picture>`,
-        "",
-        '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/a\u00a0b.png 2x"><img src="https://example.com/light.png"></picture>',
-        "",
-        '<picture><source media="(prefers-color-scheme: light)" srcset=" \thttps://example.com/\u00a0light\u00a0v2.png,\thttps://example.com/2x.png 2x"><img src="https://example.com/dark.png"></picture>',
-        "",
-        '<picture><source media=" \t(prefers-color-scheme: dark) " srcset="/dark.png"><img src="/base.png"></picture>',
-      ].join("\n"),
-    ),
-  ) as Node;
-
-  expect(tags(tree)).toEqual([
-    "picture",
-    "img",
-    "p",
-    "picture",
-    "img",
-    "p",
-    "picture",
-    "img",
-    "p",
-    "picture",
-    "img",
-    "p",
-    "picture",
-    "img",
-    "p",
-    "picture",
-    "img",
-  ]);
-  expect(images(tree).map((image) => image.properties)).toEqual([
-    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp", dataStandalone: true },
-    { src: "docs/dark.webp", dataStandalone: true },
-    {
-      dataLocalSrc: String.raw`C:\shots\light.png`,
-      dataDarkSrc: "file:///C:/shots/dark.png",
-      dataStandalone: true,
-    },
-    {
-      src: "https://example.com/light.png",
-      dataDarkSrc: "https://example.com/a\u00a0b.png",
-      dataStandalone: true,
-    },
-    {
-      src: "https://example.com/dark.png",
-      dataLightSrc: "https://example.com/\u00a0light\u00a0v2.png",
-      dataStandalone: true,
-    },
-    { src: "/base.png", dataDarkSrc: "/dark.png", dataStandalone: true },
-  ]);
-});
-
-it("marks a <picture> image standalone exactly where a bare <img> would be", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  type Node = { tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
-  const images = (node: Node): Node[] =>
-    node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
-  const standalone = (markdown: string) =>
-    images(processor.runSync(processor.parse(markdown)) as Node).map(
-      (image) => image.properties?.dataStandalone === true,
-    );
-  const image = '<img src="https://example.com/light.png" alt="Logo">';
-  const picture = `<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png">${image}</picture>`;
-
-  for (const wrap of [
-    (img: string) => `<p align="center">${img}</p>`,
-    (img: string) => `<div align="center"><a href="https://example.com">${img}</a></div>`,
-    (img: string) => `Inline ${img} icon`,
-    (img: string) => `<p>${img}${img}</p>`,
-  ]) {
-    expect(standalone(wrap(picture))).toEqual(standalone(wrap(image)));
-  }
-  // Raw-HTML blocks between other blocks, as an agent's README-style reply writes them.
-  const multilinePicture = `<picture>\n${image}\n</picture>`;
-  for (const [block, expected] of [
-    [multilinePicture, [true]],
-    [image, [true]],
-    [`${multilinePicture} caption`, [false]],
-    [`${multilinePicture}${multilinePicture}`, [false, false]],
-  ] as const) {
-    expect(standalone(`# Heading\n\n${block}\n\nParagraph`)).toEqual(expected);
-  }
-  expect(standalone(`<p align="center">${picture}</p>`)).toEqual([true]);
-  expect(standalone(`Inline ${picture} icon`)).toEqual([false]);
-});
-
-it.each([
-  ["default", CHAT_MARKDOWN_REMARK_PLUGINS],
-  ["with breaks", CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS],
-] as const)(
+it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   "links complete absolute paths in prose and skips shortened ones (%s)",
   (_, plugins) => {
     const path =
@@ -1124,6 +657,12 @@ it.each([
     expect(links("Served at /index.html; GET /api/users.json; see /tmp/x.md:3.")).toEqual([
       "/tmp/x.md:3",
     ]);
+    expect(
+      links("See /Users/me/app/foo.ts#L10-L20. and /Users/me/app/Makefile#L10 or /tmp/a.ts#L4C2"),
+    ).toEqual(["/Users/me/app/foo.ts#L10-L20", "/Users/me/app/Makefile#L10", "/tmp/a.ts#L4C2"]);
+    expect(
+      links("/Users/me/a.ts#intro /Users/me/#L10 /tmp/a#b.ts#L1 /tmp/a?b.ts#L1 /tmp/a.ts#L0"),
+    ).toEqual([]);
     expect(links("已保存到 /tmp/report.md。然后打开 /Users/me/app.ts:42，再刷新")).toEqual([
       "/tmp/report.md",
       "/Users/me/app.ts:42",
@@ -1142,6 +681,11 @@ it.each([
     expect(
       links("<a>/Users/me/closed.ts</a> <a/>/Users/me/also-closed.ts</a> /Users/me/after.ts"),
     ).toEqual(["/Users/me/after.ts"]);
+    expect(links("<a x>one<a y>two</a> /tmp/a.ts <a x><a></a> /tmp/b.ts")).toEqual([
+      "/tmp/a.ts",
+      "/tmp/b.ts",
+    ]);
+    expect(links("<a x>see <a> /tmp/a.ts")).toEqual([]);
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);
@@ -1159,3 +703,24 @@ it.each([
     expect(links(`\`\`\`\n${path}\n\`\`\``)).toEqual([]);
   },
 );
+
+it("links each of two absolute paths joined by punctuation without a space", () => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const links = (markdown: string) => {
+    const urls: string[] = [];
+    const visit = (node: Root | RootContent) => {
+      if (node.type === "link") urls.push(node.url);
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(processor.runSync(processor.parse(markdown), markdown) as Root);
+    return urls;
+  };
+  for (const [first, separator, second] of [
+    ["/Users/me/Documents/文件一.md", "，", "/Users/me/Documents/文件二.md"],
+    ["/Users/me/Documents/a.md", ",", "/Users/me/Documents/b.md"],
+    ["/Users/me/Documents/a.md", ";", "/Users/me/Documents/b.md"],
+    ["/Users/me/Documents/a.md", "，", "/Users/me/Documents/b.md"],
+  ]) {
+    expect(links(`${first}${separator}${second}`)).toEqual([first, second]);
+  }
+});

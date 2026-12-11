@@ -155,8 +155,6 @@ export function V5StackHeader(props: {
   readonly canGoBack: boolean;
   /** Workspace split columns share the vertical bar with the workspace tab bar. */
   readonly column?: "primary" | "detail";
-  /** The workspace's compose action, shown as its own group in this column's bar. */
-  readonly onCompose?: () => void;
   /** UIKit morphs search items that share an identifier between bars as columns change. */
   readonly searchIdentifier?: string;
 }) {
@@ -244,18 +242,6 @@ export function V5StackHeader(props: {
     trailing.push(...bottom);
     bottom.length = 0;
   }
-  if (props.onCompose) {
-    const compose: HeaderItem = {
-      type: "item",
-      id: "workspace-compose",
-      title: gt("New task"),
-      icon: { type: "sfSymbol", name: "square.and.pencil" },
-      onPress: props.onCompose,
-    };
-    if (trailing.length)
-      trailing.push({ type: "spacer", id: "compose-group", sizing: "fixed", width: 8 });
-    trailing.push(compose);
-  }
   // The vertical bar has no keyboard accessory row, so it carries its own dismiss. A regular-width
   // primary column draws a horizontal bar beside the detail column's vertical one. The first
   // trailing item sits at the bar's far end; the flexible space keeps it next to the keyboard.
@@ -269,7 +255,7 @@ export function V5StackHeader(props: {
       {
         type: "item",
         id: "dismiss-keyboard",
-        title: gt("Dismiss keyboard"),
+        title: gt`Dismiss keyboard`,
         icon: { type: "sfSymbol", name: "keyboard.chevron.compact.down" },
         onPress: () => void KeyboardController.dismiss(),
         // The folded bar is short; keep this out of the overflow menu.
@@ -364,7 +350,7 @@ export function V5StackHeader(props: {
                 placeholder={
                   mailSearch?.placeholder ??
                   searchOptions?.placeholder ??
-                  gt("Search", { $context: "search field placeholder" })
+                  gt({ context: "search field placeholder" })`Search`
                 }
                 onFocus={(event) => {
                   searchOptions?.onFocus?.(event);

@@ -40,6 +40,7 @@ import {
   ComposerDictationStartAction,
   ComposerDictationStatus,
   ComposerDictationToolbar,
+  useDictationAccessibilityFocus,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
@@ -80,7 +81,11 @@ export function IssueCommentComposer(props: {
   const chrome = useComposerChrome();
   const [focused, setFocused] = useState(false);
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(bodyText, draft, Platform.OS === "ios" && focused);
+  const compactEditor = useCompactComposerEditor(
+    bodyText,
+    draft.length > 0,
+    Platform.OS === "ios" && focused,
+  );
   const [contentHeight, setContentHeight] = useState(0);
   const twoLineEditorHeight = Math.max(
     bodyText.lineHeight * 2,
@@ -101,6 +106,12 @@ export function IssueCommentComposer(props: {
     voiceInput.elapsedSeconds,
   );
   const dictating = voicePresentation.statusKind === "active";
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
   const locked = posting || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
@@ -123,7 +134,7 @@ export function IssueCommentComposer(props: {
   const sendButton = (
     <ComposerActionButton
       size={chrome.controlSize}
-      accessibilityLabel={posting ? gt("Posting comment") : gt("Post comment")}
+      accessibilityLabel={posting ? gt`Posting comment` : gt`Post comment`}
       icon="arrow.up"
       variant="primary"
       disabled={!canSend}
@@ -141,7 +152,7 @@ export function IssueCommentComposer(props: {
         if (!locked) changeDraft(text);
       }}
       onSelectionChange={setSelection}
-      placeholder={gt("Leave a comment")}
+      placeholder={gt`Leave a comment`}
       onFocus={() => {
         setFocused(true);
         props.onFocusChange(true);
@@ -151,7 +162,7 @@ export function IssueCommentComposer(props: {
         props.onFocusChange(false);
       }}
       onSubmit={() => void send()}
-      submitTitle={gt("Comment", { $context: "verb, posts the comment" })}
+      submitTitle={gt({ context: "verb, posts the comment" })`Comment`}
       {...(props.audiences
         ? {
             singleLineCentered: false,
@@ -166,18 +177,18 @@ export function IssueCommentComposer(props: {
   );
   const audienceMenu = props.audiences ? (
     <Menu
-      title={gt("Comment audience")}
+      title={gt`Comment audience`}
       style={{ flexShrink: 1, minWidth: 0 }}
       actions={[
         {
           id: "internal",
-          title: gt("Internal note"),
+          title: gt`Internal note`,
           state: audience === "internal" ? "on" : "off",
           attributes: { disabled: locked },
         },
         {
           id: "public",
-          title: gt("Reply to customer"),
+          title: gt`Reply to customer`,
           state: audience === "public" ? "on" : "off",
           attributes: { disabled: locked },
         },
@@ -191,13 +202,14 @@ export function IssueCommentComposer(props: {
       <View pointerEvents="none">
         <ComposerInlineControl
           size={chrome.controlSize}
-          label={audience === "internal" ? gt("Internal note") : gt("Reply to customer")}
+          label={audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
         />
       </View>
     </Menu>
   ) : null;
   const dictationStart = (
     <ComposerDictationStartAction
+      ref={dictationStartRef}
       size={chrome.controlSize}
       state={voiceInput.state}
       isAvailable={voiceInput.isAvailable}
@@ -311,7 +323,12 @@ export function IssueCommentComposer(props: {
                 pointerEvents={dictating ? "auto" : "none"}
                 style={{ position: "absolute", bottom: chrome.paddingVertical, left: 0, right: 0 }}
               >
-                <ComposerDictationToolbar showsDictation={dictating} visible={dictating}>
+                <ComposerDictationToolbar
+                  showsDictation={dictating}
+                  onShown={focusFinish}
+                  onHidden={focusStart}
+                  visible={dictating}
+                >
                   <ComposerToolbarRow
                     paddingBottom={0}
                     paddingHorizontal={0}
@@ -331,6 +348,7 @@ export function IssueCommentComposer(props: {
                     />
                     <View className="shrink-0 flex-row items-center">
                       <ComposerDictationPrimaryAction
+                        ref={dictationFinishRef}
                         size={chrome.controlSize}
                         state={voiceInput.state}
                         presentation={voicePresentation}
