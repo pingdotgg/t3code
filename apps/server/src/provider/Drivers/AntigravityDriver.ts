@@ -59,7 +59,6 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
-  antigravityNeedsSshForFileStorage,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -414,23 +413,20 @@ export const AntigravityDriver: ProviderDriver<
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const homeDirectory = yield* HostProcess.HomeDirectory;
-    const configuredGac = environment?.findLast(
+    const credentialsPath = environment?.findLast(
       (entry) => entry.name.toUpperCase() === "GOOGLE_APPLICATION_CREDENTIALS",
     )?.value;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
-    const googleApplicationCredentials =
-      settings.authMethod === "agent-platform" &&
-      typeof configuredGac === "string" &&
-      configuredGac.trim().length > 0
-        ? expandHomePath(configuredGac.trim(), homeDirectory)
-        : undefined;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
       // The instance registry has already read a referenced key from its secret provider.
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
-      ...(googleApplicationCredentials ? { googleApplicationCredentials } : {}),
+      googleApplicationCredentials:
+        typeof credentialsPath === "string"
+          ? expandHomePath(credentialsPath.trim(), homeDirectory)
+          : undefined,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(
@@ -616,8 +612,6 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
-      // `--login` keeps the SSH hint on every release; sessions need it only on old runtimes.
-      spoofSshConnection?: boolean,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -646,15 +640,10 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const effectiveAuth: AntigravityAuthConfig = {
-        ...auth,
-        spoofSshConnection:
-          spoofSshConnection ?? antigravityNeedsSshForFileStorage(executable.version),
-      };
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
-        auth: effectiveAuth,
+        auth,
         userHome,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -694,7 +683,7 @@ export const AntigravityDriver: ProviderDriver<
           profile,
           cwd,
           baseEnv,
-          auth: effectiveAuth,
+          auth,
           logFile,
         }),
       };
@@ -876,11 +865,13 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, true);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
       const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+      // Even on recent releases, --login needs the SSH hint to print a code.
+      env.SSH_CONNECTION ||= "127.0.0.1 0 127.0.0.1 0";
       const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
         env,
       }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));

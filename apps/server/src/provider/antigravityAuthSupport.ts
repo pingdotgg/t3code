@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -97,7 +98,6 @@ export interface AntigravityAuthConfig {
   readonly gcpProject: string;
   readonly gcpLocation: string;
   readonly googleApplicationCredentials?: string | undefined;
-  readonly spoofSshConnection?: boolean | undefined;
 }
 
 const ANTIGRAVITY_PERSONAL_AUTH: AntigravityAuthConfig = {
@@ -201,24 +201,11 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-// Runtimes before 1.5.16 ignore AGY_CLI_FORCE_FILE_TOKEN_STORAGE and require SSH_CONNECTION for file token storage.
-const FILE_TOKEN_STORAGE_ENV_RELEASE = [1, 5, 16] as const;
-
-export function antigravityNeedsSshForFileStorage(version: string | null | undefined): boolean {
-  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
-  if (match === null) return true;
-  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])] as const;
-  for (let index = 0; index < 3; index++) {
-    const difference = parsed[index]! - FILE_TOKEN_STORAGE_ENV_RELEASE[index]!;
-    if (difference !== 0) return difference < 0;
-  }
-  return false;
-}
-
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
+  version?: string | null,
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -242,7 +229,8 @@ function antigravityEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
-    ...(auth.authMethod === "oauth-personal" && auth.spoofSshConnection
+    // Older runtimes ignore the file token flag unless they believe they run over SSH.
+    ...(auth.authMethod === "oauth-personal" && !satisfiesSemverRange(version ?? "", ">=1.5.16")
       ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
       : {}),
     GEMINI_HOME: profile.geminiHome,
@@ -593,7 +581,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
 });
 
 export function buildAntigravityAcpSpawnInput(input: {
-  readonly installation: { readonly executablePath: string };
+  readonly installation: { readonly executablePath: string; readonly version: string | null };
   readonly profile: AntigravityProfile;
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
@@ -616,6 +604,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile,
       input.baseEnv ?? process.env,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
+      input.installation.version,
     ),
     extendEnv: false,
   };
