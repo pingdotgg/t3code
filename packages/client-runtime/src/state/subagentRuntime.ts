@@ -100,6 +100,14 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
+/** A finished child waking its parent; once settled, that wake folds with the response above it. */
+export function isSubagentWakeTurnItem(item: OrchestrationV2TurnItem | undefined): boolean {
+  return (
+    item?.type === "notification" &&
+    (item.source.kind === "subagent" || item.source.kind === "delegated_task")
+  );
+}
+
 export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {
   return resolve(
     msg`${plural(

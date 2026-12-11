@@ -311,6 +311,75 @@ it("folds a stopped run once a newer run has finished after it", () => {
   });
 });
 
+it("folds settled subagent wakes into the response that launched them", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const reply = (id: string, run: string, second: number, ordinal: number) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      ...base(id, at(second), ordinal),
+      messageId: MessageId.make(id),
+    });
+  const wake = (id: string, run: string, second: number, ordinal: number) =>
+    inRun(run, {
+      ...base(id, at(second), ordinal),
+      type: "notification",
+      source: { kind: "delegated_task", taskIds: [] },
+      outcome: "completed",
+      summary: "Subagent finished",
+    });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      command(at(2)),
+      reply("launched", "run-1", 3, 2),
+      wake("wake-a", "wake-a", 10, 3),
+      reply("ack-a", "wake-a", 11, 4),
+      wake("wake-b", "wake-b", 20, 5),
+      reply("final", "wake-b", 21, 6),
+    ].map((item, index) => projected(item, index)),
+  );
+  const latestRun = (status: "running" | "completed") => ({
+    runId: RunId.make("wake-b"),
+    status,
+    startedAt: at(20),
+    completedAt: status === "completed" ? at(21) : null,
+  });
+  const rowIds = (status: "running" | "completed", expanded: ReadonlySet<RunId> = new Set()) =>
+    deriveThreadFeedPresentation(
+      feed,
+      latestRun(status),
+      expanded,
+      new Set(),
+      status === "running" ? at(20) : null,
+    ).map((entry) => entry.id);
+
+  const settled = rowIds("completed");
+  expect(settled.filter((id) => id.startsWith("run-fold:"))).toEqual(["run-fold:run-1"]);
+  expect(settled.some((id) => id.includes("final"))).toBe(true);
+  for (const hidden of ["launched", "ack-a", "item-command"]) {
+    expect(settled.some((id) => id.includes(hidden))).toBe(false);
+  }
+  expect(
+    deriveThreadFeedPresentation(feed, latestRun("completed"), new Set()).find(
+      (entry) => entry.id === "run-fold:run-1",
+    ),
+  ).toMatchObject({ label: "Worked for 20s" });
+  // Expanded, the fold shows every row it hid.
+  const expanded = rowIds("completed", new Set([runId]));
+  for (const shown of ["launched", "ack-a", "wake-a", "wake-b", "final"]) {
+    expect(expanded.some((id) => id.includes(shown))).toBe(true);
+  }
+  // The wake still answering keeps its own rows until it settles.
+  const running = rowIds("running");
+  expect(running.some((id) => id.includes("wake-b"))).toBe(true);
+  expect(running.some((id) => id.includes("launched"))).toBe(false);
+  expect(running.some((id) => id.includes("ack-a"))).toBe(true);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {
