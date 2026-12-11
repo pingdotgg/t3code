@@ -77,7 +77,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           </SharedTooltipTrigger>
         )}
         {heardNothing ? (
-          <span role="status" className="px-3 text-sm text-muted-foreground">
+          <span role="status" className="px-3 text-body text-muted-foreground">
             {gt`No speech heard`}
           </span>
         ) : state.phase === "error" ? (

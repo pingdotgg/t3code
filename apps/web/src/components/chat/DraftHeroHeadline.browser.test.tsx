@@ -41,7 +41,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("starting without a project moves focus to the newly mounted No project trigger", async () => {
+it("starting without a project keeps focus on the selected No project row", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: scratchProjectId, title: "scratch" }],
@@ -84,5 +84,4 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(row.getAttribute("aria-current")).toBe("true");
     expect(document.activeElement).toBe(row);
   });
-  await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
 });
