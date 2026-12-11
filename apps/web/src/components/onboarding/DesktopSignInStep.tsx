@@ -1,3 +1,5 @@
+import type { Clerk } from "@clerk/clerk-js";
+import { passkeys } from "@clerk/electron/passkeys";
 import { useAuth, useClerk } from "@clerk/react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import * as Schema from "effect/Schema";
@@ -28,6 +30,28 @@ const CANCELLED_CODES = new Set([
   "passkey_operation_aborted",
   "passkey_retrieval_cancelled",
 ]);
+
+// IsomorphicClerk forwards clerk-js's environment getter, but @clerk/react leaves it untyped.
+function hasEnvironment(clerk: object): clerk is Pick<Clerk, "__internal_environment"> {
+  return "__internal_environment" in clerk;
+}
+
+/** The methods this Clerk instance turns on and this window can finish, in display order. */
+function availableMethods(clerk: object): SignInMethod[] {
+  const settings = hasEnvironment(clerk) ? clerk.__internal_environment?.userSettings : undefined;
+  if (!settings) return [];
+  const social = settings.authenticatableSocialStrategies;
+  const firstFactor = (attribute: "email_address" | "passkey") =>
+    settings.attributes[attribute]?.enabled === true &&
+    settings.attributes[attribute].used_for_first_factor;
+  const methods: SignInMethod[] = [];
+  if (social.includes("oauth_github")) methods.push("github");
+  if (social.includes("oauth_google")) methods.push("google");
+  if (firstFactor("email_address")) methods.push("email");
+  // Linux Electron on the app's own scheme has neither renderer WebAuthn nor the native bridge.
+  if (firstFactor("passkey") && passkeys.isSupported()) methods.push("passkey");
+  return methods;
+}
 
 function isCancelled(error: unknown) {
   return (
@@ -82,10 +106,19 @@ function SignedOutGate({
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   // A failed Clerk load leaves nothing to sign in with; local setup goes on.
   if (clerk.status === "error" || (isLoaded && isSignedIn)) return children;
-  return <SignInPage ready={isLoaded} onSkip={onSkip} />;
+  // Undefined while Clerk loads, so no method shows before it is known to work.
+  const methods = isLoaded ? availableMethods(clerk) : undefined;
+  if (methods?.length === 0) return children;
+  return <SignInPage methods={methods} onSkip={onSkip} />;
 }
 
-function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSkip: () => void }) {
+function SignInPage({
+  methods,
+  onSkip,
+}: {
+  readonly methods: readonly SignInMethod[] | undefined;
+  readonly onSkip: () => void;
+}) {
   const clerk = useClerk();
   const gt = useGT();
   // Only the latest attempt may report a failure. Skip retires all of them.
@@ -94,12 +127,13 @@ function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSki
   // Electron routes through the hash, so this keeps the Welcome page.
   const signInModalProps = () => resolveClerkSignInProps(window.location.href, true);
 
-  const attempt = async (signIn: () => Promise<unknown>) => {
+  const attempt = async (signIn: (isCurrent: () => boolean) => Promise<unknown>) => {
     const current = ++attemptRef.current;
+    const isCurrent = () => current === attemptRef.current;
     try {
-      await signIn();
+      await signIn(isCurrent);
     } catch (error) {
-      if (current !== attemptRef.current || isCancelled(error)) return;
+      if (!isCurrent() || isCancelled(error)) return;
       toastManager.add({
         type: "error",
         title: gt`Could not sign in`,
@@ -108,7 +142,10 @@ function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSki
     }
   };
 
-  const signInWithProvider = async (strategy: "oauth_github" | "oauth_google") => {
+  const signInWithProvider = async (
+    strategy: "oauth_github" | "oauth_google",
+    isCurrent: () => boolean,
+  ) => {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
     const signIn = clerk.client?.signIn;
     // Without the desktop transport Clerk would send this window away; its modal handles that.
@@ -124,26 +161,30 @@ function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSki
       __internal_callbackParams: {
         // Stay here once signed in: Connect setup opens over agent setup.
         __internal_navigateOnSetActive: async () => {},
-        // A second factor or missing sign-up fields need Clerk's own screens.
-        __internal_navigate: async () => clerk.openSignIn(signInModalProps()),
+        // A second factor or missing sign-up fields need Clerk's own screens, unless the
+        // person has since skipped or started another method.
+        __internal_navigate: async () => {
+          if (isCurrent()) clerk.openSignIn(signInModalProps());
+        },
       },
     });
   };
 
-  const signInWithPasskey = async () => {
+  const signInWithPasskey = async (isCurrent: () => boolean) => {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
     const signIn = clerk.client?.signIn;
     if (!signIn) return;
     const result = await signIn.authenticateWithPasskey({ flow: "discoverable" });
     if (result.status === "complete") {
       await clerk.setActive({ session: result.createdSessionId });
-    } else {
+    } else if (isCurrent()) {
       clerk.openSignIn(signInModalProps());
     }
   };
 
   const signInWith = (method: SignInMethod) => {
     if (method === "email") {
+      attemptRef.current += 1;
       // Clerk's own email flow covers codes, passwords and new accounts; hide the providers.
       clerk.openSignIn({
         ...signInModalProps(),
@@ -151,19 +192,19 @@ function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSki
       });
       return;
     }
-    void attempt(() =>
+    void attempt((isCurrent) =>
       method === "passkey"
-        ? signInWithPasskey()
-        : signInWithProvider(method === "github" ? "oauth_github" : "oauth_google"),
+        ? signInWithPasskey(isCurrent)
+        : signInWithProvider(method === "github" ? "oauth_github" : "oauth_google", isCurrent),
     );
   };
 
-  const methods = [
-    { method: "github", label: gt`Sign in with GitHub`, icon: GitHubIcon },
-    { method: "google", label: gt`Sign in with Google`, icon: GoogleIcon },
-    { method: "email", label: gt`Sign in with email`, icon: MailIcon },
-    { method: "passkey", label: gt`Sign in with a passkey`, icon: FingerprintPatternIcon },
-  ] as const;
+  const buttons = {
+    github: { label: gt`Sign in with GitHub`, icon: GitHubIcon },
+    google: { label: gt`Sign in with Google`, icon: GoogleIcon },
+    email: { label: gt`Sign in with email`, icon: MailIcon },
+    passkey: { label: gt`Sign in with a passkey`, icon: FingerprintPatternIcon },
+  } satisfies Record<SignInMethod, unknown>;
 
   return (
     <SidebarInset
@@ -174,32 +215,38 @@ function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSki
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         <WorkspacePageHeader electron />
-        <div className="flex min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-5 pt-3 pb-10">
+        {/* Short windows tighten spacing so Skip stays in view at the minimum window size. */}
+        <div className="flex min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-5 pt-3 pb-10 [@media(max-height:30rem)]:pt-1 [@media(max-height:30rem)]:pb-3">
           <div className="m-auto w-full max-w-98">
             <h1 className="text-3xl font-semibold tracking-tight text-foreground">
               <T>Welcome to T3 Code</T>
             </h1>
-            <p className="mt-2.5 text-sm text-muted-foreground">
+            <p className="mt-2.5 text-sm text-muted-foreground [@media(max-height:30rem)]:mt-1.5">
               <T>Sign in below for the best experience</T>
             </p>
-            <div className="mt-6 grid gap-2">
-              {methods.map(({ method, label, icon: Icon }) => (
-                <Button
-                  key={method}
-                  variant="outline"
-                  size="lg"
-                  className="w-full justify-start"
-                  disabled={!ready}
-                  onClick={() => signInWith(method)}
-                >
-                  <Icon aria-hidden className="mr-1" />
-                  {label}
-                </Button>
-              ))}
+            <div
+              className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-4 [@media(max-height:30rem)]:gap-1.5"
+              aria-busy={methods === undefined}
+            >
+              {methods?.map((method) => {
+                const { label, icon: Icon } = buttons[method];
+                return (
+                  <Button
+                    key={method}
+                    variant="outline"
+                    size="lg"
+                    className="w-full justify-start sm:h-10 [@media(max-height:30rem)]:h-9"
+                    onClick={() => signInWith(method)}
+                  >
+                    <Icon aria-hidden className="mr-1" />
+                    {label}
+                  </Button>
+                );
+              })}
             </div>
             <button
               type="button"
-              className="mx-auto mt-2 flex min-h-11 cursor-pointer items-center px-3 text-sm text-muted-foreground underline decoration-current/50 underline-offset-3 outline-none hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="mx-auto mt-2 flex min-h-11 cursor-pointer [@media(max-height:30rem)]:mt-0.5 [@media(max-height:30rem)]:min-h-9 items-center px-3 text-sm text-muted-foreground underline decoration-current/50 underline-offset-3 outline-none hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               onClick={() => {
                 attemptRef.current += 1;
                 onSkip();
