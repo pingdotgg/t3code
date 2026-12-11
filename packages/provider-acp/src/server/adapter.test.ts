@@ -50,6 +50,43 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("leaves out an OAuth server the MCP gateway did not route because it is not signed in", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("dsh"),
+        endpoint,
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("gmail"),
+              transport: {
+                type: "http",
+                url: "https://gmailmcp.googleapis.com/mcp/v1",
+                headers: [],
+                oauth: { clientId: "1234-abc.apps.googleusercontent.com" },
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    // A strict agent fails session/new when a forwarded server refuses it on first connect.
+    expect(context.httpServers.map((server) => server.name)).toEqual(["t3-code"]);
+    expect(context.servers.map((server) => server.name)).toEqual(["t3-code"]);
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
