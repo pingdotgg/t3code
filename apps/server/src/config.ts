@@ -108,7 +108,7 @@ export class ServerConfig extends Context.Service<
     readonly desktopBrowserFd?: number | undefined;
     readonly desktopBrowserControlFd?: number | undefined;
     readonly stagehandBrowser?: boolean;
-    readonly experimentalChromePath?: string;
+    readonly stagehandBrowserExecutablePath?: string | null;
     readonly resourceMonitorPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;

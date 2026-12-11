@@ -58,7 +58,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -805,32 +804,7 @@ const make = Effect.gen(function* () {
   const stagehand = config.stagehandBrowser
     ? new StagehandBrowserPage(config.browserArtifactsDir)
     : undefined;
-  const customStagehandChrome = stagehand ? config.experimentalChromePath : undefined;
-  // The host override also lets operators compare legacy tools on full Chrome.
-  const legacyChrome = stagehand ? undefined : config.experimentalChromePath;
-  const chromeVersion = NodeUtil.promisify(NodeChildProcess.execFile);
-  const legacyExecutable = async () => {
-    if (!legacyChrome) return runPromise(previewBrowser.executable);
-    if (!NodePath.isAbsolute(legacyChrome))
-      throw new Error("Use an absolute Chrome executable path.");
-    const { stdout } =
-      host.platform === "win32"
-        ? await chromeVersion(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:T3_PREVIEW_VERSION_CHECK).ProductVersion",
-            ],
-            { timeout: 5_000, env: { ...process.env, T3_PREVIEW_VERSION_CHECK: legacyChrome } },
-          )
-        : await chromeVersion(legacyChrome, ["--version"], { timeout: 5_000 });
-    if (stdout.trim().split(/\s+/).at(-1) !== PreviewBrowser.VERSION) {
-      throw new Error(`Experimental preview requires full Chrome ${PreviewBrowser.VERSION}.`);
-    }
-    return legacyChrome;
-  };
+  const customStagehandChrome = config.stagehandBrowserExecutablePath ?? undefined;
   const stagehandChrome = yield* makeStagehandChrome();
   const stagehandBrowserName =
     customStagehandChrome === undefined ? "installed Google Chrome" : "the custom browser";
@@ -885,8 +859,7 @@ const make = Effect.gen(function* () {
   };
   const contexts = new ServerBrowserContexts({
     ...contextOptions,
-    executable: legacyExecutable,
-    fullChrome: legacyChrome !== undefined,
+    executable: () => runPromise(previewBrowser.executable),
   });
   const stagehandContexts = stagehand
     ? new ServerBrowserContexts({
@@ -1413,10 +1386,7 @@ const make = Effect.gen(function* () {
   };
 
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available &&
-    !snapshot.headless &&
-    !isStagehandAutomation(snapshot) &&
-    !(legacyChrome !== undefined && snapshot.automationOwner !== undefined)
+    desktopChannel.available && !snapshot.headless && !isStagehandAutomation(snapshot)
       ? runPromise(
           Effect.gen(function* () {
             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
@@ -1545,10 +1515,7 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed:
         adopted?.desktopMissed ??
-        (stagehandPool === undefined &&
-          legacyChrome === undefined &&
-          desktopChannel.available &&
-          desktop === null),
+        (stagehandPool === undefined && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
