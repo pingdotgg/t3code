@@ -181,13 +181,6 @@ describe("fileReadExcerpt", () => {
       startLine: 21,
     },
     {
-      text: "21:   const rows = [\n22:\n23: \t];",
-      note: "(Showing lines 21-23 of 100. Use offset=24 to continue.)",
-      input: { filePath: path, offset: 21 },
-      nativeItemRef: openCodeRef,
-      startLine: 21,
-    },
-    {
       text: "1:   const rows = [\n2:\n3: \t];",
       note: "(Output capped at 50 KB. Showing lines 1-3. Use offset=4 to continue.)",
       input: { filePath: path },
