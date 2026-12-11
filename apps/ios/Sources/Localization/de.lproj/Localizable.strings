@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "Zum Sortieren ziehen. Tippe auf ein Feld, um es zu verschieben oder seine Darstellung zu ändern.";
 "Fit each thread" = "An jeden Thread anpassen";
 "Fix the flaky deploy check" = "Den unzuverlässigen Deploy-Check reparieren";
+"Generate a message with your configured model." = "Nachricht mit dem konfigurierten Modell erstellen.";
 "Hidden" = "Ausgeblendet";
 "Icon and name" = "Symbol und Name";
 "Icon only" = "Nur Symbol";
@@ -115,8 +116,12 @@
 "Stop reading" = "Vorlesen beenden";
 "Studio Mac" = "Studio-Mac";
 "System voices" = "Systemstimmen";
+"The connection or checkout changed. Review your draft before committing." = "Die Verbindung oder der Checkout hat sich geändert. Prüfe deinen Entwurf vor dem Commit.";
+"The file changed. Open Changes to review it again." = "Die Datei wurde geändert. Öffne „Änderungen“, um sie erneut zu prüfen.";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "Die ausgewählten Dateien haben sich geändert. Es wurde kein Commit erstellt. Prüfe die Änderungen und versuche es erneut.";
 "The tool settings changed. Review them and try again." = "Die Werkzeugeinstellungen wurden geändert. Prüfe sie und versuche es erneut.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "In diesem Chat kannst du den Anbieter nicht wechseln. Wähle ein Modell des aktuellen Anbieters.";
+"This host commits the latest file contents, even if they change after review." = "Dieser Host committet die aktuellen Dateiinhalte, auch wenn sie sich nach der Prüfung ändern.";
 "This model is unavailable. Choose another model." = "Dieses Modell ist nicht verfügbar. Wähle ein anderes Modell.";
 "This provider is off for this project. Choose another model." = "Dieser Anbieter ist für dieses Projekt deaktiviert. Wähle ein anderes Modell.";
 "Thread rows" = "Thread-Zeilen";

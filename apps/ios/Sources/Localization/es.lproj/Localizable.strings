@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "Arrastra para reordenar. Toca un campo para moverlo o cambiar su estilo.";
 "Fit each thread" = "Ajustar a cada hilo";
 "Fix the flaky deploy check" = "Arreglar la comprobación de despliegue inestable";
+"Generate a message with your configured model." = "Generar un mensaje con el modelo configurado.";
 "Hidden" = "Oculta";
 "Icon and name" = "Icono y nombre";
 "Icon only" = "Solo icono";
@@ -115,8 +116,12 @@
 "Stop reading" = "Dejar de leer";
 "Studio Mac" = "Mac del estudio";
 "System voices" = "Voces del sistema";
+"The connection or checkout changed. Review your draft before committing." = "Cambió la conexión o la copia de trabajo. Revisa el borrador antes de hacer el commit.";
+"The file changed. Open Changes to review it again." = "El archivo cambió. Abre Cambios para revisarlo de nuevo.";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "Los archivos seleccionados cambiaron. No se hizo ningún commit. Revisa los cambios e inténtalo de nuevo.";
 "The tool settings changed. Review them and try again." = "La configuración de las herramientas ha cambiado. Revísala y vuelve a intentarlo.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "No puedes cambiar de proveedor en esta conversación. Elige un modelo del proveedor actual.";
+"This host commits the latest file contents, even if they change after review." = "Este servidor incluye en el commit el contenido más reciente de los archivos aunque cambie tras la revisión.";
 "This model is unavailable. Choose another model." = "Este modelo no está disponible. Elige otro.";
 "This provider is off for this project. Choose another model." = "Este proveedor está desactivado en este proyecto. Elige otro modelo.";
 "Thread rows" = "Filas de hilos";

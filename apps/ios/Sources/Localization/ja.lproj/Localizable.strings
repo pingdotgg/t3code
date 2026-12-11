@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "ドラッグして並べ替えます。項目をタップすると移動や表示の変更ができます。";
 "Fit each thread" = "スレッドごとに合わせる";
 "Fix the flaky deploy check" = "不安定なデプロイチェックを修正";
+"Generate a message with your configured model." = "設定したモデルでメッセージを生成します。";
 "Hidden" = "非表示";
 "Icon and name" = "アイコンと名前";
 "Icon only" = "アイコンのみ";
@@ -115,8 +116,12 @@
 "Stop reading" = "読み上げを停止";
 "Studio Mac" = "スタジオの Mac";
 "System voices" = "システムの音声";
+"The connection or checkout changed. Review your draft before committing." = "接続またはチェックアウトが変わりました。コミット前に下書きを確認してください。";
+"The file changed. Open Changes to review it again." = "ファイルが変更されました。「変更」を開いてもう一度確認してください。";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "選択したファイルが変更されたため、コミットしませんでした。変更を確認してもう一度お試しください。";
 "The tool settings changed. Review them and try again." = "ツールの設定が変更されました。設定を確認してから、もう一度お試しください。";
 "This conversation cannot switch providers. Choose a model from the current provider." = "この会話ではプロバイダーを変更できません。現在のプロバイダーのモデルを選んでください。";
+"This host commits the latest file contents, even if they change after review." = "このホストは、確認後にファイルが変更されても最新の内容をコミットします。";
 "This model is unavailable. Choose another model." = "このモデルは利用できません。別のモデルを選んでください。";
 "This provider is off for this project. Choose another model." = "このプロジェクトではこのプロバイダーが無効です。別のモデルを選んでください。";
 "Thread rows" = "スレッドの行";

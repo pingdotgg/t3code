@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "Dra för att ändra ordningen. Tryck på ett fält för att flytta det eller ändra dess utseende.";
 "Fit each thread" = "Anpassa efter varje tråd";
 "Fix the flaky deploy check" = "Fixa den instabila deploy-kontrollen";
+"Generate a message with your configured model." = "Skapa ett meddelande med den valda modellen.";
 "Hidden" = "Dold";
 "Icon and name" = "Ikon och namn";
 "Icon only" = "Endast ikon";
@@ -115,8 +116,12 @@
 "Stop reading" = "Sluta läsa upp";
 "Studio Mac" = "Studio-Mac";
 "System voices" = "Systemröster";
+"The connection or checkout changed. Review your draft before committing." = "Anslutningen eller arbetskopian har ändrats. Granska utkastet innan du gör en commit.";
+"The file changed. Open Changes to review it again." = "Filen har ändrats. Öppna Ändringar för att granska den igen.";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "De valda filerna har ändrats. Ingen commit gjordes. Granska ändringarna och försök igen.";
 "The tool settings changed. Review them and try again." = "Verktygsinställningarna har ändrats. Granska dem och försök igen.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "Du kan inte byta leverantör i den här chatten. Välj en modell från den nuvarande leverantören.";
+"This host commits the latest file contents, even if they change after review." = "Värden använder det senaste filinnehållet i committen, även om det ändras efter granskningen.";
 "This model is unavailable. Choose another model." = "Modellen är inte tillgänglig. Välj en annan modell.";
 "This provider is off for this project. Choose another model." = "Leverantören är avstängd i det här projektet. Välj en annan modell.";
 "Thread rows" = "Trådrader";

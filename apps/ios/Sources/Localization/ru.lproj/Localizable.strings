@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "Перетащите поля, чтобы изменить порядок. Нажмите на поле, чтобы переместить его или изменить стиль.";
 "Fit each thread" = "По содержимому треда";
 "Fix the flaky deploy check" = "Починить нестабильную проверку деплоя";
+"Generate a message with your configured model." = "Создать сообщение с помощью выбранной модели.";
 "Hidden" = "Скрыта";
 "Icon and name" = "Значок и название";
 "Icon only" = "Только значок";
@@ -115,8 +116,12 @@
 "Stop reading" = "Остановить чтение";
 "Studio Mac" = "Mac в студии";
 "System voices" = "Системные голоса";
+"The connection or checkout changed. Review your draft before committing." = "Подключение или рабочая копия изменились. Проверьте черновик перед коммитом.";
+"The file changed. Open Changes to review it again." = "Файл изменился. Откройте «Изменения» и проверьте его ещё раз.";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "Выбранные файлы изменились. Коммит не создан. Проверьте изменения и повторите попытку.";
 "The tool settings changed. Review them and try again." = "Настройки инструментов изменились. Проверьте их и повторите попытку.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "В этом чате нельзя сменить провайдера. Выберите модель текущего провайдера.";
+"This host commits the latest file contents, even if they change after review." = "Хост включит в коммит последнюю версию файлов, даже если их изменят после проверки.";
 "This model is unavailable. Choose another model." = "Эта модель недоступна. Выберите другую.";
 "This provider is off for this project. Choose another model." = "Для этого проекта провайдер отключён. Выберите другую модель.";
 "Thread rows" = "Строки тредов";

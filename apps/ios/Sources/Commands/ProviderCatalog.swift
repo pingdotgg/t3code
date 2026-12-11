@@ -245,6 +245,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let snoozePresets: [JSON]?
     let supportsThreadAutoSettle: Bool
     let supportsToolPreconditions: Bool
+    let supportsCommitFileVersions: Bool
     let favorites: [JSON]
     private let workspaceMode: String?
     private let useRemoteBase: Bool
@@ -284,6 +285,7 @@ struct ProviderCatalog: Equatable, Sendable {
         snoozePresets = settings["snoozePresets"].array
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
         supportsToolPreconditions = capabilities["threadToolOverridePreconditions"].bool == true
+        supportsCommitFileVersions = capabilities["commitFileVersions"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true
         supportsGuardedLink = capabilities["peerLinkCreatePrecondition"].bool == true

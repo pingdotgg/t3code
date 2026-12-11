@@ -74,7 +74,7 @@ final class GitViewController: UITableViewController {
     }
 
     func update(cwd: String) {
-        guard self.cwd != cwd else { return }
+        guard !self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
         self.cwd = cwd
         subscription?.cancel()
         folderRequest?.cancel()
@@ -701,18 +701,28 @@ extension GitViewController {
 
     private func chooseFiles(_ action: GitCommitAction) {
         let paths = (local["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
-        guard paths.contains(where: { $0.hasSuffix("/") }) else {
-            presentCommit(action, paths: paths)
+        guard !paths.isEmpty else { return }
+        guard let workspace = enclosingWorkspace, workspace.catalogReady, let catalog = workspace.catalog,
+              let socket = workspace.socketID else {
+            reportFailure(RPCSubscription.changed)
             return
         }
         activity = String(localized: "Reading repository…")
         render()
         Task { [weak self, rpc, cwd, branch] in
-            let response: Result<[String], Error>
+            let response: Result<[GitCommitFile], Error>
             do {
-                response = .success(try await GitReviewViewController.commitPaths(paths, cwd: cwd) {
-                    try await rpc.call($0, $1)
-                })
+                if catalog.supportsCommitFileVersions {
+                    let result = try await rpc.call("git.getCommitFiles", [
+                        "cwd": .string(cwd), "filePaths": .array(paths.map(JSON.string)),
+                    ], on: socket)
+                    response = .success(try GitCommitFile.checked(result))
+                } else {
+                    let names = try await GitReviewViewController.commitPaths(paths, cwd: cwd) {
+                        try await rpc.call($0, $1, on: socket)
+                    }
+                    response = .success(names.map { GitCommitFile(path: $0, version: nil) })
+                }
             } catch { response = .failure(error) }
             guard let self else { return }
             activity = nil
@@ -720,22 +730,41 @@ extension GitViewController {
             guard visible, self.cwd.utf8.elementsEqual(cwd.utf8), self.branch == branch, canWrite,
                   presentedViewController == nil else { return }
             switch response {
-            case .success(let expanded): presentCommit(action, paths: expanded)
+            case .success(let files):
+                guard enclosingWorkspace?.socketID == socket else { reportFailure(RPCSubscription.changed); return }
+                guard !files.isEmpty else { refresh(); reportFailure(RPCError(String(localized: "No changes to show"))); return }
+                presentCommit(action, files: files, socket: socket)
             case .failure(let error): reportFailure(error)
             }
         }
     }
 
-    private func presentCommit(_ action: GitCommitAction, paths: [String]) {
+    private func presentCommit(_ action: GitCommitAction, files: [GitCommitFile], socket: Int) {
         let draft = failedCommit?.branch == branch ? failedCommit?.draft : nil
         let picker = GitCommitViewController(
-            destination: destination, branch: branch, paths: paths, action: action,
+            destination: destination, branch: branch, files: files, action: action,
             isDefault: local["isDefaultRef"].bool == true, canCreateBranch: canSwitch,
             draft: draft
         ) { [weak self, branch, cwd] draft in
-            guard let self, self.cwd == cwd, self.branch == branch, !draft.newBranch || canSwitch else { return }
+            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
             failedCommit = (branch, draft)
+            guard enclosingWorkspace?.socketID == socket, self.branch == branch, !draft.newBranch || canSwitch else {
+                result = String(localized: "The connection or checkout changed. Review your draft before committing.")
+                render()
+                return
+            }
             runGitAction(action.rawValue, branch: branch, draft: draft)
+        }
+        if files.first?.version != nil, permissions.contains("filesystem:read") {
+            picker.preview = { [rpc, cwd, destination] file in
+                let page = GitDiffViewController(title: (file.path as NSString).lastPathComponent) {
+                    try await file.patch(rpc: rpc, cwd: cwd)
+                }
+                if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
+                else { page.navigationItem.prompt = destination }
+                page.revisionLabel = String(localized: "Files to commit")
+                return page
+            }
         }
         presentPicker(picker)
     }
@@ -752,8 +781,8 @@ extension GitViewController {
         if let threadID { input["threadId"] = .string(threadID) }
         if let draft {
             input["featureBranch"] = .bool(draft.newBranch)
-            guard !draft.paths.isEmpty else { return }
-            input["filePaths"] = .array(draft.paths.map(JSON.string))
+            guard !draft.files.isEmpty else { return }
+            input["filePaths"] = draft.filePaths
             if draft.allFilesListed { input["allFilesListed"] = true }
             if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
         }
@@ -769,11 +798,9 @@ extension GitViewController {
                     self.render()
                 case "action_failed":
                     outcome = event["message"].string ?? String(localized: "Git action failed")
-                    if self.cwd == cwd, let name = event["createdBranch"].string, let draft {
-                        self.failedCommit = (
-                            name, GitCommitDraft(message: draft.message, paths: draft.paths,
-                                                 allFilesListed: draft.allFilesListed, newBranch: false)
-                        )
+                    if self.cwd == cwd, let name = event["createdBranch"].string, var draft {
+                        draft.newBranch = false
+                        self.failedCommit = (name, draft)
                         _ = await self.recordBranch(name, threadID: threadID)
                     }
                 case "action_finished":
@@ -796,7 +823,10 @@ extension GitViewController {
         result = nil
         render()
         Task {
-            do { result = try await operation() } catch { result = error.localizedDescription }
+            do { result = try await operation() }
+            catch let error as RPCError where error.detail["reason"] == "selection_changed" {
+                result = String(localized: "The selected files changed. Nothing was committed. Review the changes and try again.")
+            } catch { result = (error as? RPCError)?.detail["detail"].string ?? error.localizedDescription }
             activity = nil
             render()
             refresh()

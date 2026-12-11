@@ -27,6 +27,7 @@ struct GitDiffBookmark: Codable, Sendable {
 }
 
 final class GitDiffViewController: UITableViewController {
+    var revisionLabel: String?
     var review: DiffReview?
     var onQuote: ((String) -> Void)?
     private var canQuote: Bool { review != nil || onQuote != nil }
@@ -351,7 +352,7 @@ final class GitDiffViewController: UITableViewController {
 
     private func configure(_ header: GitFileHeader, section: Int) {
         let file = files[section]
-        header.display(file, canOpen: !selectingLines && canOpen(file), instruction: selectionPrompt) { [weak self] in
+        header.display(file, revision: revisionLabel, canOpen: !selectingLines && canOpen(file), instruction: selectionPrompt) { [weak self] in
             guard let self, files.indices.contains(section) else { return }
             open(files[section], line: visibleLine(in: section))
         }
@@ -680,13 +681,13 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func display(_ file: GitPatch, canOpen: Bool, instruction: String?, open: @escaping () -> Void) {
+    func display(_ file: GitPatch, revision: String?, canOpen: Bool, instruction: String?, open: @escaping () -> Void) {
         self.open = canOpen ? open : nil
         let previous = file.previousPath.map { $0 + " → " } ?? ""
         var config = UIButton.Configuration.plain()
         config.buttonSize = .small
         config.title = instruction ?? "\(previous)\(file.path)   +\(file.additions)  −\(file.deletions)"
-        config.subtitle = instruction == nil ? nil : file.path
+        config.subtitle = instruction == nil ? revision : file.path
         config.subtitleLineBreakMode = .byTruncatingMiddle
         config.titleLineBreakMode = instruction == nil ? .byTruncatingMiddle : .byWordWrapping
         config.image = canOpen ? UIImage(systemName: "arrow.up.forward.square") : nil
@@ -696,7 +697,8 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         button.isUserInteractionEnabled = canOpen
         button.accessibilityIdentifier = canOpen ? "diff.openFile" : nil
         button.accessibilityLabel = canOpen ? String(localized: "Open file") + ", " + file.path : config.title
-        button.accessibilityValue = canOpen ? "+\(file.additions)  −\(file.deletions)" : config.subtitle
+        button.accessibilityValue = canOpen
+            ? [revision, "+\(file.additions)  −\(file.deletions)"].compactMap { $0 }.joined(separator: ", ") : config.subtitle
         button.accessibilityTraits = canOpen ? [.header, .button] : [.header, .staticText]
     }
 }

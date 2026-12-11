@@ -387,6 +387,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private func configure(_ diff: GitDiffViewController) {
         diff.workingDirectory = isWorkingTree ? cwd : nil
         diff.workspace = workspace
+        switch page {
+        case .workingTree: diff.revisionLabel = String(localized: "Uncommitted")
+        case .branch: diff.revisionLabel = title
+        case .commit(let sha): diff.revisionLabel = String(sha.prefix(8))
+        case .commits: break
+        }
         guard let quote else { return }
         let sectionID: String
         switch page {

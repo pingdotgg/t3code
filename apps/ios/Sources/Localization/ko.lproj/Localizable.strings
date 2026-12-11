@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "드래그하여 순서를 바꾸세요. 필드를 탭하면 위치나 표시 방식을 바꿀 수 있습니다.";
 "Fit each thread" = "스레드마다 맞춤";
 "Fix the flaky deploy check" = "불안정한 배포 검사 고치기";
+"Generate a message with your configured model." = "설정된 모델로 메시지를 생성합니다.";
 "Hidden" = "숨김";
 "Icon and name" = "아이콘과 이름";
 "Icon only" = "아이콘만";
@@ -115,8 +116,12 @@
 "Stop reading" = "읽기 중지";
 "Studio Mac" = "스튜디오 Mac";
 "System voices" = "시스템 음성";
+"The connection or checkout changed. Review your draft before committing." = "연결 또는 체크아웃이 변경되었습니다. 커밋하기 전에 초안을 검토하세요.";
+"The file changed. Open Changes to review it again." = "파일이 변경되었습니다. 변경 사항을 열어 다시 검토하세요.";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "선택한 파일이 변경되어 커밋하지 않았습니다. 변경 사항을 검토하고 다시 시도하세요.";
 "The tool settings changed. Review them and try again." = "도구 설정이 변경되었습니다. 설정을 확인한 후 다시 시도하세요.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "이 대화에서는 제공업체를 바꿀 수 없습니다. 현재 제공업체의 모델을 선택하세요.";
+"This host commits the latest file contents, even if they change after review." = "이 호스트는 검토 후에 파일이 변경되어도 최신 내용을 커밋합니다.";
 "This model is unavailable. Choose another model." = "이 모델은 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "This provider is off for this project. Choose another model." = "이 프로젝트에서는 이 제공업체를 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "Thread rows" = "스레드 행";

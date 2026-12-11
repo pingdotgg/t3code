@@ -65,6 +65,7 @@
 "Drag to reorder. Tap a field to move it or change its style." = "Przeciągnij, aby zmienić kolejność. Stuknij pole, aby je przenieść lub zmienić jego wygląd.";
 "Fit each thread" = "Dopasuj do każdego wątku";
 "Fix the flaky deploy check" = "Napraw niestabilny test wdrożenia";
+"Generate a message with your configured model." = "Wygeneruj wiadomość przy użyciu skonfigurowanego modelu.";
 "Hidden" = "Ukryte";
 "Icon and name" = "Ikona i nazwa";
 "Icon only" = "Tylko ikona";
@@ -115,8 +116,12 @@
 "Stop reading" = "Zatrzymaj czytanie";
 "Studio Mac" = "Studio Mac";
 "System voices" = "Głosy systemowe";
+"The connection or checkout changed. Review your draft before committing." = "Połączenie lub kopia robocza się zmieniły. Sprawdź szkic przed zatwierdzeniem.";
+"The file changed. Open Changes to review it again." = "Plik się zmienił. Otwórz Zmiany, aby sprawdzić go ponownie.";
+"The selected files changed. Nothing was committed. Review the changes and try again." = "Wybrane pliki się zmieniły. Nic nie zatwierdzono. Sprawdź zmiany i spróbuj ponownie.";
 "The tool settings changed. Review them and try again." = "Ustawienia narzędzi uległy zmianie. Sprawdź je i spróbuj ponownie.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "W tej rozmowie nie można zmienić dostawcy. Wybierz model obecnego dostawcy.";
+"This host commits the latest file contents, even if they change after review." = "Ten host zapisuje w commicie najnowszą zawartość plików, nawet jeśli zmieni się po sprawdzeniu.";
 "This model is unavailable. Choose another model." = "Ten model jest niedostępny. Wybierz inny.";
 "This provider is off for this project. Choose another model." = "Ten dostawca jest wyłączony w tym projekcie. Wybierz inny model.";
 "Thread rows" = "Wiersze wątków";
