@@ -34,7 +34,6 @@ import { use, useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { PULL_REQUEST_CHIP_KINDS, PullRequestChip } from "../contextChipParts";
-import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -260,7 +259,7 @@ function WakePullRequestLine({
           return (
             <span
               key={fact.label}
-              className={cn("flex min-w-0 items-center gap-1 text-body", TONE_TEXT[fact.tone])}
+              className={cn("flex min-w-0 items-baseline gap-1 text-body", TONE_TEXT[fact.tone])}
             >
               <Icon aria-hidden className="size-3.5 shrink-0 self-center" />
               <span className="min-w-0 truncate">{fact.label}</span>
@@ -295,7 +294,7 @@ function WakeDetails({
   );
   const body = wakeMessageBody(wake, text);
   return (
-    <WorkLogDetails kind={body !== null && wake.pullRequests.length > 0 ? "text" : "panel"}>
+    <WorkLogDetails kind="panel">
       {body === null ? (
         workEntry.projectedItem ? (
           <V2ItemInspector
@@ -308,10 +307,6 @@ function WakeDetails({
             source={ctx.turnItemSource}
           />
         ) : null
-      ) : wake.pullRequests.length > 0 ? (
-        <div className="text-body text-foreground/80">
-          <ChatMarkdown text={body} cwd={ctx.markdownCwd} parseRawHtml={false} />
-        </div>
       ) : (
         <pre className={WORK_LOG_OUTPUT_CLASS_NAME}>{body}</pre>
       )}
