@@ -1,6 +1,8 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { markdownMathRanges } from "./markdown/wordsHast";
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
@@ -302,6 +304,15 @@ function escapeProse(text: string): string {
   });
 }
 
+/** Escapes the dollar signs of literal text that would read back as math with math rendering on. */
+function escapeMathDollars(text: string): string {
+  const ranges = markdownMathRanges(text);
+  for (const { start, end } of ranges.toReversed()) {
+    text = text.slice(0, start) + text.slice(start, end).replace(/\$/g, "\\$") + text.slice(end);
+  }
+  return text;
+}
+
 const sameWebUrl = (label: string, href: string) =>
   /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
@@ -475,7 +486,7 @@ function serializeNode(node: Node, inTableCell = false): string {
     // A <br> already wrote the line ending that follows it.
     if (node.previousSibling?.nodeName === "BR") text = text.replace(/^\n/, "");
     if (text.includes("\n") && text.trim().length === 0) return "\n";
-    return escapeTablePipes(escapeProse(text), inTableCell);
+    return escapeTablePipes(escapeMathDollars(escapeProse(text)), inTableCell);
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;
