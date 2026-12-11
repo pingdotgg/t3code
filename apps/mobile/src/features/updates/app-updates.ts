@@ -24,6 +24,8 @@ export type AppUpdateCheckState =
 
 export interface AppUpdateClient {
   readonly isEnabled: boolean;
+  readonly latestContext?: typeof Updates.latestContext;
+  readonly addUpdatesStateChangeListener?: typeof Updates.addUpdatesStateChangeListener;
   readonly checkForUpdateAsync: () => Promise<{
     readonly isAvailable: boolean;
     readonly isRollBackToEmbedded: boolean;
@@ -492,16 +494,44 @@ function shouldRecheckAppUpdateOnForeground(
   );
 }
 
+function shouldSkipLaunchCheck(context: typeof Updates.latestContext | undefined): boolean {
+  return (
+    context != null &&
+    !context.isStartupProcedureRunning &&
+    context.restartCount === 0 &&
+    context.lastCheckForUpdateTime != null &&
+    !context.isUpdateAvailable &&
+    !context.isUpdatePending &&
+    !context.downloadError
+  );
+}
+
 /**
- * App-lifetime update checks: one at launch, then again when the app returns
- * from a long stay in the background.
+ * App-lifetime update checks: one at launch unless Expo's native startup check
+ * already completed with nothing to act on, then again after a long background stay.
  */
 export function installAppUpdateChecks(
   client: AppUpdateClient = Updates,
   deferral: AppUpdateDeferral = appUpdateDeferral,
 ): () => void {
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;
-  void runAppUpdateCheck({ client, deferral });
+
+  let startupSubscription: ReturnType<typeof Updates.addUpdatesStateChangeListener> | undefined;
+  const checkOnLaunch = (context: typeof Updates.latestContext | undefined) => {
+    if (!shouldSkipLaunchCheck(context)) void runAppUpdateCheck({ client, deferral });
+  };
+
+  if (client.latestContext?.isStartupProcedureRunning && client.addUpdatesStateChangeListener) {
+    startupSubscription = client.addUpdatesStateChangeListener(({ context }) => {
+      if (context.isStartupProcedureRunning) return;
+      startupSubscription?.remove();
+      startupSubscription = undefined;
+      checkOnLaunch(context);
+    });
+  } else {
+    checkOnLaunch(client.latestContext);
+  }
+
   let backgroundedAtMs: number | null = null;
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "background") {
@@ -517,5 +547,8 @@ export function installAppUpdateChecks(
     backgroundedAtMs = null;
     if (shouldCheck) void runAppUpdateCheck({ client, deferral });
   });
-  return () => subscription.remove();
+  return () => {
+    startupSubscription?.remove();
+    subscription.remove();
+  };
 }

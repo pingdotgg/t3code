@@ -173,17 +173,25 @@ export const voiceInputAtom = Atom.make((get) => {
   return { session, audioLevels };
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input"));
 
-export function useGlobalVoiceInput() {
+/** Session state without probing device speech availability, for root chrome mounted on idle Home. */
+export function useGlobalVoiceInputSession() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return {
     ...snapshot,
-    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
     stop: () => session.controller.stop(),
     cancel: () => session.controller.cancel(),
+  };
+}
+
+export function useGlobalVoiceInput() {
+  const voice = useGlobalVoiceInputSession();
+  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  return {
+    ...voice,
+    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
   };
 }

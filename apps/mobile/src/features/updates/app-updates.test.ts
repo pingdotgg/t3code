@@ -174,4 +174,48 @@ describe("installAppUpdateChecks", () => {
 
     expect(remove).toHaveBeenCalledOnce();
   });
+
+  it("waits for native startup, skips when no action is needed, and hands off when an update is available", () => {
+    const baseContext = {
+      isStartupProcedureRunning: false,
+      isUpdateAvailable: false,
+      isUpdatePending: false,
+      isChecking: false,
+      isDownloading: false,
+      isRestarting: false,
+      restartCount: 0,
+      sequenceNumber: 1,
+      downloadProgress: 0,
+    };
+    const runInFlight = (finishedPatch: Partial<NonNullable<AppUpdateClient["latestContext"]>>) => {
+      let emit!: Parameters<NonNullable<AppUpdateClient["addUpdatesStateChangeListener"]>>[0];
+      const remove = vi.fn();
+      const client = makeUpdateClient({
+        latestContext: { ...baseContext, isStartupProcedureRunning: true },
+        addUpdatesStateChangeListener: (listener) => {
+          emit = listener;
+          return { remove };
+        },
+      });
+      const dispose = installAppUpdateChecks(client, createAppUpdateDeferral());
+      emit({ context: { ...baseContext, isStartupProcedureRunning: true, isChecking: true } });
+      expect(client.checkForUpdateAsync).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      emit({ context: { ...baseContext, ...finishedPatch } });
+      dispose();
+      return { client, remove };
+    };
+
+    const noAction = runInFlight({ lastCheckForUpdateTime: new Date(1) });
+    expect(noAction.client.checkForUpdateAsync).not.toHaveBeenCalled();
+    expect(noAction.remove).toHaveBeenCalledOnce();
+
+    const available = runInFlight({
+      lastCheckForUpdateTime: new Date(2),
+      isUpdateAvailable: true,
+      isUpdatePending: true,
+    });
+    expect(available.client.checkForUpdateAsync).toHaveBeenCalledOnce();
+    expect(available.remove).toHaveBeenCalledOnce();
+  });
 });
