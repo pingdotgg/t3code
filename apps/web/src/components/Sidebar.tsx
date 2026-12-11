@@ -65,6 +65,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
+  LayersIcon,
   ListFilterIcon,
   PlusIcon,
   SettingsIcon,
@@ -131,7 +132,8 @@ import { type SidebarMode, SidebarModeTabs } from "./sidebar/SidebarModeTabs";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../hooks/useSettings";
+import { spaceProjectGroupKeys } from "@t3tools/client-runtime/state/spaces";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -826,9 +828,22 @@ function useSidebarLookups() {
   const projectGroupByScopeKey = new Map(
     projectGroups.map((project) => [project.projectKey, project] as const),
   );
-  const projectScopeItems = [
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const spaces = usePrimarySettings((settings) => settings.spaces);
+  const pickableGroups = pickableProjectGroups(projectGroups);
+  const projectScopeItems: ReadonlyArray<{
+    readonly value: string;
+    readonly label: string;
+    readonly scopeKeys?: ReadonlyArray<string>;
+  }> = [
     { value: "all", label: "All projects" },
-    ...pickableProjectGroups(projectGroups).map((project) => ({
+    ...spaces.flatMap((space) => {
+      const scopeKeys = spaceProjectGroupKeys(space, primaryEnvironmentId, pickableGroups);
+      return scopeKeys.length === 0
+        ? []
+        : [{ value: `space:${space.id}`, label: space.name, scopeKeys }];
+    }),
+    ...pickableGroups.map((project) => ({
       value: project.projectKey,
       label: project.displayName,
     })),
@@ -1179,11 +1194,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (item) => item.value,
     projectScopeMenuState.open,
   );
+  const isScopeItemSelected = (item: (typeof projectScopeItems)[number]) =>
+    item.scopeKeys
+      ? item.scopeKeys.length === projectScopeKeys.length &&
+        item.scopeKeys.every((key) => projectScopeKeys.includes(key))
+      : item.value === "all"
+        ? projectScopeKeys.length === 0
+        : projectScopeKeys.includes(item.value);
   const selectedProjectScopeItem =
-    projectScopeKeys.length > 1
+    projectScopeItems.find((item) => item.scopeKeys && isScopeItemSelected(item)) ??
+    (projectScopeKeys.length > 1
       ? null
       : (projectScopeItems.find((item) => item.value === (projectScopeKeys[0] ?? "all")) ??
-        projectScopeItems[0]!);
+        projectScopeItems[0]!));
   const filteredProjectScopeItems = filterSidebarProjectScopeItems({
     items: projectScopeItems,
     query: projectScopeMenuState.query,
@@ -3025,7 +3048,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return;
                     }
                     if (!item) return;
-                    if (item.value === "all") {
+                    if (item.scopeKeys) {
+                      setProjectScopeKeys(item.scopeKeys);
+                    } else if (item.value === "all") {
                       setProjectScopeKeys([]);
                     } else if (
                       eventDetails.event instanceof MouseEvent &&
@@ -3131,9 +3156,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <ComboboxList aria-multiselectable>
                       {(item: (typeof projectScopeItems)[number]) => {
                         const project = projectGroupByScopeKey.get(item.value) ?? null;
-                        const isSelected = project
-                          ? projectScopeKeys.includes(item.value)
-                          : projectScopeKeys.length === 0;
+                        const isSelected = isScopeItemSelected(item);
                         return (
                           <ComboboxItem
                             key={item.value}
@@ -3149,6 +3172,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <ProjectScopeRowIcon isSelected={isSelected}>
                               {project ? (
                                 <ProjectFavicon project={project} className="size-4 shrink-0" />
+                              ) : item.scopeKeys ? (
+                                <LayersIcon className="size-4 shrink-0" />
                               ) : (
                                 <FolderIcon className="size-4 shrink-0" />
                               )}

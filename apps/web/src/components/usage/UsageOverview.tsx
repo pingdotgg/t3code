@@ -248,6 +248,9 @@ function EnvironmentOverview({
           : {}),
         ...(project.detail ? { detail: project.detail } : {}),
         ...(duration ? { duration } : {}),
+        ...(project.threadId
+          ? { target: { environmentId: project.environmentId, threadId: project.threadId } }
+          : {}),
       };
     }),
     display,

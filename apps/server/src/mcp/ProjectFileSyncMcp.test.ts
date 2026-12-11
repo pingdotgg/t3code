@@ -1,7 +1,12 @@
 import { expect, it } from "@effect/vitest";
 import type { AuthMcpClientAccess } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { assertFileSyncClient } from "./ProjectFileSyncMcp.ts";
+import { Tool } from "effect/ai";
+import { assertFileSyncClient, toolkit } from "./ProjectFileSyncMcp.ts";
+
+it("advertises parameters with the object root MCP requires", () => {
+  expect(Tool.getJsonSchema(toolkit.tools.t3_project_file_sync)).toMatchObject({ type: "object" });
+});
 
 it.effect("requires an enabled full-access link and honors narrowed modes", () =>
   Effect.gen(function* () {

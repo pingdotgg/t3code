@@ -213,6 +213,7 @@ it; for alerts while you are away, turn on **Settings → Notifications**.
 The Mac menu also lists projects with agents running or waiting for input or approval across
 your environments, followed by the two most recently finished. Elapsed time starts with the
 oldest currently active agent in each project; finished projects show the latest run's duration.
+Click a project to open its thread that needs you, or its running or latest one.
 Each provider's limits share one compact row per window with the percent used and time to reset.
 The bottom panel is hidden on narrow screens; open **T3 Code** or the **Scheduled tasks**
 screen from the sidebar instead.

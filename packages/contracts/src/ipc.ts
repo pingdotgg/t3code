@@ -1050,6 +1050,13 @@ export const DesktopMenuBarSummarySchema = Schema.Struct({
         environment: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
         detail: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
         duration: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100))),
+        /** The thread the row describes; clicking the row opens it. */
+        target: Schema.optionalKey(
+          Schema.Struct({
+            environmentId: Schema.String.check(Schema.isMaxLength(200)),
+            threadId: Schema.String.check(Schema.isMaxLength(300)),
+          }),
+        ),
       }),
     ).check(Schema.isMaxLength(50)),
   ),

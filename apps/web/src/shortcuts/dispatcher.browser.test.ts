@@ -143,5 +143,8 @@ describe("command dispatcher", () => {
 
     expect(newer).toHaveBeenCalledOnce();
     expect(older).toHaveBeenCalledOnce();
+
+    dispatchMenuAction("test-action:env/thread:1");
+    expect(older).toHaveBeenLastCalledWith("env/thread:1");
   });
 });

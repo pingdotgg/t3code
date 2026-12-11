@@ -4,6 +4,7 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import { Tool, Toolkit } from "effect/ai";
 import * as ProjectFileSync from "../project/ProjectFileSync.ts";
@@ -29,7 +30,8 @@ export const assertFileSyncClient = Effect.fn("ProjectFileSyncMcp.assertClient")
 
 const FileSyncTool = Tool.make("t3_project_file_sync", {
   description: "Exchange project files over a full-access machine link.",
-  parameters: ProjectFileSyncPeerInput,
+  // MCP parameters need an object root, so the request union rides in one field.
+  parameters: Schema.Struct({ request: ProjectFileSyncPeerInput }),
   success: ProjectFileSyncPeerResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -38,7 +40,7 @@ const FileSyncTool = Tool.make("t3_project_file_sync", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyLinkedClients);
 
-const toolkit = Toolkit.make(FileSyncTool);
+export const toolkit = Toolkit.make(FileSyncTool);
 export const layer = toolkitRegistration(
   toolkit,
   McpToolAccess.toLayer(toolkit, {
@@ -48,7 +50,7 @@ export const layer = toolkitRegistration(
         yield* assertFileSyncClient(scope);
         const sync = yield* ProjectFileSync.ProjectFileSync;
         return yield* sync
-          .peer(input)
+          .peer(input.request)
           .pipe(
             Effect.mapError(
               (error) =>

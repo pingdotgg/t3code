@@ -119,6 +119,37 @@ describe("resolveProjectSettings", () => {
     expect(resolved.sources.defaultModelSelection).toBe("environment");
   });
 
+  it("layers a space's default model between the environment and the project", () => {
+    const spaceModel = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6.2-sol");
+    const projectModel = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      spaces: [
+        {
+          id: "school",
+          name: "School",
+          projectIds: [projectId, otherProjectId],
+          defaultModelSelection: spaceModel,
+          instructions: "",
+        },
+      ],
+      projectSettingsOverrides: { [otherProjectId]: { defaultModelSelection: projectModel } },
+    });
+    const member = resolveProjectSettings(settings, projectId);
+    expect(member.settings.defaultModelSelection).toEqual(spaceModel);
+    expect(member.sources.defaultModelSelection).toBe("space");
+    const overridden = resolveProjectSettings(settings, otherProjectId);
+    expect(overridden.settings.defaultModelSelection).toEqual(projectModel);
+    expect(overridden.sources.defaultModelSelection).toBe("project");
+    const outsider = resolveProjectSettings(settings, ProjectId.make("project-c"));
+    expect(outsider.settings.defaultModelSelection).toBeNull();
+    expect(outsider.sources.defaultModelSelection).toBe("environment");
+
+    const emptied = applyServerSettingsPatch(settings, { spaces: [] });
+    expect(resolveProjectSettings(emptied, projectId).sources.defaultModelSelection).toBe(
+      "environment",
+    );
+  });
+
   it("moves text generation off an instance the project turned off", () => {
     const codex = ProviderInstanceId.make("codex");
     const settings = {

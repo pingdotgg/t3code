@@ -119,13 +119,16 @@ export function registerCommands(
   return pushScope(scopes, { commands, options });
 }
 
-type MenuActionHandler = () => void;
+type MenuActionHandler = (argument?: string) => void;
 const menuActionHandlers = new Map<string, MenuActionHandler[]>();
 let menuActionInstalled = false;
 
+/** `name:argument` passes everything after the first `:` to the handler. */
 export function dispatchMenuAction(action: string): void {
-  const handlers = menuActionHandlers.get(action);
-  handlers?.at(-1)?.();
+  const separator = action.indexOf(":");
+  const name = separator === -1 ? action : action.slice(0, separator);
+  const argument = separator === -1 ? undefined : action.slice(separator + 1);
+  menuActionHandlers.get(name)?.at(-1)?.(argument);
 }
 
 function ensureMenuActionListener() {

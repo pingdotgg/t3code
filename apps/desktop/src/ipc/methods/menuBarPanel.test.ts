@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  menuBarPanelAction,
   menuBarPanelHtml,
   menuBarProjectKey,
   menuBarTitle,
@@ -84,5 +85,29 @@ describe("menu bar panel", () => {
     expect(cards[0]).toContain('data-level="high"');
     expect(cards[1]).toContain('data-level="mid"');
     expect(html).toContain("Usage stop line");
+  });
+
+  it("links a project row to its thread and turns that link into a menu action", () => {
+    const html = menuBarPanelHtml({
+      items: [],
+      projects: [
+        {
+          ...project("api", "working"),
+          target: { environmentId: "env/1", threadId: "thread 1" },
+        },
+        project("web", "idle"),
+      ],
+    });
+    const hrefs = [...html.matchAll(/href="https:\/\/t3-menu\.invalid\/([^"]*)"/g)].map(
+      (match) => match[1],
+    );
+    expect(hrefs).toContain("open-thread/env%2F1/thread%201");
+    expect(hrefs).toContain("open-app");
+
+    const pathname = new URL("https://t3-menu.invalid/open-thread/env%2F1/thread%201").pathname;
+    expect(menuBarPanelAction(pathname)).toBe("open-thread:env%2F1/thread%201");
+    expect(menuBarPanelAction("/open-usage")).toBe("open-usage");
+    expect(menuBarPanelAction("/open-thread/env")).toBeNull();
+    expect(menuBarPanelAction("/quit")).toBeNull();
   });
 });

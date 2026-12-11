@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { menuBarProjectDuration, summarizeMenuBarProjects } from "./menuBarProjects";
 
 const local = EnvironmentId.make("local");
@@ -9,6 +9,7 @@ const start = "2026-10-27T12:00:00.000Z";
 const project = { environmentId: local, id: projectId, title: "T3 Code" };
 function thread(overrides: Partial<Parameters<typeof summarizeMenuBarProjects>[1][number]> = {}) {
   return {
+    id: ThreadId.make("thread"),
     environmentId: local,
     projectId,
     title: "Build the feature",
@@ -51,7 +52,8 @@ it("puts projects needing input first and excludes archived and deleted work", (
     [project, { ...project, id: other, title: "Another project" }],
     [
       thread(),
-      thread({ projectId: other, hasPendingUserInput: true }),
+      thread({ projectId: other, id: ThreadId.make("asking"), hasPendingUserInput: true }),
+      thread({ projectId: other, id: ThreadId.make("busy") }),
       thread({ archivedAt: start }),
       thread({ deletedAt: start }),
     ],
@@ -61,6 +63,7 @@ it("puts projects needing input first and excludes archived and deleted work", (
     name: "Another project",
     status: "attention",
     label: "Waiting for input",
+    threadId: "asking",
   });
   expect(result[1]?.label).toBe("1 agent working");
 });

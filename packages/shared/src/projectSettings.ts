@@ -12,12 +12,13 @@ import {
   type ServerSettings,
   type T3ProjectFile,
   type ThreadEnvMode,
+  type Space,
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
-export type ProjectSettingSource = "environment" | "project" | "t3.json";
+export type ProjectSettingSource = "environment" | "space" | "project" | "t3.json";
 
 export type ProjectSettingSources = Readonly<
   Record<ProjectScopedServerSettingKey, ProjectSettingSource>
@@ -43,6 +44,15 @@ export function hasProjectSettingsOverrides(
     if (Object.values(entry).some((value) => value !== undefined)) return true;
   }
   return false;
+}
+
+/** A project belongs to at most one space; the first listed wins if settings disagree. */
+export function resolveProjectSpace(
+  settings: Pick<ServerSettings, "spaces">,
+  projectId: ProjectId | null,
+): Space | undefined {
+  if (projectId === null) return undefined;
+  return settings.spaces.find((space) => space.projectIds.includes(projectId));
 }
 
 /** Legacy aggregate fields apply only until folded into overrides, so stale values cannot undo later resets. */
@@ -124,7 +134,11 @@ function resolveProjectOverrides(
             : {}),
           ...stored,
         };
-  if (Object.keys(overrides).length === 0) {
+  const spaceModel = resolveProjectSpace(settings, projectId)?.defaultModelSelection;
+  const spaceModelApplies =
+    spaceModel != null &&
+    resolveProjectProviderInstanceEnabled(settings, projectId, spaceModel.instanceId);
+  if (Object.keys(overrides).length === 0 && !spaceModelApplies) {
     return { settings, sources: ENVIRONMENT_SOURCES, overrides: EMPTY_OVERRIDES };
   }
   const sources: Record<ProjectScopedServerSettingKey, ProjectSettingSource> = {
@@ -150,6 +164,10 @@ function resolveProjectOverrides(
     }
     effective[key] = value;
     sources[key] = "project";
+  }
+  if (spaceModelApplies && sources.defaultModelSelection !== "project") {
+    effective.defaultModelSelection = spaceModel;
+    sources.defaultModelSelection = "space";
   }
   const textGeneration = effective.textGenerationModelSelection as ModelSelection;
   if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {

@@ -24,7 +24,7 @@ import { isProjectScopedSettingKey } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 
 interface InheritanceLayer {
-  readonly key: "project" | "environment" | "t3.json" | "built-in";
+  readonly key: "project" | "space" | "environment" | "t3.json" | "built-in";
   readonly label: string;
   readonly value: string;
   readonly effective: boolean;
@@ -114,6 +114,15 @@ export function settingInheritanceLayers(
       value: source === "project" ? formatValue(key, target.settings[key]) : "Inherits",
       effective: source === "project",
       set: source === "project",
+    });
+  }
+  if (source === "space") {
+    layers.push({
+      key: "space",
+      label: "Space",
+      value: formatValue(key, target.settings[key]),
+      effective: true,
+      set: true,
     });
   }
   layers.push({

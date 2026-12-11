@@ -1045,6 +1045,116 @@ describe("orchestration v2 provider switching", () => {
       }),
     ),
   );
+  it.live("sends space instructions once per native conversation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("space-instructions");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        const note = `Instructions from the user's "School" space, which this project belongs to:\nExplain each step.`;
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = Effect.fn("send")(function* (
+            ordinal: number,
+            text: string,
+            selection: ModelSelection,
+          ) {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`space:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`space:${ordinal}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection: selection,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.payload.ordinal === ordinal &&
+                  event.payload.status === "completed",
+              ),
+              Stream.runHead,
+            );
+            yield* worker.drain();
+            return (yield* Ref.get(capturedTurns)).at(-1)!.text;
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("space:create"),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Space instructions",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          assert.equal(
+            yield* send(1, "Hello", CODEX_MODEL_SELECTION),
+            `${note}\n\nUser message:\nHello`,
+          );
+          assert.equal(yield* send(2, "Again", CODEX_MODEL_SELECTION), "Again");
+          const switched = yield* send(3, "Switch", CLAUDE_MODEL_SELECTION);
+          assert.isTrue(switched.startsWith(`${note}\n\n`));
+          assert.isTrue(switched.endsWith("User message:\nSwitch"));
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "space-instructions",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+              {
+                serverSettings: {
+                  spaces: [
+                    {
+                      id: "school",
+                      name: "School",
+                      projectIds: [projectId],
+                      defaultModelSelection: null,
+                      instructions: "Explain each step.",
+                    },
+                  ],
+                },
+              },
+            ),
+          ),
+        );
+      }),
+    ),
+  );
+
   it.live.each([
     "turn-start",
     "injection",

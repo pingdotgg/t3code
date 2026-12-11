@@ -9,6 +9,7 @@ import type { DesktopMenuBarSummary, EnvironmentId } from "@t3tools/contracts";
 
 type ProgressThread = Pick<
   EnvironmentThreadShell,
+  | "id"
   | "environmentId"
   | "projectId"
   | "title"
@@ -91,6 +92,7 @@ export function summarizeMenuBarProjects(
       const focused = approval ?? input ?? active[0] ?? latest;
       return {
         environmentId: project.environmentId,
+        threadId: focused?.id ?? null,
         name: project.title.slice(0, 200),
         status,
         label,

@@ -12,7 +12,7 @@ Offline environments keep their current values; this is a bulk edit, not a synce
 
 Choose a project to override settings for it on the selected environments. A layers icon beside
 each server row's title shows where the value comes from: the built-in default, the environment,
-or a project override. Click it to see that chain on every selected environment. An override can
+the project's space or a project override. Click it to see that chain on every selected environment. An override can
 be reset to inherit again. Settings that cannot be overridden by a project are shown read-only
 while a project is selected.
 
@@ -45,6 +45,22 @@ connected checkouts and see where those checkouts live.
 Settings that are environment-wide stay read-only while a project is selected. When selected
 targets disagree, a control shows **Mixed** until you choose one value. Appearance, keyboard,
 and other phone-only settings ignore the filter.
+
+## Spaces
+
+Spaces group projects by what you use them for, such as School, Coding or Personal. Create them
+in **Settings → Projects** with no project selected, then check the projects that belong to each
+one. A project can be in one space at a time.
+
+- **Model:** new threads in the space start on its model unless the project sets its own default.
+- **Instructions:** sent to the agent ahead of the first message of each conversation in the
+  space, with every provider. They don't appear in the chat. Edits apply to conversations that
+  start afterwards.
+- **Filter:** pick the space in the sidebar's project filter to show only its threads.
+
+Spaces are saved on your main environment, and only its projects can be added. They're edited
+from web and desktop for now. The model and instructions also apply to threads started from
+mobile.
 
 ## Pin and archive projects
 

@@ -13,6 +13,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import { SET_MENU_BAR_SUMMARY_CHANNEL } from "../channels.ts";
 import {
   MENU_BAR_PANEL_WIDTHS,
+  menuBarPanelAction,
   menuBarPanelHtml,
   menuBarProjectKey,
   menuBarTitle,
@@ -159,14 +160,8 @@ export const installMenuBarSummary = Effect.fn("desktop.ipc.installMenuBarSummar
       event.preventDefault();
       const action = new URL(url);
       if (action.origin !== "https://t3-menu.invalid" || action.search || action.hash) return;
-      const name = action.pathname.slice(1);
-      if (
-        name !== "open-app" &&
-        name !== "open-usage" &&
-        name !== "open-scheduled-tasks" &&
-        name !== "open-usage-settings"
-      )
-        return;
+      const name = menuBarPanelAction(action.pathname);
+      if (name === null) return;
       closePanel();
       void runPromise(desktopWindow.dispatchMenuAction(name).pipe(Effect.ignore));
     });

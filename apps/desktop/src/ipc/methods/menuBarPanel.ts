@@ -16,6 +16,21 @@ const escapeHtml = (value: string) =>
     }
   });
 
+const PANEL_ACTIONS = new Set([
+  "open-app",
+  "open-usage",
+  "open-scheduled-tasks",
+  "open-usage-settings",
+]);
+
+/** The menu action a panel link path asks for; a thread link keeps its encoded target after `:`. */
+export function menuBarPanelAction(pathname: string): string | null {
+  const thread = /^\/open-thread\/([^/]+)\/([^/]+)$/.exec(pathname);
+  if (thread) return `open-thread:${thread[1]}/${thread[2]}`;
+  const name = pathname.slice(1);
+  return PANEL_ACTIONS.has(name) ? name : null;
+}
+
 type MenuBarProject = NonNullable<DesktopMenuBarSummary["projects"]>[number];
 type MenuBarProjectStatus = MenuBarProject["status"];
 
@@ -95,7 +110,10 @@ function projectsSection(projects: readonly MenuBarProject[], newlyFinished: Rea
       const isNew = newlyFinished.has(menuBarProjectKey(project));
       const sub = [project.label, project.detail].filter(Boolean).join(" · ");
       const where = environments.size > 1 && project.environment ? project.environment : "";
-      return `<a class="project" href="https://t3-menu.invalid/open-app" data-status="${project.status}"${isNew ? ' data-new="true"' : ""}${project.environment ? ` title="${escapeHtml(project.environment)}"` : ""}><span class="status-dot"></span><span class="project-main"><span class="project-top"><strong>${escapeHtml(project.name)}</strong>${isNew ? '<span class="new">New</span>' : ""}${project.duration ? `<span class="duration">${escapeHtml(project.duration)}</span>` : ""}</span><span class="sub">${escapeHtml(sub)}</span>${where ? `<span class="where">${escapeHtml(where)}</span>` : ""}</span></a>`;
+      const href = project.target
+        ? `open-thread/${encodeURIComponent(project.target.environmentId)}/${encodeURIComponent(project.target.threadId)}`
+        : "open-app";
+      return `<a class="project" href="https://t3-menu.invalid/${escapeHtml(href)}" data-status="${project.status}"${isNew ? ' data-new="true"' : ""}${project.environment ? ` title="${escapeHtml(project.environment)}"` : ""}><span class="status-dot"></span><span class="project-main"><span class="project-top"><strong>${escapeHtml(project.name)}</strong>${isNew ? '<span class="new">New</span>' : ""}${project.duration ? `<span class="duration">${escapeHtml(project.duration)}</span>` : ""}</span><span class="sub">${escapeHtml(sub)}</span>${where ? `<span class="where">${escapeHtml(where)}</span>` : ""}</span></a>`;
     })
     .join("")}</div>`;
 }

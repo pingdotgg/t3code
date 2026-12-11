@@ -28,7 +28,9 @@ import * as Identities from "./RepositoryIdentityResolver.ts";
 import * as Files from "./ProjectFileSyncFiles.ts";
 import * as Sync from "./ProjectFileSync.ts";
 
-const decodePeerInput = Schema.decodeUnknownEffect(ProjectFileSyncPeerInput);
+const decodePeerInput = Schema.decodeUnknownEffect(
+  Schema.Struct({ request: ProjectFileSyncPeerInput }),
+);
 
 it.effect(
   "syncs both ways, preserves concurrent edits, survives restart, and stops when disabled",
@@ -126,7 +128,7 @@ it.effect(
                   projects: [remoteProject],
                   nextCursor: null,
                 }).pipe(Effect.orDie);
-              const request = yield* decodePeerInput(input.arguments).pipe(Effect.orDie);
+              const { request } = yield* decodePeerInput(input.arguments).pipe(Effect.orDie);
               const response =
                 request.op === "changes"
                   ? { op: "changes", changes: yield* files.changes(remote, request.cursor) }

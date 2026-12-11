@@ -65,7 +65,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
-import { resolveThreadRouteRef } from "../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -317,10 +317,28 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
       "open-scheduled-tasks",
       () => void router.navigate({ to: "/scheduled-tasks" }),
     ),
+    registerMenuAction("open-thread", (argument) => {
+      const ref = parseMenuThreadTarget(argument);
+      if (ref) void router.navigate({ to: "/$environmentId/$threadId", params: ref });
+    }),
   ];
   return () => {
     for (const dispose of disposers) dispose();
   };
+}
+
+function parseMenuThreadTarget(argument: string | undefined) {
+  const [environmentId, threadId, ...rest] = (argument ?? "").split("/");
+  if (rest.length > 0 || !environmentId || !threadId) return null;
+  try {
+    const ref = resolveThreadRouteRef({
+      environmentId: decodeURIComponent(environmentId),
+      threadId: decodeURIComponent(threadId),
+    });
+    return ref ? buildThreadRouteParams(ref) : null;
+  } catch {
+    return null;
+  }
 }
 
 function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {

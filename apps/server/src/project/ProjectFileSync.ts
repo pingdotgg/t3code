@@ -187,7 +187,7 @@ const make = Effect.gen(function* () {
         .call({
           environmentId,
           tool: "t3_project_file_sync",
-          arguments: { ...input },
+          arguments: { request: input },
           limits,
           success: ProjectFileSyncPeerResult,
         })
