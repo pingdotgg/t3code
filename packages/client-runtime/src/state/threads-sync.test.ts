@@ -846,6 +846,37 @@ describe("EnvironmentThreads", () => {
         expect(Option.getOrThrow(settled.data).subagents).toEqual([resumed, complete(quiet)]);
       }),
     );
+
+    it.effect("settle without implying a live stream after the connection drops", () =>
+      Effect.gen(function* () {
+        const waiting = subagent("subagent");
+        const asked = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          cached: { ...BASE_PROJECTION, subagents: [waiting] },
+          completionMarker: true,
+          getThreadProjection: () =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.as({ ...BASE_PROJECTION, subagents: [complete(waiting)] }),
+            ),
+        });
+
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* Deferred.await(asked);
+        yield* SubscriptionRef.set(harness.supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "offline" as const,
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.status === "cached");
+        yield* Deferred.succeed(answer, undefined);
+        const settled = yield* awaitThreadState(harness.observed, (value) =>
+          Option.exists(value.data, (data) => data.subagents[0]?.status === "completed"),
+        );
+
+        expect(settled.status).toBe("cached");
+      }),
+    );
   });
 
   describe("cached work (#18188)", () => {

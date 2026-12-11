@@ -519,6 +519,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     options?: {
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
+      /** A data-only repair keeps the connection status: it must not imply a live stream. */
+      readonly keepStatus?: boolean;
     },
   ) {
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
@@ -540,11 +542,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return {
         ...previous,
         data: Option.some(thread),
-        status: Option.isSome(previous.error)
-          ? ("cached" as const)
-          : waiting
-            ? ("synchronizing" as const)
-            : ("live" as const),
+        status:
+          options?.keepStatus === true
+            ? previous.status
+            : Option.isSome(previous.error)
+              ? ("cached" as const)
+              : waiting
+                ? ("synchronizing" as const)
+                : ("live" as const),
         error: previous.error,
         history,
         sequence,
@@ -1471,7 +1476,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (latest.status === "deleted" || Option.isNone(latest.data)) return;
           const thread = settleSubagents(latest.data.value, settled);
           if (thread === latest.data.value) return;
-          yield* setThread(thread);
+          // The lookup outlives its session, so the stream may have dropped since it started.
+          yield* setThread(thread, { keepStatus: true });
           yield* remember;
         }),
       );
