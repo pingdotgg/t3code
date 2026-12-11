@@ -33,6 +33,10 @@ const WORD_CHARACTER_BEFORE = /[\p{L}\p{M}\p{N}_]$/u;
 const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
 // CommonMark punctuation; U+FFFC stands in for a chip, which reads as a word.
 const PUNCTUATION = /^(?!\uFFFC)[\p{P}\p{S}]/u;
+// The renderer's `remark-cjk-friendly` treats CJK punctuation as a letter and lets a CJK neighbour
+// stand in for space, so `**重要。**请` stays bold.
+const CJK =
+  /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u;
 
 /**
  * Starts of underscore runs that belong to a URL, path, or filename, not to emphasis.
@@ -145,21 +149,25 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       index = end;
       continue;
     }
-    const before = text[index - 1] ?? "";
-    const after = text[end] ?? "";
-    const wordAfter = WORD_CHARACTER_AFTER.test(text.slice(end, end + 2));
-    const wordBefore = WORD_CHARACTER_BEFORE.test(text.slice(Math.max(0, index - 2), index));
+    const beforeUnits = text.slice(Math.max(0, index - 2), index);
+    const afterUnits = text.slice(end, end + 2);
+    const before = Array.from(beforeUnits).at(-1) ?? "";
+    const after = Array.from(afterUnits)[0] ?? "";
+    const wordAfter = WORD_CHARACTER_AFTER.test(afterUnits);
+    const wordBefore = WORD_CHARACTER_BEFORE.test(beforeUnits);
     // A run between a word and punctuation only closes after it or opens before it, as in `2*(a+b)*c`.
-    const spaceOrPunctuation = (c: string) => c === "" || /\s/.test(c) || PUNCTUATION.test(c);
+    const punctuation = (c: string) => PUNCTUATION.test(c) && !CJK.test(c);
+    const flanksPunctuation = (c: string) =>
+      c === "" || /\s/.test(c) || PUNCTUATION.test(c) || CJK.test(c);
     const canClose =
       before !== "" &&
       !/\s/.test(before) &&
-      (!PUNCTUATION.test(before) || spaceOrPunctuation(after)) &&
+      (!punctuation(before) || flanksPunctuation(after)) &&
       (char !== "_" || !wordAfter);
     const canOpen =
       after !== "" &&
       !/\s/.test(after) &&
-      (!PUNCTUATION.test(after) || spaceOrPunctuation(before)) &&
+      (!punctuation(after) || flanksPunctuation(before)) &&
       (char !== "_" || !wordBefore);
     const runStart = index;
     while (index < end) {

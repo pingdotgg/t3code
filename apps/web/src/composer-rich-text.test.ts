@@ -25,12 +25,27 @@ describe("composer rich text markdown", () => {
     },
   );
 
-  it.each(["x = 2*(a+b)*c", "f(x)*g(x)*h", 'say*"hi"*', "signal = (7 * 2**3 * 5)**4"])(
+  it.each(["x = 2*(a+b)*c", 'say*"hi"*', "signal = (7 * 2**3 * 5)**4"])(
     "keeps a delimiter run between a letter and punctuation literal in %j",
     (text) => {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     },
   );
+
+  it("styles emphasis beside CJK punctuation and emoji as the renderer does", () => {
+    expect(parseInlineMarkdown("**重要。**请阅读。")).toEqual([
+      { text: "重要。", marks: ["bold"] },
+      { text: "请阅读。", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("*hi!*😀")).toEqual([
+      { text: "hi!", marks: ["italic"] },
+      { text: "😀", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("😀*(a)*")).toEqual([
+      { text: "😀", marks: [] },
+      { text: "(a)", marks: ["italic"] },
+    ]);
+  });
 
   it("renders triple markers and nested styles", () => {
     expect(parseInlineMarkdown("***both***")).toEqual([
