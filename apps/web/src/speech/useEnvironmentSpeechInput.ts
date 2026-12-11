@@ -4,6 +4,7 @@ import {
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   getSpeechModelDownloadOutcome,
+  prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
@@ -662,6 +663,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     blocksSubmission: voiceInputBlocksSubmission(state),
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
+    prewarm: useStableCallback(() => {
+      if (!grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle") return;
+      if (currentStatus && (!currentStatus.supported || currentStatus.state !== "ready")) return;
+      prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech);
+    }),
     submitAfterDictation,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
     /** Controls this draft's recording later, even once the editor shows another draft. */

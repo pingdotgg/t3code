@@ -93,6 +93,8 @@ type SpeechControlsProps = {
   download?: DownloadProgress | undefined;
   onStart(): void;
   onStop(): void;
+  /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
+  onPrewarm?: (() => void) | undefined;
 };
 
 /**
@@ -146,6 +148,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             aria-disabled={!idle && !recording ? true : undefined}
             disabled={idle && props.disabled}
             onPointerDown={keepFocus}
+            onPointerEnter={idle ? props.onPrewarm : undefined}
+            onFocus={idle ? props.onPrewarm : undefined}
             onClick={onClick}
             className={FILLED_PILL_SLOT_CLASS_NAME}
           />
@@ -159,6 +163,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             aria-disabled={!idle && !recording ? true : undefined}
             disabled={idle && props.disabled}
             onPointerDown={keepFocus}
+            onPointerEnter={idle ? props.onPrewarm : undefined}
+            onFocus={idle ? props.onPrewarm : undefined}
             onClick={onClick}
             className="shrink-0"
           />

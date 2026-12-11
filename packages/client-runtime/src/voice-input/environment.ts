@@ -385,6 +385,31 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.removeModel({ headers, payload: { modelId } }),
   });
 
+export const prepareEnvironmentSpeechModel = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    timeoutMs: 2 * 60_000,
+    path: (urls) => urls.prepareModel(),
+    run: ({ client, headers }) => client.prepareModel({ headers }),
+  });
+
+// The shortest unload timeout a person can pick; the environment keeps a prewarmed model longer.
+const PREWARM_INTERVAL_MS = 2 * 60_000;
+const prewarmedAt = new WeakMap<PreparedConnection, number>();
+
+/** Loads the destination's model before a recording, at most once per interval. Never throws. */
+export function prewarmEnvironmentSpeech(
+  prepared: PreparedConnection,
+  run: (effect: ReturnType<typeof prepareEnvironmentSpeechModel>) => Promise<unknown>,
+) {
+  const now = performance.now();
+  if (now - (prewarmedAt.get(prepared) ?? -Infinity) < PREWARM_INTERVAL_MS) return;
+  prewarmedAt.set(prepared, now);
+  void run(prepareEnvironmentSpeechModel(prepared)).catch(() => undefined);
+}
+
 export const unloadEnvironmentSpeechModel = (prepared: PreparedConnection) =>
   request({
     group: "voice",

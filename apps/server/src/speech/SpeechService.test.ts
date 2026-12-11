@@ -231,45 +231,83 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect.each(["cancellation", "timeout"] as const)(
-  "releases a stalled model preparation on %s",
-  (reason) =>
-    Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      const started = Promise.withResolvers<AbortSignal>();
-      const stalled = Promise.withResolvers<typeof native>();
-      const disposed = Promise.withResolvers<void>();
-      const abandoned = { ...native, dispose: vi.fn(() => disposed.resolve()) };
-      loadNative.mockImplementationOnce((_path, signal) => {
-        started.resolve(signal);
-        return stalled.promise;
+it.effect("releases a stalled model preparation on timeout", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const started = Promise.withResolvers<AbortSignal>();
+    const stalled = Promise.withResolvers<typeof native>();
+    const disposed = Promise.withResolvers<void>();
+    const abandoned = { ...native, dispose: vi.fn(() => disposed.resolve()) };
+    loadNative.mockImplementationOnce((_path, signal) => {
+      started.resolve(signal);
+      return stalled.promise;
+    });
+    const request = yield* speech.prepareModel.pipe(Effect.forkChild);
+    const signal = yield* Effect.promise(() => started.promise);
+    try {
+      yield* TestClock.adjust("2 minutes");
+      expect(signal.aborted).toBe(true);
+      const exit = yield* Fiber.await(request);
+      expect(Exit.findErrorOption(exit)).toMatchObject({
+        value: { _tag: "SpeechOperationError", operation: "model preparation" },
       });
-      const request = yield* speech.prepareModel.pipe(Effect.forkChild);
-      const signal = yield* Effect.promise(() => started.promise);
-      try {
-        if (reason === "cancellation") {
-          yield* Fiber.interrupt(request).pipe(Effect.forkChild({ startImmediately: true }));
-        }
-        yield* TestClock.adjust(reason === "timeout" ? "2 minutes" : 0);
-        expect(signal.aborted).toBe(true);
-        const exit = yield* Fiber.await(request);
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (reason === "timeout") {
-          expect(Exit.findErrorOption(exit)).toMatchObject({
-            value: { _tag: "SpeechOperationError", operation: "model preparation" },
-          });
-        }
-        yield* speech.selectModel("fallback-model");
-        const transcribe = speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-        expect(yield* transcribe).toBe("hello");
-        stalled.resolve(abandoned);
-        yield* Effect.promise(() => disposed.promise);
-        expect(yield* transcribe).toBe("hello");
-        expect(loadNative).toHaveBeenCalledTimes(2);
-      } finally {
-        stalled.resolve(abandoned);
-      }
-    }).pipe(Effect.provide(layer)),
+      yield* speech.selectModel("fallback-model");
+      const transcribe = speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      expect(yield* transcribe).toBe("hello");
+      stalled.resolve(abandoned);
+      yield* Effect.promise(() => disposed.promise);
+      expect(yield* transcribe).toBe("hello");
+      expect(loadNative).toHaveBeenCalledTimes(2);
+    } finally {
+      stalled.resolve(abandoned);
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a recording joins a prewarm in flight, even after its request is abandoned", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    readyModels.add(SILERO_VAD.id);
+    const started = Promise.withResolvers<AbortSignal>();
+    const loaded = Promise.withResolvers<typeof native>();
+    loadNative.mockImplementationOnce((_path, signal) => {
+      started.resolve(signal);
+      return loaded.promise;
+    });
+    const request = yield* speech.prepareModel.pipe(Effect.forkChild);
+    const signal = yield* Effect.promise(() => started.promise);
+    yield* Fiber.interrupt(request);
+    expect(signal.aborted).toBe(false);
+    // The model and Silero load in one worker request.
+    expect(loadNative).toHaveBeenLastCalledWith(
+      "test.gguf",
+      expect.any(AbortSignal),
+      undefined,
+      "auto",
+      "test.gguf",
+    );
+    yield* Effect.gen(function* () {
+      const stream = yield* speech
+        .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      loaded.resolve(native);
+      yield* (yield* Fiber.join(stream)).feed(pcm());
+    }).pipe(Effect.scoped);
+    yield* speech.prepareModel;
+    expect(loadNative).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("prewarm leaves a model that is not installed alone", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    readyModels.delete("test-model");
+    const result = yield* Effect.result(speech.prepareModel);
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "SpeechModelNotFoundError",
+    });
+    expect(loadNative).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps a detached download exclusive until the transfer finishes", () =>

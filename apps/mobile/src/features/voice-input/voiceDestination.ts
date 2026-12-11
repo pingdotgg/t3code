@@ -16,6 +16,7 @@ import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
   getEnvironmentSpeechStatus,
+  prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
@@ -138,6 +139,14 @@ export function runSpeech<A, E>(
     { signal },
   );
 }
+/** Loads the granted environment's model while a composer's mic is on screen. */
+export function prewarmVoiceDestination() {
+  const grant = appAtomRegistry.get(voiceGrantAtom);
+  if (grant?.destination.kind !== "environment") return;
+  const prepared = appAtomRegistry.get(voiceConnectionAtom(grant.destination.environmentId));
+  if (prepared) prewarmEnvironmentSpeech(prepared, (effect) => runSpeech(effect));
+}
+
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,

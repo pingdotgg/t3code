@@ -13,6 +13,7 @@ import {
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { prewarmVoiceDestination } from "./voiceDestination";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -74,6 +75,11 @@ export function useVoiceInputController(input: {
   }, [navigation, route.name, route.params, session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const micVisible = global.isAvailable && input.ownerKey !== null && !input.hidden;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the environment's speech model once the mic is on screen
+  useEffect(() => {
+    if (micVisible) prewarmVoiceDestination();
+  }, [micVisible]);
   return {
     isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
     state,

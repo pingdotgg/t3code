@@ -7,6 +7,7 @@ import {
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   installEnvironmentSpeechModel,
+  prewarmEnvironmentSpeech,
   requireCloudSpeechKey,
   selectEnvironmentSpeechModel,
   setCloudSpeechKey,
@@ -131,6 +132,14 @@ export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
 
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
+
+/** Loads the granted environment's model while a composer's mic is on screen. */
+export function prewarmVoiceDestination() {
+  const grant = appAtomRegistry.get(voiceGrantAtom);
+  if (grant?.destination.kind !== "environment") return;
+  const prepared = appAtomRegistry.get(voiceConnectionAtom(grant.destination.environmentId));
+  if (prepared) prewarmEnvironmentSpeech(prepared, (effect) => runSpeech(effect));
+}
 
 export function runSpeech<A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient>,

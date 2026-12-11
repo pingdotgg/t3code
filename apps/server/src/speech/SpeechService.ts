@@ -380,6 +380,7 @@ const make = Effect.gen(function* () {
     definition: SpeechModel,
     signal = lifetime.signal,
     requestedAcceleration = "auto",
+    vadPath?: string,
   ) => {
     const acceleration =
       requestedAcceleration === "auto" && autoCpuModel === definition.id
@@ -392,7 +393,7 @@ const make = Effect.gen(function* () {
     if (loading) return loading;
     await disposeModel();
     signal.throwIfAborted();
-    const pending = loadNativeSpeechModel(modelPath, signal, undefined, acceleration).then(
+    const pending = loadNativeSpeechModel(modelPath, signal, undefined, acceleration, vadPath).then(
       async (loaded) => {
         if (closing || signal.aborted) {
           await loaded.dispose();
@@ -442,7 +443,7 @@ const make = Effect.gen(function* () {
           Effect.ensuring(
             Effect.sync(() => {
               if (activeOperation === gate.promise) activeOperation = undefined;
-              scheduleUnload(operation === "model preparation" ? PREPARED_MODEL_IDLE_MS : 0);
+              scheduleUnload();
               gate.resolve();
             }),
           ),
@@ -579,33 +580,40 @@ const make = Effect.gen(function* () {
     ).trim();
   };
 
-  const prepareModel = readSettings("model preparation").pipe(
-    Effect.flatMap((settings) =>
-      exclusive(
-        "model preparation",
-        requireSupported.pipe(
-          Effect.andThen(installedModelPath(selectedModel(settings))),
-          Effect.flatMap((modelPath) =>
-            attempt("model preparation", (signal) =>
-              loadModel(
-                modelPath,
-                selectedModel(settings),
-                AbortSignal.any([signal, lifetime.signal]),
-                settings.speechAcceleration,
-              ),
-            ).pipe(
-              Effect.timeout("2 minutes"),
-              Effect.catchTags({
-                TimeoutError: (cause) =>
-                  Effect.fail(new SpeechOperationError({ operation: "model preparation", cause })),
-              }),
+  // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
+  // recording that starts meanwhile joins the same load instead of failing or loading twice.
+  const prepareModel = Effect.gen(function* () {
+    const settings = yield* readSettings("model preparation");
+    yield* requireSupported;
+    const definition = selectedModel(settings);
+    if (closing || downloading?.modelId === definition.id) return;
+    const modelPath = yield* installedModelPath(definition);
+    const vadPath = yield* store.installedPath(SILERO_VAD);
+    // Not the request's signal: a client that leaves must not abort a load a recording may
+    // already be waiting on. A stalled load still ends, so it cannot hold up later loads.
+    // @effect-diagnostics-next-line abortControllerInEffect:off - The load outlives the request fiber by design.
+    const stall = new AbortController();
+    yield* attempt("model preparation", () =>
+      loadModel(
+        modelPath,
+        definition,
+        AbortSignal.any([stall.signal, lifetime.signal]),
+        settings.speechAcceleration,
+        vadPath,
+      ),
+    ).pipe(
+      Effect.timeout("2 minutes"),
+      Effect.catchTags({
+        TimeoutError: (cause) =>
+          Effect.sync(() => stall.abort()).pipe(
+            Effect.andThen(
+              Effect.fail(new SpeechOperationError({ operation: "model preparation", cause })),
             ),
           ),
-        ),
-        () => downloading?.modelId === selectedModel(settings).id,
-      ),
-    ),
-  );
+      }),
+    );
+    if (!activeOperation && !activeTranscriptions) scheduleUnload(PREPARED_MODEL_IDLE_MS);
+  }).pipe(Effect.withSpan("SpeechService.prepareModel"));
 
   const silenceModelPath = Effect.fn("SpeechService.silenceModelPath")(function* (
     loaded: LoadedModel,
