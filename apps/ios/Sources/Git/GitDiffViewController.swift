@@ -168,6 +168,12 @@ final class GitDiffViewController: UITableViewController {
         tableView.contentOffset.y += min(offset, max(0, bottom - tableView.contentOffset.y))
     }
 
+    private func setDiffAction(_ item: UIBarButtonItem?) {
+        navigationItem.rightBarButtonItem = item
+        // A restored diff can finish loading after the navigation bar's last layout.
+        (navigationController as? ThreadTools)?.updateCloseButton()
+    }
+
     @objc func fetch() {
         reviewTask?.cancel()
         revision &+= 1
@@ -210,7 +216,7 @@ final class GitDiffViewController: UITableViewController {
                     contentUnavailableConfiguration = nil
                 }
                 options.isEnabled = true
-                navigationItem.rightBarButtonItem = options
+                setDiffAction(options)
                 rememberDiff()
             } catch {
                 guard let self, !Task.isCancelled else { return }
@@ -220,7 +226,7 @@ final class GitDiffViewController: UITableViewController {
                 highlights?.cancel()
                 files = []
                 tableView.reloadData()
-                navigationItem.rightBarButtonItem = nil
+                setDiffAction(nil)
                 var config = UIContentUnavailableConfiguration.empty()
                 config.text = String(localized: "Could not load changes")
                 config.secondaryText = error.localizedDescription
@@ -419,7 +425,7 @@ final class GitDiffViewController: UITableViewController {
     private func beginSelection(at index: IndexPath?) {
         guard task == nil, canSelectLines else { return }
         rangeStart = index
-        navigationItem.rightBarButtonItem = cancelRange
+        setDiffAction(cancelRange)
         if let index, let number = files[index.section].lines[index.row].number {
             prompt(String(localized: "First line \(number). Tap the last line."))
         } else { prompt(String(localized: "Tap the first line.")) }
@@ -428,7 +434,7 @@ final class GitDiffViewController: UITableViewController {
     private func endSelection() {
         guard selectingLines else { return }
         rangeStart = nil
-        navigationItem.rightBarButtonItem = options
+        setDiffAction(options)
         prompt(nil)
     }
 
