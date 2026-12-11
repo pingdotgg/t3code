@@ -16,10 +16,25 @@ import {
   runSteps,
   type InputCategoryDigests,
   type Step,
+  typecheckWorkers,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("check:changed", () => {
+  it("gives typecheck the budget the other steps leave, so every step can start at once", () => {
+    const knip = {};
+    const i18n = {};
+    const quick = { weight: 0 };
+    const test = { serial: true };
+    // format, lint, knip, i18n, two serial test steps: 3 slots reserved.
+    const others = [quick, quick, knip, i18n, test, test];
+    assert.strictEqual(typecheckWorkers(8, 11, others), 5);
+    assert.strictEqual(typecheckWorkers(8, 2, others), 2);
+    // A crowded budget still typechecks, one package at a time.
+    assert.strictEqual(typecheckWorkers(3, 11, others), 1);
+    assert.strictEqual(typecheckWorkers(16, 11, []), 11);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
