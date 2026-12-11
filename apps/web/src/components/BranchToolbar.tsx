@@ -527,21 +527,7 @@ const COMPOSER_CONTEXT_MOTION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const COMPOSER_CONTEXT_LABEL_SELECTOR = "[data-composer-label]";
 
 /** A hidden or squeezed label's scrollWidth loses its tail, causing label/icon flapping. */
-function labelTextWidth(
-  label: HTMLElement,
-  compact: boolean,
-  maxWidth: number,
-  getRange: () => Range,
-): number {
-  if (!compact) {
-    const target = label.querySelector<HTMLElement>("[data-composer-label-motion]") ?? label;
-    if (target.clientWidth > 0 && target.scrollWidth <= target.clientWidth) {
-      return Number.isFinite(maxWidth)
-        ? Math.min(target.scrollWidth, maxWidth)
-        : target.scrollWidth;
-    }
-  }
-  const range = getRange();
+function labelTextWidth(label: HTMLElement, maxWidth: number, range: Range): number {
   const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
   let width = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -704,19 +690,12 @@ function useLabelsOverflow(): readonly [
       const labelMaxWidth = sampleMotion
         ? Number.parseFloat(getComputedStyle(sampleMotion).maxWidth)
         : Number.NaN;
-      let range: Range | null = null;
-      const getRange = () => {
-        if (range === null) range = document.createRange();
-        return range;
-      };
+      const range = document.createRange();
       const labelWidths = new Map<HTMLElement, number>();
       for (const label of labels) {
         const currentWidth = label.getBoundingClientRect().width;
         labelWidths.set(label, currentWidth);
-        needed += Math.max(
-          0,
-          labelTextWidth(label, compact, labelMaxWidth, getRange) - currentWidth,
-        );
+        needed += Math.max(0, labelTextWidth(label, labelMaxWidth, range) - currentWidth);
       }
       const nextOverflows = resolveContextStripLabelsCompact({
         compact,

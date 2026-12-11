@@ -666,19 +666,6 @@ export function applyOrchestrationV2ProjectionEvents(
   options?: ApplyOrchestrationV2ProjectionEventsOptions,
 ): OrchestrationV2ThreadProjection | null {
   if (projection === null || events.length === 0) return projection;
-  if (events.length === 1) {
-    const event = events[0]!;
-    const next = applyOrchestrationV2ProjectionEvent(projection, event, options);
-    if (
-      next !== null &&
-      next !== projection &&
-      event.type === "turn-item.updated" &&
-      options?.onAppliedTurnItemOrdinal !== undefined
-    ) {
-      options.onAppliedTurnItemOrdinal(event.payload.ordinal);
-    }
-    return next;
-  }
   const partialTimeline = options?.partialTimeline === true;
   let latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal ?? null;
   let current = projection;
