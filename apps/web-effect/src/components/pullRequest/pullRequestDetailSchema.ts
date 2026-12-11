@@ -83,6 +83,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   threadPicker: Schema.NullOr(PullRequestThreadPicker),
   /** A head the server reported that the shown detail predates. */
   unseenHeadSha: Schema.NullOr(Schema.String),
+  /** apps/web's Code tab refresh token: a refresh or a refresh signal reads its diff again. */
+  codeRefresh: Schema.optional(Schema.Number),
   tab: DetailTab,
   /** A tab that shows the activity has been open, so its read stays; Guide alone never reads it. */
   activityWanted: Schema.Boolean,

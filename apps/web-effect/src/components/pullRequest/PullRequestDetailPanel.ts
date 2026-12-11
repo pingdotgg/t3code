@@ -681,9 +681,10 @@ export const PullRequestDetailPanel = Html.component({
         ),
       ReceivedRefreshSignal: ($) => {
         const read = readOf($.queries);
+        const refreshed = $.evolve({ codeRefresh: (token) => (token ?? 0) + 1 });
         return read === null || $.model.pending !== null
-          ? $
-          : $.run(
+          ? refreshed
+          : refreshed.run(
               CheckPullRequestHead.make({
                 reference: $.props.reference,
                 shownHeadSha: read.detail.headSha ?? null,
@@ -730,12 +731,20 @@ export const PullRequestDetailPanel = Html.component({
         return $.model.tab === "code" ? step : step.emit(Events.ChangedTab({ tab: "code" }));
       },
       PressedRefresh: ($) =>
-        $.evolve({ notice: null, writeError: null, unseenHeadSha: null, replies: {} }).run(
-          reload($.props.reference, true),
-        ),
+        $.evolve({
+          notice: null,
+          writeError: null,
+          unseenHeadSha: null,
+          replies: {},
+          codeRefresh: (token) => (token ?? 0) + 1,
+        }).run(reload($.props.reference, true)),
       PressedRetry: ($) => $.run(reload($.props.reference, true)),
       PressedLoadNewCommits: ($) =>
-        $.evolve({ unseenHeadSha: null, replies: {} }).run(reload($.props.reference, true)),
+        $.evolve({
+          unseenHeadSha: null,
+          replies: {},
+          codeRefresh: (token) => (token ?? 0) + 1,
+        }).run(reload($.props.reference, true)),
       DismissedNotice: ($) => $.evolve({ notice: null, writeError: null }),
       SelectedMergeMethod: ($, { method }) =>
         $.evolve({ mergeMethod: method, armed: null }).run(lastMergeMethodStore.save(method)),
@@ -1396,6 +1405,7 @@ export const PullRequestDetailPanel = Html.component({
                 theme: h.props.theme,
                 provider: detail.provider,
                 headSha: detail.headSha ?? null,
+                refreshToken: model.codeRefresh ?? 0,
                 commits: activity?.commits ?? [],
                 initialCommit: model.codeCommit,
                 changedFiles: detail.changedFiles,

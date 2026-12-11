@@ -28,6 +28,8 @@ import {
   relocateDiffReviewComment,
   ReviewCommentContext,
 } from "../components/panel/reviewCommentContext.ts";
+import { hasCutLines } from "@t3tools/shared/diffCutLines";
+import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
@@ -671,7 +673,10 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           node.appendChild(empty);
           return;
         }
-        const expandable = Boolean(args.contents) && loadContents !== null;
+        // apps/web: a withheld file's cut lines end in a note; its full contents would not match
+        // them, and would bring back the lines just cut, so it does not expand.
+        const cut = hasCutLines(args.diffStr);
+        const expandable = Boolean(args.contents) && loadContents !== null && !cut;
         const { name, themes } = diffThemesFor(diffs, args.theme);
         drawnTheme = name;
         instance = new diffs.FileDiff({
@@ -682,7 +687,8 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           overflow: args.wrap ? "wrap" : "scroll",
           lineDiffType: "word",
           preferredHighlighter: PREFERRED_HIGHLIGHTER,
-          unsafeCSS: DIFF_SURFACE_CSS,
+          unsafeCSS: cut ? `${DIFF_SURFACE_CSS}\n${CUT_LINES_CSS}` : DIFF_SURFACE_CSS,
+          ...(cut ? { onPostRender: markCutLineNotes } : {}),
           enableGutterUtility: args.commentable,
           enableLineSelection: args.commentable,
           onGutterUtilityClick: (range) =>

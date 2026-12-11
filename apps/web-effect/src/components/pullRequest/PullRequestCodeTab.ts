@@ -132,6 +132,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   canResolve: Schema.optional(Schema.Boolean),
   /** Threads that are being resolved or unresolved, by id. */
   resolvingThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** apps/web's refresh tokens: each new one reads the diff again, and the withheld files loaded. */
+  refreshToken: Schema.optional(Schema.Number),
 });
 export type PullRequestCodeTabProps = typeof PullRequestCodeTabProps.Type;
 
@@ -217,6 +219,8 @@ export const PullRequestCodeTabModel = Schema.Struct({
   draft: Schema.NullOr(LineDraft),
   posting: Schema.Boolean,
   commentError: Schema.NullOr(Schema.String),
+  /** The refresh token the diff was last read for. */
+  appliedRefresh: Schema.optional(Schema.Number),
 });
 export type PullRequestCodeTabModel = typeof PullRequestCodeTabModel.Type;
 
@@ -238,6 +242,7 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
     patch: Schema.String,
   },
   FailedLoadWithheld: { commit: Schema.NullOr(Schema.String), path: Schema.String },
+  ReceivedRefresh: { token: Schema.Number },
   FailedLoadDiff: { commit: Schema.NullOr(Schema.String), message: Schema.String },
   SucceededLoadViewed: { paths: Schema.Array(Schema.String) },
   ChangedDiffSettings: { settings: DiffSettings },
@@ -742,6 +747,7 @@ export const PullRequestCodeTab = Html.component({
         draft: null,
         posting: false,
         commentError: null,
+        appliedRefresh: $.props.refreshToken ?? 0,
       }).run(loadDiff($.props, commit));
       return $.props.canMarkViewed
         ? step.run(LoadFilesViewed.make({ reference: $.props.reference }))
@@ -753,9 +759,19 @@ export const PullRequestCodeTab = Html.component({
         { commit, patch, truncated, nextCursor, append, omitted = [], withheldReadable },
       ) => {
         if (commit !== $.model.commit) return $;
-        const parsed = withWithheldFiles(splitPullRequestPatch(patch), omitted);
-        const files = reviewOrder(append ? [...$.model.files, ...parsed] : parsed);
         const withheld = omitted.map((stat) => stat.path);
+        // apps/web refreshes a withheld file the reader loaded: it keeps showing until it is read again.
+        const loaded = new Map(
+          append
+            ? []
+            : $.model.files.flatMap((file) =>
+                withheld.includes(file.path) && hasHunks(file) ? [[file.path, file] as const] : [],
+              ),
+        );
+        const parsed = withWithheldFiles(splitPullRequestPatch(patch), omitted).map(
+          (file) => loaded.get(file.path) ?? file,
+        );
+        const files = reviewOrder(append ? [...$.model.files, ...parsed] : parsed);
         const { seekPath } = $.model;
         // apps/web loads pages until the restored file is in, even once the user has scrolled.
         const seeking =
@@ -772,7 +788,13 @@ export const PullRequestCodeTab = Html.component({
           withheldReadable: append
             ? ($.model.withheldReadable ?? false)
             : (withheldReadable ?? false),
-          ...(append ? {} : { withheldStatus: {} }),
+          ...(append
+            ? {}
+            : {
+                withheldStatus: Object.fromEntries(
+                  [...loaded.keys()].map((path) => [path, "loading" as const]),
+                ),
+              }),
           seekPath: seeking ? seekPath : null,
           // Gone from every page: the tab stays at the top, as apps/web clamps.
           restoreTop: (restoreTop) =>
@@ -780,8 +802,17 @@ export const PullRequestCodeTab = Html.component({
               ? null
               : restoreTop,
         });
-        return seeking ? step.run(loadDiff($.props, commit, nextCursor)) : step;
+        const reloads = [...loaded.keys()].map((path) =>
+          LoadWithheldFile.make({ reference: $.props.reference, commit, path }),
+        );
+        return seeking
+          ? step.run(loadDiff($.props, commit, nextCursor), ...reloads)
+          : step.run(...reloads);
       },
+      ReceivedRefresh: ($, { token }) =>
+        token === ($.model.appliedRefresh ?? 0)
+          ? $
+          : $.evolve({ appliedRefresh: token }).run(loadDiff($.props, $.model.commit)),
       PressedLoadWithheld: ($, { path }) =>
         $.model.withheldStatus?.[path] === "loading"
           ? $
@@ -795,7 +826,13 @@ export const PullRequestCodeTab = Html.component({
         );
         const { [path]: _done, ...others } = $.model.withheldStatus ?? {};
         if (loaded === undefined) {
-          return $.evolve({ withheldStatus: { ...others, [path]: "empty" } });
+          return $.evolve({
+            withheldStatus: { ...others, [path]: "empty" },
+            // A refreshed file that no longer has a text diff shows the notice again.
+            files: $.model.files.map((file) =>
+              file.path === path && hasHunks(file) ? { ...file, patch: "" } : file,
+            ),
+          });
         }
         return $.evolve({
           withheldStatus: others,
@@ -1066,7 +1103,10 @@ export const PullRequestCodeTab = Html.component({
       FailedPostLineComment: ($, { message }) =>
         $.evolve({ posting: false, commentError: message }),
     },
-    subscriptions: () => [
+    subscriptions: ({ props }) => [
+      Subscription.make("refresh", props.refreshToken ?? 0, (token) =>
+        Stream.succeed(PullRequestCodeTabMessage.ReceivedRefresh({ token })),
+      ),
       Subscription.make(
         "diffSettings",
         Stream.unwrap(
@@ -1564,7 +1604,10 @@ export const PullRequestCodeTab = Html.component({
       };
       const commentable = h.props.canInlineComment && model.commit === null;
       // apps/web's canSelectLines: lines can be asked about even where they can't take a comment.
-      const selectable = model.commit === null;
+      // apps/web: lines take no comment while a loaded withheld file is read again.
+      const selectable =
+        model.commit === null &&
+        !Object.values(model.withheldStatus ?? {}).some((status) => status === "loading");
       const contentsOf = (file: PullRequestFile): PullRequestContentsSource => ({
         ...toPullRequestRef(h.props.reference),
         commit: model.commit,

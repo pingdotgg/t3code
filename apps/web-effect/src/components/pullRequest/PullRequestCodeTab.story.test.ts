@@ -469,3 +469,68 @@ it.effect("a file too large for the diff loads on its own when asked, as apps/we
       );
   }),
 );
+
+it.effect(
+  "a refresh reads the diff again and the withheld file the reader loaded with it, as apps/web (#37007)",
+  () =>
+    Effect.gen(function* () {
+      const reference = {
+        environmentId: EnvironmentId.make("memory"),
+        projectId: ProjectId.make("proj-1"),
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 142,
+      };
+      const props = {
+        reference,
+        theme: "dark" as const,
+        headSha: null,
+        commits: [],
+        reviewThreads: [],
+        pendingComments: [],
+        canInlineComment: false,
+        canRangeComment: false,
+        canMarkViewed: false,
+      };
+      const page = PullRequestCodeTabMessage.SucceededLoadDiff({
+        commit: null,
+        patch: PATCH,
+        truncated: true,
+        nextCursor: null,
+        append: false,
+        omitted: [{ path: "src/big.json", additions: 9000, deletions: 3 }],
+        withheldReadable: true,
+      });
+      const loaded = PATCH.replaceAll("src/a.ts", "src/big.json");
+      const s = yield* Story.make(PullRequestCodeTab, props);
+      s.resolve(LoadPullRequestDiff, page)
+        .send(PullRequestCodeTabMessage.PressedLoadWithheld({ path: "src/big.json" }))
+        .resolve(
+          LoadWithheldFile,
+          PullRequestCodeTabMessage.SucceededLoadWithheld({
+            commit: null,
+            path: "src/big.json",
+            patch: loaded,
+          }),
+        )
+        .props((current) => ({ ...current, refreshToken: 1 }))
+        .subscription("refresh:1", PullRequestCodeTabMessage.ReceivedRefresh({ token: 1 }))
+        .resolve(LoadPullRequestDiff, page)
+        .expectExact(LoadWithheldFile.make({ reference, commit: null, path: "src/big.json" }));
+      // The loaded diff stays while it is read again.
+      assert.match(
+        s.model.files.find((file) => file.path === "src/big.json")?.patch ?? "",
+        /^@@ /m,
+      );
+      s.resolve(
+        LoadWithheldFile,
+        PullRequestCodeTabMessage.SucceededLoadWithheld({
+          commit: null,
+          path: "src/big.json",
+          patch: "",
+        }),
+      );
+      assert.strictEqual(s.model.withheldStatus?.["src/big.json"], "empty");
+      assert.strictEqual(s.model.files.find((file) => file.path === "src/big.json")?.patch, "");
+    }),
+);
