@@ -1347,6 +1347,7 @@ const CodexThreadHistoryMetadata = Schema.Struct({
   thread: Schema.Struct({
     historyMode: Schema.optionalKey(Schema.Literals(["legacy", "paginated"])),
     status: Schema.optionalKey(Schema.Struct({ type: Schema.String })),
+    cwd: Schema.optionalKey(Schema.String),
   }),
 });
 const decodeCodexThreadHistoryMetadata = Schema.decodeUnknownEffect(CodexThreadHistoryMetadata);
@@ -1369,6 +1370,7 @@ const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapterV2.readThreadHisto
     return {
       historyMode: metadata.thread.historyMode,
       loaded: metadata.thread.status?.type !== "notLoaded",
+      cwd: metadata.thread.cwd,
     };
   },
 );
@@ -9095,7 +9097,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.catchIf(isCodexThreadNotFoundError, () =>
               Effect.all([
                 readMcpSession(providerThread.appThreadId),
-                readMcpServerNames(undefined),
+                // Codex resumes in the thread's saved cwd, whose project config can add servers.
+                readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
+                  Effect.map(({ cwd }) => cwd),
+                  Effect.orElseSucceed(() => undefined),
+                  Effect.flatMap(readMcpServerNames),
+                ),
               ]).pipe(
                 Effect.flatMap(([mcpSession, mcpServerNames]) =>
                   resumeNativeThread(threadId, mcpServerNames, {
@@ -10547,7 +10554,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ]),
                 ),
               );
-              const { historyMode, loaded } = yield* ensureInitialized.pipe(
+              const { historyMode, loaded, cwd } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
               if (historyMode !== "paginated") {
@@ -10560,7 +10567,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
               if (!loaded) {
-                const mcpServerNames = yield* readMcpServerNames(undefined);
+                const mcpServerNames = yield* readMcpServerNames(cwd);
                 yield* resumeNativeThread(threadId, mcpServerNames, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
