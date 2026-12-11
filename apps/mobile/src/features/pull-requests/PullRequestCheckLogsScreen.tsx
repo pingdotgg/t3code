@@ -343,7 +343,7 @@ export function PullRequestCheckLogsScreen({
                       ) : (
                         // Spans never reorder and are rebuilt on each log update.
                         // oxlint-disable-next-line react/no-array-index-key
-                        <Text key={index} style={span.style}>
+                        <Text key={index} className="font-mono" style={span.style}>
                           {span.text}
                         </Text>
                       ),
