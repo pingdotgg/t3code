@@ -3547,7 +3547,6 @@
   "2623428ac6566efa": [["count"], "h"],
   "0494da6b334ce1dc": [["count"], "d"],
   "99176868269d7231": "More",
-  "d45dc451f6f567a2": "Arrange",
   "768276567a03861e": "Settle",
   "9d8419ae066f8832": "Reorder",
   "a0e3354bdf2fe7d5": "Pin",
@@ -23062,6 +23061,8 @@
       }
     ]
   ],
+  "41c31c6ea26aba37": "Organize",
+  "cdba86ce40c29852": "Hand off",
   "7b425a4cf6b37b8c": "Pinned models",
   "1ffc42682c343aaf": "Pinned model nickname",
   "b7a46cdc438207a5": "Pin model",

@@ -797,20 +797,20 @@
   "a7795d3f8e482c38": ["Cofnij dokończenie ", ["title"]],
   "768276567a03861e": "Dokończ",
   "aad5a5d9845ece1b": ["Dokończ ", ["title"]],
-  "ab1555e69ea98628": "Nowy wątek na gałęzi",
-  "646a8bc95b317f8c": "Kopiuj wątek",
-  "90b4f7b247511d54": "Kopiuj ID wątku",
-  "37217296b2d03faf": "Przenieś do projektu…",
+  "675a7f43fe2f3eea": "Zmień nazwę",
   "08a29ac62ed7b44d": "Odepnij",
   "a0e3354bdf2fe7d5": "Przypnij",
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "14d96e3d6fdce978": "Nigdy",
-  "675a7f43fe2f3eea": "Zmień nazwę",
+  "9d28d58651b90271": "Oznacz jako nieprzeczytane",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj tytuł ponownie",
-  "9d28d58651b90271": "Oznacz jako nieprzeczytane",
+  "37217296b2d03faf": "Przenieś do projektu…",
   "be9c6f9e4e9bd781": "Zamień w projekt",
+  "ab1555e69ea98628": "Nowy wątek na gałęzi",
+  "646a8bc95b317f8c": "Kopiuj wątek",
+  "90b4f7b247511d54": "Kopiuj ID wątku",
   "b4ed06cfd051c3f4": "Obudź wątek",
   "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
   "6b3182e820b112bf": ["Cofnij dokończenie (", ["count"], ")"],
@@ -4092,13 +4092,19 @@
   "3e6dabf84db3ba18": "Prześlij odpowiedzi",
   "fab1b6c87b210073": "Odrzuć bez odpowiadania",
   "c6fddc4b4b84daae": "To połączenie nie może przesłać odpowiedzi.",
-  "2cbc00fbd0a5f4eb": "Zatrzymać workflow?",
-  "db2eeccf47a34fa3": "Zatrzymać agenta?",
-  "70bba14fec24ad1c": ["Każdy działający agent w ", ["label"], " zatrzyma się."],
-  "fac83bd7643624dd": ["Zatrzymać ", ["label"], "?"],
-  "dbdf2bf688ab29ef": "Zatrzymaj",
-  "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
-  "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
+  "d842d00ea0b81447": "Gałąź",
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działają"],
+        "many": [["count"], " działa"],
+        "one": [["count"], " działa"],
+        "other": [["count"], " działa"]
+      }
+    ]
+  ],
   "20102b1884591f73": "Brak agentów",
   "c0ba1ec68e4e3faf": "Polecenie",
   "56a4f42d7088ad75": "Monitor",
@@ -4253,6 +4259,9 @@
     ]
   ],
   "62f99ca5873199c0": [["open"], " otwartych · ", ["linked"], " powiązanych"],
+  "db2eeccf47a34fa3": "Zatrzymać agenta?",
+  "fac83bd7643624dd": ["Zatrzymać ", ["label"], "?"],
+  "dbdf2bf688ab29ef": "Zatrzymaj",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "6e1ce29c65b7790b": [
     [
@@ -4407,6 +4416,10 @@
   "9e54267112d61252": "Inne",
   "47405be6479f2642": "Wątek",
   "4c363d865e9f082e": "Wybierz projekt",
+  "2cbc00fbd0a5f4eb": "Zatrzymać workflow?",
+  "70bba14fec24ad1c": ["Każdy działający agent w ", ["label"], " zatrzyma się."],
+  "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
+  "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
   "5d3ec9d6b326fe06": "Nie udało się uruchomić triage",
   "38f9abb166d8185b": [["message"], " Uruchom ", ["command"], " w terminalu na tej maszynie."],
   "53aa3165c34a2082": "Kopiuj polecenie",
@@ -9038,7 +9051,6 @@
   "6b5f4968cdc321b8": [["count"], " zatrzymane"],
   "b0ae5317e8dcfc58": [["count"], " bezczynne"],
   "c9e7bc311a041f09": "Projekt",
-  "d842d00ea0b81447": "Gałąź",
   "b92ed6e2a1ff7185": "Worktree",
   "4e224d52b9ff3685": "Obszar roboczy",
   "63288c286cbe98fd": [
@@ -9173,8 +9185,9 @@
   ],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać informacji zwrotnej do OpenAI.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1 min",
+  "41c31c6ea26aba37": "Organizuj",
+  "cdba86ce40c29852": "Przekaż",
   "99176868269d7231": "Więcej",
-  "d45dc451f6f567a2": "Uporządkuj",
   "9d8419ae066f8832": "Zmień kolejność",
   "912fa18b4e5bb780": "Cofnij dokończenie",
   "1fd83569bffef27c": "Obudź",
@@ -14161,18 +14174,6 @@
   ],
   "3c7d6219554ab7dc": "Za dużo załączników.",
   "7a107d22578ec4fd": ["odwołanie do ", ["label"], " w ", ["source"]],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " działają"],
-        "many": [["count"], " działa"],
-        "one": [["count"], " działa"],
-        "other": [["count"], " działa"]
-      }
-    ]
-  ],
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],

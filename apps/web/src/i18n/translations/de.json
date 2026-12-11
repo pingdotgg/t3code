@@ -3669,7 +3669,6 @@
   "2623428ac6566efa": [["count"], " Std."],
   "0494da6b334ce1dc": [["count"], " T."],
   "99176868269d7231": "Mehr",
-  "d45dc451f6f567a2": "Anordnen",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
   "a0e3354bdf2fe7d5": "Anheften",
@@ -23432,6 +23431,8 @@
       }
     ]
   ],
+  "41c31c6ea26aba37": "Organisieren",
+  "cdba86ce40c29852": "Übergeben",
   "7b425a4cf6b37b8c": "Angeheftete Modelle",
   "1ffc42682c343aaf": "Spitzname für angeheftetes Modell",
   "b7a46cdc438207a5": "Modell anheften",

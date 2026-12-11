@@ -3603,7 +3603,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Mer",
-  "d45dc451f6f567a2": "Ordna",
   "768276567a03861e": "Markera som klar",
   "9d8419ae066f8832": "Ändra ordning",
   "a0e3354bdf2fe7d5": "Fäst",
@@ -23203,6 +23202,8 @@
       }
     ]
   ],
+  "41c31c6ea26aba37": "Organisera",
+  "cdba86ce40c29852": "Lämna över",
   "7b425a4cf6b37b8c": "Fästa modeller",
   "1ffc42682c343aaf": "Smeknamn för fäst modell",
   "b7a46cdc438207a5": "Fäst modell",
