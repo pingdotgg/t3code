@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
+  findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
 
@@ -233,6 +234,9 @@ export function restoreDiffReviewCommentRange(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
+  // A refresh can move the quoted lines; follow them before trusting the stored line numbers.
+  const moved = relocateDiffReviewComment(fileDiff, comment)?.selection;
+  if (moved) return moved;
   if (comment.selection) return comment.selection;
 
   const includeExpandedContext = !fileDiff.isPartial;
@@ -505,22 +509,17 @@ export function relocateDiffReviewComment(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
-  const quoted = comment.diff.split("\n").filter((line) => !line.startsWith("@@"));
-  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial).map((row) => ({
-    row,
-    text: `${diffChangeMarker(row.change)}${row.content}`,
-  }));
-  let match = -1;
-  for (let index = 0; index + quoted.length <= rows.length; index += 1) {
-    if (quoted.some((line, offset) => rows[index + offset]!.text !== line)) continue;
-    // Repeated lines match more than once; keep the one nearest the old position.
-    if (match < 0 || Math.abs(index - comment.startIndex) < Math.abs(match - comment.startIndex)) {
-      match = index;
-    }
-  }
-  if (match < 0 || quoted.length === 0) return null;
-  const start = getDiffReviewSelectionPoint(rows[match]!.row);
-  const end = getDiffReviewSelectionPoint(rows[match + quoted.length - 1]!.row);
+  const quoted = (diff: string) => diff.replace(/^@@.*(\n|$)/gm, "");
+  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
+  const inPlace = comment.selection
+    ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
+    : null;
+  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
+  const found = findDiffExcerpt(rows, comment.diff, comment.startIndex);
+  if (!found) return null;
+  const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
+  const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
   if (!start || !end) return null;
   return buildDiffReviewComment({
     id: comment.id,

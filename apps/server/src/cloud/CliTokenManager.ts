@@ -67,6 +67,7 @@ const readLoopbackAuthorizationAction = Effect.fn(
   "cloud.cli_token.read_loopback_authorization_action",
 )(function* (input: Queue.Dequeue<Terminal.UserInput, Cause.Done>) {
   while (true) {
+    // oxlint-disable-next-line t3code/require-error-cause -- Queue's Done only says the input closed; the library QuitError takes no cause
     const event = yield* Queue.take(input).pipe(Effect.mapError(() => new Terminal.QuitError({})));
     const keyName = event.key.name.toLowerCase();
     if (!event.key.ctrl && !event.key.meta && keyName === "h") {
@@ -488,9 +489,11 @@ export const make = Effect.gen(function* () {
     return token;
   });
 
-  const clear = secrets
-    .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
-    .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })));
+  const clear = semaphore.withPermits(1)(
+    secrets
+      .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
+      .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause }))),
+  );
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
