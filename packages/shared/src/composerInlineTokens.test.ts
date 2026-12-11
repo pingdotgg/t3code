@@ -236,6 +236,20 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("does not read an earlier skill through an emphasised one as a formula", () => {
+    for (const text of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual([
+        "$review",
+        "$review",
+        "$review",
+      ]);
+    }
+    expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+  });
+
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
