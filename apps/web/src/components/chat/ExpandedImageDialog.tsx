@@ -245,6 +245,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   if (!item) return null;
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
+  const imageUnavailable = item.src === null || failedImageSrc === item.src;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
@@ -360,7 +361,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 src={item.src}
                 name={item.name}
                 mimeType={itemMimeType(item)}
-                onError={() => setFailedImageSrc(item.src)}
+                onError={() => {
+                  setFailedImageSrc(item.src);
+                  setEditing(false);
+                }}
                 overlay={
                   editTarget ? (
                     <ImageAnnotationOverlay
@@ -413,7 +417,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       ref={editButtonRef}
                       aria-label={gt`Draw on image`}
                       aria-pressed={editing}
-                      disabled={showingAccessibilityDetails || editStatus.saving}
+                      disabled={
+                        showingAccessibilityDetails || imageUnavailable || editStatus.saving
+                      }
                       onClick={() => (editing ? cancelEdit() : setEditing(true))}
                       size="icon-micro"
                       variant={editing ? "default" : "overlay"}
