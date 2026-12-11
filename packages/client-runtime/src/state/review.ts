@@ -193,6 +193,11 @@ export function createReviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.reviewGetBranchCommits,
       staleTimeMs: 5_000,
     }),
+    commitGraph: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:commit-graph",
+      tag: WS_METHODS.reviewGetCommitGraph,
+      staleTimeMs: 5_000,
+    }),
     diffPreview,
     /**
      * Call before refreshing a preview for a user Refresh: once it settles, its loaded patches

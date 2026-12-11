@@ -161,6 +161,11 @@ export const VcsListRefsInput = Schema.Struct({
 });
 export type VcsListRefsInput = typeof VcsListRefsInput.Type;
 
+export const VcsCommitGraphInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type VcsCommitGraphInput = typeof VcsCommitGraphInput.Type;
+
 export const VcsCreateWorktreeInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,
@@ -322,6 +327,23 @@ export const VcsListRefsResult = Schema.Struct({
   totalCount: NonNegativeInt,
 });
 export type VcsListRefsResult = typeof VcsListRefsResult.Type;
+
+export const VcsGraphCommit = Schema.Struct({
+  sha: TrimmedNonEmptyStringSchema,
+  parents: Schema.Array(TrimmedNonEmptyStringSchema),
+  subject: Schema.String,
+  // `git log --decorate=short` labels, such as "HEAD -> main" or "tag: v1".
+  refs: Schema.Array(TrimmedNonEmptyStringSchema),
+});
+export type VcsGraphCommit = typeof VcsGraphCommit.Type;
+
+export const VcsCommitGraphResult = Schema.Struct({
+  isRepo: Schema.Boolean,
+  // Newest first in `git log --date-order`, so every commit precedes its parents.
+  commits: Schema.Array(VcsGraphCommit),
+  truncated: Schema.Boolean,
+});
+export type VcsCommitGraphResult = typeof VcsCommitGraphResult.Type;
 
 export const VcsCreateWorktreeResult = Schema.Struct({
   worktree: VcsWorktree,

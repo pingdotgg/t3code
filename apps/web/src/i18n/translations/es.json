@@ -23376,5 +23376,9 @@
       }
     ],
     ")"
-  ]
+  ],
+  "73b91be7be458d59": "Grafo de Git",
+  "2b17b1f497cf2a61": "Actualiza el servidor de T3 Code de este entorno para ver el grafo de Git.",
+  "1f6b6c5e9ca7fdc7": "Aún no hay commits",
+  "be63d5568c0f11bf": ["Mostrando los ", ["count"], " commits más recientes"]
 }

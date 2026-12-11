@@ -106,7 +106,7 @@ function layer(input: {
 }
 
 describe("ReviewService", () => {
-  it.effect("rejects diff preview cwd outside the configured workspace roots", () =>
+  it.effect("rejects diff preview and commit graph cwd outside the workspace roots", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
@@ -114,9 +114,13 @@ describe("ReviewService", () => {
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
       const detectCalls: Array<{ readonly cwd: string }> = [];
 
-      const error = yield* Effect.gen(function* () {
+      const { error, graphError, graphResult } = yield* Effect.gen(function* () {
         const review = yield* ReviewService.ReviewService;
-        return yield* review.getDiffPreview({ cwd: outsideRoot }).pipe(Effect.flip);
+        return {
+          error: yield* review.getDiffPreview({ cwd: outsideRoot }).pipe(Effect.flip),
+          graphError: yield* review.getCommitGraph({ cwd: outsideRoot }).pipe(Effect.flip),
+          graphResult: yield* review.getCommitGraph({ cwd: workspaceRoot }),
+        };
       }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, detectCalls })));
 
       assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
@@ -125,7 +129,9 @@ describe("ReviewService", () => {
         "detail" in error ? error.detail : "",
         /must stay within the configured workspace root/,
       );
-      assert.deepStrictEqual(detectCalls, []);
+      assert.strictEqual(graphError._tag, "VcsRepositoryDetectionError");
+      assert.deepStrictEqual(graphResult, { isRepo: false, commits: [], truncated: false });
+      assert.deepStrictEqual(detectCalls, [{ cwd: workspaceRoot }]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

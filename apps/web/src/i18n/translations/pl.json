@@ -25018,5 +25018,9 @@
       }
     ],
     ")"
-  ]
+  ],
+  "73b91be7be458d59": "Graf Git",
+  "2b17b1f497cf2a61": "Zaktualizuj serwer T3 Code tego środowiska, aby wyświetlić graf Git.",
+  "1f6b6c5e9ca7fdc7": "Brak commitów",
+  "be63d5568c0f11bf": ["Wyświetlanie ", ["count"], " najnowszych commitów"]
 }
