@@ -3,20 +3,30 @@ import {
   CheckIcon,
   CornerDownLeftIcon,
   ExternalLinkIcon,
+  LinkIcon,
+  ListFilterIcon,
   LogOutIcon,
   MoreHorizontalIcon,
   RefreshCwIcon,
+  UsersIcon,
 } from "lucide-react";
-import { memo, useState, type FormEvent } from "react";
+import { memo, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
+  MenuItemDetail,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuRadioItemIndicator,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -28,6 +38,21 @@ import { ensureLocalApi } from "~/localApi";
 import { appendToActivePrompt, useHasActiveComposer } from "./composerBridge";
 import type { LinearTask } from "./linearApi";
 import { splitTaskText, useLinearTasksStore } from "./linearTasksStore";
+import {
+  filteredLinearProject,
+  groupTasks,
+  linearProjectForT3,
+  type TaskFilter,
+  type TaskGroup,
+  type TaskSort,
+} from "./linearTasksView";
+import { useProjects } from "~/state/entities";
+
+/** The open thread's T3 Code project; null for No project threads. */
+export interface T3ProjectRef {
+  readonly id: string;
+  readonly title: string;
+}
 
 export function LinearIcon({ className }: { className?: string }) {
   return (
@@ -45,7 +70,11 @@ export function taskPromptText(task: LinearTask): string {
 }
 
 /** Header button that opens the Linear tasks panel. */
-export const LinearTasksButton = memo(function LinearTasksButton() {
+export const LinearTasksButton = memo(function LinearTasksButton({
+  t3Project,
+}: {
+  t3Project: T3ProjectRef | null;
+}) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const load = useLinearTasksStore((state) => state.load);
@@ -77,18 +106,28 @@ export const LinearTasksButton = memo(function LinearTasksButton() {
         <LinearIcon className="size-3.5" />
       </SharedTooltipTrigger>
       <PopoverPopup width="lg" align="end" padding="none">
-        <LinearTasksPanel onDone={() => setOpen(false)} />
+        <LinearTasksPanel t3Project={t3Project} onDone={() => setOpen(false)} />
       </PopoverPopup>
     </Popover>
   );
 });
 
-function LinearTasksPanel({ onDone }: { onDone: () => void }) {
+function LinearTasksPanel({
+  onDone,
+  t3Project,
+}: {
+  onDone: () => void;
+  t3Project: T3ProjectRef | null;
+}) {
   const status = useLinearTasksStore((state) => state.status);
   const error = useLinearTasksStore((state) => state.error);
   return (
     <div className="flex max-h-[min(32rem,70vh)] flex-col">
-      {status === "signed-in" ? <SignedInPanel onDone={onDone} /> : <SignInPanel />}
+      {status === "signed-in" ? (
+        <SignedInPanel onDone={onDone} t3Project={t3Project} />
+      ) : (
+        <SignInPanel />
+      )}
       {error ? (
         <p role="alert" className="border-t px-3 py-2 text-xs text-destructive-foreground">
           {error}
@@ -126,26 +165,38 @@ function SignInPanel() {
   );
 }
 
-function SignedInPanel({ onDone }: { onDone: () => void }) {
+function SignedInPanel({
+  onDone,
+  t3Project,
+}: {
+  onDone: () => void;
+  t3Project: T3ProjectRef | null;
+}) {
   const gt = useGT();
   const tasks = useLinearTasksStore((state) => state.tasks);
   const loading = useLinearTasksStore((state) => state.loading);
   const loadedAt = useLinearTasksStore((state) => state.loadedAt);
   const workspace = useLinearTasksStore((state) => state.workspace);
-  const teamId = useLinearTasksStore((state) => state.teamId);
-  const setTeam = useLinearTasksStore((state) => state.setTeam);
-  const load = useLinearTasksStore((state) => state.load);
-  const signOut = useLinearTasksStore((state) => state.signOut);
+  const view = useLinearTasksStore((state) => state.view);
   const create = useLinearTasksStore((state) => state.create);
   const [draft, setDraft] = useState("");
   const [creating, setCreating] = useState(false);
-  const team = workspace?.teams.find((item) => item.id === teamId);
+  const t3ProjectId = t3Project?.id ?? null;
+  const groups = groupTasks({
+    tasks,
+    workspace,
+    filter: view.filter,
+    sort: view.sort,
+    t3ProjectId,
+  });
+  const narrowTo = filteredLinearProject(view.filter, workspace, t3ProjectId);
+  const visibleCount = groups.reduce((total, group) => total + group.tasks.length, 0);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!draft.trim() || creating) return;
     setCreating(true);
-    create(splitTaskText(draft))
+    create({ ...splitTaskText(draft), project: narrowTo ?? null })
       .then(() => setDraft(""))
       .catch(() => undefined)
       .finally(() => setCreating(false));
@@ -158,49 +209,27 @@ function SignedInPanel({ onDone }: { onDone: () => void }) {
           autoFocus
           value={draft}
           onChange={(event) => setDraft(event.currentTarget.value)}
-          placeholder={team ? gt`New task in ${{ team: team.key }}` : gt`New task`}
+          placeholder={narrowTo ? gt`New task in ${{ project: narrowTo.name }}` : gt`New task`}
           aria-label={gt`New task`}
           disabled={creating}
           className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-placeholder"
         />
         {creating ? <Spinner size="sm" /> : null}
-        <Menu>
-          <MenuTrigger
-            render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt`Linear options`} />}
-          >
-            <MoreHorizontalIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            {workspace && workspace.teams.length > 1 ? (
-              <>
-                <MenuRadioGroup value={teamId} onValueChange={(value) => setTeam(String(value))}>
-                  {workspace.teams.map((item) => (
-                    <MenuRadioItem key={item.id} value={item.id}>
-                      {item.name}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-                <MenuSeparator />
-              </>
-            ) : null}
-            <MenuItem onClick={() => void load({ force: true })}>
-              <RefreshCwIcon />
-              {gt`Refresh`}
-            </MenuItem>
-            <MenuItem onClick={() => void signOut()}>
-              <LogOutIcon />
-              {gt`Sign out of Linear`}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+        <ViewMenu t3Project={t3Project} />
+        <OptionsMenu t3Project={t3Project} />
       </form>
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
-        {tasks.length > 0 ? (
-          <ul>
-            {tasks.map((task) => (
-              <TaskRow key={task.id} task={task} onDone={onDone} />
-            ))}
-          </ul>
+        {visibleCount > 0 ? (
+          groups.map((group) => (
+            <section key={group.key} aria-label={group.tasks[0]?.project?.name ?? gt`No project`}>
+              {view.sort === "project" ? <GroupHeader group={group} /> : null}
+              <ul>
+                {group.tasks.map((task) => (
+                  <TaskRow key={task.id} task={task} onDone={onDone} />
+                ))}
+              </ul>
+            </section>
+          ))
         ) : loading || loadedAt === 0 ? (
           <div className="flex justify-center py-6">
             <Spinner size="sm" />
@@ -212,6 +241,207 @@ function SignedInPanel({ onDone }: { onDone: () => void }) {
         )}
       </div>
     </>
+  );
+}
+
+function GroupHeader({ group }: { group: TaskGroup }) {
+  const gt = useGT();
+  const projects = useProjects();
+  const linked = projects.find((project) => project.id === group.project?.t3Link?.projectId);
+  const project = group.tasks[0]?.project;
+  return (
+    <div className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs text-muted-foreground">
+      {project ? (
+        <span
+          aria-hidden
+          className="size-2 shrink-0 rounded-full"
+          style={{ backgroundColor: project.color }}
+        />
+      ) : null}
+      <span className="truncate font-medium">{project?.name ?? gt`No project`}</span>
+      {linked ? <span className="ms-auto shrink-0 truncate">{linked.title}</span> : null}
+    </div>
+  );
+}
+
+/** A menu choice with an optional project color, a trailing detail and a check when picked. */
+function Option({
+  value,
+  color,
+  detail,
+  children,
+}: {
+  value: string;
+  color?: string | undefined;
+  detail?: string | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <MenuRadioItem value={value} closeOnClick>
+      <span className="flex items-center gap-2">
+        {color ? (
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: color }}
+          />
+        ) : null}
+        <span className="min-w-0 flex-1 truncate">{children}</span>
+        {detail ? (
+          <span className="max-w-40 shrink-0 truncate text-muted-foreground">{detail}</span>
+        ) : null}
+        <MenuRadioItemIndicator />
+      </span>
+    </MenuRadioItem>
+  );
+}
+
+function ViewMenu({ t3Project }: { t3Project: T3ProjectRef | null }) {
+  const gt = useGT();
+  const workspace = useLinearTasksStore((state) => state.workspace);
+  const view = useLinearTasksStore((state) => state.view);
+  const setView = useLinearTasksStore((state) => state.setView);
+  const projects = useProjects();
+  const t3Title = (id: string | undefined) => projects.find((project) => project.id === id)?.title;
+  return (
+    <Menu>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                aria-label={gt`Filter and sort tasks`}
+                aria-pressed={view.filter !== "all" && !(view.filter === "this" && !t3Project)}
+              />
+            }
+          />
+        }
+        label={gt`Filter and sort`}
+      >
+        <ListFilterIcon />
+      </SharedTooltipTrigger>
+      <MenuPopup align="end" className="max-h-[min(28rem,60vh)]">
+        <MenuGroup>
+          <MenuGroupLabel>{gt`Show`}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={view.filter}
+            onValueChange={(value) => setView({ filter: value as TaskFilter })}
+          >
+            {t3Project ? (
+              <Option value="this" detail={t3Project.title}>
+                {gt`This project`}
+              </Option>
+            ) : null}
+            <Option value="all">{gt`All projects`}</Option>
+            {workspace?.projects.map((project) => (
+              <Option
+                key={project.id}
+                value={`linear:${project.id}`}
+                color={project.color}
+                detail={t3Title(project.t3Link?.projectId)}
+              >
+                {project.name}
+              </Option>
+            ))}
+            <Option value="none">{gt`No Linear project`}</Option>
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel>{gt`Sort`}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={view.sort}
+            onValueChange={(value) => setView({ sort: value as TaskSort })}
+          >
+            <Option value="updated">{gt`Recently updated`}</Option>
+            <Option value="project">{gt`Project`}</Option>
+            <Option value="priority">{gt`Priority`}</Option>
+          </MenuRadioGroup>
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function OptionsMenu({ t3Project }: { t3Project: T3ProjectRef | null }) {
+  const gt = useGT();
+  const workspace = useLinearTasksStore((state) => state.workspace);
+  const teamId = useLinearTasksStore((state) => state.teamId);
+  const setTeam = useLinearTasksStore((state) => state.setTeam);
+  const load = useLinearTasksStore((state) => state.load);
+  const signOut = useLinearTasksStore((state) => state.signOut);
+  const linkProject = useLinearTasksStore((state) => state.linkProject);
+  const linked = linearProjectForT3(workspace, t3Project?.id ?? null);
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt`Linear options`} />}
+      >
+        <MoreHorizontalIcon />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {t3Project && workspace ? (
+          <MenuSub>
+            <MenuSubTrigger>
+              <LinkIcon />
+              {gt`Link to Linear project`}
+              {linked ? (
+                <MenuItemDetail>
+                  <span className="block max-w-32 truncate">{linked.name}</span>
+                </MenuItemDetail>
+              ) : null}
+            </MenuSubTrigger>
+            <MenuSubPopup className="max-h-[min(28rem,60vh)]">
+              <MenuRadioGroup
+                value={linked?.id ?? ""}
+                onValueChange={(value) =>
+                  void linkProject({
+                    t3ProjectId: t3Project.id,
+                    t3ProjectTitle: t3Project.title,
+                    linearProjectId: String(value) || null,
+                  })
+                }
+              >
+                {workspace.projects.map((project) => (
+                  <Option key={project.id} value={project.id} color={project.color}>
+                    {project.name}
+                  </Option>
+                ))}
+                <Option value="">{gt`Not linked`}</Option>
+              </MenuRadioGroup>
+            </MenuSubPopup>
+          </MenuSub>
+        ) : null}
+        {workspace && workspace.teams.length > 1 ? (
+          <MenuSub>
+            <MenuSubTrigger>
+              <UsersIcon />
+              {gt`Team for new tasks`}
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              <MenuRadioGroup value={teamId} onValueChange={(value) => setTeam(String(value))}>
+                {workspace.teams.map((item) => (
+                  <Option key={item.id} value={item.id}>
+                    {item.name}
+                  </Option>
+                ))}
+              </MenuRadioGroup>
+            </MenuSubPopup>
+          </MenuSub>
+        ) : null}
+        <MenuSeparator />
+        <MenuItem onClick={() => void load({ force: true })}>
+          <RefreshCwIcon />
+          {gt`Refresh`}
+        </MenuItem>
+        <MenuItem onClick={() => void signOut()}>
+          <LogOutIcon />
+          {gt`Sign out of Linear`}
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 

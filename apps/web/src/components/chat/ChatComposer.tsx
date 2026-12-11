@@ -4899,7 +4899,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
-                <LinearComposerButton hasPrompt={prompt.trim().length > 0} />
+                <LinearComposerButton
+                  hasPrompt={prompt.trim().length > 0}
+                  t3ProjectId={activeProjectId}
+                />
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"

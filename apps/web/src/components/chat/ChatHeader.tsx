@@ -429,7 +429,13 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-      <LinearTasksButton />
+      <LinearTasksButton
+        t3Project={
+          activeProject && !activeProject.isScratch
+            ? { id: activeProject.id, title: activeProjectName ?? activeProject.title }
+            : null
+        }
+      />
     </div>
   );
 });

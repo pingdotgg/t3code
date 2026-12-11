@@ -3,10 +3,13 @@ import { create } from "zustand";
 
 import { ensureLocalApi } from "~/localApi";
 import {
+  addT3ProjectLink,
   createTask,
   fetchMyTasks,
   fetchWorkspace,
+  removeT3ProjectLink,
   setTaskState,
+  type LinearProject,
   type LinearTask,
   type LinearWorkspace,
 } from "./linearApi";
@@ -16,8 +19,26 @@ import {
   signInWithLinear,
   signOutOfLinear,
 } from "./linearAuth";
+import type { TaskFilter, TaskSort } from "./linearTasksView";
 
 const TEAM_STORAGE_KEY = "t3code:linear-tasks:team:v1";
+const VIEW_STORAGE_KEY = "t3code:linear-tasks:view:v1";
+
+interface TaskView {
+  readonly filter: TaskFilter;
+  readonly sort: TaskSort;
+}
+
+function readStoredView(): TaskView {
+  try {
+    const stored = JSON.parse(
+      localStorage.getItem(VIEW_STORAGE_KEY) ?? "null",
+    ) as Partial<TaskView>;
+    return { filter: stored?.filter ?? "this", sort: stored?.sort ?? "updated" };
+  } catch {
+    return { filter: "this", sort: "updated" };
+  }
+}
 /** A list younger than this is shown as is when the panel opens again. */
 const FRESH_MS = 30 * 1000;
 
@@ -28,6 +49,7 @@ interface LinearTasksState {
   readonly workspace: LinearWorkspace | null;
   readonly tasks: ReadonlyArray<LinearTask>;
   readonly teamId: string | null;
+  readonly view: TaskView;
   readonly loading: boolean;
   readonly loadedAt: number;
   readonly error: string | null;
@@ -37,7 +59,19 @@ interface LinearTasksState {
   /** Reloads unless the list is fresh; `force` always reloads. */
   readonly load: (options?: { force?: boolean }) => Promise<void>;
   readonly setTeam: (teamId: string) => void;
-  readonly create: (input: { title: string; description?: string }) => Promise<LinearTask>;
+  readonly setView: (view: Partial<TaskView>) => void;
+  /** Links a T3 Code project to one Linear project, or unlinks it with `linearProjectId: null`. */
+  readonly linkProject: (input: {
+    readonly t3ProjectId: string;
+    readonly t3ProjectTitle: string;
+    readonly linearProjectId: string | null;
+  }) => Promise<void>;
+  /** With a Linear project, the task goes there, in its team when the picked team isn't in it. */
+  readonly create: (input: {
+    title: string;
+    description?: string;
+    project?: LinearProject | null;
+  }) => Promise<LinearTask>;
   readonly complete: (task: LinearTask) => Promise<void>;
   readonly reopen: (task: LinearTask) => Promise<void>;
 }
@@ -89,6 +123,7 @@ export const useLinearTasksStore = create<LinearTasksState>((set, get) => {
     workspace: null,
     tasks: [],
     teamId: localStorage.getItem(TEAM_STORAGE_KEY),
+    view: readStoredView(),
     loading: false,
     loadedAt: 0,
     error: null,
@@ -129,7 +164,7 @@ export const useLinearTasksStore = create<LinearTasksState>((set, get) => {
       set({ loading: true });
       try {
         const [workspace, tasks] = await Promise.all([
-          state.workspace ? Promise.resolve(state.workspace) : fetchWorkspace(),
+          state.workspace && !options?.force ? Promise.resolve(state.workspace) : fetchWorkspace(),
           fetchMyTasks(),
         ]);
         // Without a saved pick, new tasks go to the team the latest task is in.
@@ -149,15 +184,51 @@ export const useLinearTasksStore = create<LinearTasksState>((set, get) => {
       set({ teamId });
     },
 
-    create: async (input) => {
+    setView: (view) => {
+      const next = { ...get().view, ...view };
+      localStorage.setItem(VIEW_STORAGE_KEY, JSON.stringify(next));
+      set({ view: next });
+    },
+
+    linkProject: async ({ t3ProjectId, t3ProjectTitle, linearProjectId }) => {
+      const workspace = get().workspace;
+      if (!workspace) return;
+      // One Linear project per T3 Code project, and one T3 Code project per Linear project.
+      const stale = workspace.projects.filter(
+        (project) =>
+          project.t3Link &&
+          (project.t3Link.projectId === t3ProjectId || project.id === linearProjectId),
+      );
+      try {
+        for (const project of stale) {
+          if (project.t3Link) await removeT3ProjectLink(project.t3Link.linkId);
+        }
+        if (linearProjectId) {
+          await addT3ProjectLink({ linearProjectId, t3ProjectId, t3ProjectTitle });
+        }
+      } catch (error) {
+        handleFailure(error);
+      }
+      await get().load({ force: true });
+    },
+
+    create: async ({ project, ...input }) => {
       let { workspace, teamId } = get();
       if (!workspace) {
         await get().load({ force: true });
         ({ workspace, teamId } = get());
       }
+      if (project && teamId && !project.teamIds.includes(teamId)) {
+        teamId = project.teamIds[0] ?? teamId;
+      }
       if (!workspace || !teamId) throw new Error("Pick a Linear team first.");
       try {
-        const task = await createTask({ ...input, teamId, assigneeId: workspace.viewer.id });
+        const task = await createTask({
+          ...input,
+          teamId,
+          projectId: project?.id,
+          assigneeId: workspace.viewer.id,
+        });
         set((state) => ({ tasks: [task, ...state.tasks], error: null }));
         return task;
       } catch (error) {

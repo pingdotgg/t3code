@@ -8,10 +8,13 @@ import { toastManager } from "~/components/ui/toast";
 import { readActivePrompt, replaceActivePrompt } from "./composerBridge";
 import { LinearIcon, openInLinear } from "./LinearTasksPanel";
 import { splitTaskText, useLinearTasksStore } from "./linearTasksStore";
+import { linearProjectForT3 } from "./linearTasksView";
 
 /** Turns the draft into a Linear task and clears the composer. Shown once Linear is signed in. */
 export const LinearComposerButton = memo(function LinearComposerButton(props: {
   hasPrompt: boolean;
+  /** New tasks go to the Linear project linked to this T3 Code project, if any. */
+  t3ProjectId: string | null;
 }) {
   const gt = useGT();
   const signedIn = useLinearTasksStore((state) => state.status === "signed-in");
@@ -24,7 +27,15 @@ export const LinearComposerButton = memo(function LinearComposerButton(props: {
     if (!prompt.trim() || sending) return;
     setSending(true);
     replaceActivePrompt("");
-    create(splitTaskText(prompt))
+    const store = useLinearTasksStore.getState();
+    store
+      .load()
+      .then(() =>
+        create({
+          ...splitTaskText(prompt),
+          project: linearProjectForT3(useLinearTasksStore.getState().workspace, props.t3ProjectId),
+        }),
+      )
       .then((task) => {
         toastManager.add({
           type: "success",
