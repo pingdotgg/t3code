@@ -1022,7 +1022,8 @@ final class ChatController: UIViewController {
     }
 
     private func updateEmptyState() {
-        if thread != nil, detail == nil, workspace?.shellReady != true {
+        if thread != nil, detail == nil, let workspace, !workspace.shellReady,
+           !workspace.waitingForInitialShell, !workspace.isReconnecting {
             empty.isHidden = false
             empty.text = String(localized: "Reconnect to load messages")
             return
