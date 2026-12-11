@@ -5082,6 +5082,11 @@ const intake = (
       error = admitted.error;
       continue;
     }
+    // apps/web: an image too large to compress is refused before it takes a slot.
+    if (admitted.type === "image" && source.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
+      error = m(msg`'${{ name: source.name }}' is too large to attach, even after compression.`);
+      continue;
+    }
     const { file, type } = admitted;
     pendingSeq += 1;
     const id = options.ids?.[index] ?? `pending-${pendingTag}-${pendingSeq}`;

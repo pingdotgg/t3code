@@ -9,6 +9,7 @@ import {
   type TerminalContextRecord,
   MessageId,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   RuntimeRequestId,
@@ -45,6 +46,7 @@ import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
 import { ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../lib/imageCompression.ts";
 import { permissionItems } from "./composer/ComposerControls.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
 import {
@@ -626,6 +628,42 @@ it("a drawing saved over a draft image takes its chip and uploads again", () => 
     ),
     { upload: "uploading" },
   );
+});
+
+describe("Composer attachment slots", () => {
+  it("an image too large to compress does not take the last slot (#52411)", () => {
+    const held = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
+      type: "file" as const,
+      id: ChatAttachmentId.make(`held-${index}`),
+      name: `held-${index}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+    }));
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .given((model) => ({ ...model, attachments: held }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("notices");
+    s.loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [
+          new File([new Uint8Array(MAX_COMPRESSIBLE_SOURCE_BYTES + 1)], "huge.png", {
+            type: "image/png",
+          }),
+          new File(["notes"], "notes.txt", { type: "text/plain" }),
+        ],
+      }),
+    );
+    assert.deepStrictEqual(
+      s.current.model.pending.map((entry) => entry.file.name),
+      ["notes.txt"],
+    );
+  });
 });
 
 describe("Composer send", () => {
