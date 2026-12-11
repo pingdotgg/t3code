@@ -463,10 +463,8 @@ export function enforce(
           end + n <= words.length &&
           actions.slice(end, end + n).every((a) => a === "keep") &&
           sameWords(words.slice(start, termIdx + 1), words.slice(end, end + n)) &&
-          !(
-            n === 1 &&
-            (["no", "not", "never"].includes(norm(words[start]!)) || !endsTerminal(words[end]!))
-          );
+          endsTerminal(words[end + n - 1]!) &&
+          !(n === 1 && ["no", "not", "never"].includes(norm(words[start]!)));
         if (!exactRepeat) {
           actions.fill("keep", start, termIdx + 1);
           restored += n;

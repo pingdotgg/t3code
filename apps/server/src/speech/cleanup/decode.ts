@@ -259,6 +259,7 @@ function render(
       const after = kept[m + (end - i)];
       const nextAfterSpan = after === undefined ? undefined : items[after]!.core;
       const formatted =
+        !words.some((word) => terms.contains(word)) &&
         actions.slice(i, end).every((action) => action === "keep") &&
         items.slice(i, end - 1).every((item) => !rawPunct(item.core, item.trailingSep))
           ? formatWithContext(kind, words, prevWord, nextAfterSpan)

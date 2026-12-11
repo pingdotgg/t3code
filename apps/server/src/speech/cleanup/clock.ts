@@ -153,6 +153,13 @@ function clockTimes(words: string[]) {
     }
     const next = read[at + 1] ?? "";
     const following = read[at + 2] ?? "";
+    // Either endpoint can have a time lead in "from 1830 until 1840".
+    if (/^[0-9]{4}$/.test(norm(word))) {
+      const startsRange = RANGE_WORDS.includes(norm(next)) && /^[0-9]{4}$/.test(norm(following));
+      const endsRange = RANGE_WORDS.includes(norm(lead)) && /^[0-9]{4}$/.test(norm(beforeLead));
+      if (startsRange && !timeAnchor(read[at + 3] ?? "", read[at + 4] ?? "")) return;
+      if (endsRange && !timeAnchor(next, following)) return;
+    }
     const military = timeContext(beforeLead, lead, next, following)
       ? militaryTime(word, timeAnchor(next, following))
       : undefined;

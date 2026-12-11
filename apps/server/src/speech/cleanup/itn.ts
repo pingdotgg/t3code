@@ -298,14 +298,16 @@ function intWords(words: ReadonlyArray<string>): bigint | undefined {
       last = "ten";
     } else if (word === "hundred") {
       if (last === "hundred") return undefined;
-      if (current === 0n) current = 100n;
+      if (last === undefined || last === "scale") current = 100n;
+      else if (current === 0n) return undefined;
       else if (current < 100n) current *= 100n;
       else return undefined;
       last = "hundred";
     } else {
       const scale = SCALES.get(word);
       if (scale === undefined || last === "scale") return undefined;
-      const product = checked((current > 1n ? current : 1n) * scale);
+      if (current === 0n && last !== undefined) return undefined;
+      const product = checked((last === undefined ? 1n : current) * scale);
       const sum = product === undefined ? undefined : checked(total + product);
       if (sum === undefined) return undefined;
       total = sum;

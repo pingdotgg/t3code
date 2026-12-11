@@ -252,12 +252,12 @@ export async function loadCleanupTagger(
       if (lines.every((line) => splitWhitespace(line).length === 0)) return text;
       const prefix = prefixFor(asr);
       const atomsByLine = lines.map(atomize);
-      const windows = atomsByLine.map((atoms) => encodeLine(modelWords(atoms), prefix));
-      const count = windows.reduce((total, line) => total + line.length, 0);
-      const until = deadline ?? started + warmBudgetMs(count);
-      if (Date.now() >= until) return undefined;
-      const protectedTerms = new ProtectedTerms(terms);
       try {
+        const windows = atomsByLine.map((atoms) => encodeLine(modelWords(atoms), prefix));
+        const count = windows.reduce((total, line) => total + line.length, 0);
+        const until = deadline ?? started + warmBudgetMs(count);
+        if (Date.now() >= until) return undefined;
+        const protectedTerms = new ProtectedTerms(terms);
         const cleaned: string[] = [];
         for (const [index, atoms] of atomsByLine.entries()) {
           if (atoms.items.length === 0) {

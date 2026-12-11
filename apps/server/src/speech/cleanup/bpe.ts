@@ -168,12 +168,13 @@ export function loadBpe(json: string): Bpe {
     prefixId: (token) => added.find((entry) => entry.content === token)?.id,
     overlapping: (words, maxTokens, prefix, overlap) => {
       const room = Math.max(maxTokens - 2 - prefix.length, 1);
-      // Only `room` tokens of an atom are kept, so a far longer atom is cut before the merge
-      // pass, which is quadratic in the atom's length.
-      const limit = room * 8;
-      const encoded = words.map((w) =>
-        word(w.length <= limit ? w : Array.from(w).slice(0, limit).join("")).slice(0, room),
-      );
+      const encoded = words.map((w) => {
+        // Bound the quadratic merge pass without scoring a truncated atom.
+        if (w.length > room * 8) throw new Error("cleanup atom exceeds input limit");
+        const ids = word(w);
+        if (ids.length > room) throw new Error("cleanup atom exceeds token window");
+        return ids;
+      });
       const windows: Window[] = [];
       let start = 0;
       while (start < words.length) {
