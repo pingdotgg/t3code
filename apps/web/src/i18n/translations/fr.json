@@ -3657,7 +3657,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " j"],
   "99176868269d7231": "Plus",
-  "d45dc451f6f567a2": "Organiser",
   "768276567a03861e": "Clore",
   "9d8419ae066f8832": "Réordonner",
   "a0e3354bdf2fe7d5": "Épingler",
@@ -23459,5 +23458,7 @@
         "other": [["shown"], " fils avec une pull request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organiser",
+  "cdba86ce40c29852": "Transférer"
 }
