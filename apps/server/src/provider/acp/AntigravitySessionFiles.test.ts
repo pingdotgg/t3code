@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures write a native session database and inspect links.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures inspect links and timestamps.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";

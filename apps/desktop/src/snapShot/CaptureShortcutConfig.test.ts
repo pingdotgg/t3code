@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Isolated config fixtures, never the user's desktop.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated config fixtures, never the user's desktop.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

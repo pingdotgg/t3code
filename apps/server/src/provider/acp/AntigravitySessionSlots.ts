@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- links and lstat checks keep summary stores isolated without copying auth files.
+// oxlint-disable effecttsgo/node-builtin-import -- links and lstat checks keep summary stores isolated without copying auth files.
 import * as NodeFSP from "node:fs/promises";
 
 import * as Effect from "effect/Effect";
