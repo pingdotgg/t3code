@@ -36,16 +36,19 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; swapKb: number };
+    readonly memoryProperties: Map<string, string>;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
     oomPolicy = true,
     leftovers = false,
     liveOwner = false,
+    memoryLimits = {},
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly memoryLimits?: Readonly<Record<string, string>>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -55,6 +58,14 @@ const withFakeSystemd = <A, E>(
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
     const units = new Map<string, FakeUnit>();
+    const memoryProperties = new Map(
+      Object.entries({
+        MemoryHigh: "infinity",
+        MemoryMax: "infinity",
+        MemorySwapMax: "infinity",
+        ...memoryLimits,
+      }),
+    );
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
@@ -77,6 +88,17 @@ const withFakeSystemd = <A, E>(
           }
           const [, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
+          if (verb === "set-property" && args[3] === "app-t3code-agents.slice") {
+            for (const property of args.slice(4)) {
+              const [key, value] = property.split("=");
+              memoryProperties.set(key!, value!);
+            }
+          }
+          if (verb === "show" && unit === "app-t3code-agents.slice") {
+            return output(
+              Array.from(memoryProperties, ([key, value]) => `${key}=${value}`).join("\n"),
+            );
+          }
           if (verb === "reset-failed") units.delete(unit);
           if (verb !== "show") return output("");
           const state = units.get(unit);
@@ -114,7 +136,7 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, memory }).pipe(
+    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, memoryProperties, memory }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -266,6 +288,46 @@ describe("AgentScope service", () => {
       ),
   );
 
+  it.effect.each([
+    { MemoryHigh: String(7 * GiB), MemoryMax: String(8 * GiB), MemorySwapMax: String(2 * GiB) },
+    { MemoryHigh: String(7 * GiB) },
+    { MemoryMax: String(8 * GiB), MemorySwapMax: "0" },
+  ])("preserves existing memory budgets across startup and RAM changes: %j", (memoryLimits) => {
+    return withFakeSystemd(
+      ({ scope, memoryProperties, memory }) =>
+        Effect.gen(function* () {
+          for (const [key, value] of Object.entries(memoryLimits)) {
+            expect(memoryProperties.get(key)).toBe(value);
+          }
+          memory.total = 22 * GiB;
+          yield* scope.wrap({ command: "agent", args: [], name: "t" });
+          for (const [key, value] of Object.entries(memoryLimits)) {
+            expect(memoryProperties.get(key)).toBe(value);
+          }
+          expect(memoryProperties.get("MemoryHigh")).toBe(
+            memoryLimits.MemoryHigh ?? String(16 * GiB),
+          );
+          expect(memoryProperties.get("MemoryMax")).toBe(
+            memoryLimits.MemoryMax ?? String(18 * GiB),
+          );
+        }),
+      { memoryLimits },
+    );
+  });
+
+  it.effect("preserves a budget changed while the server is running", () => {
+    return withFakeSystemd(({ scope, memoryProperties, memory }) =>
+      Effect.gen(function* () {
+        memoryProperties.set("MemoryHigh", String(7 * GiB));
+        memoryProperties.set("MemoryMax", String(8 * GiB));
+        memory.total = 22 * GiB;
+        yield* scope.wrap({ command: "agent", args: [], name: "t" });
+        expect(memoryProperties.get("MemoryHigh")).toBe(String(7 * GiB));
+        expect(memoryProperties.get("MemoryMax")).toBe(String(8 * GiB));
+      }),
+    );
+  });
+
   it.effect("follows a live memory or swap change at the next launch", () =>
     withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
       Effect.gen(function* () {
@@ -282,6 +344,10 @@ describe("AgentScope service", () => {
 
         // A VM balloon or `pct set --memory` grows RAM while the server keeps running.
         memory.total = 22 * GiB;
+        failingVerbs.add("show");
+        yield* launch;
+        expect(memoryLimits()).toEqual([[`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`]]);
+        failingVerbs.delete("show");
         failingVerbs.add("set-property");
         yield* launch;
         yield* launch;

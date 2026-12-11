@@ -276,24 +276,50 @@ export const make = Effect.gen(function* () {
       );
       let appliedTotal: number | undefined;
       let appliedHasSwap: boolean | undefined;
+      const lastApplied = new Map<string, string>();
+      const externallyManaged = new Set<string>();
       const memoryLimitsLock = yield* Semaphore.make(1);
       const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
           const total = totalMemoryBytes();
           const hasSwap = yield* readHasSwap;
           if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-          const limits = agentSliceMemoryLimits(total, hasSwap);
-          const applied = yield* setProperties(AGENT_SLICE, [
-            `MemoryHigh=${limits.high}`,
-            `MemoryMax=${limits.max}`,
+          const shown = yield* run(systemctl, [
+            "--user",
+            "show",
+            AGENT_SLICE,
+            "--property=MemoryHigh,MemoryMax",
           ]);
-          if (!applied) return;
-          if (appliedTotal !== undefined) {
+          if (shown._tag === "None" || shown.value.code !== 0) return;
+          const current = parseKeyValues(shown.value.stdout);
+          const limits = agentSliceMemoryLimits(total, hasSwap);
+          const defaults = [
+            ["MemoryHigh", String(limits.high)],
+            ["MemoryMax", String(limits.max)],
+          ] as const;
+          const properties: string[] = [];
+          for (const [property, value] of defaults) {
+            const existing = current.get(property);
+            if (existing === undefined || existing === "") return;
+            // Existing limits belong to the administrator or another server. Only
+            // resize defaults this instance applied and nobody has since changed.
+            if (existing !== (lastApplied.get(property) ?? "infinity")) {
+              externallyManaged.add(property);
+            }
+            if (!externallyManaged.has(property)) properties.push(`${property}=${value}`);
+          }
+          if (properties.length > 0) {
+            if (!(yield* setProperties(AGENT_SLICE, properties))) return;
+            for (const [property, value] of defaults) {
+              if (!externallyManaged.has(property)) lastApplied.set(property, value);
+            }
+          }
+          if (appliedTotal !== undefined && properties.length > 0) {
             yield* Effect.logInfo("Agent memory limits follow a memory change", {
               slice: AGENT_SLICE,
               previousTotal: appliedTotal,
               total,
-              ...limits,
+              properties,
             });
           }
           appliedTotal = total;
@@ -304,7 +330,6 @@ export const make = Effect.gen(function* () {
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
         oomPolicy: supportsOomPolicy,
       });
       return {
