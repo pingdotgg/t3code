@@ -14,6 +14,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type { EnvironmentShellStatus } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
@@ -33,6 +34,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
+  );
+  const shellStatusAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<EnvironmentShellStatus>("live"),
   );
   const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
   const catalogValueAtom = Atom.make({
@@ -58,11 +62,13 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     snapshotAtom,
     catalogValueAtom,
     connectionPhaseAtom,
+    shellStatusAtom,
     threadGroupsEnabledAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
       connectionPhaseAtom,
+      shellStatusAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
       threadGroupsEnabledAtom,
     }),
@@ -92,6 +98,61 @@ describe("v2 thread shell lists", () => {
 
     registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), true);
     expect(groups()).toEqual([group, group]);
+  });
+
+  it("lists a moved thread's copy only while its destination cannot list the continuation", () => {
+    const { registry, threads, snapshotAtom, shellStatusAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const copy: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-left-behind"),
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: ThreadId.make("thread-continues"),
+      },
+    };
+    const continuation = { ...v2ThreadShell, id: ThreadId.make("thread-continues") };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [copy] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [continuation],
+    });
+    const expectListed = (ids: ReadonlyArray<string>) => {
+      for (const list of [
+        threads.quietThreadShellsAtom,
+        threads.visibleThreadShellsAtom,
+        threads.navigationThreadShellsAtom,
+      ]) {
+        expect(registry.get(list).map((thread) => thread.id)).toEqual(ids);
+      }
+    };
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      expectListed(["thread-continues"]);
+
+      // Archived or deleted there, the continuation leaves the live destination's list.
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+      expectListed([]);
+      expect(registry.get(threads.threadShellsAtom).map((thread) => thread.id)).toEqual([
+        "thread-left-behind",
+      ]);
+
+      // Offline or unlinked, the destination cannot say, so the copy stays reachable.
+      registry.set(shellStatusAtom(remoteEnvironmentId), "cached");
+      expectListed(["thread-left-behind"]);
+
+      // Back online, the destination's list is authoritative again.
+      registry.set(shellStatusAtom(remoteEnvironmentId), "live");
+      expectListed([]);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
   });
 
   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
@@ -997,7 +1058,8 @@ describe("filterVisibleThreadListThreads", () => {
     ]);
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
 
-    // An archived continuation is not listed, so the copy left behind still is.
+    // Without the destination's live list, an archived continuation is indistinguishable from an
+    // offline one, so the copy left behind stays; display shell lists drop it when it is live.
     const left = {
       ...thread(here, "thread-left"),
       handoff: {
