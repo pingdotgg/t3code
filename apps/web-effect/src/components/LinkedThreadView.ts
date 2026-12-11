@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
+import { ArrowLeft, ArrowUpRight, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -20,7 +21,16 @@ import * as LinkedThreadsApi from "../services/LinkedThreadsApi.ts";
 import * as Environments from "../services/Environments.ts";
 import { AppRoute } from "../routes.ts";
 import { ConnectPrefill, connectEnvironmentRoute } from "./settings/connections/connectPrefill.ts";
-import { Alert, AlertDescription, AlertTitle, Badge, Button, Skeleton } from "../ui/index.ts";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  LucideIcon,
+  Skeleton,
+} from "../ui/index.ts";
+import { closedTooltip, IconButton, OpenTooltip, type Tips } from "./panel/chrome.ts";
 
 export const LinkedThreadViewProps = Schema.Struct({
   /** The environment the thread is read through. */
@@ -34,6 +44,11 @@ export const LinkedThreadViewProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** False in a right panel tab, which already names the thread (apps/web's LinkedThreadPane). */
   header: Schema.optional(Schema.Boolean),
+  /**
+   * A right panel tab's header (apps/web LinkedThreadPane's SubagentPaneHeader): Back to
+   * subagents where the panel offers that tab, Open in main view and Close.
+   */
+  pane: Schema.optional(Schema.Struct({ subagentsTab: Schema.Boolean })),
   /**
    * False while it is not showing (a tab behind another, a closed panel or a hidden thread): the
    * read stops until it shows again (apps/web's `visible`).
@@ -53,6 +68,11 @@ export const LinkedThreadViewMessage = UiSchema.TaggedEnum({
   PressedRetry: {},
   PressedConnect: {},
   PressedEnterCode: {},
+  PressedBackToSubagents: {},
+  PressedOpenInMainView: {},
+  PressedClose: {},
+  RequestedOpenTooltip: { id: Schema.String },
+  RequestedCloseTooltip: { id: Schema.String },
   ToggledRow: { id: Schema.String },
   LoadedTitle: { title: Schema.String },
   /**
@@ -74,6 +94,9 @@ export const LinkedThreadViewEvents = UiSchema.TaggedEnum({
    * whether the user is still on the page pairing started on (apps/web moves nobody who left).
    */
   Connected: { stayed: Schema.Boolean },
+  RequestedBackToSubagents: {},
+  RequestedOpenInMainView: {},
+  RequestedClose: {},
 });
 
 /**
@@ -169,6 +192,7 @@ const LinkedThreadViewBase = Html.component({
     /** The machine Add environment opens for after a "manual" outcome. */
     prefill: Schema.NullOr(ConnectPrefill),
     expanded: Schema.Array(Schema.String),
+    tooltip: OpenTooltip,
   }),
   message: LinkedThreadViewMessage,
   events: LinkedThreadViewEvents,
@@ -200,7 +224,7 @@ const LinkedThreadViewBase = Html.component({
     },
   },
 }).make({
-  init: () => ({ connect: "idle", prefill: null, expanded: [] }),
+  init: () => ({ connect: "idle", prefill: null, expanded: [], tooltip: null }),
   update: {
     PressedRetry: ($) => $.run(RetryLinkedThread.make(threadArgs($.props))),
     PressedConnect: ($) =>
@@ -234,6 +258,11 @@ const LinkedThreadViewBase = Html.component({
             )
           : $.evolve({ connect: outcome, prefill: null }),
     LoadedTitle: ($, { title }) => $.emit(LinkedThreadViewEvents.LoadedTitle({ title })),
+    PressedBackToSubagents: ($) => $.emit(LinkedThreadViewEvents.RequestedBackToSubagents()),
+    PressedOpenInMainView: ($) => $.emit(LinkedThreadViewEvents.RequestedOpenInMainView()),
+    PressedClose: ($) => $.emit(LinkedThreadViewEvents.RequestedClose()),
+    RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
+    RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     ToggledRow: ($, { id }) =>
       $.evolve({
         expanded: (open) => (open.includes(id) ? open.filter((row) => row !== id) : [...open, id]),
@@ -319,17 +348,61 @@ const LinkedThreadViewBase = Html.component({
             : null,
         );
     };
+    const title = model.detail?.title ?? m(msg`Thread on ${{ label }}`);
+    const pane = h.props.pane;
+    const tips: Tips<typeof LinkedThreadViewMessage.Type> = {
+      openId: model.tooltip,
+      onOpen: (id) => LinkedThreadViewMessage.RequestedOpenTooltip({ id }),
+      onClose: (id) => LinkedThreadViewMessage.RequestedCloseTooltip({ id }),
+    };
+    const icon = (node: Parameters<typeof LucideIcon>[1]) =>
+      LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5");
     return h.section.class("flex min-h-0 flex-1 flex-col bg-background text-foreground").children(
+      pane !== undefined &&
+        h.div
+          .class("flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2")
+          .children(
+            pane.subagentsTab &&
+              IconButton(h, tips, {
+                id: "back-to-subagents",
+                label: m(msg("Back to subagents")),
+                size: "icon-xs",
+                variant: "ghost-muted",
+                onPress: LinkedThreadViewMessage.PressedBackToSubagents(),
+                children: icon(ArrowLeft),
+              }),
+            h.h2
+              .class("min-w-0 flex-1 truncate text-xs font-medium text-foreground")
+              .children(title),
+            h.span
+              .class("shrink-0 text-2xs text-muted-foreground")
+              .children(m(msg`on ${{ label }}`)),
+            IconButton(h, tips, {
+              id: "open-in-main-view",
+              label: m(msg("Open in main view")),
+              size: "icon-xs",
+              variant: "ghost-muted",
+              onPress: LinkedThreadViewMessage.PressedOpenInMainView(),
+              children: icon(ArrowUpRight),
+            }),
+            Button(h, {
+              variant: "ghost-muted",
+              size: "icon-xs",
+              onPress: LinkedThreadViewMessage.PressedClose(),
+            })
+              .attr("aria-label", m(msg("Close")))
+              .class("shrink-0")
+              .children(icon(X)),
+          ),
       h.props.header !== false &&
+        pane === undefined &&
         h.header
           .attr("aria-label", m(msg("Thread breadcrumb")))
           .class("flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm")
           .children(
             h.span.class("truncate text-muted-foreground").children(label),
             h.span.class("text-muted-foreground").children("/"),
-            h.h1
-              .class("min-w-0 truncate font-medium")
-              .children(model.detail?.title ?? m(msg`Thread on ${{ label }}`)),
+            h.h1.class("min-w-0 truncate font-medium").children(title),
           ),
       h.div.class("min-h-0 flex-1 overflow-y-auto").children(
         h.div.class("mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-5 py-6").children(

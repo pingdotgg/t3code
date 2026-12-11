@@ -2945,14 +2945,31 @@ export const DiffViewNoDeps = Html.component({
               label: surface.label,
               theme: props.theme,
               header: false,
+              pane: { subagentsTab: offersSubagents(props) },
               visible:
                 props.onScreen !== false && props.open !== false && surface.id === active?.id,
               active: surface.id === active?.id,
             },
-            onEmit: (event) =>
-              event._tag === "LoadedTitle"
-                ? DiffViewMessage.LoadedLinkedThreadTitle({ id: surface.id, title: event.title })
-                : DiffViewMessage.ConnectedLinkedThread({ id: surface.id, stayed: event.stayed }),
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "LoadedTitle":
+                  return DiffViewMessage.LoadedLinkedThreadTitle({
+                    id: surface.id,
+                    title: event.title,
+                  });
+                case "Connected":
+                  return DiffViewMessage.ConnectedLinkedThread({
+                    id: surface.id,
+                    stayed: event.stayed,
+                  });
+                case "RequestedBackToSubagents":
+                  return DiffViewMessage.PressedBackToSubagents();
+                case "RequestedOpenInMainView":
+                  return DiffViewMessage.PressedOpenSideThreadInMain({ id: surface.id });
+                case "RequestedClose":
+                  return DiffViewMessage.PressedCloseTab({ id: surface.id });
+              }
+            },
             fallback: () =>
               h.div
                 .class("flex flex-1 items-center justify-center")

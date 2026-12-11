@@ -106,6 +106,30 @@ describe("LinkedThreadView", () => {
     }),
   );
 
+  it.effect(
+    "a right panel tab's header goes back to the Subagents tab, opens the thread in the main view and closes, as apps/web LinkedThreadPane",
+    () =>
+      Effect.gen(function* () {
+        const { viaLabel: _, ...tab } = props;
+        const s = yield* Story.make(LinkedThreadView, {
+          ...tab,
+          label: "Build box",
+          header: false,
+          pane: { subagentsTab: true },
+        });
+        s.keepPending("names")
+          .keepPending("environments")
+          .keepPending("kept")
+          .keepPending("thread")
+          .send(LinkedThreadViewMessage.PressedBackToSubagents())
+          .emitted(LinkedThreadViewEvents.RequestedBackToSubagents())
+          .send(LinkedThreadViewMessage.PressedOpenInMainView())
+          .emitted(LinkedThreadViewEvents.RequestedOpenInMainView())
+          .send(LinkedThreadViewMessage.PressedClose())
+          .emitted(LinkedThreadViewEvents.RequestedClose());
+      }),
+  );
+
   it.effect("a hidden tab stops reading the thread, and keeps showing what it read", () =>
     Effect.gen(function* () {
       const detail = Object.values(memoryThreads)[0];
