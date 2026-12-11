@@ -3657,7 +3657,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " j"],
   "99176868269d7231": "Plus",
-  "d45dc451f6f567a2": "Organiser",
   "768276567a03861e": "Clore",
   "9d8419ae066f8832": "Réordonner",
   "a0e3354bdf2fe7d5": "Épingler",
@@ -23414,5 +23413,7 @@
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "41c31c6ea26aba37": "Organiser",
+  "cdba86ce40c29852": "Transférer"
 }

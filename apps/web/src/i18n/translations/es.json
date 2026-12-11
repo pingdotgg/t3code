@@ -3628,7 +3628,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
-  "d45dc451f6f567a2": "Organizar",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fijar",
@@ -23307,5 +23306,7 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }

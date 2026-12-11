@@ -179,29 +179,70 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
+function submenuOrSingle(
+  group: { readonly id: string; readonly title: string; readonly image: string },
+  children: readonly MenuAction[],
+): MenuAction[] {
+  return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
+}
+
 // Keeps row menus short on both platforms; on iOS a taller menu scrolls and
 // cancels press-drag-release selection, and on Android it covers the screen.
 export function layoutThreadListV2RowMenuActions(
   input: {
     readonly direct: readonly MenuAction[];
-    readonly reorder: readonly MenuAction[];
     readonly secondary: readonly MenuAction[];
+    readonly organize?: readonly MenuAction[];
+    readonly handOff?: readonly MenuAction[];
+    readonly copy?: readonly MenuAction[];
+    readonly trailing?: readonly MenuAction[];
+    readonly archive?: readonly MenuAction[];
     readonly destructive?: readonly MenuAction[];
   },
   resolve: MessageResolver = m,
 ): MenuAction[] {
+  const archive = input.archive ?? [];
   const moreSubactions: MenuAction[] = [
-    ...(input.reorder.length > 1
+    ...input.secondary,
+    ...submenuOrSingle(
+      {
+        id: "organize-menu",
+        title: resolve(
+          msg({ context: "submenu of thread actions that move or arrange a thread" })`Organize`,
+        ),
+        image: "folder",
+      },
+      input.organize ?? [],
+    ),
+    ...submenuOrSingle(
+      {
+        id: "hand-off-menu",
+        title: resolve(
+          msg({ context: "submenu for moving a thread to another machine or person" })`Hand off`,
+        ),
+        image: "arrow.up.right",
+      },
+      input.handOff ?? [],
+    ),
+    ...submenuOrSingle(
+      {
+        id: "copy-menu",
+        title: resolve(msg({ context: "submenu of things to copy" })`Copy`),
+        image: "doc.on.doc",
+      },
+      input.copy ?? [],
+    ),
+    ...(input.trailing ?? []),
+    ...(archive.length > 0
       ? [
           {
-            id: "arrange-menu",
-            title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
-            image: "arrow.up.arrow.down",
-            subactions: [...input.reorder],
+            id: "archive-section",
+            title: "",
+            displayInline: true,
+            subactions: [...archive],
           },
         ]
-      : input.reorder),
-    ...input.secondary,
+      : []),
   ];
   const destructive = input.destructive ?? [];
   return [

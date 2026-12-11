@@ -1801,7 +1801,7 @@ function threadRowMenu(input: {
         },
       ]
     : [];
-  const overflow: RowMenuAction[] = [
+  const secondaryMeta: RowMenuAction[] = [
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),
@@ -1812,6 +1812,18 @@ function threadRowMenu(input: {
             title: input.regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
             image: "arrow.clockwise",
             disabled: input.regenerating,
+          },
+        ]
+      : []),
+  ];
+  const organizeBase: RowMenuAction[] = [
+    ...(input.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace",
+            title: m(msg("Move to project…")),
+            image: "folder",
+            disabled: !threadRuntimeCanArchive(thread.runtime),
           },
         ]
       : []),
@@ -1834,16 +1846,8 @@ function threadRowMenu(input: {
           },
         ]
       : []),
-    ...(input.canMoveWorkspace
-      ? [
-          {
-            id: "move-workspace",
-            title: m(msg("Move to project…")),
-            image: "folder",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
-          },
-        ]
-      : []),
+  ];
+  const handOff: RowMenuAction[] = [
     ...(input.canContinueElsewhere
       ? [
           {
@@ -1857,6 +1861,8 @@ function threadRowMenu(input: {
     ...(input.canShareWithGuest
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
       : []),
+  ];
+  const copy: RowMenuAction[] = [
     { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },
     { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
   ];
@@ -1865,16 +1871,22 @@ function threadRowMenu(input: {
   if (input.snoozed) {
     return layout({
       direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
-      reorder: [],
-      secondary: [...overflow, ...autoSettle, ARCHIVE],
+      secondary: secondaryMeta,
+      organize: organizeBase,
+      handOff,
+      copy,
+      trailing: autoSettle,
+      archive: [ARCHIVE],
       destructive: [DELETE],
     });
   }
   if (!context.settlementSupported) {
     return layout({
       direct: [ARCHIVE, ...pin, ...quickTail],
-      reorder,
-      secondary: overflow,
+      secondary: secondaryMeta,
+      organize: [...organizeBase, ...reorder],
+      handOff,
+      copy,
       destructive: [DELETE],
     });
   }
@@ -1889,8 +1901,15 @@ function threadRowMenu(input: {
         ...pin,
         ...quickTail,
       ],
-      reorder: reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
-      secondary: [...overflow, ...autoSettle, ARCHIVE],
+      secondary: secondaryMeta,
+      organize: [
+        ...organizeBase,
+        ...reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
+      ],
+      handOff,
+      copy,
+      trailing: autoSettle,
+      archive: [ARCHIVE],
       destructive: [DELETE],
     });
   }
@@ -1914,8 +1933,12 @@ function threadRowMenu(input: {
       ...pin,
       ...quickTail,
     ],
-    reorder,
-    secondary: [...overflow, ...autoSettle, ARCHIVE],
+    secondary: secondaryMeta,
+    organize: [...organizeBase, ...reorder],
+    handOff,
+    copy,
+    trailing: autoSettle,
+    archive: [ARCHIVE],
     destructive: [DELETE],
   });
   // The snooze submenu lists the same choices as the swipe's.

@@ -72,19 +72,21 @@ describe("layoutThreadListV2RowMenuActions", () => {
   const leafIds = (items: readonly MenuAction[]): string[] =>
     items.flatMap((item) => (item.subactions ? leafIds(item.subactions) : [item.id!]));
 
-  it("keeps primary actions and Delete at root while nesting secondary actions under More", () => {
+  it("keeps primary actions and Delete at root while grouping secondary actions inside More", () => {
     const full = {
       direct: actions("settle", "snooze", "unpin", "select", "rename"),
-      reorder: actions("arrange", "move-up", "move-down"),
-      secondary: actions(
-        "mark-unread",
-        "regenerate-title",
-        "new-thread-on-branch",
+      secondary: actions("mark-unread", "regenerate-title"),
+      organize: actions(
         "move-workspace",
-        "copy-thread",
-        "copy-thread-id",
-        "archive",
+        "new-thread-on-branch",
+        "arrange",
+        "move-up",
+        "move-down",
       ),
+      handOff: actions("continue-elsewhere", "share-guest"),
+      copy: actions("copy-thread", "copy-thread-id"),
+      trailing: actions("auto-settle"),
+      archive: actions("archive"),
       destructive: actions("delete"),
     };
     const laidOut = layoutThreadListV2RowMenuActions(full);
@@ -98,35 +100,55 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "more",
       "destructive-section",
     ]);
-    expect(laidOut.at(-2)?.subactions?.map((action) => action.id)).toEqual([
-      "arrange-menu",
+    const more = laidOut.find((action) => action.id === "more");
+    expect(more?.subactions?.map((action) => action.id)).toEqual([
       "mark-unread",
       "regenerate-title",
-      "new-thread-on-branch",
-      "move-workspace",
-      "copy-thread",
-      "copy-thread-id",
-      "archive",
+      "organize-menu",
+      "hand-off-menu",
+      "copy-menu",
+      "auto-settle",
+      "archive-section",
     ]);
     expect(laidOut.at(-1)?.displayInline).toBe(true);
     expect(laidOut.at(-1)?.subactions?.map((action) => action.id)).toEqual(["delete"]);
     expect(leafIds(laidOut).toSorted()).toEqual(
-      [...full.direct, ...full.reorder, ...full.secondary, ...full.destructive]
+      [
+        ...full.direct,
+        ...full.secondary,
+        ...full.organize,
+        ...full.handOff,
+        ...full.copy,
+        ...full.trailing,
+        ...full.archive,
+        ...full.destructive,
+      ]
         .map((action) => action.id!)
         .toSorted(),
     );
 
-    // Slim rows only offer "Arrange threads…", which needs no submenu of its own.
-    const slim = layoutThreadListV2RowMenuActions({
+    // A group with one entry shows that entry directly instead of a one-item submenu.
+    const singleChild = layoutThreadListV2RowMenuActions({
       ...full,
-      reorder: actions("arrange"),
+      organize: actions("arrange"),
+      handOff: actions("continue-elsewhere"),
+      copy: actions("copy-thread"),
     });
-    expect(slim.find((action) => action.id === "more")?.subactions?.[0]?.id).toBe("arrange");
+    expect(
+      singleChild.find((action) => action.id === "more")?.subactions?.map((a) => a.id),
+    ).toEqual([
+      "mark-unread",
+      "regenerate-title",
+      "arrange",
+      "continue-elsewhere",
+      "copy-thread",
+      "auto-settle",
+      "archive-section",
+    ]);
 
-    // Empty secondary and reorder omit the More submenu.
+    // Empty secondary groups omit the More submenu.
     const minimal = layoutThreadListV2RowMenuActions({
       direct: actions("settle"),
-      reorder: [],
       secondary: [],
       destructive: actions("delete"),
     });

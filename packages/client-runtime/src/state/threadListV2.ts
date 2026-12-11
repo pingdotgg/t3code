@@ -199,29 +199,60 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
+function submenuOrSingle<A extends ThreadListMenuAction>(
+  group: { readonly id: string; readonly title: string; readonly image: string },
+  children: readonly A[],
+): ThreadListMenuGroup<A>[] {
+  return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
+}
+
 // Keeps row menus short on both platforms; on iOS a taller menu scrolls and
 // cancels press-drag-release selection, and on Android it covers the screen.
 export function layoutThreadListV2RowMenuActions<A extends ThreadListMenuAction>(
   input: {
     readonly direct: readonly A[];
-    readonly reorder: readonly A[];
     readonly secondary: readonly A[];
+    readonly organize?: readonly A[];
+    readonly handOff?: readonly A[];
+    readonly copy?: readonly A[];
+    readonly trailing?: readonly A[];
+    readonly archive?: readonly A[];
     readonly destructive?: readonly A[];
   },
   resolve: M = mFallback,
 ): ThreadListMenuGroup<A>[] {
   const moreSubactions: ThreadListMenuGroup<A>[] = [
-    ...(input.reorder.length > 1
-      ? [
-          {
-            id: "arrange-menu",
-            title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
-            image: "arrow.up.arrow.down",
-            subactions: [...input.reorder],
-          },
-        ]
-      : input.reorder),
     ...input.secondary,
+    ...submenuOrSingle(
+      {
+        id: "organize-menu",
+        title: resolve(
+          msg({ context: "submenu of thread actions that move or arrange a thread" })`Organize`,
+        ),
+        image: "folder",
+      },
+      input.organize ?? [],
+    ),
+    ...submenuOrSingle(
+      {
+        id: "hand-off-menu",
+        title: resolve(
+          msg({ context: "submenu for moving a thread to another machine or person" })`Hand off`,
+        ),
+        image: "arrow.up.right",
+      },
+      input.handOff ?? [],
+    ),
+    ...submenuOrSingle(
+      {
+        id: "copy-menu",
+        title: resolve(msg({ context: "submenu of things to copy" })`Copy`),
+        image: "doc.on.doc",
+      },
+      input.copy ?? [],
+    ),
+    ...(input.trailing ?? []),
+    ...(input.archive ?? []),
   ];
   return [
     ...input.direct,

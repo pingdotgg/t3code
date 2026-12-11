@@ -27,7 +27,8 @@ function MenuIcon(props: {
   readonly destructive?: boolean;
   readonly disabled?: boolean;
 }) {
-  const { iconSize } = useAndroidControlSizing();
+  const { scale } = useAndroidControlSizing();
+  const iconSize = Math.round(20 * scale);
   return (
     <RNHostView matchContents modifiers={[size(iconSize, iconSize)]}>
       <Pressable
@@ -178,16 +179,19 @@ export function MenuPopupItems(
   return (
     <>
       {props.parent ? (
-        <DropdownMenuItem onClick={props.onBack} modifiers={itemModifiers}>
-          <DropdownMenuItem.LeadingIcon>
-            <MenuIcon name="arrow.left" onPress={props.onBack} />
-          </DropdownMenuItem.LeadingIcon>
-          <DropdownMenuItem.Text>
-            <Text color={foreground} style={{ typography: "bodyLarge", ...body }}>
-              {props.parent.title}
-            </Text>
-          </DropdownMenuItem.Text>
-        </DropdownMenuItem>
+        <>
+          <DropdownMenuItem onClick={props.onBack} modifiers={itemModifiers}>
+            <DropdownMenuItem.LeadingIcon>
+              <MenuIcon name="arrow.left" onPress={props.onBack} />
+            </DropdownMenuItem.LeadingIcon>
+            <DropdownMenuItem.Text>
+              <Text color={foreground} style={{ typography: "bodyLarge", ...body }}>
+                {props.parent.title}
+              </Text>
+            </DropdownMenuItem.Text>
+          </DropdownMenuItem>
+          <HorizontalDivider color={colors["--color-border"]} />
+        </>
       ) : props.title ? (
         <Text
           color={muted}
