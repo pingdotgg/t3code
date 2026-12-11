@@ -218,12 +218,17 @@ export const TrackHighlightedDescription = Mount.makeStream(
           if (!hovered) row?.scrollIntoView({ block: "nearest" });
           // Keeping the highlighted row in view must not close the tooltip it just opened.
           const highlightScrollTop = list?.scrollTop ?? null;
-          Queue.offerUnsafe(
-            queue,
-            DescriptionMessage.MeasuredDescription({
-              truncated: node.scrollWidth > node.clientWidth,
-            }),
-          );
+          const measure = () =>
+            Queue.offerUnsafe(
+              queue,
+              DescriptionMessage.MeasuredDescription({
+                truncated: node.scrollWidth > node.clientWidth,
+              }),
+            );
+          measure();
+          // The composer resizing can cut the description off, or show it whole again.
+          const resize = new ResizeObserver(measure);
+          resize.observe(node);
           const dismiss = () => Queue.offerUnsafe(queue, DescriptionMessage.DismissedDescription());
           const restore = () => Queue.offerUnsafe(queue, DescriptionMessage.RestoredDescription());
           // Results that arrive after focus left the prompt and the menu open no tooltip.
@@ -250,6 +255,7 @@ export const TrackHighlightedDescription = Mount.makeStream(
           row?.addEventListener("mouseenter", restore);
           row?.addEventListener("mouseleave", dismiss);
           return () => {
+            resize.disconnect();
             observer.disconnect();
             list?.removeEventListener("scroll", onScroll);
             row?.removeEventListener("mouseenter", restore);
