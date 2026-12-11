@@ -122,6 +122,7 @@ import {
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
+  useSidebarRowThreadKey,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
@@ -456,13 +457,14 @@ function ChatsContent() {
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
-  const selectedThreadKey =
+  const openSplitThreadKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Thread" &&
     typeof selectedSplitDetail.params.environmentId === "string" &&
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
+  const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const searching = searchQuery !== "";

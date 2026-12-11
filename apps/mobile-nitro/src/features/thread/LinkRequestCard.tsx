@@ -3,6 +3,11 @@ import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
   linkDestination,
+  type LinkPairing,
+  type LinkPairingInput,
+  linkPairing,
+  staleLinkChoices,
+  linkPairingNotice,
   linkRequestAnswerInput,
   linkRequestDefaultAccess,
   linkRequestDisplay,
@@ -39,14 +44,18 @@ import {
   useLinkableMachines,
 } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, useEnvironmentScope } from "../../state/server.ts";
+import {
+  environmentSession,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
+import { MACHINE_SYMBOLS, reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
 import {
   Card,
   RequestError,
@@ -283,9 +292,12 @@ function LinkRequestSheet(props: {
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
-  // A credential: kept out of state, so only whether one is typed re-renders.
-  const pairingCode = useRef("");
-  const [hasCode, setHasCode] = useState(false);
+  // A credential: kept out of state, so only whether one is typed re-renders. It stays with
+  // the target it was pasted for, so it never goes to another machine or address.
+  const pairingCode = useRef({ key: "", code: "" });
+  const [codedFor, setCodedFor] = useState<string | null>(null);
+  // The target the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -300,23 +312,41 @@ function LinkRequestSheet(props: {
         ? null
         : linkDestination(item.url);
   const targetId = target.kind === "machine" ? target.environmentId : null;
-  const connected = useAtomValue(
+  const prepared = useAtomValue(
     targetId === null
       ? NO_PREPARED_CONNECTION
       : environmentSession.preparedConnectionValueAtom(targetId),
   );
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
+  const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
-  // This phone mints a code there when it is connected with a session that may create pairing
-  // links, and only for its own addresses: anything can answer as that machine at one typed in,
-  // so that one gets a code the user fetched.
-  const canMint =
-    targetId !== null &&
-    !needsAddress &&
-    Option.isSome(connected) &&
-    mayMint &&
-    !mintFailed.has(targetId);
+  const machine = machines.find((candidate) => candidate.environmentId === targetId);
+  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  // The code field remounts empty for another target, so a code typed for an earlier one is
+  // dropped during render rather than counted again when the user comes back to it.
+  if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);
+  const hasCode = codedFor === targetKey;
+  const failedHere = targetId !== null && mintFailed.has(targetId);
+  const pairingInput = {
+    machine,
+    needsAddress,
+    prepared: Option.isSome(prepared),
+    access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
+    mintFailed: failedHere,
+    pasted: hasCode,
+    pasteChosen: manualFor === targetKey,
+  } satisfies LinkPairingInput;
+  const pairing = linkPairing(pairingInput);
+  // Dropped during render, keyed off the machine's own state rather than the form shown.
+  const stale = staleLinkChoices(pairingInput);
+  if (stale.mintFailed) {
+    setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
+    setError(null);
+  }
+  if (stale.pasteChosen) setManualFor(null);
+  const canMint = pairing.kind === "mint";
+  const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   const useExisting = target.kind === "machine" && target.linked;
   const ready =
     target.kind !== "none" &&
@@ -330,7 +360,7 @@ function LinkRequestSheet(props: {
         environmentId: target.environmentId,
       });
     }
-    let code = pairingCode.current;
+    let code = pairingCode.current.key === targetKey ? pairingCode.current.code : "";
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
       if (Result.isFailure(minted)) {
@@ -368,7 +398,7 @@ function LinkRequestSheet(props: {
     setBusy(false);
     if (result === null) return;
     if (result._tag === "Success") {
-      pairingCode.current = "";
+      pairingCode.current = { key: "", code: "" };
       props.onClose();
     } else if (!isAtomCommandInterrupted(result)) {
       setError(linkRequestFailureMessage(squashAtomCommandFailure(result), mNow));
@@ -478,16 +508,30 @@ function LinkRequestSheet(props: {
         </Text>
       ) : target.kind === "none" ? null : (
         <>
-          {canMint ? null : (
+          {canMint ? null : waiting !== null && machine !== undefined ? (
+            <LinkPairingWait
+              machine={machine}
+              pairing={waiting}
+              disabled={busy}
+              onUseCode={() => setManualFor(targetKey)}
+            />
+          ) : (
             <View layout={{ gap: 8 }}>
               <RequestField
+                // A new target starts with an empty field, as its code starts empty.
+                key={targetKey}
                 placeholder={m(msg("Paste the code"))}
                 editable={!busy}
                 onChange={(text) => {
-                  pairingCode.current = text;
-                  setHasCode(text.trim().length > 0);
+                  pairingCode.current = { key: targetKey, code: text };
+                  setCodedFor(text.trim().length > 0 ? targetKey : null);
                 }}
               />
+              {pairing.kind === "manual" && pairing.denied ? (
+                <RequestNote>
+                  {m(msg`Your session on ${{ targetName }} cannot create pairing codes.`)}
+                </RequestNote>
+              ) : null}
               <RequestNote>
                 {targetName === null
                   ? m(
@@ -546,6 +590,69 @@ function LinkRequestSheet(props: {
         />
       </View>
     </ScrollPage>
+  );
+}
+
+/**
+ * Shown in place of the pairing code field while this phone cannot create the code on a saved
+ * machine yet. Reconnect uses the same action as the machine's own connection controls.
+ */
+function LinkPairingWait(props: {
+  readonly machine: LinkableMachine;
+  readonly pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>;
+  readonly disabled: boolean;
+  readonly onUseCode: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const notice = linkPairingNotice(props.pairing, props.machine, m);
+  const disabledTarget =
+    props.pairing.kind === "unavailable" && props.pairing.reason === "disabled";
+  const warn = props.pairing.kind === "unavailable";
+  return (
+    <View layout={{ gap: 8 }}>
+      <View
+        layout={{ gap: 4, padding: 12, borderWidth: 1 }}
+        style={{
+          ...(warn ? { background: theme.warningBackground } : {}),
+          borderColor: warn ? theme.warningBorder : theme.border,
+          cornerRadius: 12,
+        }}
+      >
+        <Text
+          fontSize={14}
+          fontWeight="bold"
+          color={warn ? theme.warningForeground : theme.foreground}
+        >
+          {notice.title}
+        </Text>
+        {notice.detail === null ? null : (
+          <Text fontSize={12} lineHeight={17} color={warn ? theme.warningForeground : theme.muted}>
+            {notice.detail}
+          </Text>
+        )}
+      </View>
+      {notice.reconnect ? (
+        <Button
+          label={
+            disabledTarget
+              ? m(msg({ context: "switch an environment on" })`Turn on`)
+              : m(msg("Reconnect"))
+          }
+          tone="secondary"
+          fullWidth
+          disabled={props.disabled}
+          onPress={() => reconnectEnvironment(props.machine.environmentId)}
+        />
+      ) : null}
+      <Button
+        label={m(msg("Use a pairing code instead"))}
+        tone="text"
+        fullWidth
+        disabled={props.disabled}
+        onPress={props.onUseCode}
+      />
+    </View>
   );
 }
 
