@@ -87,6 +87,30 @@ const decodeAuthFileApiKey = Schema.decodeUnknownOption(
 );
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
+
+export interface CodexAccount {
+  readonly key: string;
+  readonly workspaceId: string | undefined;
+}
+
+// The workspace comes from the usage probe, which can fail on its own, so a missing one is
+// unknown rather than different.
+export function codexAccountChanged(previous: CodexAccount, current: CodexAccount): boolean {
+  return (
+    previous.key !== current.key ||
+    (previous.workspaceId !== undefined &&
+      current.workspaceId !== undefined &&
+      previous.workspaceId !== current.workspaceId)
+  );
+}
+
+export function confirmCodexAccount(
+  previous: CodexAccount | null | undefined,
+  current: CodexAccount | null,
+): CodexAccount | null {
+  if (!current || current.workspaceId !== undefined || !previous) return current;
+  return previous.key === current.key ? { ...current, workspaceId: previous.workspaceId } : current;
+}
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 
 function codexStandaloneHome(commandPath: string): string | null {
@@ -511,7 +535,7 @@ export const CodexDriver: ProviderDriver<
       if (provider.auth.status === "unknown") return undefined;
       if (provider.auth.status !== "authenticated") return null;
       const { type, email, workspaceId } = provider.auth;
-      return [type, email, workspaceId, yield* apiKeyDigest].join("|");
+      return { key: [type, email, yield* apiKeyDigest].join("|"), workspaceId };
     });
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
@@ -527,15 +551,15 @@ export const CodexDriver: ProviderDriver<
       );
       // Running sessions keep the account they started with, so a different account restarts
       // them. Every check counts, whichever refresh ran it.
-      let confirmedAccount: string | null | undefined;
+      let confirmedAccount: CodexAccount | null | undefined;
       yield* Stream.concat(Stream.fromEffect(snapshot.getSnapshot), snapshot.streamChanges).pipe(
         Stream.runForEach((provider) =>
           Effect.gen(function* () {
             const account = yield* accountOf(provider);
             if (account === undefined) return;
             const previous = confirmedAccount;
-            confirmedAccount = account;
-            if (typeof previous === "string" && previous !== account) {
+            confirmedAccount = confirmCodexAccount(previous, account);
+            if (previous && account && codexAccountChanged(previous, account)) {
               yield* auth.reportExternalChange!;
             }
           }),
