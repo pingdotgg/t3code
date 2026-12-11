@@ -132,6 +132,7 @@ import {
   ChatAttachmentId,
   PersistChatAttachmentsError,
   RpcClientId,
+  RunId,
   EnvironmentAuthorizationError,
   ThreadId,
   type TerminalMetadataStreamEvent,
@@ -2096,6 +2097,32 @@ export const layerWsRpc = (
           Effect.orDie,
           Effect.map((id) => CommandId.make(`server:${tag}:${id}`)),
         );
+      // An edit hold lasts only while the socket that set it is open: a client that reloads, quits
+      // or loses its connection mid-edit must not leave the queue waiting.
+      const editHolds = yield* Ref.make(new Map<RunId, ThreadId>());
+      yield* Effect.addFinalizer(() =>
+        Ref.get(editHolds).pipe(
+          Effect.flatMap((holds) =>
+            Effect.forEach(
+              holds,
+              ([runId, threadId]) =>
+                serverCommandId("release-edit-hold").pipe(
+                  Effect.flatMap((commandId) =>
+                    orchestrationEngine.dispatch({
+                      type: "queued-run.edit-hold",
+                      commandId,
+                      threadId,
+                      runId,
+                      held: false,
+                    }),
+                  ),
+                  Effect.ignore,
+                ),
+              { discard: true },
+            ),
+          ),
+        ),
+      );
       const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
         reference.host !== undefined && reference.repository.includes("/")
           ? Effect.succeed(pullRequestSyncKey(reference))
@@ -2730,6 +2757,16 @@ export const layerWsRpc = (
                 .pipe(
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                  ),
+                  Effect.tap(() =>
+                    command.type === "queued-run.edit-hold"
+                      ? Ref.update(editHolds, (holds) => {
+                          const next = new Map(holds);
+                          if (command.held) next.set(command.runId, command.threadId);
+                          else next.delete(command.runId);
+                          return next;
+                        })
+                      : Effect.void,
                   ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {

@@ -160,6 +160,7 @@ export function QueuedRunsControl({
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
+      editHeld: run.editHeld === true,
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -182,6 +183,7 @@ export function QueuedRunsControl({
       messageId: null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
+      editHeld: false,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -387,6 +389,12 @@ export function QueuedRunsControl({
                   <span className="flex items-center gap-1 px-1">
                     <Clock3Icon aria-hidden className="size-3" />
                     <T>Saving</T>
+                  </span>
+                ) : null}
+                {/* Held by an edit open on another client. */}
+                {item.editHeld && !isEditing ? (
+                  <span className="px-1">
+                    <T>Held for editing</T>
                   </span>
                 ) : null}
                 {isEditing ? (

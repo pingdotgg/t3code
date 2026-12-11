@@ -1177,6 +1177,150 @@ it.effect.each(
   }),
 );
 
+it.effect.each(["cancel", "save as a command", "save too long, then fix"] as const)(
+  "delivers deferred steers held behind an edit in order once the edit ends (%s)",
+  (ending) =>
+    Effect.gen(function* () {
+      const { steered, layer, startFirstTurn, events } = yield* nextTurnSelectionHarness(
+        `deferred-steer-edit-hold-${ending}`,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = yield* startFirstTurn;
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const run = before.runs[0]!;
+        const turn = before.providerTurns[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("held-steer:setup-turn"),
+              type: "provider-turn.updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...turn, status: "pending" },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("held-steer:queue"),
+          threadId,
+          messageId: MessageId.make("message:held-steer"),
+          text: "held steer",
+          attachments: [],
+          deliveryIntent: "steer",
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.userMessageId === MessageId.make("message:held-steer"),
+        )!;
+        assert.equal(queued.steerWhenReadyRunId, run.id);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("held-steer:queue-later"),
+          threadId,
+          messageId: MessageId.make("message:later-steer"),
+          text: "later steer",
+          attachments: [],
+          deliveryIntent: "steer",
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.userMessageId === MessageId.make("message:later-steer"),
+        )!;
+        for (const held of [queued, later]) {
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit-hold",
+            commandId: CommandId.make(`held-steer:hold:${held.id}`),
+            threadId,
+            runId: held.id,
+            held: true,
+          });
+        }
+        // The turn starts while both steers are held, so neither joins it yet.
+        const turnRunning = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(events, { type: "provider_turn.updated", driver, providerTurn: turn });
+        yield* Fiber.join(turnRunning);
+        assert.deepEqual(steered, []);
+
+        // The later steer waits behind the earlier one that is still being edited.
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit-hold",
+          commandId: CommandId.make("held-steer:release-later"),
+          threadId,
+          runId: later.id,
+          held: false,
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.deepEqual(steered, []);
+
+        if (ending === "cancel") {
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit-hold",
+            commandId: CommandId.make("held-steer:release"),
+            threadId,
+            runId: queued.id,
+            held: false,
+          });
+        } else if (ending === "save as a command") {
+          // A command does not steer, so saving one drops its target; the steer behind it joins.
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("held-steer:save-command"),
+            threadId,
+            runId: queued.id,
+            text: "/review",
+          });
+        } else {
+          // The turn refuses the long text, so the steer stays queued until an edit fixes it.
+          for (const [key, text] of [
+            ["too-long", "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1)],
+            ["fixed", "fixed steer"],
+          ] as const) {
+            yield* orchestrator.dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make(`held-steer:save-${key}`),
+              threadId,
+              runId: queued.id,
+              text,
+            });
+          }
+        }
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const edited = after.runs.find((candidate) => candidate.id === queued.id);
+        if (ending === "cancel") {
+          assert.deepEqual(steered, ["held steer", "later steer"]);
+          assert.equal(edited?.status, "cancelled");
+          assert.equal(
+            after.messages.find((message) => message.id === queued.userMessageId)?.runId,
+            run.id,
+          );
+        } else if (ending === "save as a command") {
+          assert.deepEqual(steered, ["later steer"]);
+          assert.equal(edited?.status, "queued");
+          assert.isUndefined(edited?.steerWhenReadyRunId);
+        } else {
+          assert.deepEqual(steered, ["later steer", "fixed steer"]);
+          assert.equal(edited?.status, "cancelled");
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("force sends multiple queued messages and can force send a requeued message again", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(

@@ -8336,32 +8336,45 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.equal(shell.latestRunId, "run:clock:newer");
       }
 
-      yield* projectionStore.apply({
-        id: EventId.make("event:clock:newer:held"),
-        type: "run.updated",
-        threadId,
-        occurredAt: later,
-        payload: {
-          ...run,
-          id: RunId.make("run:clock:newer"),
-          ordinal: 2,
-          status: "queued",
-          queueHeld: true,
-          requestedAt: later,
-          startedAt: null,
-          completedAt: null,
-        },
-      });
-      const heldProjection = yield* projectionStore.getThreadProjection(threadId);
-      const heldSqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
-        (row) => row.id === threadId,
-      )!;
-      for (const heldShell of [
-        heldSqlShell,
-        ProjectionStore.threadShellFromProjection(heldProjection),
-      ]) {
-        assert.equal(heldShell.latestRunId, runId);
-        assert.equal(heldShell.status, "completed");
+      const queuedLater = {
+        ...run,
+        status: "queued" as const,
+        requestedAt: later,
+        startedAt: null,
+        completedAt: null,
+      };
+      const newer = { ...queuedLater, id: RunId.make("run:clock:newer"), ordinal: 2 };
+      // The queue waits at a message held for editing, so the message behind it presents no work.
+      for (const [hold, payloads] of [
+        ["held", [{ ...newer, queueHeld: true }]],
+        [
+          "edit-held",
+          [
+            { ...newer, editHeld: true },
+            { ...queuedLater, id: RunId.make("run:clock:behind-edit"), ordinal: 3 },
+          ],
+        ],
+      ] as const) {
+        for (const payload of payloads) {
+          yield* projectionStore.apply({
+            id: EventId.make(`event:clock:${payload.id}:${hold}`),
+            type: "run.updated",
+            threadId,
+            occurredAt: later,
+            payload,
+          });
+        }
+        const heldProjection = yield* projectionStore.getThreadProjection(threadId);
+        const heldSqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
+          (row) => row.id === threadId,
+        )!;
+        for (const heldShell of [
+          heldSqlShell,
+          ProjectionStore.threadShellFromProjection(heldProjection),
+        ]) {
+          assert.equal(heldShell.latestRunId, runId);
+          assert.equal(heldShell.status, "completed");
+        }
       }
 
       yield* projectionStore.apply({

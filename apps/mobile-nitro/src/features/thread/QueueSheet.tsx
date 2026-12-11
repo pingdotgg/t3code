@@ -106,7 +106,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ),
         ],
       );
-      beginQueuedRunEdit(target, {
+      const begun = await beginQueuedRunEdit(target, {
         runId,
         messageId: entry.messageId,
         originalText,
@@ -116,6 +116,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
+      if (!begun) return;
       loadComposerDraft(target, originalText);
       uikit().dismissSheet();
       return;
@@ -231,6 +232,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   <Text fontSize={11} color={theme.primary}>
                     {m(
                       msg({ context: "status badge on the queued message being edited" })`Editing`,
+                    ).toLocaleUpperCase()}
+                  </Text>
+                ) : run.editHeld === true ? (
+                  <Text fontSize={11} color={theme.muted}>
+                    {m(
+                      msg({
+                        context: "status badge on a queued message another edit holds back",
+                      })`Held for editing`,
                     ).toLocaleUpperCase()}
                   </Text>
                 ) : null}

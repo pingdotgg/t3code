@@ -467,6 +467,8 @@ export interface OrchestratorV2DispatchResult {
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
+  /** Releases edit holds left by a server that stopped while a client was editing. */
+  readonly releaseEditHolds: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
     options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
@@ -774,6 +776,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queue.resume":
     case "queued-run.reorder":
     case "queued-run.cancel":
+    case "queued-run.edit-hold":
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
@@ -1156,10 +1159,28 @@ function worktreeSetupPending(
   );
 }
 
+/** Steers parked for a run, in queue order up to the first one held for editing. */
+function deliverableSteers(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  targetRunId: RunId,
+): ReadonlyArray<OrchestrationV2Run> {
+  const parked = runs
+    .filter((queued) => queued.status === "queued" && queued.steerWhenReadyRunId === targetRunId)
+    .toSorted(
+      (left, right) =>
+        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+    );
+  // Like the queue, steers behind a message being edited wait for it.
+  const held = parked.findIndex((queued) => queued.editHeld === true);
+  return held === -1 ? parked : parked.slice(0, held);
+}
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
-  return queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
+  const next = queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
+  // A message being edited keeps its place: nothing behind it may start first.
+  return next?.editHeld === true ? undefined : next;
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
@@ -13312,14 +13333,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not active.`,
       });
     }
-    const queuedRun = projection.runs.find((candidate) => candidate.id === command.queuedRunId);
-    if (queuedRun === undefined || queuedRun.status !== "queued") {
+    const storedQueuedRun = projection.runs.find(
+      (candidate) => candidate.id === command.queuedRunId,
+    );
+    if (storedQueuedRun === undefined || storedQueuedRun.status !== "queued") {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: `Queued run ${command.queuedRunId} is not queued.`,
       });
     }
+    // Send now releases a hold for editing, so the run never stays held after it.
+    const { editHeld: _editHeld, ...queuedRun } = storedQueuedRun;
     const queuedRootNode =
       queuedRun.rootNodeId === null
         ? undefined
@@ -13450,7 +13475,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
         )?.id === queuedRun.id;
-      if (!stops && alreadyFirst) {
+      if (!stops && alreadyFirst && storedQueuedRun.editHeld !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -13796,6 +13821,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const dispatchQueuedRunEditHold = Effect.fn("Orchestrator.dispatchQueuedRunEditHold")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit-hold" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const queuedRun = runs.find((candidate) => candidate.id === command.runId);
+    if (queuedRun === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} is not queued.`,
+      });
+    }
+    if ((queuedRun.editHeld === true) === command.held) return;
+    const { editHeld: _, ...released } = queuedRun;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "run.updated",
+      threadId: command.threadId,
+      runId: queuedRun.id,
+      ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
+      providerInstanceId: queuedRun.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: command.held ? { ...queuedRun, editHeld: true } : released,
+    });
+  });
+
   const dispatchQueuedRunEdit = Effect.fn("Orchestrator.dispatchQueuedRunEdit")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -13874,10 +13930,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    // Saving ends the edit, so it releases the edit's hold.
+    const { editHeld: _editHeld, ...releasedRun } = queuedRun;
     let updatedRun =
       command.modelSelection === undefined
-        ? queuedRun
-        : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+        ? queuedRun.editHeld === undefined
+          ? queuedRun
+          : releasedRun
+        : { ...releasedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({
@@ -18153,6 +18213,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "queued-run.cancel":
         yield* dispatchQueuedRunCancel(command, events);
         break;
+      case "queued-run.edit-hold":
+        yield* dispatchQueuedRunEditHold(command, events);
+        break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
         break;
@@ -18287,6 +18350,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       replayed: true,
     } satisfies OrchestratorV2DispatchResult;
   });
+
+  // Steers that a hold for editing kept out at their target's start join it once the hold ends.
+  // Every running turn is checked: an edit can turn the released steer into a command, which
+  // drops its target but no longer blocks the steers behind it.
+  const deliverReleasedSteers = Effect.fn("Orchestrator.deliverReleasedSteers")(
+    function* (threadId: ThreadId, releasedBy: CommandId) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued", "running"],
+      });
+      for (const target of runs) {
+        if (target.status !== "running" || target.activeAttemptId == null) continue;
+        const steers = deliverableSteers(runs, target.id);
+        if (steers.length === 0) continue;
+        const { providerTurns } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerTurns"],
+          { providerTurnAttemptIds: [target.activeAttemptId] },
+        );
+        if (!providerTurns.some((turn) => turn.status === "running")) continue;
+        for (const queued of steers) {
+          yield* dispatchWithReceiptEffect({
+            type: "queued-message.promote-to-steer",
+            // Each release gets its own delivery, so a steer rejected for its text can retry once
+            // an edit corrects it. A delivered steer leaves the queue, so it is not sent twice.
+            commandId: CommandId.make(
+              `command:deferred-steer:${queued.id}:${target.id}:${target.activeAttemptId}:${releasedBy}`,
+            ),
+            threadId,
+            queuedRunId: queued.id,
+            targetRunId: target.id,
+          }).pipe(
+            // A rejected steer stays queued; the steers after it are still delivered.
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to deliver a deferred steer", {
+                threadId,
+                runId: queued.id,
+                cause,
+              }),
+            ),
+          );
+        }
+      }
+    },
+    // The release already committed, so a failed steer must not keep the queue from advancing.
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to deliver released deferred steers", { threadId, cause }),
+        ),
+      ),
+  );
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
@@ -18589,7 +18703,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (
+      (command.type === "queued-run.edit-hold" && !command.held) ||
+      command.type === "queued-run.edit" ||
+      command.type === "queued-run.cancel" ||
+      // A deferred delivery already walks its target's steers in order.
+      (command.type === "queued-message.promote-to-steer" &&
+        !command.commandId.startsWith("command:deferred-steer:"))
+    ) {
+      yield* deliverReleasedSteers(command.threadId, command.commandId);
+    }
+    if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
+      // The queue may have reached a message while it was held for editing.
+      (command.type === "queued-run.edit-hold" && !command.held) ||
+      command.type === "queued-run.edit" ||
+      command.type === "queued-message.promote-to-steer" ||
+      (command.type === "queued-run.cancel" &&
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.runId === command.runId &&
+            event.payload.editHeld === true,
+        )) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
@@ -19002,15 +19137,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 candidate.activeAttemptId === turn.runAttemptId && candidate.status === "running",
             );
             if (run === undefined) return;
-            const pending = projection.runs
-              .filter(
-                (queued) => queued.status === "queued" && queued.steerWhenReadyRunId === run.id,
-              )
-              .toSorted(
-                (left, right) =>
-                  (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
-              );
-            for (const queued of pending) {
+            for (const queued of deliverableSteers(projection.runs, run.id)) {
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
                 commandId: CommandId.make(
@@ -19073,6 +19200,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     withoutParentSpan,
     Effect.forkScoped,
+  );
+
+  const releaseEditHolds = Effect.gen(function* () {
+    const threadIds = yield* projectionStore.getRecoveryThreadIds("edit-holds");
+    const releasedAt = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const threadId of threadIds) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      for (const run of runs) {
+        if (run.editHeld !== true) continue;
+        yield* dispatchWithReceiptEffect({
+          type: "queued-run.edit-hold",
+          commandId: CommandId.make(`command:system:release-edit-hold:${run.id}:${releasedAt}`),
+          threadId,
+          runId: run.id,
+          held: false,
+        });
+      }
+    }
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to release stale edit holds", { cause }),
+    ),
   );
 
   const recoverDelegatedTasks = Effect.gen(function* () {
@@ -19360,6 +19511,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   return OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
+    releaseEditHolds,
     recoverDelegatedTask,
     cancelDelegatedTask,
     delegatedTaskResultPending,

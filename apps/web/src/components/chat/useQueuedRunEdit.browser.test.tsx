@@ -44,6 +44,9 @@ const mocks = await vi.hoisted(async () => {
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
+    holdQueuedRun:
+      vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success"; readonly value: boolean }>>(),
+    holdCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
       Atom.make<ReadonlyArray<RunStatus> | null>(null).pipe(Atom.keepAlive),
@@ -57,7 +60,9 @@ vi.mock("../../state/use-atom-command", () => ({
       ? mocks.promoteQueuedRun
       : command === mocks.cancelCommand
         ? mocks.cancelQueuedRun
-        : mocks.editQueuedRun,
+        : command === mocks.holdCommand
+          ? mocks.holdQueuedRun
+          : mocks.editQueuedRun,
 }));
 
 vi.mock("../../hooks/useSettings", () => ({
@@ -75,6 +80,7 @@ vi.mock("../../state/threads", async () => {
       editQueuedRun: {},
       promoteQueuedRun: mocks.promoteCommand,
       cancelQueuedRun: mocks.cancelCommand,
+      holdQueuedRunForEdit: mocks.holdCommand,
     },
     environmentThreadDetails: {
       statusAtom: () => Atom.make("ready"),
@@ -218,6 +224,7 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
+  mocks.holdQueuedRun.mockReset().mockResolvedValue({ _tag: "Success", value: true });
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -314,6 +321,55 @@ describe("useQueuedRunEdit", () => {
       );
     },
   );
+
+  it("opens the editor only once the server holds the queued message", async () => {
+    const { hook } = setup();
+    const hold = Promise.withResolvers<{ readonly _tag: "Success"; readonly value: boolean }>();
+    mocks.holdQueuedRun.mockReturnValueOnce(hold.promise);
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    const begun = requireHook(hook).beginEdit({
+      runId: RUN,
+      messageId: MessageId.make("message-1"),
+      text: "original",
+      attachments: [],
+    });
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).isEditing).toBe(false);
+    // The run left the queue before the hold reached the server, which refused it.
+    hold.resolve({ _tag: "Success", value: false });
+    await act(() => begun);
+    expect(requireHook(hook).isEditing).toBe(false);
+
+    // A second Edit opened before the first one's hold is answered displaces it, hold included.
+    const other = RunId.make("run-2");
+    appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+      { id: RUN, status: "queued" },
+      { id: other, status: "queued" },
+    ]);
+    const holds = [RUN, other].map(() =>
+      Promise.withResolvers<{ readonly _tag: "Success"; readonly value: boolean }>(),
+    );
+    for (const pending of holds) mocks.holdQueuedRun.mockReturnValueOnce(pending.promise);
+    const edits = [RUN, other].map((runId, index) =>
+      requireHook(hook).beginEdit({
+        runId,
+        messageId: MessageId.make(`message-${index + 1}`),
+        text: "original",
+        attachments: [],
+      }),
+    );
+    for (const pending of holds) pending.resolve({ _tag: "Success", value: true });
+    await act(() => Promise.all(edits));
+    await act(() => requireHook(hook).cancelEdit());
+    const released = mocks.holdQueuedRun.mock.calls
+      .map(
+        ([call]) =>
+          (call as { readonly input: { readonly runId: RunId; readonly held: boolean } }).input,
+      )
+      .filter((input) => !input.held)
+      .map((input) => input.runId);
+    expect(released.toSorted()).toEqual([RUN, other].toSorted());
+  });
 
   it("saves an edited code fragment with its first line's indentation", async () => {
     const { hook } = setup();
