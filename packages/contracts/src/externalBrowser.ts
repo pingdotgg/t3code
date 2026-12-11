@@ -62,7 +62,6 @@ export const ExternalBrowserHostSummary = Schema.Struct({
   os: TrimmedNonEmptyString,
   /** Whether the browser runs on the environment's machine, so `localhost` means the same there. */
   loopbackShared: Schema.Boolean,
-  paused: Schema.Boolean,
   connectedAt: Schema.String,
   tabs: Schema.Array(ExternalBrowserTabSummary),
   pendingApprovals: Schema.Array(ExternalBrowserOriginApproval),
@@ -138,7 +137,6 @@ export const ExternalBrowserWsHelloMessage = Schema.Struct({
 /** The browser's whole state; each one replaces the last. */
 export const ExternalBrowserWsStateMessage = Schema.Struct({
   type: Schema.Literal("state"),
-  paused: Schema.Boolean,
   tabs: Schema.Array(ExternalBrowserTabSummary),
   pendingApprovals: Schema.Array(Schema.Struct(originApprovalFields)),
 });

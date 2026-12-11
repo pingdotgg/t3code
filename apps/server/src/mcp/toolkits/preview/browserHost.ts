@@ -161,13 +161,13 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
     if (chosen === null) return BUILTIN;
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: `The user's own browser serves only a turn the user started in a thread of this environment. In a linked, workflow, scheduled or agent-started turn, ${useBuiltin}.`,
+      message: `The user's own browser serves only a turn the user started in a thread of this environment. In a linked, workflow, scheduled or agent-started turn, ${useBuiltin}, then pass the returned tabId on every later preview call.`,
     });
   }
 
   if (chosen === null) {
     const able = hosts.filter(
-      (host) => host.canOpen && !host.paused && (input.loopback !== true || host.loopbackShared),
+      (host) => host.canOpen && (input.loopback !== true || host.loopbackShared),
     );
     if (able.length > 1) {
       return yield* new OrchestratorMcpFailure({
