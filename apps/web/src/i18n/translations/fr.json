@@ -23501,7 +23501,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "En pause",
   "6b534eb162c35405": "Connecté",
   "17075ae99423a991": ["Impossible de révoquer ", ["browser"]],
   "e111648f700dd25e": "Révoquer",
@@ -23511,7 +23510,9 @@
   "9d39351a386f6bd8": "L'extension se trouve dans ce dossier sur cette machine :",
   "fd5ff285faaa83f7": "Installer l'extension",
   "db7c02434be02f06": "Exécutez ceci sur la machine où tourne votre navigateur. La commande décompresse l'extension et indique comment la charger.",
+  "de0acd7f0a0ee3fe": "La connexion à cet environnement n’est pas chiffrée, le téléchargement pourrait donc être modifié en chemin. Téléchargez-le sur un réseau de confiance, ou accédez à l’environnement en HTTPS, par exemple avec Tailscale Serve.",
   "41b03ef216bdd3f2": "Ou téléchargez le .zip",
+  "e6aa710856d09a59": "Télécharger le .zip",
   "7b2d432b8f06eafa": "Copier le lien d'appairage",
   "c33d49269f25919d": "Installez l'extension, puis appairez-la depuis sa fenêtre dans la barre d'outils. Un navigateur appairé ne sert que les onglets d'agent. Chromium couvre Chrome, Edge, Brave et Arc ; Firefox couvre Zen.",
   "03c1a4faba7a4dc0": "Aucun navigateur n'est connecté.",

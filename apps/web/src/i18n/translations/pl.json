@@ -25036,7 +25036,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "Wstrzymano",
   "6b534eb162c35405": "Połączono",
   "17075ae99423a991": ["Nie udało się unieważnić ", ["browser"]],
   "e111648f700dd25e": "Unieważnij",
@@ -25046,7 +25045,9 @@
   "9d39351a386f6bd8": "Rozszerzenie znajduje się w tym folderze na tym komputerze:",
   "fd5ff285faaa83f7": "Zainstaluj rozszerzenie",
   "db7c02434be02f06": "Uruchom to na komputerze, na którym działa Twoja przeglądarka. Polecenie rozpakuje rozszerzenie i wypisze, jak je wczytać.",
+  "de0acd7f0a0ee3fe": "Połączenie z tym środowiskiem nie jest szyfrowane, więc pobierany plik mógłby zostać zmieniony po drodze. Pobierz go w zaufanej sieci albo połącz się ze środowiskiem przez HTTPS, na przykład za pomocą Tailscale Serve.",
   "41b03ef216bdd3f2": "Lub pobierz plik .zip",
+  "e6aa710856d09a59": "Pobierz plik .zip",
   "7b2d432b8f06eafa": "Kopiuj link parowania",
   "c33d49269f25919d": "Zainstaluj rozszerzenie, a potem sparuj je z okienka na pasku narzędzi. Sparowana przeglądarka obsługuje tylko karty agentów. Chromium obejmuje Chrome, Edge, Brave i Arc; Firefox obejmuje Zen.",
   "03c1a4faba7a4dc0": "Żadna przeglądarka nie jest połączona.",

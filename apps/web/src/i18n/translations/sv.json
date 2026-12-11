@@ -23235,7 +23235,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "Pausad",
   "6b534eb162c35405": "Ansluten",
   "17075ae99423a991": ["Det gick inte att återkalla ", ["browser"]],
   "e111648f700dd25e": "Återkalla",
@@ -23245,7 +23244,9 @@
   "9d39351a386f6bd8": "Tillägget finns i den här mappen på den här datorn:",
   "fd5ff285faaa83f7": "Installera tillägg",
   "db7c02434be02f06": "Kör detta på datorn där din webbläsare körs. Det packar upp tillägget och skriver ut hur du läser in det.",
+  "de0acd7f0a0ee3fe": "Anslutningen till den här miljön är inte krypterad, så nedladdningen kan ändras på vägen. Ladda ner den i ett nätverk du litar på, eller nå miljön via HTTPS, till exempel med Tailscale Serve.",
   "41b03ef216bdd3f2": "Eller ladda ned .zip-filen",
+  "e6aa710856d09a59": "Ladda ner .zip-filen",
   "7b2d432b8f06eafa": "Kopiera parkopplingslänk",
   "c33d49269f25919d": "Installera tillägget och parkoppla det sedan från dess popupfönster i verktygsfältet. En parkopplad webbläsare hanterar bara agentflikar. Chromium omfattar Chrome, Edge, Brave och Arc; Firefox omfattar Zen.",
   "03c1a4faba7a4dc0": "Ingen webbläsare är ansluten.",

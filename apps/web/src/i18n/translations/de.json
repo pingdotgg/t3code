@@ -23464,7 +23464,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "Pausiert",
   "6b534eb162c35405": "Verbunden",
   "17075ae99423a991": [["browser"], " konnte nicht widerrufen werden"],
   "e111648f700dd25e": "Widerrufen",
@@ -23474,7 +23473,9 @@
   "9d39351a386f6bd8": "Die Erweiterung liegt auf diesem Rechner in diesem Ordner:",
   "fd5ff285faaa83f7": "Erweiterung installieren",
   "db7c02434be02f06": "Führe dies auf dem Rechner aus, auf dem dein Browser läuft. Es entpackt die Erweiterung und zeigt an, wie du sie lädst.",
+  "de0acd7f0a0ee3fe": "Die Verbindung zu dieser Umgebung ist nicht verschlüsselt, der Download könnte also unterwegs verändert werden. Lade ihn in einem Netzwerk herunter, dem du vertraust, oder erreiche die Umgebung über HTTPS, zum Beispiel mit Tailscale Serve.",
   "41b03ef216bdd3f2": "Oder die .zip-Datei herunterladen",
+  "e6aa710856d09a59": "Die .zip-Datei herunterladen",
   "7b2d432b8f06eafa": "Kopplungslink kopieren",
   "c33d49269f25919d": "Installiere die Erweiterung und kopple sie dann über ihr Popup in der Symbolleiste. Ein gekoppelter Browser stellt nur Agenten-Tabs bereit. Chromium umfasst Chrome, Edge, Brave und Arc; Firefox umfasst Zen.",
   "03c1a4faba7a4dc0": "Kein Browser ist verbunden.",

@@ -27,4 +27,21 @@ describe("ExternalBrowserInstallMenuView", () => {
     );
     expect(onInstall).not.toHaveBeenCalled();
   });
+
+  it("offers no command to pipe into a shell over an unencrypted connection", async () => {
+    await using screen = await render(
+      <ExternalBrowserInstallMenuView
+        local={false}
+        httpBaseUrl="http://192.168.1.20:3773"
+        canInstall
+        onInstall={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Install extension" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Firefox" }));
+
+    await expect.element(screen.getByRole("link", { name: "Download the .zip" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy command" }).query()).toBeNull();
+  });
 });

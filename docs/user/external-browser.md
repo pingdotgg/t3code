@@ -62,5 +62,5 @@ Safari has neither protection, so it serves an environment only while the switch
 
 ## Disconnect
 
-- **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it when the thread's browser goes offline.
-- **A browser**: choose **Revoke** next to it in **Settings → Browser**, or remove the environment in the extension's popup. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**.
+- **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
+- **A browser**: choose **Revoke** next to it in **Settings → Browser**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

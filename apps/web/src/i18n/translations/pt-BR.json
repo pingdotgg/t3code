@@ -23402,7 +23402,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "Pausado",
   "6b534eb162c35405": "Conectado",
   "17075ae99423a991": ["Não foi possível revogar ", ["browser"]],
   "e111648f700dd25e": "Revogar",
@@ -23412,7 +23411,9 @@
   "9d39351a386f6bd8": "A extensão está nesta pasta nesta máquina:",
   "fd5ff285faaa83f7": "Instalar extensão",
   "db7c02434be02f06": "Execute isto na máquina em que seu navegador roda. O comando descompacta a extensão e mostra como carregá-la.",
+  "de0acd7f0a0ee3fe": "A conexão com este ambiente não é criptografada, então o download pode ser alterado no caminho. Baixe-o em uma rede confiável ou acesse o ambiente por HTTPS, por exemplo com o Tailscale Serve.",
   "41b03ef216bdd3f2": "Ou baixe o .zip",
+  "e6aa710856d09a59": "Baixar o .zip",
   "7b2d432b8f06eafa": "Copiar link de pareamento",
   "c33d49269f25919d": "Instale a extensão e depois pareie-a pelo pop-up na barra de ferramentas. Um navegador pareado só atende abas de agentes. Chromium abrange Chrome, Edge, Brave e Arc; Firefox abrange o Zen.",
   "03c1a4faba7a4dc0": "Nenhum navegador está conectado.",

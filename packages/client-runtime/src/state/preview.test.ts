@@ -17,7 +17,6 @@ const host = (clientId: string): ExternalBrowserHostSummary => ({
   browserName: "Chrome",
   os: "macOS",
   loopbackShared: true,
-  paused: false,
   connectedAt: "2026-12-01T00:00:00.000Z",
   tabs: [
     {

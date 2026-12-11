@@ -23094,7 +23094,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "Paused",
   "6b534eb162c35405": "Connected",
   "17075ae99423a991": ["Could not revoke ", ["browser"]],
   "e111648f700dd25e": "Revoke",
@@ -23104,7 +23103,9 @@
   "9d39351a386f6bd8": "The extension is in this folder on this machine:",
   "fd5ff285faaa83f7": "Install extension",
   "db7c02434be02f06": "Run this on the machine your browser runs on. It unpacks the extension and prints how to load it.",
+  "de0acd7f0a0ee3fe": "The connection to this environment is not encrypted, so the download could be changed on the way. Download it on a network you trust, or reach the environment over HTTPS, for example with Tailscale Serve.",
   "41b03ef216bdd3f2": "Or download the .zip",
+  "e6aa710856d09a59": "Download the .zip",
   "7b2d432b8f06eafa": "Copy pairing link",
   "c33d49269f25919d": "Install the extension, then pair it from its toolbar popup. A paired browser only serves agent tabs. Chromium covers Chrome, Edge, Brave and Arc; Firefox covers Zen.",
   "03c1a4faba7a4dc0": "No browser is connected.",
