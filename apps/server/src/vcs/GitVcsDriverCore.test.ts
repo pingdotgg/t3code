@@ -4484,6 +4484,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("counts no lines in a PDF whose first 8 KB has no NUL byte", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const header = "%PDF-1.4\n" + "1 0 obj << /Type /Catalog >> endobj\n".repeat(250);
+        const body = new Uint8Array(4000).map((_, index) => (index % 40 === 39 ? 10 : index % 7));
+        yield* (yield* FileSystem.FileSystem).writeFile(
+          NodePath.join(cwd, "Watch Later.pdf"),
+          new Uint8Array([...new TextEncoder().encode(header), ...body]),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(
+          source.files?.map((file) => [file.path, file.additions, file.deletions]),
+          [["Watch Later.pdf", 0, 0]],
+        );
+        assert.include(source.diff, "Binary files /dev/null and b/Watch Later.pdf differ");
+        assert.notInclude(source.diff, "%PDF-1.4");
+
+        yield* git(cwd, ["add", "Watch Later.pdf"]);
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(
+          [status.workingTree.insertions, status.workingTree.deletions, status.branchChanges],
+          [0, 0, { baseRef: null, insertions: 0, deletions: 0 }],
+        );
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.notInclude(context?.stagedPatch, "%PDF-1.4");
+        assert.include(context?.stagedPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
+        yield* git(cwd, ["commit", "-m", "add pdf"]);
+        const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+        assert.notInclude(range.diffPatch, "%PDF-1.4");
+        assert.include(range.diffPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
+      }),
+    );
+
     it.effect("reviews untracked files outside the sparse-checkout cone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

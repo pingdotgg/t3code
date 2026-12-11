@@ -60,6 +60,7 @@ const withMachineLock = <A, E, R>(
     // A compromised lease rejects on release; the update has already finished by then.
     (release) => Effect.promise(() => release().catch(() => undefined)),
   ).pipe(
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait: retries only while another server holds the update lock; ends when it is released or its lease goes stale
     Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
     Effect.catch((error) =>
       Effect.logWarning("Could not lock provider update across servers", {
@@ -102,14 +103,15 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
       onQueued,
       run,
     }) {
-      const acquired = yield* acquireTarget(targetKey);
-      if (!acquired) {
-        return yield* Effect.fail(input.makeAlreadyRunningError(targetKey));
-      }
-
-      return yield* (onQueued ?? Effect.void).pipe(
-        Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
-        Effect.ensuring(releaseTarget(targetKey)),
+      return yield* Effect.acquireUseRelease(
+        acquireTarget(targetKey),
+        (acquired) =>
+          acquired
+            ? (onQueued ?? Effect.void).pipe(
+                Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
+              )
+            : Effect.fail(input.makeAlreadyRunningError(targetKey)),
+        (acquired) => (acquired ? releaseTarget(targetKey) : Effect.void),
       );
     });
 

@@ -475,6 +475,22 @@ export function latestPullRequestReviewOutcomes(
   return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");
 }
 
+export function resolvePullRequestViewerReview(input: {
+  readonly viewer: string | undefined;
+  readonly author: PullRequestActor | null;
+  readonly state: PullRequestState;
+  readonly isDraft: boolean;
+  readonly canApprove: boolean;
+  readonly outcomes: ReadonlyArray<PullRequestReviewOutcomeEntry>;
+}): "approve" | "approved" | null {
+  if (input.state !== "open" || input.isDraft || !input.canApprove) return null;
+  const viewer = input.viewer?.toLowerCase();
+  // Logins are case-insensitive on every host we support.
+  if (viewer === undefined || input.author?.login.toLowerCase() === viewer) return null;
+  const own = input.outcomes.find((entry) => entry.actor?.login.toLowerCase() === viewer);
+  return own?.outcome === "approved" && !own.stale ? "approved" : "approve";
+}
+
 export interface PullRequestTimelineEvent {
   readonly id: string;
   readonly at: string;

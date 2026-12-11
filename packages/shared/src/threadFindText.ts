@@ -22,6 +22,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
+import { fileBasename } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -104,6 +105,7 @@ interface TextTree {
     readonly id?: unknown;
     readonly className?: unknown;
     readonly href?: unknown;
+    readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
@@ -214,12 +216,13 @@ function markdownThreadFindText(
       }
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
-        const label = labelText(node);
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) {
+        // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
-          text += " ";
-        }
-        text += fileLinkLabel(resolved.position, parentSuffixes);
+        } else if (node.tagName === "img" && inAnchor) {
+          // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+          text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
+        } else text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }
@@ -269,7 +272,11 @@ function markdownThreadFindText(
       node.tagName === "li" &&
       !recoveredListItems.has(node) &&
       !String(node.properties?.id ?? "").startsWith("user-content-fn-");
-    const childBreak = userMessage && node.tagName === "p" ? "p" : rawBreak && !block ? "p" : false;
+    const childBreak =
+      (userMessage && (node.tagName === "p" || node.tagName === "h1" || node.tagName === "h2")) ||
+      (rawBreak && !block)
+        ? "p"
+        : false;
     node.children?.forEach((child, i, children) => {
       const [prev, next] = [children[i - 1], children[i + 1]];
       if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))
