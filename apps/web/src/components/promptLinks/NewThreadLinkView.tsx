@@ -58,12 +58,9 @@ import { placeLinkedPrompt, warnAboutHiddenCharacters } from "./linkedPrompt";
 type LinkState =
   | { readonly status: "opening" }
   | { readonly status: "opened" }
-  | {
-      readonly status: "failed";
-      readonly message: string;
-      readonly title?: string;
-      readonly scratchBlocked?: boolean;
-    }
+  | { readonly status: "failed"; readonly message: string; readonly title?: string }
+  // No machine offered a scratch root; the reason is read at render, so a late config can supply it.
+  | { readonly status: "no-scratch"; readonly lastActive: EnvironmentId | null }
   | { readonly status: "missing-repository"; readonly repository: PromptLinkRepository }
   | {
       readonly status: "pull-request-checkout";
@@ -195,14 +192,13 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     const project = environmentId === null ? null : await openScratchProject(environmentId);
     if (project === null) {
       openedLinkKeys.delete(locationKey);
-      const blocked = environmentId === null ? scratchBlocked(lastActive) : null;
       setState(
-        blocked === null
-          ? {
+        environmentId === null
+          ? { status: "no-scratch", lastActive }
+          : {
               status: "failed",
               message: gt`None of your machines can start a thread without a project right now.`,
-            }
-          : { status: "failed", message: scratchBlockedCopy(blocked), scratchBlocked: true },
+            },
       );
       return;
     }
@@ -388,8 +384,20 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       );
     case "failed":
       return (
-        <LinkPage title={state.title ?? gt`Could not open the link`} description={state.message}>
-          {state.scratchBlocked ? (
+        <LinkPage title={state.title ?? gt`Could not open the link`} description={state.message} />
+      );
+    case "no-scratch": {
+      const blocked = scratchBlocked(state.lastActive);
+      return (
+        <LinkPage
+          title={gt`Could not open the link`}
+          description={
+            blocked === null
+              ? gt`None of your machines can start a thread without a project right now.`
+              : scratchBlockedCopy(blocked)
+          }
+        >
+          {blocked === null ? null : (
             <Button
               size="sm"
               variant="outline"
@@ -399,9 +407,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
             >
               <T>How to fix</T>
             </Button>
-          ) : null}
+          )}
         </LinkPage>
       );
+    }
     case "missing-repository": {
       const name = promptLinkRepositoryName(state.repository);
       return (

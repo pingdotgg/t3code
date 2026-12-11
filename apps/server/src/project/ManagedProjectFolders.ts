@@ -45,7 +45,7 @@ export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailab
     }
     const blocked = { baseDir: this.baseDir, repositoryRoot: this.repositoryRoot };
     // Logs and agents cannot follow the client's "How to fix" action, so the remedy stays inline.
-    return `${scratchBlockedMessage(blocked)} To turn them on, point T3CODE_HOME (or --base-dir) at a folder outside that repository, or move ${this.repositoryRoot}/.git out of the way if it was created by mistake, then restart T3 Code. Details: ${SCRATCH_BLOCKED_HELP_URL}`;
+    return `${scratchBlockedMessage(blocked)} To turn them on, set T3CODE_HOME (or pass --base-dir to t3) to a folder outside that repository, or move ${this.repositoryRoot}/.git out of the way if it was created by mistake, then restart T3 Code. Details: ${SCRATCH_BLOCKED_HELP_URL}`;
   }
 }
 

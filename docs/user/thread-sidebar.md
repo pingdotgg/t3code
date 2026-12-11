@@ -21,7 +21,7 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 T3 Code disables threads without a project on a machine whose T3 data directory (`~/.t3` by default) is inside a Git repository, such as a home directory kept in Git for dotfiles. Their folders would belong to that repository, so an agent working in one could change it. Projects are not affected.
 
 - **Keep your data in place**: if the repository was created by mistake, move its `.git` folder out of the way.
-- **Use another data directory**: point `T3CODE_HOME` (or `--base-dir`) at a folder outside the repository. T3 Code starts empty there; your existing projects and threads stay in the old directory.
+- **Use another data directory**: set the `T3CODE_HOME` environment variable to a folder outside the repository before starting T3 Code. When you run the server with `t3`, `--base-dir` works too. T3 Code starts empty there; your existing projects and threads stay in the old directory.
 - Restart T3 Code after either change, since it checks only at startup.
 
 ### Start in the background and multi-model runs
