@@ -255,6 +255,27 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect("a group draft's thread starts in the group, as apps/web (#51000)", () =>
+    Effect.gen(function* () {
+      const group = { id: "g1", name: "Launch" };
+      const s = yield* Story.make(NewThreadViewNoDeps, { ...props, initialGroup: group });
+      s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(
+        launchedInputs(s).map((input) => input.group),
+        [group],
+      );
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
   it.effect(
     "a draft holding plan mode still starts its thread in the default mode, as apps/web",
     () =>

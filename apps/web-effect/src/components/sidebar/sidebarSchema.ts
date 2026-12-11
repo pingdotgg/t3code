@@ -617,7 +617,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
     thread: ScopedThreadRef,
     find: Schema.optional(MessageFind),
   },
-  RequestedCreateThread: { project: ScopedProjectRef },
+  /** `group`: a group heading's New thread in group; the draft joins the group when sent. */
+  RequestedCreateThread: { project: ScopedProjectRef, group: Schema.optional(ThreadGroup) },
   /** `nextThread` is the row to open when the settled thread was the open one. */
   RequestedSettleThread: {
     thread: ScopedThreadRef,

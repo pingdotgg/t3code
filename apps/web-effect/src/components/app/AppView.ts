@@ -578,6 +578,7 @@ export function AppView(
                   case "RequestedCreateThread":
                     return AppMessage.RequestedCreateThread({
                       project: event.project,
+                      ...(event.group === undefined ? {} : { group: event.group }),
                     });
                   case "AdvancedFromThread":
                     return AppMessage.AdvancedFromThread({
@@ -1075,7 +1076,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
       key:
         route._tag === "Draft"
           ? AppRoute.printPath(route)
-          : `${AppRoute.printPath(route)}?${route.search.env ?? ""}:${route.search.project ?? ""}:${route.search.noProject ?? ""}`,
+          : `${AppRoute.printPath(route)}?${route.search.env ?? ""}:${route.search.project ?? ""}:${route.search.noProject ?? ""}:${route.search.group ?? ""}`,
       fallback,
       props: {
         projects: model.projects,
@@ -1090,6 +1091,9 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           : {
               startWithoutProject: route.search.noProject === "true",
               ...(route.search.branch === undefined ? {} : { initialBranch: route.search.branch }),
+              ...(route.search.group === undefined || route.search.groupName === undefined
+                ? {}
+                : { initialGroup: { id: route.search.group, name: route.search.groupName } }),
               ...(route.search.project === undefined
                 ? {}
                 : {
@@ -1107,7 +1111,10 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           case "RequestedAddProject":
             return AppMessage.RequestedAddProject();
           case "RequestedNewThreadInProject":
-            return AppMessage.RequestedNewThreadInProject({ project: event.project });
+            return AppMessage.RequestedNewThreadInProject({
+              project: event.project,
+              ...(event.group === undefined ? {} : { group: event.group }),
+            });
           case "ChangedThread":
             return route._tag === "Draft"
               ? AppMessage.ChangedDraftThread({

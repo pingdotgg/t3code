@@ -1,3 +1,4 @@
+import { ThreadGroup } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,6 +18,8 @@ export const EnvironmentSelection = Schema.Literals(["auto", "manual"]);
 /** What a draft session keeps across navigation and reload. */
 export const DraftSession = Schema.Struct({
   environmentId: EnvironmentId,
+  /** apps/web's group draft: the group the thread joins when sent. */
+  group: Schema.optional(ThreadGroup),
   projectId: Schema.NullOr(ProjectId),
   /** Started without a project: the scratch project is looked up when the draft opens. */
   scratch: Schema.Boolean,

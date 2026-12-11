@@ -1036,7 +1036,11 @@ const groupMenuAction = (heading: GroupHeading, menuItemId: string) =>
       const project = ctx.derived.projectRowByKey.get(key);
       return project === undefined
         ? $.evolve({ menu: null })
-        : $.combine(closeAndEmit(SidebarEvents.RequestedCreateThread({ project: project.ref })));
+        : $.combine(
+            closeAndEmit(
+              SidebarEvents.RequestedCreateThread({ project: project.ref, group: heading.group }),
+            ),
+          );
     }
     if (menuItemId === "snooze:custom") {
       return $.evolve({ menu: null, customSnooze: { threads: refs } });

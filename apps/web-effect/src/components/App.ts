@@ -946,7 +946,7 @@ export const AppNoDeps = Html.component({
               ...($.model.narrow === true ? { overlayOpen: false } : {}),
             }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop));
       },
-      RequestedCreateThread: ($, { project: group }) => {
+      RequestedCreateThread: ($, { project: group, group: threadGroup }) => {
         // In a group spanning machines, a new thread starts on the open thread's machine when
         // the group has a member there, as apps/web's folder button does.
         const activeEnvironment = activeThreadOf($.model)?.environmentId ?? null;
@@ -965,7 +965,13 @@ export const AppNoDeps = Html.component({
           Router.push(
             AppRoute,
             AppRoute.NewThread({
-              search: { env: project.environmentId, project: project.projectId },
+              search: {
+                env: project.environmentId,
+                project: project.projectId,
+                ...(threadGroup === undefined
+                  ? {}
+                  : { group: threadGroup.id, groupName: threadGroup.name }),
+              },
             }),
           ).pipe(Command.asNoop),
         );
@@ -1187,13 +1193,19 @@ export const AppNoDeps = Html.component({
             }),
           ).pipe(Command.asNoop),
         ),
-      RequestedNewThreadInProject: ($, { project }) =>
+      RequestedNewThreadInProject: ($, { project, group }) =>
         $.evolve({ error: null, commandPaletteOpen: false }).run(
           Router.push(
             AppRoute,
             AppRoute.NewThread({
               search:
-                project === null ? {} : { env: project.environmentId, project: project.projectId },
+                project === null
+                  ? {}
+                  : {
+                      env: project.environmentId,
+                      project: project.projectId,
+                      ...(group === undefined ? {} : { group: group.id, groupName: group.name }),
+                    },
             }),
           ).pipe(Command.asNoop),
         ),

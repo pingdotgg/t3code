@@ -95,6 +95,9 @@ export const AppRoute = Route.union({
       noProject: Schema.optional(Schema.Literal("true")),
       /** "New thread on <branch>": the draft starts with this branch picked. */
       branch: Schema.optional(Schema.String),
+      /** A group heading's "New thread in group": the group's id and name. */
+      group: Schema.optional(Schema.String),
+      groupName: Schema.optional(Schema.String),
       // A prompt link (`@t3tools/shared/promptLinks`); NewThreadLinkView reads these as raw text.
       prompt: Schema.optional(Schema.String),
       repo: Schema.optional(Schema.String),

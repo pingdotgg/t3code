@@ -18,6 +18,7 @@ import {
   ScopedThreadRef,
   ThreadId,
   WS_METHODS,
+  ThreadGroup,
 } from "@t3tools/contracts";
 import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
@@ -48,6 +49,7 @@ import {
   RefreshCw,
   Scale,
   SquareMenu,
+  ListTree,
 } from "lucide";
 import { msg, part, plural, type M as Messages } from "gt-i18n";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -255,6 +257,8 @@ export const NewThreadProps = Schema.Struct({
   startWithoutProject: Schema.optional(Schema.Boolean),
   /** The branch a fresh draft starts on, such as from "New thread on <branch>". */
   initialBranch: Schema.optional(Schema.String),
+  /** A group heading's New thread in group: the thread joins this group when sent. */
+  initialGroup: Schema.optional(ThreadGroup),
   /** The model a fresh draft starts on, such as from a prompt link; absent follows the project. */
   initialModel: Schema.optional(ModelChoice),
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
@@ -317,6 +321,8 @@ const Submission = Schema.Struct({
 type Submission = typeof Submission.Type;
 
 export const NewThreadModel = Schema.Struct({
+  /** A group draft's group, which the thread joins when sent. */
+  group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** The environment the thread starts in. */
   selectedEnvironmentId: EnvironmentId,
   selectedProjectId: Schema.NullOr(ProjectId),
@@ -538,7 +544,8 @@ export const NewThreadEvents = UiSchema.TaggedEnum({
   /** "Add project" in the project picker; App opens the sidebar's add-project field. */
   RequestedAddProject: {},
   /** The header's project crumb: a fresh draft in that project, as apps/web's. */
-  RequestedNewThreadInProject: { project: ScopedProjectRef },
+  /** `group`: a group draft's group, which the fresh draft keeps, as apps/web's. */
+  RequestedNewThreadInProject: { project: ScopedProjectRef, group: Schema.optional(ThreadGroup) },
   /** The thread the draft starts as, which App scopes the page's toasts to, as apps/web's. */
   ChangedThread: { thread: Schema.NullOr(ScopedThreadRef) },
 });
@@ -1312,6 +1319,7 @@ const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
 
 const sessionOf = (model: NewThreadModel): DraftSession => ({
   environmentId: model.selectedEnvironmentId,
+  ...(model.group == null ? {} : { group: model.group }),
   projectId: model.selectedProjectId,
   scratch: model.scratch,
   pickedModel: model.pickedModel,
@@ -2035,6 +2043,7 @@ const launchStep = (
     attachments,
     threadMentions,
     ...(locale === undefined ? {} : { locale }),
+    ...(model.group == null ? {} : { group: model.group }),
   };
   const inputs = [
     { ...base, ...primary, modelOptions },
@@ -2184,6 +2193,7 @@ export const NewThreadViewNoDeps = Html.component({
       runtimeMode: null,
       envMode: "local" as const,
       selectedBranch: $.props.initialBranch ?? null,
+      ...($.props.initialGroup === undefined ? {} : { group: $.props.initialGroup }),
       startFromOrigin: false,
       worktreePath: null,
       worktreeRepositories: null,
@@ -2191,6 +2201,7 @@ export const NewThreadViewNoDeps = Html.component({
       loadBalancedEnvironmentId: null,
     }));
     const step = $.set({
+      group: session.group ?? null,
       selectedEnvironmentId: session.environmentId,
       selectedProjectId: session.projectId,
       pickedModel: session.pickedModel,
@@ -2816,7 +2827,12 @@ export const NewThreadViewNoDeps = Html.component({
     PressedAddProject: ($) =>
       $.evolve({ picker: "none", projectQuery: "" }).emit(NewThreadEvents.RequestedAddProject()),
     PressedNewThreadInProject: ($, { project }) =>
-      $.emit(NewThreadEvents.RequestedNewThreadInProject({ project })),
+      $.emit(
+        NewThreadEvents.RequestedNewThreadInProject({
+          project,
+          ...($.model.group == null ? {} : { group: $.model.group }),
+        }),
+      ),
     PressedToggleDetails: ($) =>
       $.model.detailsFits && $.model.detailsTall
         ? $.evolve({ detailsOpen: (open) => !open })
@@ -4584,6 +4600,18 @@ export const NewThreadViewNoDeps = Html.component({
                   h.div.class("pb-2").children(
                     h.div.class("mx-auto flex w-full max-w-5xl flex-col items-center").children(
                       headline,
+                      // apps/web's DraftHeroHeadline: a group draft names the group it joins.
+                      model.group != null &&
+                        h.p
+                          .class(
+                            "mt-2 flex max-w-full items-center justify-center gap-1.5 text-sm text-muted-foreground",
+                          )
+                          .children(
+                            LucideIcon(h, ListTree, { size: 16 }).attr("class", "size-4 shrink-0"),
+                            h.span
+                              .class("min-w-0 truncate")
+                              .children(m(msg`In group ${{ name: model.group.name }}`)),
+                          ),
                       // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
                       // heading; a project draft offers to start without one.
                       facts.scratchRoot !== null &&

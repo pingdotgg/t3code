@@ -1,3 +1,4 @@
+import { ThreadGroup } from "@t3tools/contracts";
 import {
   EnvironmentContextRecord,
   EnvironmentId,
@@ -303,6 +304,8 @@ export const LaunchThreadInput = Schema.Struct({
   threadMentions: Schema.Array(ThreadMention),
   /** The language the thread's first title is written in until one is generated. */
   locale: Schema.optional(Schema.String),
+  /** A group draft's group, which the new thread starts in. */
+  group: Schema.optional(ThreadGroup),
 });
 export type LaunchThreadInput = typeof LaunchThreadInput.Type;
 

@@ -1396,6 +1396,7 @@ const make = Effect.gen(function* () {
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy: input.workspace,
+      ...(input.group === undefined ? {} : { group: input.group }),
       ...(input.text.trim().length > 0 || input.attachments.length > 0
         ? {
             initialMessage: {

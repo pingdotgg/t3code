@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  ThreadGroup,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -187,7 +188,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A response fork of `source` finished; it opens only while `source` is still on screen. */
   CreatedFork: { source: ScopedThreadRef, thread: ScopedThreadRef },
   /** A sidebar or palette project row: a group's representative, or a lone project. */
-  RequestedCreateThread: { project: ScopedProjectRef },
+  /** `group`: a group heading's New thread in group, whose draft joins the group when sent. */
+  RequestedCreateThread: { project: ScopedProjectRef, group: Schema.optional(ThreadGroup) },
   RequestedLaunchThread: {
     project: ScopedProjectRef,
     provider: ProviderInstanceId,
@@ -271,7 +273,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** "New thread on branch": a draft in that project; `null` is the primary's default. */
   RequestedNewThreadOnBranch: { project: Schema.NullOr(ScopedProjectRef), branch: Schema.String },
   /** The thread header's project button: a draft in that project, as apps/web. */
-  RequestedNewThreadInProject: { project: Schema.NullOr(ScopedProjectRef) },
+  RequestedNewThreadInProject: {
+    project: Schema.NullOr(ScopedProjectRef),
+    /** A group draft's group, which the fresh draft keeps. */
+    group: Schema.optional(ThreadGroup),
+  },
   /** F6 (forward) or Shift+F6: apps/web's workspace focus cycle. */
   PressedWorkspaceFocusKey: { backward: Schema.Boolean },
   /** Opens the thread with its right panel showing; the palette's "Show linked items". */
