@@ -385,6 +385,7 @@ export const VariablesEditor = (
   locks: AgentsManagedLocks | null,
 ) => {
   const variables = genericVariables(row);
+  const keys = valueRowKeys(variables.map((variable) => variable.name));
   const instanceId = row.instanceId;
   const whole = locks?.wholeEnvironment === true;
   const draft = model.variableDraft?.instanceId === instanceId ? model.variableDraft : null;
@@ -405,7 +406,7 @@ export const VariablesEditor = (
             variables.map((variable, index) => {
               const locked = whole || locks?.environmentNames.has(variable.name) === true;
               return h.div
-                .key(`${index}:${variable.name}`)
+                .key(keys[index] ?? String(index))
                 .class("flex min-w-0 flex-wrap items-center gap-1.5")
                 .children(
                   CommitInput(h, m, {
@@ -449,7 +450,7 @@ export const VariablesEditor = (
                         onCommit: (value) => Msg.ChangedVariableValue({ instanceId, index, value }),
                       }),
                   Checkbox(h, {
-                    key: `sensitive:${instanceId}:${index}`,
+                    key: `sensitive:${instanceId}:${keys[index] ?? index}`,
                     checked: variable.sensitive,
                     label: m(
                       msg`Mark environment variable ${{ name: variable.name }} as sensitive`,
