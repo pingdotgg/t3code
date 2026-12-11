@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { fileChangePathLines, fileChangePatch } from "./fileChange.ts";
+
+describe("fileChangePathLines", () => {
+  it("lists each changed path and names renames", () => {
+    expect(fileChangePathLines({ fileName: "notes.txt" })).toEqual(["notes.txt"]);
+    expect(
+      fileChangePathLines({
+        fileName: "a.ts",
+        changes: [
+          { operation: "update", path: "a.ts" },
+          { operation: "rename", oldPath: "old.ts", path: "new.ts" },
+        ],
+      }),
+    ).toEqual(["a.ts", "old.ts → new.ts"]);
+  });
+});
+
+describe("fileChangePatch", () => {
+  it("prefers the recorded patch", () => {
+    const diffStr = "@@ -1 +1 @@\n-beta\n+BETA\n";
+    expect(fileChangePatch({ fileName: "notes.txt", status: "completed", diffStr })).toBe(diffStr);
+  });
+
+  it("builds a patch from recorded before and after text", () => {
+    expect(
+      fileChangePatch({
+        fileName: "notes.txt",
+        status: "completed",
+        oldStr: "alpha\nbeta\ngamma\n",
+        newStr: "alpha\nBETA\ngamma\n",
+      }),
+    ).toBe("--- notes.txt\n+++ notes.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n");
+  });
+
+  it("builds no patch from text cut for transport", () => {
+    expect(
+      fileChangePatch({
+        fileName: "notes.txt",
+        status: "completed",
+        oldStr: "alpha",
+        newStr: "beta\n… output truncated for transport",
+      }),
+    ).toBeNull();
+  });
+});
