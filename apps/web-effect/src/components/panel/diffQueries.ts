@@ -1,3 +1,4 @@
+import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { refSearchMatches } from "@t3tools/shared/git";
 import {
   EnvironmentId,
@@ -118,7 +119,12 @@ export const branchDiffTotals = (input: {
         insertions += file.additions;
         deletions += file.deletions;
       }
-      return { insertions, deletions, baseRef: read.baseRef };
+      return {
+        insertions,
+        deletions,
+        baseRef: read.baseRef,
+        breakdown: summarizeChangedFiles(read.files),
+      };
     }),
   );
 

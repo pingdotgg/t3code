@@ -1,9 +1,11 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type {
-  GitStackedAction,
-  ReviewDiffPreviewSource,
-  VcsStatusResult,
+import {
+  PullRequestChangeBreakdown,
+  type GitStackedAction,
+  type ReviewDiffPreviewSource,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
+import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import * as Schema from "effect/Schema";
 import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -13,6 +15,8 @@ export const VcsChanges = Schema.Struct({
   insertions: Schema.Number,
   deletions: Schema.Number,
   baseRef: Schema.NullOr(Schema.String),
+  /** Lines by kind of file; null when the totals carry no per-file stats. */
+  breakdown: PullRequestChangeBreakdown,
 });
 export type VcsChanges = typeof VcsChanges.Type;
 
@@ -38,6 +42,16 @@ export function resolveChanges(
     insertions: selected.insertions,
     deletions: selected.deletions,
     baseRef: selected.baseRef,
+    breakdown:
+      selected === tree && tree.filesOmitted !== true
+        ? summarizeChangedFiles(
+            tree.files.map((file) => ({
+              path: file.path,
+              additions: file.insertions,
+              deletions: file.deletions,
+            })),
+          )
+        : null,
   };
 }
 
@@ -47,11 +61,17 @@ export function branchPreviewChanges(
 ): VcsChanges {
   let insertions = 0;
   let deletions = 0;
-  for (const file of branchPreview.files ?? []) {
+  const files = branchPreview.files ?? [];
+  for (const file of files) {
     insertions += file.additions;
     deletions += file.deletions;
   }
-  return { insertions, deletions, baseRef: branchPreview.baseRef };
+  return {
+    insertions,
+    deletions,
+    baseRef: branchPreview.baseRef,
+    breakdown: summarizeChangedFiles(files),
+  };
 }
 
 type Term = "mr" | "cr" | "pr";

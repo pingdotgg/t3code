@@ -15,6 +15,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { Tooltip } from "../../ui/index.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { setThreadDetailsItem } from "./details/items.ts";
@@ -444,6 +445,55 @@ it.effect(
           ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }),
         );
     }),
+);
+
+it.effect("breaks the Changes row down by kind of file, lock files as generated (#51495)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+    const breakdown = Locator.attr("data-change-breakdown");
+    s.shared(StoredLastInvokedScripts, {})
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, false)
+      .expectMount(FitDetailsDensity({ density: "full" }));
+    s.shared(I18n, { locale: "en" })
+      .keepPending("access")
+      .keepPending("config")
+      .keepPending("remoteOpen")
+      .keepPending("remoteEditors")
+      .keepPending("settings")
+      .keepPending("relations")
+      .keepPending("facts")
+      .loaded("vcs", {
+        isRepo: true,
+        hasPrimaryRemote: false,
+        isDefaultRef: false,
+        refName: "t3/feature",
+        hasWorkingTreeChanges: true,
+        workingTree: {
+          files: [
+            { path: "src/app.ts", insertions: 5, deletions: 1 },
+            { path: "src/app.test.ts", insertions: 3, deletions: 0 },
+            { path: "pdm.lock", insertions: 40, deletions: 2 },
+          ],
+          insertions: 48,
+          deletions: 3,
+        },
+        hasUpstream: false,
+        aheadCount: 0,
+        behindCount: 0,
+        pr: null,
+      })
+      .resolve(LoadBranchChanges, ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }))
+      .givenChild(Tooltip.Self, "changes", { open: true, opened: true })
+      .expect(Locator.inside(breakdown, Locator.text("Generated")))
+      .toExist()
+      .expect(Locator.inside(breakdown, Locator.text("Tests")))
+      .toExist()
+      .expect(Locator.inside(breakdown, Locator.text("Mocks")))
+      .toBeAbsent()
+      .expect(Locator.inside(breakdown, Locator.text("+48")))
+      .toExist();
+  }),
 );
 
 const decodeSubagent = Schema.decodeSync(OrchestrationV2Subagent);

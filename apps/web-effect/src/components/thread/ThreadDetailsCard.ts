@@ -100,6 +100,7 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { readDiffSelection } from "../panel/diffSelection.ts";
+import { ChangeBreakdownGrid } from "../pullRequest/ChangeBreakdownGrid.ts";
 import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
 import { ScriptIcon } from "../scriptIcon.ts";
@@ -2421,36 +2422,55 @@ function pullRequestRows(
 function changesRow(h: H, m: M, changes: VcsChanges) {
   const base =
     changes.baseRef === null ? m(msg("Uncommitted")) : m(msg`vs ${{ ref: changes.baseRef }}`);
-  return PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedChanges() })
-    .class(ROW)
-    .children(
-      icon(h, FileDiff),
-      h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
-        h.span.class("shrink-0").children(m(msg("Changes"))),
-        // A tooltip component nested in the row's button renders nothing, so the base names itself.
-        h.span
-          .attr("title", base)
-          .class("min-w-0 truncate font-normal text-muted-foreground")
-          .children(base),
-        h.span
-          .attr("role", "group")
-          .attr(
-            "aria-label",
-            diffCountsLabel(m, { additions: changes.insertions, deletions: changes.deletions }),
-          )
-          .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
-          .children(
-            h.span
-              .attr("aria-hidden", "true")
-              .class(changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground")
-              .children(`+${formatDiffCount(changes.insertions)}`),
-            h.span
-              .attr("aria-hidden", "true")
-              .class(changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground")
-              .children(`-${formatDiffCount(changes.deletions)}`),
-          ),
-      ),
-    );
+  const row = (trigger?: Tooltip.TriggerPart) =>
+    PlainButton(h, {
+      onPress: ThreadDetailsCardMessage.PressedChanges(),
+      element: trigger?.(h.button),
+    })
+      .class(ROW)
+      .children(
+        icon(h, FileDiff),
+        h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
+          h.span.class("shrink-0").children(m(msg("Changes"))),
+          // A tooltip component nested in the row's button renders nothing, so the base names itself.
+          h.span
+            .attr("title", base)
+            .class("min-w-0 truncate font-normal text-muted-foreground")
+            .children(base),
+          h.span
+            .attr("role", "group")
+            .attr(
+              "aria-label",
+              diffCountsLabel(m, { additions: changes.insertions, deletions: changes.deletions }),
+            )
+            .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground",
+                )
+                .children(`+${formatDiffCount(changes.insertions)}`),
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground",
+                )
+                .children(`-${formatDiffCount(changes.deletions)}`),
+            ),
+        ),
+      );
+  const breakdown = changes.breakdown;
+  if (breakdown === null || (changes.insertions === 0 && changes.deletions === 0)) return row();
+  return Tooltip.Trigger(h, {
+    key: "changes",
+    label: ChangeBreakdownGrid(h, m, breakdown, {
+      additions: changes.insertions,
+      deletions: changes.deletions,
+    }),
+    side: "bottom",
+    render: row,
+  });
 }
 
 /** apps/web threadRelationshipStatusLabel. */
