@@ -5,17 +5,19 @@ import type * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
-import { ChildProcessSpawner } from "effect/process";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerConfig from "./config.ts";
 import {
   acceptsPrivateNetworkConnection,
@@ -160,35 +162,23 @@ describe("closeNonPrivateNetworkConnections", () => {
   );
 });
 
-const tailscaleSpawner = (stdout: string, code = 0) =>
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(stdout)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
-    ),
-  );
+const servedEndpoints = (
+  endpoints: ReadonlyArray<ServerDirectEndpoint>,
+): DirectEndpoints.DirectEndpoints["Service"] => ({
+  resolve: () => Effect.succeed(endpoints),
+  resolveAvailable: () => Effect.succeed(endpoints),
+});
 
-const tailscaleStatusSpawner = tailscaleSpawner(
-  `{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.100.100.100"]}}`,
-);
+const tailscaleServeAnswers = servedEndpoints([
+  { kind: "tailnet", httpBaseUrl: "http://100.100.100.100:3773/" },
+  { kind: "tailnet", httpBaseUrl: "https://desktop.tail.ts.net:8443/" },
+]);
 
 describe("headlessServeOutput", () => {
   const output = (
     serviceManaged: boolean,
     config: Partial<ServerConfig.ServerConfig["Service"]> = {},
-    spawner = tailscaleStatusSpawner,
+    directEndpoints = tailscaleServeAnswers,
   ) =>
     Effect.gen(function* () {
       let issued = 0;
@@ -209,7 +199,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Layer.succeed(DirectEndpoints.DirectEndpoints, directEndpoints),
             Layer.effect(
               ServerConfig.ServerConfig,
               Effect.map(ServerConfig.ServerConfig, (base) => ({ ...base, ...config })),
@@ -265,14 +255,25 @@ describe("headlessServeOutput", () => {
   );
 
   it.effect.each([false, true])(
-    "prints no loopback link when the Tailscale Serve address cannot be read (service: %s)",
+    "prints no loopback link when Tailscale Serve does not answer as this server (service: %s)",
     (serviceManaged) =>
       Effect.gen(function* () {
-        const { text, issued } = yield* output(
+        const resolving = yield* Deferred.make<void>();
+        const unanswered = servedEndpoints([
+          { kind: "tailnet", httpBaseUrl: "http://100.100.100.100:3773/" },
+        ]);
+        const fiber = yield* output(
           serviceManaged,
           { tailscaleServeEnabled: true },
-          tailscaleSpawner("", 1),
-        );
+          {
+            ...unanswered,
+            resolve: () =>
+              Deferred.succeed(resolving, undefined).pipe(Effect.andThen(unanswered.resolve())),
+          },
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(resolving);
+        yield* TestClock.adjust("20 seconds");
+        const { text, issued } = yield* Fiber.join(fiber);
         expect(issued).toBe(0);
         expect(text).not.toContain("127.0.0.1");
         expect(text).not.toContain("Pairing URL");

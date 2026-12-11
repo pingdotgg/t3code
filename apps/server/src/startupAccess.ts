@@ -12,14 +12,17 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
-import { buildTailscaleHttpsBaseUrl, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -278,24 +281,31 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     "",
   ].join("\n");
 
-// Tailscale Serve is what another device reaches; the bound address may be loopback only.
-const resolveTailscaleServeOrigin = (servePort: number) =>
-  readTailscaleStatus.pipe(
-    Effect.map((status) =>
-      status.running !== false && status.magicDnsName !== null
-        ? new URL(buildTailscaleHttpsBaseUrl({ magicDnsName: status.magicDnsName, servePort }))
-            .origin
-        : undefined,
-    ),
-    Effect.orElseSucceed(() => undefined),
+// Serve is configured beside this output and can be left off or fail; DirectEndpoints lists its
+// HTTPS URL only once it answers as this server.
+const TAILSCALE_SERVE_ANSWER_WAIT = Duration.seconds(20);
+
+const resolveServedTailscaleOrigin = Effect.gen(function* () {
+  const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+  return yield* directEndpoints.resolve().pipe(
+    Effect.flatMap((endpoints) => {
+      const served = endpoints.find((endpoint) => endpoint.httpBaseUrl.startsWith("https:"));
+      return served === undefined
+        ? Effect.fail("unanswered" as const)
+        : Effect.succeed(new URL(served.httpBaseUrl).origin);
+    }),
+    Effect.retry({ schedule: Schedule.spaced("1 second") }),
+    Effect.timeoutOption(TAILSCALE_SERVE_ANSWER_WAIT),
+    Effect.map(Option.getOrUndefined),
   );
+});
 
 // With Serve on, a device pairs only through it: when its address is unknown there is no link to
 // hand out, never a loopback one.
 const resolveServeConnectionString = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   if (serverConfig.tailscaleServeEnabled) {
-    return yield* resolveTailscaleServeOrigin(serverConfig.tailscaleServePort);
+    return yield* resolveServedTailscaleOrigin;
   }
   const httpServer = yield* HttpServer.HttpServer;
   const platform = yield* HostProcess.Platform;
@@ -330,7 +340,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   if (connectionString === undefined) {
     return [
       "T3 Code server is ready.",
-      "The Tailscale Serve address could not be read, so no pairing link is shown.",
+      "Tailscale Serve did not answer as this server, so no pairing link is shown.",
       "Run `t3 pair --tailscale` on this machine to connect a device.",
       "",
     ].join("\n");
