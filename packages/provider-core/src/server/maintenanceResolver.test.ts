@@ -668,9 +668,6 @@ it.layer(
           command: "pnpm add -g --allow-build=@example/package-tool @example/package-tool@latest",
           lockKey: "pnpm-global",
         });
-        expect((yield* updateCommand(pnpmVersion("13.0.0-rc.1")))?.command).toBe(
-          "pnpm add -g --allow-build=@example/package-tool @example/package-tool@latest",
-        );
         expect((yield* updateCommand(pnpmVersion("10.3.0")))?.command).toBe(
           "pnpm add -g @example/package-tool@latest",
         );

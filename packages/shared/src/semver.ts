@@ -152,10 +152,6 @@ export const satisfiesSemverRange: (rawVersion: string, range: string) => boolea
     if (!versionMatch) {
       return false;
     }
-    // Like node-semver, a prerelease matches only ranges that name a prerelease, which this grammar cannot.
-    if (versionMatch[4] !== undefined) {
-      return false;
-    }
 
     const version = {
       major: Number(versionMatch[1]),
@@ -203,7 +199,10 @@ export const satisfiesSemverRange: (rawVersion: string, range: string) => boolea
                 ? version.patch > target.patch
                   ? 1
                   : -1
-                : 0;
+                : // A prerelease sorts below its release, as with npm's engine check.
+                  versionMatch[4] === undefined
+                  ? 0
+                  : -1;
         const operator = match[1] || "=";
         switch (operator) {
           case "^":
