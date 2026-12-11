@@ -4313,11 +4313,11 @@
   "ae2e6b2251728da0": "このページまたはブロックは存在しません。",
   "4e079d711b826b58": "そのリクエストは長すぎるか、無効です。",
   "8a86013386cd239a": "このサーバーではページについてエージェントに質問できません。",
-  "8d2344a8b79aa342": "The page changed. Open the version again.",
-  "f13b4d0bee94cf33": "This version changes too many blocks to restore at once.",
-  "5e5dd86db81018e9": "This version is no longer kept.",
-  "e750e547631247ca": "Restore the page from Trash first.",
-  "7e5b1676143fc823": "Couldn't restore this version.",
+  "8d2344a8b79aa342": "ページが変更されました。もう一度バージョンを開いてください。",
+  "f13b4d0bee94cf33": "このバージョンは変更されるブロックが多すぎるため、一度に復元できません。",
+  "5e5dd86db81018e9": "このバージョンはすでに保持されていません。",
+  "e750e547631247ca": "先にゴミ箱からページを復元してください。",
+  "7e5b1676143fc823": "このバージョンを復元できませんでした。",
   "52d048efb5f567be": "エクスポート中にページが変更されました。もう一度お試しください。",
   "f50a4b33ee56224c": [
     "保存が止まるまでに ",
@@ -4589,8 +4589,8 @@
   "bea831d808c58a30": "サーバーの更新に失敗しました：",
   "7d58eea9b7b3617b": "環境のデータを同期できませんでした。",
   "9333b0820a073585": "このサーバーではページにブロックを追加できません。",
-  "29249c826bf7876d": "This server can't restore earlier versions.",
-  "53c958e6c3ac14b7": "This server can't preview bookmarks.",
+  "29249c826bf7876d": "このサーバーでは以前のバージョンを復元できません。",
+  "53c958e6c3ac14b7": "このサーバーではブックマークのプレビューを取得できません。",
   "0b98a0ffafeee75e": "このサーバーはフォームリンクに対応していません。",
   "1f18ce565b54190e": [
     [
@@ -7782,28 +7782,27 @@
   "3272e546aa65ce7f": "セッションを開始するにはプロジェクトを追加してください。",
   "e3ab2e2511c53475": "Sending",
   "b49050ab2461b353": "エージェントに質問",
-  "2a3265cd92b4bb6d": ["Linked from ", ["count"], " pages"],
+  "2a3265cd92b4bb6d": [["count"], " ページからリンク"],
   "a7c35c829a9ade69": [
     [
       "count",
       "plural",
       {
-        "one": ["Linked from ", ["count"], " page"],
-        "other": ["Linked from ", ["count"], " pages"]
+        "other": [["count"], " ページからリンク"]
       }
     ]
   ],
-  "f6cdc2e60a9a77b7": "Linked from",
+  "f6cdc2e60a9a77b7": "リンク元",
   "9895d8cba044ed5c": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " mentions"]
+        "other": ["メンション ", ["count"], " 件"]
       }
     ]
   ],
-  "cc42f4fb89c939a3": "Showing the most recently edited pages.",
+  "cc42f4fb89c939a3": "最近編集されたページを表示しています。",
   "4351a7b19142bfc7": "Add paragraph",
   "585b367baa4825fb": "Add heading 1",
   "afb9345a7812f3ca": "Add heading 2",
@@ -7856,33 +7855,33 @@
   "3c825d221e4d2503": "PDF uses a temporary whole-file download, up to 25 MiB and 2,000 pages. Renewal retains the last reported page.",
   "ba8e1a12c04d8a8b": "Video uses the native player, up to 50 MiB. Explicit renewal retains seek position and play intent when the player reports them.",
   "c4aef37f9d470115": "This installed app could not open the media viewer. Close it or save/share the original; update the app if it remains unavailable.",
-  "b96899bfaaf151ed": "Loading this version…",
+  "b96899bfaaf151ed": "このバージョンを読み込み中…",
   "1a54993105e076b7": [
+    "このバージョン以降に ",
     ["changed"],
-    " changed, ",
+    " 件変更、",
     ["added"],
-    " added, ",
+    " 件追加、",
     ["removed"],
-    " removed since this version."
+    " 件削除。"
   ],
-  "27baee7f6e7b4b69": "Only the first changes are shown.",
-  "3ae68c7825d72325": "In this version",
-  "0705262d80c6a0b9": "Nothing from this version has changed or been removed since.",
-  "8670885b9801c9c0": "Version history",
-  "2980c013e7bd5717": "Back to versions",
-  "a2b39cc330e30399": "Loading versions…",
-  "3db80de243abdebd": "No earlier versions are kept.",
-  "525fab0d679b81f4": "Older changes are no longer kept",
-  "a88a5f313dac798f": "Saved",
-  "2f277879a3a96334": ["Saved by ", ["who"]],
-  "32968d2eb392df92": "Current version",
+  "27baee7f6e7b4b69": "最初の変更のみ表示しています。",
+  "3ae68c7825d72325": "このバージョン内",
+  "0705262d80c6a0b9": "このバージョンの内容は、その後変更も削除もされていません。",
+  "8670885b9801c9c0": "バージョン履歴",
+  "2980c013e7bd5717": "バージョン一覧に戻る",
+  "a2b39cc330e30399": "バージョンを読み込み中…",
+  "3db80de243abdebd": "以前のバージョンは保持されていません。",
+  "525fab0d679b81f4": "それ以前の変更は保持されていません",
+  "a88a5f313dac798f": "保存済み",
+  "2f277879a3a96334": [["who"], " が保存"],
+  "32968d2eb392df92": "現在のバージョン",
   "430265ce94c894c3": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " block changed"],
-        "other": [["count"], " blocks changed"]
+        "other": [["count"], " 個のブロックを変更"]
       }
     ]
   ],
@@ -8267,7 +8266,7 @@
   "10328280c2056c7c": "ページを作成できませんでした。",
   "15b80a0b362df948": "テンプレートから新しいページ",
   "8d835de810181e54": "テンプレートから",
-  "f1cc8aa4a640740d": "Headings you add appear here.",
+  "f1cc8aa4a640740d": "追加した見出しがここに表示されます。",
   "2d57431fcd618869": "The original synced block was deleted.",
   "51ba106966f01aea": "The original is unavailable (it may be in Trash).",
   "cdb991183d0b6df8": "Core block actions are unavailable",

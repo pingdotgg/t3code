@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import * as BlockStore from "../BlockStore.ts";
 import { ensureLimit, limits } from "../CorePolicy.ts";
 import * as PageStore from "../PageStore.ts";
+import { extensionBlock } from "../BlockKinds.ts";
 import { applyBatch } from "../service/BlockBatch.ts";
 import * as SpacesSql from "../SpacesSql.ts";
 import * as CellCodec from "./CellCodec.ts";
@@ -16,6 +17,15 @@ import type { Snapshot } from "./SchemaStore.ts";
 import { dbError, trashed } from "./Types.ts";
 
 const isKnownBlock = Schema.is(C.SpaceKnownBlock);
+const contentKinds: ReadonlySet<string> = new Set([
+  "table",
+  "table_of_contents",
+  "column_list",
+  "column",
+  "bookmark",
+]);
+const copyable = (block: C.SpaceBlock) =>
+  isKnownBlock(block) || (contentKinds.has(block.type) && extensionBlock(block) !== undefined);
 
 /**
  * What a new row inherits from its template: the icon and every copyable stored cell. The title,
@@ -80,7 +90,7 @@ export const copyBody = Effect.fn("SpacesDatabases.copyTemplateBody")(function* 
   const stored = rows.map((row) => BlockStore.storedBlockFromRow(row));
   const skipped = new Set(
     stored
-      .filter((block) => !isKnownBlock(block) || block.type === "child_page")
+      .filter((block) => !copyable(block) || block.type === "child_page")
       .map((block) => block.id),
   );
   const parentOf = new Map(stored.map((block) => [block.id, block.parentId] as const));

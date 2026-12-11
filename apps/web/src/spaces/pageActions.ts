@@ -3,30 +3,17 @@ import { msg } from "gt-react";
 import { copyTitle, type SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts";
-import {
-  SpaceMutationId,
-  type SpaceCapability,
-  type SpaceId,
-  type SpacePageSummary,
-} from "@t2code/contracts/spaces";
+import { SpaceMutationId, type SpaceId, type SpacePageSummary } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
 import type { AtomRegistry } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { toastManager } from "../components/ui/toast";
-import { useEnvironment } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { spacesEnvironment } from "../state/spaces";
 import { randomUUID } from "../lib/utils";
 import { spaceDocuments } from "./sessionRuntime";
 
-type SpacesFeatures = NonNullable<SpaceCapability["features"]>;
-const NO_FEATURES: SpacesFeatures = {};
-
-/** The feature flags the environment's server advertises; empty for an older server. */
-export function useSpacesFeatures(environmentId: EnvironmentId | null): SpacesFeatures {
-  const capability = useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces;
-  return capability?.version === 2 ? (capability.features ?? NO_FEATURES) : NO_FEATURES;
-}
+export { useSpacesFeatures } from "./spacesFeatures";
 
 /**
  * Sends edits still waiting on the autosave, so a copy, export or restore reads the saved revision.

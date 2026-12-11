@@ -6279,28 +6279,27 @@
   "3272e546aa65ce7f": "添加项目以开始会话。",
   "e3ab2e2511c53475": "Sending",
   "b49050ab2461b353": "询问智能体",
-  "2a3265cd92b4bb6d": ["Linked from ", ["count"], " pages"],
+  "2a3265cd92b4bb6d": ["被 ", ["count"], " 个页面链接"],
   "a7c35c829a9ade69": [
     [
       "count",
       "plural",
       {
-        "one": ["Linked from ", ["count"], " page"],
-        "other": ["Linked from ", ["count"], " pages"]
+        "other": ["被 ", ["count"], " 个页面链接"]
       }
     ]
   ],
-  "f6cdc2e60a9a77b7": "Linked from",
+  "f6cdc2e60a9a77b7": "链接自",
   "9895d8cba044ed5c": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " mentions"]
+        "other": [["count"], " 次提及"]
       }
     ]
   ],
-  "cc42f4fb89c939a3": "Showing the most recently edited pages.",
+  "cc42f4fb89c939a3": "显示最近编辑的页面。",
   "4351a7b19142bfc7": "Add paragraph",
   "585b367baa4825fb": "Add heading 1",
   "afb9345a7812f3ca": "Add heading 2",
@@ -6353,33 +6352,33 @@
   "3c825d221e4d2503": "PDF uses a temporary whole-file download, up to 25 MiB and 2,000 pages. Renewal retains the last reported page.",
   "ba8e1a12c04d8a8b": "Video uses the native player, up to 50 MiB. Explicit renewal retains seek position and play intent when the player reports them.",
   "c4aef37f9d470115": "This installed app could not open the media viewer. Close it or save/share the original; update the app if it remains unavailable.",
-  "b96899bfaaf151ed": "Loading this version…",
+  "b96899bfaaf151ed": "正在加载此版本…",
   "1a54993105e076b7": [
+    "自此版本以来已更改 ",
     ["changed"],
-    " changed, ",
+    " 个、新增 ",
     ["added"],
-    " added, ",
+    " 个、删除 ",
     ["removed"],
-    " removed since this version."
+    " 个。"
   ],
-  "27baee7f6e7b4b69": "Only the first changes are shown.",
-  "3ae68c7825d72325": "In this version",
-  "0705262d80c6a0b9": "Nothing from this version has changed or been removed since.",
-  "8670885b9801c9c0": "Version history",
-  "2980c013e7bd5717": "Back to versions",
-  "a2b39cc330e30399": "Loading versions…",
-  "3db80de243abdebd": "No earlier versions are kept.",
-  "525fab0d679b81f4": "Older changes are no longer kept",
-  "a88a5f313dac798f": "Saved",
-  "2f277879a3a96334": ["Saved by ", ["who"]],
-  "32968d2eb392df92": "Current version",
+  "27baee7f6e7b4b69": "仅显示前面的更改。",
+  "3ae68c7825d72325": "此版本中",
+  "0705262d80c6a0b9": "此版本的内容此后没有更改或删除。",
+  "8670885b9801c9c0": "版本历史",
+  "2980c013e7bd5717": "返回版本列表",
+  "a2b39cc330e30399": "正在加载版本…",
+  "3db80de243abdebd": "没有保留更早的版本。",
+  "525fab0d679b81f4": "更早的更改已不再保留",
+  "a88a5f313dac798f": "已保存",
+  "2f277879a3a96334": ["由 ", ["who"], " 保存"],
+  "32968d2eb392df92": "当前版本",
   "430265ce94c894c3": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " block changed"],
-        "other": [["count"], " blocks changed"]
+        "other": [["count"], " 个块已更改"]
       }
     ]
   ],
@@ -6764,7 +6763,7 @@
   "10328280c2056c7c": "无法创建页面。",
   "15b80a0b362df948": "从模板新建页面",
   "8d835de810181e54": "从模板",
-  "f1cc8aa4a640740d": "Headings you add appear here.",
+  "f1cc8aa4a640740d": "你添加的标题会显示在这里。",
   "2d57431fcd618869": "The original synced block was deleted.",
   "51ba106966f01aea": "The original is unavailable (it may be in Trash).",
   "cdb991183d0b6df8": "Core block actions are unavailable",

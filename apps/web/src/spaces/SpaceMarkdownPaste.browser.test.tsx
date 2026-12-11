@@ -34,7 +34,7 @@ vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
   }) as never,
 }));
 
-vi.mock(import("./pageActions"), async (original) => ({
+vi.mock(import("./spacesFeatures"), async (original) => ({
   ...(await original()),
   useSpacesFeatures: (() => ({ agentAsk: true })) as never,
 }));

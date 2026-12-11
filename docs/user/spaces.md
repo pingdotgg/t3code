@@ -42,7 +42,7 @@ An open page updates when it is changed on another device or by an agent. If you
 
 ### Tables
 
-Type **/Table** to add a table with a header row. Each cell holds formatted text. Press **Tab** to move to the next cell and **Shift+Tab** to go back; Tab in the last cell adds a row. **Enter** and **Shift+Enter** start a new line inside a cell. Use the block's handle menu to turn the header row on or off, add or delete rows and columns, and delete the whole table. Backspace at the start of a cell never merges cells or deletes the table. A table has up to 20 columns and 100 rows, and cells cannot be merged. Undo reverts a table change as it does any other edit.
+Type **/Table** to add a table with a header row. Each cell holds formatted text. Press **Tab** to move to the next cell and **Shift+Tab** to go back; Tab in the last cell adds a row. **Enter** moves to the cell below and adds a row from the last row. **Shift+Enter** starts a new line inside a cell. Use the block's handle menu to turn the header row on or off, add or delete rows and columns, and delete the whole table. Backspace at the start of a cell never merges cells or deletes the table. A table has up to 20 columns and 100 rows, and cells cannot be merged. Undo reverts a table change as it does any other edit.
 
 Paste a Markdown table to get a table block, and copy or export a table to get a Markdown table. A pasted table longer than 100 rows is split into several tables.
 

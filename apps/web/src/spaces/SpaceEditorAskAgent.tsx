@@ -11,7 +11,7 @@ import { spacesEnvironment } from "~/state/spaces";
 import { openSpaceAskAgent } from "./agent/askAgentState";
 import type { SpaceEditorAdapter } from "./adapter";
 import { spaceCommentTarget } from "./comments/commentsPlugin";
-import { useSpacesFeatures } from "./pageActions";
+import { useSpacesFeatures } from "./spacesFeatures";
 import { selectedBlock } from "./spaceEditorSupport";
 
 /** Whether this viewer may send an agent a request about the page. */

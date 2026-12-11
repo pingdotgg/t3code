@@ -239,6 +239,70 @@ it.layer(NodeServices.layer)("Spaces database templates", (it) => {
     ),
   );
 
+  it.effect(
+    "copies tables, tables of contents, bookmarks and column layouts with their children",
+    () =>
+      fixture(() =>
+        Effect.gen(function* () {
+          const { service, common, kit, tasks, template } = yield* setup();
+          const typed = (
+            id: string,
+            type: string,
+            content: C.SpaceBlock["content"],
+            order: number,
+            parent?: string,
+          ) => ({
+            ...block(id, order, parent === undefined ? null : C.SpaceBlockId.make(parent)),
+            type,
+            content,
+          });
+          const runs = (text: string) => [{ text, marks: [] }];
+          yield* service.applyBlockBatch({
+            ...common,
+            mutationId: "template-wave3",
+            pageId: template,
+            baseRevision: 0,
+            generation: 0,
+            mutations: [
+              typed("tcols", "column_list", {}, 1),
+              typed("tleft", "column", {}, 1, "tcols"),
+              typed("tright", "column", {}, 2, "tcols"),
+              { ...block("tnote", 1, C.SpaceBlockId.make("tleft")) },
+              { ...block("tside", 1, C.SpaceBlockId.make("tright")) },
+              typed("ttoc", "table_of_contents", {}, 2),
+              typed("ttable", "table", { headerRow: true, rows: [[runs("a"), runs("b")]] }, 3),
+              typed("tlink", "bookmark", { url: "https://example.com/" }, 4),
+            ].map((entry) => ({ kind: "insert" as const, block: entry })),
+          });
+          const made = yield* kit.addRows(tasks, [{ templateId: template, title: "Copy" }]);
+          const copy = made.rows[0]!.pageId;
+          const window = yield* service.readBlocks({
+            ...env,
+            pageId: copy,
+            revision: (yield* service.getPage({ ...env, pageId: copy })).page.revision,
+          });
+          assert.deepEqual(window.blocks.map((entry) => entry.type).toSorted(), [
+            "bookmark",
+            "column",
+            "column",
+            "column_list",
+            "paragraph",
+            "paragraph",
+            "table",
+            "table_of_contents",
+          ]);
+          const list = window.blocks.find((entry) => entry.type === "column_list")!;
+          const sides = window.blocks.filter((entry) => entry.type === "column");
+          assert.isTrue(sides.every((entry) => entry.parentId === list.id));
+          const paragraphs = window.blocks.filter((entry) => entry.type === "paragraph");
+          assert.sameMembers(
+            paragraphs.map((entry) => entry.parentId as string),
+            sides.map((entry) => entry.id as string),
+          );
+        }),
+      ),
+  );
+
   it.effect("fails a template with more blocks than one mutation may touch", () =>
     fixture(() =>
       Effect.gen(function* () {
