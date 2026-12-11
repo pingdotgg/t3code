@@ -341,6 +341,26 @@ it.effect(
   },
 );
 
+it.effect(
+  "Ctrl/Cmd+Enter sends instead of picking a composer menu item, as apps/web (#51427)",
+  () => {
+    const sent: Array<SendPromptInput> = [];
+    return Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateClientSettings({ sendShortcut: "mod-enter" });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("/usage"));
+      yield* play.expect(HtmlLocator.role("option", { name: /\/usage-limits/ })).toExist();
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { meta: true, code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "/usage"));
+      assert.deepStrictEqual(
+        sent.map((input) => input.text),
+        ["/usage"],
+      );
+    }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
+  },
+);
+
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {

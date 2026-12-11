@@ -9885,48 +9885,9 @@ export const ComposerNoDeps = ComposerDef.make({
         ? model.suggestion
         : null;
 
-    const keydown = (p: Html.KeyPayload): ComposerMessage | undefined => {
-      if (p.composing) return undefined;
-      // apps/web: an Enter held on a stash entry keeps repeating into the restored prompt.
-      if (model.holdingRestoreKey && p.key === "Enter" && p.repeat) {
-        return ComposerMessage.RepeatedRestoreKey();
-      }
-      const stashKey = stashKeyMessage(p, model);
-      if (stashKey !== null) return stashKey;
-      const option = questionOptionForKey({ ...p, modal: false }, model, props, true);
-      if (option !== null) {
-        return p.repeat ? undefined : ComposerMessage.PickedQuestionOption({ value: option });
-      }
+    /** The send a key press asks for, by the keymap and the send shortcut. */
+    const sendKeyMessage = (p: Html.KeyPayload): ComposerMessage | undefined => {
       const modKey = p.meta || p.ctrl;
-      if (menuOpen && menu.items.length > 0) {
-        // A modified arrow is the editor's: line and document jumps, or word selection.
-        if ((p.key === "ArrowDown" || p.key === "ArrowUp") && !modKey && !p.alt) {
-          return ComposerMessage.MovedMenuHighlight({ delta: p.key === "ArrowDown" ? 1 : -1 });
-        }
-        if ((p.key === "Enter" || p.key === "Tab") && !p.shift && menu.highlighted) {
-          return ComposerMessage.PickedMenuItem({ id: menu.highlighted.id });
-        }
-      }
-      if (p.key === "Escape") {
-        if (model.panel !== "none") return ComposerMessage.DismissedPanels();
-        if (model.sendAfterUpload && model.uploading > 0) {
-          return ComposerMessage.CancelledHeldSend();
-        }
-        if (menuOpen) return ComposerMessage.DismissedMenu();
-        if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
-        return undefined;
-      }
-      if (
-        (p.key === "Tab" || p.key === "ArrowRight") &&
-        !p.shift &&
-        !p.alt &&
-        !modKey &&
-        !menuOpen &&
-        suggestion !== null
-      ) {
-        return ComposerMessage.AcceptedPromptSuggestion();
-      }
-      if (isSoftwareKeyboardEnter(p)) return undefined;
       if (p.key === "Enter" || p.meta || p.ctrl || p.alt) {
         const command = resolveComposerCommand(p, model, props, true);
         // apps/web: a migrated non-Mac keymap keeps Mod+Enter after Ctrl+Enter, so Ctrl+Enter
@@ -9980,7 +9941,61 @@ export const ComposerNoDeps = ComposerDef.make({
         sendShortcut: model.settings.sendShortcut,
         text: promptText,
       });
-      if (intent) return ComposerMessage.PressedSendKey({ alternate: intent === "alternate" });
+      return intent
+        ? ComposerMessage.PressedSendKey({ alternate: intent === "alternate" })
+        : undefined;
+    };
+
+    const keydown = (p: Html.KeyPayload): ComposerMessage | undefined => {
+      if (p.composing) return undefined;
+      // apps/web: an Enter held on a stash entry keeps repeating into the restored prompt.
+      if (model.holdingRestoreKey && p.key === "Enter" && p.repeat) {
+        return ComposerMessage.RepeatedRestoreKey();
+      }
+      const stashKey = stashKeyMessage(p, model);
+      if (stashKey !== null) return stashKey;
+      const option = questionOptionForKey({ ...p, modal: false }, model, props, true);
+      if (option !== null) {
+        return p.repeat ? undefined : ComposerMessage.PickedQuestionOption({ value: option });
+      }
+      const modKey = p.meta || p.ctrl;
+      if (menuOpen && menu.items.length > 0) {
+        // A modified arrow is the editor's: line and document jumps, or word selection.
+        if ((p.key === "ArrowDown" || p.key === "ArrowUp") && !modKey && !p.alt) {
+          return ComposerMessage.MovedMenuHighlight({ delta: p.key === "ArrowDown" ? 1 : -1 });
+        }
+        // apps/web: an Enter that sends only by its modifier sends instead of picking.
+        if ((p.key === "Enter" || p.key === "Tab") && !p.shift && menu.highlighted) {
+          const send = p.key === "Enter" ? sendKeyMessage(p) : undefined;
+          const foreground =
+            send?._tag === "PressedSendKey" && !send.alternate && send.variant === undefined;
+          if (send === undefined || (foreground && !modKey)) {
+            return ComposerMessage.PickedMenuItem({ id: menu.highlighted.id });
+          }
+        }
+      }
+      if (p.key === "Escape") {
+        if (model.panel !== "none") return ComposerMessage.DismissedPanels();
+        if (model.sendAfterUpload && model.uploading > 0) {
+          return ComposerMessage.CancelledHeldSend();
+        }
+        if (menuOpen) return ComposerMessage.DismissedMenu();
+        if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
+        return undefined;
+      }
+      if (
+        (p.key === "Tab" || p.key === "ArrowRight") &&
+        !p.shift &&
+        !p.alt &&
+        !modKey &&
+        !menuOpen &&
+        suggestion !== null
+      ) {
+        return ComposerMessage.AcceptedPromptSuggestion();
+      }
+      if (isSoftwareKeyboardEnter(p)) return undefined;
+      const send = sendKeyMessage(p);
+      if (send !== undefined) return send;
       const history = props.promptHistory ?? [];
       const browsing =
         model.historyIndex !== null && model.draft === (history[model.historyIndex] ?? "");
