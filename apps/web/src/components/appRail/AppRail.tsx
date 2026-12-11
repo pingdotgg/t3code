@@ -3,7 +3,7 @@ import {
   BookOpenIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
-  MessagesSquareIcon,
+  MessageSquareIcon,
   SettingsIcon,
 } from "lucide-react";
 import { memo, type ReactNode } from "react";
@@ -77,7 +77,7 @@ export const AppRail = memo(function AppRail() {
     {
       item: "threads",
       label: gt`Threads`,
-      icon: <MessagesSquareIcon />,
+      icon: <MessageSquareIcon />,
       onClick: () => void navigateToMainApp(),
     },
     {
