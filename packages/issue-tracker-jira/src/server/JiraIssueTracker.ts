@@ -1,5 +1,5 @@
 /**
- * Jira Cloud as an issue tracker. A scope is a project key (`ENG`) and an issue key its own
+ * Jira as an issue tracker. A scope is a project key (`ENG`) and an issue key its own
  * (`ENG-123`). A status is closed when its category is Done. An issue moves only along the
  * transitions its workflow offers from where it stands, so those are the states a detail lists.
  */
@@ -22,13 +22,13 @@ import type {
   TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
-import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
+import { adfToMarkdown, hasUnwritableContent } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
-  // Every Jira Cloud site; the one this server reads is part of the saved credential.
+  // The tracker identity is shared by all its accounts; each credential has its own site.
   host: "atlassian.net",
   scopeNoun: "project",
   credential: {
@@ -38,6 +38,18 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
       { key: "site", label: "Site", placeholder: "yourteam.atlassian.net" },
       { key: "email", label: "Account email", placeholder: "you@example.com" },
     ],
+    modes: {
+      defaultTitle: "Jira Cloud",
+      alternatives: [
+        {
+          key: JiraApi.DATA_CENTER,
+          title: "Jira Data Center / Server",
+          label: "Personal access token",
+          helpUrl: null,
+          fields: [{ key: "server", label: "Server URL", placeholder: "https://jira.example.com" }],
+        },
+      ],
+    },
   },
 };
 
@@ -150,13 +162,20 @@ function toStates(issue: JiraApi.JiraIssue): IssueState[] {
 }
 
 function toComment(comment: JiraApi.JiraComment, issueUrl: string): IssueComment {
+  const audience = comment.properties?.find(({ key }) => key === "sd.public.comment")?.value;
+  const internal =
+    comment.jsdPublic === false ||
+    (typeof audience === "object" &&
+      audience !== null &&
+      "internal" in audience &&
+      (audience.internal === true || audience.internal === "true"));
   return {
     id: comment.id,
     author: actorOf(comment.author),
     body: adfToMarkdown(comment.body),
     createdAt: iso(comment.created),
     url: `${issueUrl}?focusedCommentId=${comment.id}`,
-    ...(comment.jsdPublic === false ? { internal: true } : {}),
+    ...(internal ? { internal: true } : {}),
   };
 }
 
@@ -334,8 +353,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         }).pipe(
           Effect.map(([me, projects]) => ({
             account: me.displayName?.trim() || me.emailAddress?.trim() || me.accountId,
-            workspace: URL.parse(JiraApi.siteOrigin(credential.fields["site"] ?? "") ?? "")
-              ?.hostname,
+            workspace: JiraApi.credentialWorkspace(credential),
             scopes: projects.flatMap((project) =>
               project.key.trim() && project.name.trim()
                 ? [{ key: project.key, name: project.name }]
@@ -413,6 +431,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           { concurrency: 5 },
         );
         const summary = toSummary(issue, origin, page.total);
+        const projectType = yield* jira
+          .projectType(key, issue.fields.project)
+          .pipe(Effect.orElseSucceed(() => undefined));
         return {
           ...summary,
           body: adfToMarkdown(issue.fields.description),
@@ -429,9 +450,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                 },
           states: toStates(issue),
           comments: page.comments.map((comment) => toComment(comment, summary.url)),
-          ...(issue.fields.project?.projectTypeKey === "service_desk"
-            ? { commentAudiences: true }
-            : {}),
+          ...(projectType === "service_desk" ? { commentAudiences: true } : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
           events: toEvents(issue.changelog?.histories ?? []),
           linkedPullRequests: [],
@@ -475,9 +494,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           project: { key: project },
           issuetype: { id: type.id },
           summary: input.title,
-          ...(input.body.trim().length === 0 ? {} : { description: markdownToAdf(input.body) }),
+          ...(input.body.trim().length === 0 ? {} : { description: input.body }),
           ...(labels.length === 0 ? {} : { labels }),
-          ...(assignee === null ? {} : { assignee: { accountId: assignee } }),
+          ...(assignee === null ? {} : { assignee }),
         });
         return {
           key: created.key,
@@ -488,7 +507,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       comment: Effect.fn("JiraIssueTracker.comment")(function* (input) {
         const key = yield* requireProjectKey("comment", input);
-        yield* jira.addComment(key, markdownToAdf(input.body), input.audience);
+        yield* jira.addComment(key, input.body, input.audience);
       }),
 
       update: Effect.fn("JiraIssueTracker.update")(function* (input) {
@@ -505,15 +524,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         }
         yield* jira.updateIssue(key, {
           ...(input.title === undefined ? {} : { summary: input.title }),
-          ...(input.body === undefined ? {} : { description: markdownToAdf(input.body) }),
+          ...(input.body === undefined ? {} : { description: input.body }),
           ...(input.labels === undefined
             ? {}
             : { labels: yield* labelNames("update", input.labels) }),
           ...(input.assignees === undefined
             ? {}
-            : yield* accountId("update", input.scope, input.assignees).pipe(
-                Effect.map((id) => ({ assignee: id === null ? null : { accountId: id } })),
-              )),
+            : { assignee: yield* accountId("update", input.scope, input.assignees) }),
         });
       }),
 
