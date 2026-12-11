@@ -23,6 +23,7 @@ import { Button } from "~/components/ui/button";
 
 import type { DatabaseBlockActions } from "../blocks/actions";
 import type { DatabaseLayout, DatabaseSurfaceHost } from "../blocks/DatabaseBlockHost";
+import { RowAgentRunProvider } from "../agent/RowAgentRunContext";
 import { createDatabaseActions, type ActionsState } from "../data/actions";
 import { Latest } from "../../latest";
 import { databaseStores } from "../data/stores";
@@ -259,7 +260,16 @@ export function DatabaseSurface({
             )
           ) : (
             <DatabaseContext.Provider value={context}>
-              <ViewBody key={context.view.id} search={search} type={context.known?.type ?? null} />
+              <RowAgentRunProvider
+                environmentId={host.environmentId}
+                dataSource={context.dataSource}
+              >
+                <ViewBody
+                  key={context.view.id}
+                  search={search}
+                  type={context.known?.type ?? null}
+                />
+              </RowAgentRunProvider>
             </DatabaseContext.Provider>
           )}
         </section>

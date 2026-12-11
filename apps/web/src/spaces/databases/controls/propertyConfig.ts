@@ -32,6 +32,7 @@ export const CHANGEABLE_TYPES: ReadonlyArray<SpacePropertyType> = [
   "unique_id",
   "formula",
   "rollup",
+  "agent_button",
 ];
 
 /** The config a type starts with when the server has no default for it. */
@@ -55,6 +56,7 @@ export function configForType(
 ): ConfigObject | undefined {
   if (type === "number") return { format: "number" };
   if (type === "formula") return { expression: "" };
+  if (type === "agent_button") return { prompt: "" };
   if (type === "rollup") return (dataSource && defaultRollupConfig(dataSource)) ?? undefined;
   return undefined;
 }

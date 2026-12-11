@@ -52,6 +52,7 @@ import { useSpaceCommentActions } from "../comments/useSpaceCommentActions";
 import { useSpacesFeatures } from "../pageActions";
 import { SpaceAskAgentSessionField } from "./SpaceAskAgentSessionField";
 import { spaceAskAgentAtom, type SpaceAskAgentTarget } from "./askAgentState";
+import { useSpaceTargetLabel } from "./askTargetLabel";
 import { useSpaceAskTargetMemory } from "./askTargetStorage";
 
 const QUICK_ACTIONS = ["improve", "shorten", "fix_grammar", "summarize", "translate"] as const;
@@ -124,14 +125,7 @@ function SpaceAskAgentDialog({
     (shellsLoaded
       ? resolveSpaceAskTarget({ remembered, shells, projects, environmentId })
       : (remembered[environmentId] ?? null));
-  const sessionLabel =
-    session === null
-      ? null
-      : session.kind === "thread"
-        ? (shells.find(
-            (shell) => shell.environmentId === environmentId && shell.id === session.threadId,
-          )?.title ?? gt`Session`)
-        : gt`New session in ${{ project: projects.find((p) => p.id === session.projectId)?.title ?? "" }}`;
+  const sessionLabel = useSpaceTargetLabel(environmentId, session);
 
   const trimmedPrompt = prompt.trim();
   const trimmedLanguage = language.trim();

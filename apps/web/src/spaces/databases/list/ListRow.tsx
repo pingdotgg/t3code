@@ -9,6 +9,7 @@ import { SpacePageGlyph } from "../../SpacePageGlyph";
 import { cn } from "~/lib/utils";
 import { sameLines, type CardContent, type CardLine } from "../board/BoardCard";
 import { CellValue } from "../primitives/CellValue";
+import { RowAgentButton } from "../agent/RowAgentButton";
 import { MAX_TREE_DEPTH } from "../table/gridItems";
 import { INDENT } from "../table/tree";
 import { LIST_ROW_HEIGHT } from "./listLayout";
@@ -143,6 +144,11 @@ export const ListRow = memo(function ListRow({
           )}
         </span>
       </button>
+      {lines.map((line) =>
+        line.known?.type === "agent_button" ? (
+          <RowAgentButton key={line.id} known={line.known} rowId={pageId} variant="cell" />
+        ) : null,
+      )}
       <RowMenu
         pageId={pageId}
         title={title}

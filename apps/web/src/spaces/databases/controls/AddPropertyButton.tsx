@@ -14,6 +14,7 @@ import {
 } from "./propertyConfig";
 import { PropertyEditorDialog } from "./PropertyEditorDialog";
 import { RelationSetup, type RelationChoice } from "./RelationSetup";
+import { useSpacesFeatures } from "../../spacesFeatures";
 import { useViewControls } from "./useViewControls";
 
 const WITH_SETTINGS: ReadonlyArray<string> = [
@@ -23,6 +24,7 @@ const WITH_SETTINGS: ReadonlyArray<string> = [
   "number",
   "date",
   "rollup",
+  "agent_button",
 ];
 const FormulaEditor = lazy(() => import("../formula/FormulaEditor"));
 const TYPES = (Object.keys(PROPERTY_TYPE_META) as SpacePropertyType[]).filter(
@@ -40,7 +42,8 @@ export function AddPropertyButton({
   const resolve = useMessages();
   const gt = useGT();
 
-  const { dataSource, columns, canEditSchema, actions } = useViewControls();
+  const { model, dataSource, columns, canEditSchema, actions } = useViewControls();
+  const buttons = useSpacesFeatures(model.environmentId).databaseAgentButtons === true;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [relation, setRelation] = useState(false);
@@ -116,7 +119,7 @@ export function AddPropertyButton({
               <RelationSetup onAdd={(choice) => void addRelation(choice)} />
             ) : (
               <div role="menu" aria-label={gt`Property type`} className="space-y-0.5">
-                {TYPES.map((type) => (
+                {TYPES.filter((type) => type !== "agent_button" || buttons).map((type) => (
                   <button
                     key={type}
                     type="button"

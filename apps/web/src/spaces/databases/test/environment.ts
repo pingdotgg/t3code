@@ -18,7 +18,7 @@ const LIMITS = {
 /** The environment presentation the shell reads, with or without the databases capability. */
 export function environmentWith(
   databases: boolean,
-  { hideTitle = true, chartFormFeed = true } = {},
+  { hideTitle = true, chartFormFeed = true, agentButtons = false } = {},
 ) {
   return {
     environmentId: TEST_ENVIRONMENT,
@@ -32,6 +32,7 @@ export function environmentWith(
                   databases: true,
                   ...(hideTitle ? { databaseHideTitle: true } : {}),
                   ...(chartFormFeed ? { databaseChartFormFeed: true } : {}),
+                  ...(agentButtons ? { databaseAgentButtons: true } : {}),
                 }
               : {},
             limits: databases ? { databases: LIMITS } : {},

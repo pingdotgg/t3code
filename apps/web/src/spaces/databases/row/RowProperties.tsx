@@ -20,6 +20,7 @@ import { useContext, useLayoutEffect, useState, type KeyboardEvent, type ReactNo
 import { Button } from "~/components/ui/button";
 import { useEnvironment } from "../../../state/environments";
 import { useEnvironmentQuery } from "../../../state/query";
+import { RowAgentRunProvider } from "../agent/RowAgentRunContext";
 import { AddPropertyButton } from "../controls/AddPropertyButton";
 import { createDatabaseActions, type ActionsState } from "../data/actions";
 import { Latest } from "../../latest";
@@ -216,62 +217,68 @@ function RowFields({
     <DatabaseActionsContext.Provider value={actions}>
       <OpenControlContext.Provider value={NO_OPEN_CONTROL}>
         <DatabaseContext.Provider value={context}>
-          <section
-            aria-label={gt`Row properties`}
-            className="mt-4 space-y-0.5 border-b pb-3 text-sm"
+          <RowAgentRunProvider
+            environmentId={environmentId}
+            dataSource={dataSource}
+            template={data.template}
           >
-            {data.template ? (
-              <p
-                role="status"
-                className="mb-2 rounded-md bg-accent/50 px-2 py-1 text-xs text-muted-foreground"
-              >
-                <T>You're editing a template for </T>
-                {model.database.title.trim() || gt`this database`}
-              </p>
-            ) : null}
-            <div role="list" className="space-y-0.5" onKeyDown={onKeyDown}>
-              {properties.map((property) => {
-                const known = knownProperty(property);
-                return (
-                  <RowPropertyField
-                    key={property.id}
-                    pageId={pageId}
-                    property={property}
-                    known={known}
-                    value={cells[property.id]}
-                    relatedPages={{ ...data.relatedPages, ...picked }}
-                    onPicked={(pages) => setPicked((current) => ({ ...current, ...pages }))}
-                    environmentId={environmentId}
-                    optionHint={optionHint}
-                    timeZone={VIEWER_ZONE}
-                    editable={canEdit}
-                    canEditSchema={model.permissions.schema}
-                    editing={editing === property.id}
-                    wantFocus={wanted === property.id}
-                    onFocused={() => setWanted(null)}
-                    onEdit={() => setEditing(property.id)}
-                    onToggle={() => write(property.id, cells[property.id] === true ? null : true)}
-                    onCommit={(value, reason) => {
-                      write(property.id, value);
-                      stop(property.id, reason !== "blur");
-                    }}
-                    onChange={(value) => write(property.id, value)}
-                    onClose={() => stop(property.id, true)}
-                  />
-                );
-              })}
-            </div>
-            {model.permissions.schema ? (
-              <AddPropertyButton
-                render={
-                  <Button variant="ghost" size="xs">
-                    <PlusIcon />
-                    <T>Add a property</T>
-                  </Button>
-                }
-              />
-            ) : null}
-          </section>
+            <section
+              aria-label={gt`Row properties`}
+              className="mt-4 space-y-0.5 border-b pb-3 text-sm"
+            >
+              {data.template ? (
+                <p
+                  role="status"
+                  className="mb-2 rounded-md bg-accent/50 px-2 py-1 text-xs text-muted-foreground"
+                >
+                  <T>You're editing a template for </T>
+                  {model.database.title.trim() || gt`this database`}
+                </p>
+              ) : null}
+              <div role="list" className="space-y-0.5" onKeyDown={onKeyDown}>
+                {properties.map((property) => {
+                  const known = knownProperty(property);
+                  return (
+                    <RowPropertyField
+                      key={property.id}
+                      pageId={pageId}
+                      property={property}
+                      known={known}
+                      value={cells[property.id]}
+                      relatedPages={{ ...data.relatedPages, ...picked }}
+                      onPicked={(pages) => setPicked((current) => ({ ...current, ...pages }))}
+                      environmentId={environmentId}
+                      optionHint={optionHint}
+                      timeZone={VIEWER_ZONE}
+                      editable={canEdit}
+                      canEditSchema={model.permissions.schema}
+                      editing={editing === property.id}
+                      wantFocus={wanted === property.id}
+                      onFocused={() => setWanted(null)}
+                      onEdit={() => setEditing(property.id)}
+                      onToggle={() => write(property.id, cells[property.id] === true ? null : true)}
+                      onCommit={(value, reason) => {
+                        write(property.id, value);
+                        stop(property.id, reason !== "blur");
+                      }}
+                      onChange={(value) => write(property.id, value)}
+                      onClose={() => stop(property.id, true)}
+                    />
+                  );
+                })}
+              </div>
+              {model.permissions.schema ? (
+                <AddPropertyButton
+                  render={
+                    <Button variant="ghost" size="xs">
+                      <PlusIcon />
+                      <T>Add a property</T>
+                    </Button>
+                  }
+                />
+              ) : null}
+            </section>
+          </RowAgentRunProvider>
         </DatabaseContext.Provider>
       </OpenControlContext.Provider>
     </DatabaseActionsContext.Provider>

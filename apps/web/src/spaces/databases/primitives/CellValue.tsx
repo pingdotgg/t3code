@@ -11,10 +11,12 @@ import type {
   SpaceCellValue,
   SpaceDateValue,
   SpaceKnownDatabaseProperty,
+  SpacePageId,
   SpaceRelatedPage,
 } from "@t2code/contracts/spaces";
 
 import { cn } from "~/lib/utils";
+import { RowAgentButton } from "../agent/RowAgentButton";
 import { OptionChip } from "./OptionChip";
 import { TextRuns } from "./TextRuns";
 import { ComputedValue } from "./ComputedValue";
@@ -30,6 +32,8 @@ interface CellValueProps {
   readonly timeZone: string;
   /** Up to three lines instead of one; the table sets it for wrapped columns. */
   readonly wrap?: boolean;
+  /** The row this value belongs to; a Run agent button shows only where it is given. */
+  readonly rowId?: SpacePageId;
 }
 
 const muted = (text: string) => <span className="text-muted-foreground/70">{text}</span>;
@@ -89,7 +93,15 @@ function NumberValue({
   );
 }
 
-function Content({ known, value, relatedPages, optionHint, timeZone }: CellValueProps) {
+function Content({
+  known,
+  value,
+  relatedPages,
+  optionHint,
+  timeZone,
+  rowId,
+  variant,
+}: CellValueProps) {
   const resolveSpaceCopy = useMessages();
   const gt = useGT();
 
@@ -97,6 +109,10 @@ function Content({ known, value, relatedPages, optionHint, timeZone }: CellValue
   if (known.type === "formula" || known.type === "rollup")
     return (
       <ComputedValue known={known} value={value} relatedPages={relatedPages} timeZone={timeZone} />
+    );
+  if (known.type === "agent_button")
+    return rowId === undefined ? null : (
+      <RowAgentButton known={known} rowId={rowId} variant={variant} />
     );
   if (value === undefined || value === null) return null;
   switch (known.type) {

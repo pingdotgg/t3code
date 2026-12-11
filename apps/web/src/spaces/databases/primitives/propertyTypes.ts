@@ -49,7 +49,7 @@ export const PROPERTY_TYPE_META: Record<SpacePropertyType, PropertyTypeMeta> = {
   created_time: { label: msg("Created time"), icon: ClockIcon, creatable: true },
   last_edited_time: { label: msg("Last edited time"), icon: PenLineIcon, creatable: true },
   unique_id: { label: "ID", icon: KeyRoundIcon, creatable: true },
-  agent_button: { label: msg("Run agent"), icon: PlayIcon, creatable: false },
+  agent_button: { label: msg("Run agent"), icon: PlayIcon, creatable: true },
 };
 
 const UNKNOWN_META: PropertyTypeMeta = {

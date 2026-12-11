@@ -132,6 +132,7 @@ export const TableCell = memo(function TableCell({
           optionHint={optionHint}
           timeZone={timeZone}
           wrap={column.wrap}
+          rowId={pageId}
         />
       )}
       {isTitle && session === null ? (

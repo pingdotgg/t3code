@@ -12,6 +12,7 @@ import type {
 } from "@t2code/contracts/spaces";
 
 import { cn } from "~/lib/utils";
+import { RowAgentButton } from "../agent/RowAgentButton";
 import { CellEditor, editorKind } from "../cells/CellEditor";
 import { PropertyMenu } from "../controls/PropertyMenu";
 import { CellValue } from "../primitives/CellValue";
@@ -80,7 +81,17 @@ export function RowPropertyField(props: RowPropertyFieldProps): ReactNode {
         name
       )}
       <div className="relative min-h-8 min-w-0">
-        {editing && known !== null && kind !== "toggle" ? (
+        {known?.type === "agent_button" ? (
+          // A button of its own: the value area of other types is one button that edits.
+          <div className="flex min-h-8 items-center px-1.5">
+            <RowAgentButton
+              known={known}
+              rowId={props.pageId}
+              variant="field"
+              fieldId={property.id}
+            />
+          </div>
+        ) : editing && known !== null && kind !== "toggle" ? (
           <>
             {kind === "popover" ? (
               <div className="flex min-h-8 items-center px-1.5">

@@ -12,6 +12,7 @@ import type {
 } from "@t2code/contracts/spaces";
 
 import { cn } from "~/lib/utils";
+import { RowAgentButton } from "../agent/RowAgentButton";
 import { CardCover } from "../primitives/CardCover";
 import { CellValue } from "../primitives/CellValue";
 import { coverOf } from "../primitives/coverSource";
@@ -77,7 +78,11 @@ export const CardBody = memo(function CardBody({
         {title === "" ? gt`Untitled` : title}
       </span>
       {lines.map((line) =>
-        row.cells[line.id] === undefined ? null : (
+        line.known?.type === "agent_button" ? (
+          <span key={line.id} className="block min-w-0">
+            <RowAgentButton known={line.known} rowId={row.page.id} variant="card" />
+          </span>
+        ) : row.cells[line.id] === undefined ? null : (
           <span key={line.id} className="block min-w-0 text-xs text-muted-foreground">
             <CellValue
               known={line.known}

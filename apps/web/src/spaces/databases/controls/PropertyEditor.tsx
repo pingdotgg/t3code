@@ -21,6 +21,8 @@ import { useDatabase, useDatabaseActions } from "../shell/context";
 import { DateFormatFields } from "./DateFormatFields";
 import { NumberFormatSelect } from "./NumberFormatSelect";
 import { OptionsEditor } from "./OptionsEditor";
+import { useSpacesFeatures } from "../../spacesFeatures";
+import { AgentButtonConfig } from "../agent/AgentButtonConfig";
 import { PropertyNameField } from "./PropertyNameField";
 import { PropertyTypeMenu } from "./PropertyTypeMenu";
 import { RelationSettings } from "./RelationSettings";
@@ -90,6 +92,7 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
   const [pendingType, setPendingType] = useState<SpacePropertyType | null>(null);
   const property = dataSource.properties[propertyId];
   const known = property === undefined ? null : knownProperty(property);
+  const buttons = useSpacesFeatures(model.environmentId).databaseAgentButtons === true;
   const disabled = !model.permissions.schema;
   if (property === undefined)
     return (
@@ -101,6 +104,8 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
   const isTitle = property.type === "title";
   const setConfig = (config: ConfigObject) =>
     void actions.updateSchema([{ op: "updateProperty", propertyId, config }]);
+  const saveConfig = (config: ConfigObject) =>
+    actions.updateSchema([{ op: "updateProperty", propertyId, config }]);
   const changeType = async (type: SpacePropertyType) => {
     const config = configForType(type, dataSource);
     const result = await actions.updateSchema([
@@ -137,11 +142,11 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
         ) : (
           <PropertyTypeMenu
             value={property.type}
-            types={
-              defaultRollupConfig(dataSource) === null
-                ? CHANGEABLE_TYPES.filter((type) => type !== "rollup")
-                : CHANGEABLE_TYPES
-            }
+            types={CHANGEABLE_TYPES.filter(
+              (type) =>
+                (type !== "rollup" || defaultRollupConfig(dataSource) !== null) &&
+                (type !== "agent_button" || buttons),
+            )}
             disabled={disabled}
             onChange={pick}
           />
@@ -165,6 +170,8 @@ export function PropertyEditor({ propertyId }: { readonly propertyId: SpacePrope
         <Suspense fallback={null}>
           <RollupConfig known={known} disabled={disabled} />
         </Suspense>
+      ) : known.type === "agent_button" ? (
+        <AgentButtonConfig known={known} disabled={disabled} onConfig={saveConfig} />
       ) : null}
       <AlertDialog
         open={pendingType !== null}
