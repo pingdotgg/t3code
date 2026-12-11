@@ -30,4 +30,10 @@ it("searches a descriptive file link's label, not its hidden filename", () => {
   expect(renderedMarkdownText(markdown, false, { cwd: "/repo", dir: "/repo" })).toBe(
     "Get the notes.ts packet and notes.ts",
   );
+  expect(
+    renderedMarkdownText("[Get ![the manifest](./manifest.json)](/repo/cases.zip)", false, {
+      cwd: "/repo",
+      dir: "/repo",
+    }),
+  ).toBe("Get the manifest");
 });

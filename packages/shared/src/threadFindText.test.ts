@@ -53,6 +53,9 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/work",
     ),
   ).toEqual(["Download the packet. Open src/index.ts"]);
+  expect(
+    assistantSegments("[Get ![the manifest](./manifest.json)](/work/cases.zip)", "/work"),
+  ).toEqual(["Get the manifest"]);
   const text = "See [first\nsecond](/tmp/actual.ts)";
   expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
     "See first",
