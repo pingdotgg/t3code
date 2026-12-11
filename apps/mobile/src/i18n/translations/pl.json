@@ -15237,13 +15237,151 @@
   "ae723392915714b5": "Zadanie w tle nie powiodło się",
   "a75c86832c0b4e14": "Zadanie w tle zatrzymane",
   "7b3b3f1955015af3": "Zadanie w tle zgłosiło zmiany",
-  "31267e9436f284dd": "Sprawdzenia nie powiodły się",
-  "f932f388907dace5": "Sprawdzenia zakończone powodzeniem",
-  "ecd3484f610328c4": "Sprawdzenia nadal nie przechodzą",
-  "3dfb72ea911202f4": "Sprawdzenia wymagają zatwierdzenia",
-  "cbba92428e873abf": "Nowe komentarze",
-  "b23f85a777e5e54b": "Konflikt scalania",
-  "d03f0261e0fef489": "Wymaga rebase",
-  "de3f1ddaa50a9b8c": "Usunięto z kolejki merge",
-  "b0246e6a66aa33fa": "Zakończono obserwowanie"
+  "9632291b725b9bb8": "sprawdzenia nie powiodły się",
+  "0fea61175bfe6347": "sprawdzenia zakończone powodzeniem",
+  "2cabb35678b1b97f": "sprawdzenia nadal nie przechodzą",
+  "e5c3f7d8cca5129b": "sprawdzenia wymagają zatwierdzenia",
+  "3e2785452a6cfc85": "nowe komentarze",
+  "b78c958d499e42bf": "brak zgłoszonych sprawdzeń",
+  "6be0fca214a2e67e": "konflikt scalania",
+  "56d1fee8cb62d9fd": "wymaga rebase",
+  "dd43001afe792426": "usunięto z kolejki merge",
+  "0c469b341a6b807d": "scalony",
+  "9fcc6d453293b931": "zamknięty",
+  "2bcd5a0cacc88d32": "zakończono obserwowanie",
+  "b7699bf8ae4569c3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " nieudane"],
+        "many": [["count"], " nieudanych"],
+        "one": [["count"], " nieudane"],
+        "other": [["count"], " nieudanych"]
+      }
+    ]
+  ],
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " z konfliktami"],
+        "many": [["count"], " z konfliktami"],
+        "one": [["count"], " z konfliktami"],
+        "other": [["count"], " z konfliktami"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " poza kolejką merge"],
+        "many": [["count"], " poza kolejką merge"],
+        "one": [["count"], " poza kolejką merge"],
+        "other": [["count"], " poza kolejką merge"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wymagają rebase"],
+        "many": [["count"], " wymaga rebase"],
+        "one": [["count"], " wymaga rebase"],
+        "other": [["count"], " wymaga rebase"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wymagają zatwierdzenia"],
+        "many": [["count"], " wymaga zatwierdzenia"],
+        "one": [["count"], " wymaga zatwierdzenia"],
+        "other": [["count"], " wymaga zatwierdzenia"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " z nowymi komentarzami"],
+        "many": [["count"], " z nowymi komentarzami"],
+        "one": [["count"], " z nowymi komentarzami"],
+        "other": [["count"], " z nowymi komentarzami"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " udane"],
+        "many": [["count"], " udanych"],
+        "one": [["count"], " udane"],
+        "other": [["count"], " udanych"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " bez sprawdzeń"],
+        "many": [["count"], " bez sprawdzeń"],
+        "one": [["count"], " bez sprawdzeń"],
+        "other": [["count"], " bez sprawdzeń"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " scalone"],
+        "many": [["count"], " scalonych"],
+        "one": [["count"], " scalony"],
+        "other": [["count"], " scalonych"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " zamknięte"],
+        "many": [["count"], " zamkniętych"],
+        "one": [["count"], " zamknięty"],
+        "other": [["count"], " zamkniętych"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " scalony"],
+  "d68f6e461a86d8bc": ["#", ["number"], " zamknięty"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pull requesty"],
+        "many": [["count"], " pull requestów"],
+        "one": [["count"], " pull request"],
+        "other": [["count"], " pull requestów"]
+      }
+    ]
+  ],
+  "359ba545c57e988e": ["kod wyjścia ", ["code"]]
 }

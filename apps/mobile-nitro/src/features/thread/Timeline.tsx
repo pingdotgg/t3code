@@ -1270,7 +1270,7 @@ const WorkRow = memo(function WorkRow(props: {
     readTitle ||
     (row.groupStandIn?.label ??
       (item.type === "notification"
-        ? wakeText(describeWake(item, m))
+        ? wakeText(describeWake(item, m), m)
         : workEntryRowLabel(row.workEntry, expanded, m)));
   const isSystemWarning = item.type === "system_notice" && row.icon === "warning";
   const usageLimit =

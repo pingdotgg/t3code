@@ -24224,15 +24224,120 @@
   "3beca2f01c02fa33": "Background task finished",
   "a75c86832c0b4e14": "Background task stopped",
   "7b3b3f1955015af3": "Background task reported",
-  "31267e9436f284dd": "Checks failed",
-  "f932f388907dace5": "Checks passed",
-  "ecd3484f610328c4": "Checks still failing",
-  "3dfb72ea911202f4": "Checks need approval",
-  "cbba92428e873abf": "New comments",
-  "b23f85a777e5e54b": "Merge conflict",
-  "d03f0261e0fef489": "Rebase required",
-  "de3f1ddaa50a9b8c": "Removed from merge queue",
-  "b0246e6a66aa33fa": "Stopped watching",
   "359ba545c57e988e": ["exit ", ["code"]],
-  "5a7748634bb1d668": "pull request"
+  "5a7748634bb1d668": "pull request",
+  "9632291b725b9bb8": "checks failed",
+  "0fea61175bfe6347": "checks passed",
+  "2cabb35678b1b97f": "checks still failing",
+  "e5c3f7d8cca5129b": "checks need approval",
+  "3e2785452a6cfc85": "new comments",
+  "b78c958d499e42bf": "no checks reported",
+  "6be0fca214a2e67e": "merge conflict",
+  "56d1fee8cb62d9fd": "rebase required",
+  "dd43001afe792426": "removed from merge queue",
+  "0c469b341a6b807d": "merged",
+  "9fcc6d453293b931": "closed",
+  "2bcd5a0cacc88d32": "stopped watching",
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " with conflicts"],
+        "other": [["count"], " with conflicts"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " out of the merge queue"],
+        "other": [["count"], " out of the merge queue"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs a rebase"],
+        "other": [["count"], " need a rebase"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs approval"],
+        "other": [["count"], " need approval"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " with new comments"],
+        "other": [["count"], " with new comments"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " passed"],
+        "other": [["count"], " passed"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " without checks"],
+        "other": [["count"], " without checks"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " merged"],
+        "other": [["count"], " merged"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " closed"],
+        "other": [["count"], " closed"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " merged"],
+  "d68f6e461a86d8bc": ["#", ["number"], " closed"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pull request"],
+        "other": [["count"], " pull requests"]
+      }
+    ]
+  ]
 }

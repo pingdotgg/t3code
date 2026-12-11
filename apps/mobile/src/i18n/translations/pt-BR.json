@@ -14168,13 +14168,129 @@
   "ae723392915714b5": "Falha na tarefa em segundo plano",
   "a75c86832c0b4e14": "Tarefa em segundo plano parada",
   "7b3b3f1955015af3": "A tarefa em segundo plano informou",
-  "31267e9436f284dd": "Verificações falharam",
-  "f932f388907dace5": "Verificações aprovadas",
-  "ecd3484f610328c4": "Verificações ainda falhando",
-  "3dfb72ea911202f4": "Verificações precisam de aprovação",
-  "cbba92428e873abf": "Novos comentários",
-  "b23f85a777e5e54b": "Conflito de merge",
-  "d03f0261e0fef489": "Precisa de rebase",
-  "de3f1ddaa50a9b8c": "Removido da fila de merge",
-  "b0246e6a66aa33fa": "Acompanhamento encerrado"
+  "9632291b725b9bb8": "verificações falharam",
+  "0fea61175bfe6347": "verificações aprovadas",
+  "2cabb35678b1b97f": "verificações ainda falhando",
+  "e5c3f7d8cca5129b": "verificações precisam de aprovação",
+  "3e2785452a6cfc85": "novos comentários",
+  "b78c958d499e42bf": "nenhuma verificação informada",
+  "6be0fca214a2e67e": "conflito de merge",
+  "56d1fee8cb62d9fd": "precisa de rebase",
+  "dd43001afe792426": "removido da fila de merge",
+  "0c469b341a6b807d": "mesclado",
+  "9fcc6d453293b931": "fechado",
+  "2bcd5a0cacc88d32": "acompanhamento encerrado",
+  "b7699bf8ae4569c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " com falha"],
+        "other": [["count"], " com falha"]
+      }
+    ]
+  ],
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " com conflitos"],
+        "other": [["count"], " com conflitos"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fora da fila de merge"],
+        "other": [["count"], " fora da fila de merge"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa de rebase"],
+        "other": [["count"], " precisam de rebase"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa de aprovação"],
+        "other": [["count"], " precisam de aprovação"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " com novos comentários"],
+        "other": [["count"], " com novos comentários"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aprovado"],
+        "other": [["count"], " aprovados"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sem verificações"],
+        "other": [["count"], " sem verificações"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mesclado"],
+        "other": [["count"], " mesclados"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fechado"],
+        "other": [["count"], " fechados"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " mesclado"],
+  "d68f6e461a86d8bc": ["#", ["number"], " fechado"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pull request"],
+        "other": [["count"], " pull requests"]
+      }
+    ]
+  ],
+  "359ba545c57e988e": ["código de saída ", ["code"]]
 }

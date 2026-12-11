@@ -6,10 +6,11 @@ import { threadPullRequestKeysEqual } from "@t3tools/client-runtime/thread-pull-
 import {
   describeWake,
   wakeMessageBody,
+  wakePullRequestDetail,
+  wakePullRequestText,
+  wakeText,
   type Wake,
-  type WakeFact,
   type WakePullRequest,
-  type WakeTone,
 } from "@t3tools/client-runtime/work-log/wake";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type {
@@ -19,74 +20,28 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  BellIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CircleDotIcon,
-  CircleXIcon,
-  EyeOffIcon,
-  MessageSquareIcon,
-  type LucideIcon,
-} from "lucide-react";
-import { use, useState, type KeyboardEvent } from "react";
+import { BellIcon } from "lucide-react";
+import { Fragment, use, useState, type KeyboardEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
-import { PULL_REQUEST_CHIP_KINDS, PullRequestChip } from "../contextChipParts";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { TimelineRowCtx, type TimelineWorkEntry, WorkGroupViewCtx } from "./timelineRowContext";
 import { ToolActivityIconView } from "./TimelineToolActivityIcon";
 import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
 import { V2ItemInspector } from "./V2ItemInspector";
-import { WORK_LOG_OUTPUT_CLASS_NAME, WorkLogDetails, WorkLogRow, WorkLogVerb } from "./WorkLog";
+import { WORK_LOG_OUTPUT_CLASS_NAME, WorkLogDetails, WorkLogRow } from "./WorkLog";
 
 type NotificationItem = Extract<OrchestrationV2TurnItem, { type: "notification" }>;
-
-const TONE_TEXT: Record<WakeTone, string> = {
-  success: "text-success-foreground",
-  failure: "text-error-foreground",
-  warning: "text-warning-foreground",
-  neutral: "text-foreground/80",
-};
-
-const OUTCOME_ICON: Record<Exclude<WakeTone, "neutral">, LucideIcon> = {
-  success: CircleCheckIcon,
-  failure: CircleXIcon,
-  warning: CircleAlertIcon,
-};
-
-const FACT_ICON: Record<WakeFact["kind"], LucideIcon> = {
-  "checks-failed": CircleXIcon,
-  "checks-passed": CircleCheckIcon,
-  "checks-finished": CircleXIcon,
-  "checks-awaiting-approval": CircleDotIcon,
-  remarks: MessageSquareIcon,
-  "no-checks": CircleDotIcon,
-  conflicting: PullRequestGlyph.conflicting,
-  "needs-rebase": CircleAlertIcon,
-  "merge-queue-removed": CircleXIcon,
-  merged: PullRequestGlyph.merged,
-  closed: PullRequestGlyph.closed,
-  "stopped-watching": EyeOffIcon,
-  other: CircleDotIcon,
-};
-
-// Past the first fact, words give way to their icons when the pane is too narrow; the row's name keeps them.
-const FACT_WORDS_FIT: Record<number, string> = {
-  2: "@max-[16rem]/wake-facts:hidden",
-  3: "@max-[24rem]/wake-facts:hidden",
-  4: "@max-[32rem]/wake-facts:hidden",
-};
 
 const stopRowToggle = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
 /**
  * The row a turn starts with when something other than the user started it: a background
- * command, an agent, a watched pull request, T3 Code itself. It says what happened, outcome
- * first, and opens to what the server sent.
+ * command, an agent, a watched pull request, T3 Code itself. At rest it is one dim line of
+ * text that truncates; it opens to what the server sent.
  */
 export function TimelineWakeRow({
   workEntry,
@@ -96,9 +51,9 @@ export function TimelineWakeRow({
   item: NotificationItem;
 }) {
   const ctx = use(TimelineRowCtx);
-  const gt = useGT();
   const m = useMessages();
   const wake = describeWake(item, m);
+  const text = wakeText(wake, m);
   const threadRef = scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId);
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
@@ -114,18 +69,16 @@ export function TimelineWakeRow({
     syncLayout();
   };
   const childThreadId = notificationChildThreadId(item.source);
+  // Several pull requests read as a count on the line; the name still lists each one.
   const spoken =
-    wake.pullRequests.length > 0
-      ? wake.pullRequests
-          .map(({ number, facts }) => `#${number}: ${facts.map((fact) => fact.label).join(", ")}`)
-          .join("; ")
-      : [wake.headline, wake.subject].filter(Boolean).join(": ");
+    wake.pullRequests.length > 1
+      ? [text, ...wake.pullRequests.map((pr) => wakePullRequestText(pr, m))].join("; ")
+      : text;
   return (
     <WorkLogRow
       data-work-entry-id={workEntry.id}
       data-v2-item-type="notification"
       data-wake-source={wake.source}
-      data-wake-tone={wake.tone}
       onClick={toggleExpanded}
       toggle={{
         role: "button",
@@ -142,34 +95,22 @@ export function TimelineWakeRow({
           }
         },
       }}
-      icon={<WakeIcon wake={wake} workEntry={workEntry} />}
-      label={
+      icon={
         wake.pullRequests.length > 0 ? (
-          <span className="flex min-w-0 items-baseline gap-3">
-            {wake.pullRequests.map((pullRequest) => (
-              <WakePullRequestLine
-                key={pullRequest.number}
-                pullRequest={pullRequest}
-                threadRef={threadRef}
-              />
-            ))}
-          </span>
+          <BellIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
         ) : (
-          <span className="flex min-w-0 items-baseline gap-1.25">
-            <WorkLogVerb tone={wake.tone === "failure" ? "error" : "default"}>
-              {wake.headline}
-            </WorkLogVerb>
-            {wake.exitCode !== null && wake.exitCode !== 0 ? (
-              <span className="shrink-0 text-body text-foreground/80 tabular-nums">
-                {gt`exit ${{ code: wake.exitCode }}`}
-              </span>
-            ) : null}
-            {wake.subject ? (
-              <span className="min-w-0 truncate text-body text-foreground/80">{wake.subject}</span>
-            ) : null}
+          <span className="flex size-3.5 items-center justify-center text-icon-muted">
+            <ToolActivityIconView
+              icon={undefined}
+              fallbackName={workEntryIconName(workEntry)}
+              className="block size-3.5 shrink-0 stroke-2"
+              muted
+            />
           </span>
         )
       }
+      // Main draws this line at foreground/80, the floor for its contrast.
+      label={<span className="block truncate text-foreground/80">{text}</span>}
       trailing={
         childThreadId !== undefined ? (
           <NotifiedSubagentOpenButton
@@ -187,27 +128,6 @@ export function TimelineWakeRow({
   );
 }
 
-function WakeIcon({ wake, workEntry }: { wake: Wake; workEntry: TimelineWorkEntry }) {
-  // The chip carries the pull request's state; the bell is the wake-ups fold's mark.
-  if (wake.pullRequests.length > 0) {
-    return <BellIcon aria-hidden className="size-3.5 shrink-0 text-foreground/80" />;
-  }
-  if (wake.tone === "neutral") {
-    return (
-      <span className="flex size-3.5 items-center justify-center text-foreground/80">
-        <ToolActivityIconView
-          icon={undefined}
-          fallbackName={workEntryIconName(workEntry)}
-          className="block size-3.5 shrink-0 stroke-2"
-          muted
-        />
-      </span>
-    );
-  }
-  const Icon = OUTCOME_ICON[wake.tone];
-  return <Icon aria-hidden className={cn("size-3.5 shrink-0", TONE_TEXT[wake.tone])} />;
-}
-
 function useLinkedPullRequest(pullRequest: WakePullRequest, threadRef: ScopedThreadRef) {
   const { key } = pullRequest;
   return useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef), (shell) =>
@@ -217,71 +137,49 @@ function useLinkedPullRequest(pullRequest: WakePullRequest, threadRef: ScopedThr
   );
 }
 
+/** One pull request in the opened row: its number as a link, then its facts in words. */
 function WakePullRequestLine({
   pullRequest,
   threadRef,
+  detail,
 }: {
   pullRequest: WakePullRequest;
   threadRef: ScopedThreadRef;
+  detail: string | null;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const link = useLinkedPullRequest(pullRequest, threadRef);
   const label = `#${pullRequest.number}`;
-  const snapshot = link?.snapshot ?? null;
-  const displayState =
-    snapshot === null
-      ? "unknown"
-      : snapshot.state === "open" && snapshot.isDraft
-        ? "draft"
-        : snapshot.state;
+  const kind = gt`pull request`;
+  const title = link?.snapshot?.title ?? label;
+  const url = link?.url;
   return (
-    <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      {link !== null && snapshot !== null ? (
-        <span className="shrink-0 text-label" onClick={stopRowToggle} onKeyDown={stopRowToggle}>
-          <PullRequestChip
-            metadata={{
-              number: pullRequest.number,
-              title: snapshot.title,
-              url: link.url,
-              headBranch: snapshot.headBranch,
-              baseBranch: snapshot.baseBranch,
-              state: snapshot.state,
-              isDraft: snapshot.isDraft,
-            }}
-            environmentId={ctx.activeThreadEnvironmentId}
-            projectId={undefined}
-            label={label}
-            kindLabel={gt`pull request`}
-            kind={PULL_REQUEST_CHIP_KINDS[displayState]}
-            onOpen={ctx.openPullRequest}
-          />
-        </span>
-      ) : (
-        <WorkLogVerb>{label}</WorkLogVerb>
-      )}
-      <span className="@container/wake-facts flex min-w-0 flex-1 items-baseline gap-2">
-        {pullRequest.facts.map((fact, index) => {
-          const Icon = FACT_ICON[fact.kind];
-          return (
-            <span
-              key={fact.label}
-              className={cn("flex min-w-0 items-baseline gap-1 text-body", TONE_TEXT[fact.tone])}
-            >
-              <Icon aria-hidden className="size-3.5 shrink-0 self-center" />
-              <span
-                className={cn(
-                  "min-w-0 truncate",
-                  index > 0 && FACT_WORDS_FIT[Math.min(pullRequest.facts.length, 4)],
-                )}
-              >
-                {fact.label}
-              </span>
-            </span>
-          );
-        })}
-      </span>
-    </span>
+    <li className="flex min-w-0 flex-col gap-1">
+      <p className="min-w-0 text-body text-foreground/80">
+        {url !== undefined ? (
+          <InlineButton
+            tone="link"
+            aria-label={gt`Open ${{ kind }} ${{ label }}: ${{ title }}`}
+            onPointerEnter={preloadPullRequestDetailPanel}
+            onFocus={preloadPullRequestDetailPanel}
+            onClick={(event) => ctx.openPullRequest(event, url)}
+            onAuxClick={(event) => ctx.openPullRequest(event, url)}
+          >
+            {label}
+          </InlineButton>
+        ) : (
+          label
+        )}{" "}
+        {pullRequest.facts.map((fact, index) => (
+          <Fragment key={fact.label}>
+            {index > 0 ? ", " : null}
+            <span className={cn(fact.failed && "text-error-foreground")}>{fact.label}</span>
+          </Fragment>
+        ))}
+      </p>
+      {detail !== null ? <pre className={WORK_LOG_OUTPUT_CLASS_NAME}>{detail}</pre> : null}
+    </li>
   );
 }
 
@@ -306,6 +204,22 @@ function WakeDetails({
             message.runId === item.runId && message.notification?.summary === item.summary,
         )?.text ?? null),
   );
+  if (wake.pullRequests.length > 0) {
+    return (
+      <WorkLogDetails kind="panel">
+        <ul data-wake-pull-requests className="flex min-w-0 flex-col gap-2">
+          {wake.pullRequests.map((pullRequest) => (
+            <WakePullRequestLine
+              key={pullRequest.number}
+              pullRequest={pullRequest}
+              threadRef={threadRef}
+              detail={wakePullRequestDetail(text, pullRequest.number)}
+            />
+          ))}
+        </ul>
+      </WorkLogDetails>
+    );
+  }
   const body = wakeMessageBody(wake, text);
   return (
     <WorkLogDetails kind="panel">

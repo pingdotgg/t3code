@@ -24420,15 +24420,120 @@
   "3beca2f01c02fa33": "Bakgrundsuppgiften är klar",
   "a75c86832c0b4e14": "Bakgrundsuppgiften stoppades",
   "7b3b3f1955015af3": "Bakgrundsuppgiften rapporterade",
-  "31267e9436f284dd": "Kontrollerna misslyckades",
-  "f932f388907dace5": "Kontrollerna godkända",
-  "ecd3484f610328c4": "Kontrollerna misslyckas fortfarande",
-  "3dfb72ea911202f4": "Kontrollerna behöver godkännande",
-  "cbba92428e873abf": "Nya kommentarer",
-  "b23f85a777e5e54b": "Merge-konflikt",
-  "d03f0261e0fef489": "Rebase krävs",
-  "de3f1ddaa50a9b8c": "Borttagen från merge-kön",
-  "b0246e6a66aa33fa": "Slutade bevaka",
   "359ba545c57e988e": ["slutkod ", ["code"]],
-  "5a7748634bb1d668": "pull request"
+  "5a7748634bb1d668": "pull request",
+  "9632291b725b9bb8": "kontrollerna misslyckades",
+  "0fea61175bfe6347": "kontrollerna godkända",
+  "2cabb35678b1b97f": "kontrollerna misslyckas fortfarande",
+  "e5c3f7d8cca5129b": "kontrollerna behöver godkännande",
+  "3e2785452a6cfc85": "nya kommentarer",
+  "b78c958d499e42bf": "inga kontroller rapporterade",
+  "6be0fca214a2e67e": "merge-konflikt",
+  "56d1fee8cb62d9fd": "rebase krävs",
+  "dd43001afe792426": "borttagen från merge-kön",
+  "0c469b341a6b807d": "sammanfogad",
+  "9fcc6d453293b931": "stängd",
+  "2bcd5a0cacc88d32": "slutade bevaka",
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " med konflikter"],
+        "other": [["count"], " med konflikter"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " utanför merge-kön"],
+        "other": [["count"], " utanför merge-kön"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver rebase"],
+        "other": [["count"], " behöver rebase"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver godkännande"],
+        "other": [["count"], " behöver godkännande"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " med nya kommentarer"],
+        "other": [["count"], " med nya kommentarer"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " godkänd"],
+        "other": [["count"], " godkända"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " utan kontroller"],
+        "other": [["count"], " utan kontroller"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sammanfogad"],
+        "other": [["count"], " sammanfogade"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " stängd"],
+        "other": [["count"], " stängda"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " sammanfogad"],
+  "d68f6e461a86d8bc": ["#", ["number"], " stängd"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pull request"],
+        "other": [["count"], " pull requests"]
+      }
+    ]
+  ]
 }
