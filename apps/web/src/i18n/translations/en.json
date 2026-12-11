@@ -23044,5 +23044,15 @@
   "aefb74928bd5de6a": "Settle",
   "4412f47232ce48f8": "Hand off",
   "1edad5312c6b1b63": ["Reorder queued message ", ["position"]],
-  "32f0cde520fa2f89": "Open automation"
+  "32f0cde520fa2f89": "Open automation",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread with a pull request"],
+        "other": [["shown"], " threads with a pull request"]
+      }
+    ]
+  ]
 }

@@ -23451,5 +23451,15 @@
   "aefb74928bd5de6a": "Clore",
   "4412f47232ce48f8": "Transférer",
   "1edad5312c6b1b63": ["Réordonner le message en file d’attente ", ["position"]],
-  "32f0cde520fa2f89": "Ouvrir l’automatisation"
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil avec une pull request"],
+        "other": [["shown"], " fils avec une pull request"]
+      }
+    ]
+  ]
 }

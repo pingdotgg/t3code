@@ -23352,5 +23352,15 @@
   "aefb74928bd5de6a": "Concluir",
   "4412f47232ce48f8": "Transferir",
   "1edad5312c6b1b63": ["Reordenar mensagem na fila ", ["position"]],
-  "32f0cde520fa2f89": "Abrir automação"
+  "32f0cde520fa2f89": "Abrir automação",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread com pull request"],
+        "other": [["shown"], " threads com pull request"]
+      }
+    ]
+  ]
 }

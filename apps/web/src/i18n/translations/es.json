@@ -23344,5 +23344,15 @@
   "aefb74928bd5de6a": "Resolver",
   "4412f47232ce48f8": "Transferir",
   "1edad5312c6b1b63": ["Reordenar el mensaje en cola ", ["position"]],
-  "32f0cde520fa2f89": "Abrir automatización"
+  "32f0cde520fa2f89": "Abrir automatización",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ]
 }
