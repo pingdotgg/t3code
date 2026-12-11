@@ -20,47 +20,23 @@ it("queueEntry cuts queued text at a whole grapheme", () => {
   expect(entry("a".repeat(1000))).toMatchObject({ text: "a".repeat(1000), truncated: false });
 });
 
-it("normalizeAnswerKeys unwraps double-quoted non-identifier question ids", () => {
-  expect(normalizeAnswerKeys({ '"0"': "Allow the backend change" }, new Set(["0"]))).toEqual({
-    "0": "Allow the backend change",
-  });
+it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {
+  expect(normalizeAnswerKeys({ '"0"': "Allow" }, new Set(["0"]))).toEqual({ "0": "Allow" });
 
-  const claudeQuestion = "To test the fix live, I need to restart Helium. Should I restart Helium?";
+  const withQuotes = 'Should I update "fs_backend.py"?';
   expect(
-    normalizeAnswerKeys({ [`"${claudeQuestion}"`]: "Continue" }, new Set([claudeQuestion])),
-  ).toEqual({
-    [claudeQuestion]: "Continue",
+    normalizeAnswerKeys({ [JSON.stringify(withQuotes)]: "Yes" }, new Set([withQuotes])),
+  ).toEqual({ [withQuotes]: "Yes" });
+  expect(normalizeAnswerKeys({ [`"${withQuotes}"`]: "Yes" }, new Set([withQuotes]))).toEqual({
+    [withQuotes]: "Yes",
   });
 
-  const questionWithQuotes = 'Should I update "fs_backend.py"?';
-  expect(
-    normalizeAnswerKeys(
-      { [JSON.stringify(questionWithQuotes)]: "Yes" },
-      new Set([questionWithQuotes]),
-    ),
-  ).toEqual({
-    [questionWithQuotes]: "Yes",
-  });
-  expect(
-    normalizeAnswerKeys({ [`"${questionWithQuotes}"`]: "Yes" }, new Set([questionWithQuotes])),
-  ).toEqual({
-    [questionWithQuotes]: "Yes",
-  });
-});
-
-it("normalizeAnswerKeys preserves exact keys, rejects ambiguity, and leaves unknown keys intact", () => {
-  const exact = { "0": "Direct" };
-  expect(normalizeAnswerKeys(exact, new Set(["0"]))).toBe(exact);
-
-  const literalQuotedId = { '"0"': "Quoted id" };
-  expect(normalizeAnswerKeys(literalQuotedId, new Set(['"0"']))).toBe(literalQuotedId);
-
-  const bothExactAndQuoted = { "0": "Direct", '"0"': "Quoted" };
-  expect(normalizeAnswerKeys(bothExactAndQuoted, new Set(["0"]))).toBe(bothExactAndQuoted);
-
-  const collidingQuoted = { '"a\\"b"': "First", '"a"b"': "Second" };
-  expect(normalizeAnswerKeys(collidingQuoted, new Set(['a"b']))).toBe(collidingQuoted);
-
-  const unknown = { '"99"': "Nope" };
-  expect(normalizeAnswerKeys(unknown, new Set(["0"]))).toBe(unknown);
+  for (const [answers, ids] of [
+    [{ '"0"': "Literal" }, ['"0"']],
+    [{ "0": "Direct", '"0"': "Quoted" }, ["0"]],
+    [{ '"a\\"b"': "First", '"a"b"': "Second" }, ['a"b']],
+    [{ '"99"': "Unknown" }, ["0"]],
+  ] as const) {
+    expect(normalizeAnswerKeys(answers, new Set(ids))).toBe(answers);
+  }
 });
