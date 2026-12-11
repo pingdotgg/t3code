@@ -14,6 +14,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  PlanId,
   ProjectId,
   type ProviderApprovalDecision,
   ProviderDriverKind,
@@ -175,8 +176,10 @@ export interface UnloadThreadCallView {
 
 export interface RollbackThreadCallView {
   readonly instanceId: ProviderInstanceId;
+  readonly threadId: ThreadId | null;
   readonly providerThreadId: ProviderThreadId;
   readonly target: ProviderAdapter.ProviderAdapterV2RollbackTarget;
+  readonly turnCount: number;
 }
 
 export interface ForkThreadCallView {
@@ -1233,10 +1236,41 @@ export const Thread = {
       return {
         type: "queued-run.edit" as const,
         commandId: ctx.nextCommandId("edit-queued"),
-        threadId,
+        threadId: ctx.resolveThreadId(threadId),
         runId,
         text,
         ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
+      };
+    }),
+  }),
+
+  rollback: (
+    threadId: ThreadId,
+    targetOrdinal: number,
+    options: { readonly restoreFiles?: boolean } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `checkpoint.rollback (ordinal ${targetOrdinal})`,
+    threadId,
+    build: Effect.fn("Story.Thread.rollback")(function* (ctx) {
+      const tid = ctx.resolveThreadId(threadId);
+      const projection = yield* ctx.orchestrator
+        .getThreadProjection(tid)
+        .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
+      const checkpoint = projection.checkpoints.find((c) => c.ordinalWithinScope === targetOrdinal);
+      if (checkpoint === undefined) {
+        return yield* new StepFailed({
+          step: 0,
+          message: `Thread.rollback: no checkpoint at ordinal ${targetOrdinal} on ${tid} (available: [${projection.checkpoints.map((c) => c.ordinalWithinScope).join(", ")}])`,
+        });
+      }
+      return {
+        type: "checkpoint.rollback" as const,
+        commandId: ctx.nextCommandId("rollback"),
+        threadId: tid,
+        scopeId: checkpoint.scopeId,
+        checkpointId: checkpoint.id,
+        ...(options.restoreFiles === undefined ? {} : { restoreFiles: options.restoreFiles }),
       };
     }),
   }),
@@ -1655,7 +1689,10 @@ export const Provider = {
     }),
   }),
 
-  userInputRequest: (threadId: ThreadId, input: { readonly id: string }): ProviderEventBuilder => ({
+  userInputRequest: (
+    threadId: ThreadId,
+    input: { readonly id: string; readonly responseMode?: "live" | "message" },
+  ): ProviderEventBuilder => ({
     _tag: "ProviderEventBuilder",
     label: `question (${input.id})`,
     threadId,
@@ -1663,6 +1700,7 @@ export const Provider = {
       const turn = yield* resolveActiveTurn(ctx, threadId);
       const now = yield* DateTime.now;
       const requestId = RuntimeRequestId.make(input.id);
+      const isMessage = input.responseMode === "message";
       const request: OrchestrationV2RuntimeRequest = {
         id: requestId,
         nodeId: turn.rootNodeId,
@@ -1674,26 +1712,166 @@ export const Provider = {
         },
         kind: "user_input",
         status: "pending",
-        responseCapability: {
-          type: "live",
-          providerSessionId: turn.providerSessionId,
-        },
+        responseCapability: isMessage
+          ? { type: "message" }
+          : {
+              type: "live",
+              providerSessionId: turn.providerSessionId,
+            },
         createdAt: now,
         resolvedAt: null,
       };
+      const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [
+        {
+          type: "runtime_request.updated",
+          driver: turn.driver,
+          threadId: turn.threadId,
+          runtimeRequest: request,
+        },
+      ];
+      if (isMessage) {
+        events.push({
+          type: "turn_item.updated",
+          driver: turn.driver,
+          turnItem: {
+            id: TurnItemId.make(`item:${input.id}`),
+            threadId: turn.threadId,
+            runId: turn.runId,
+            nodeId: turn.rootNodeId,
+            providerThreadId: turn.providerThreadId,
+            providerTurnId: turn.providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: turn.runOrdinal * 100 + 50,
+            type: "user_input_request",
+            status: "waiting",
+            title: null,
+            requestId,
+            questions: [],
+            responseMode: "message",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        });
+      }
+      return {
+        events,
+        awaitEvent: (event) =>
+          isMessage
+            ? event.type === "turn-item.updated" &&
+              event.threadId === turn.threadId &&
+              event.payload.id === TurnItemId.make(`item:${input.id}`)
+            : event.type === "runtime-request.updated" &&
+              event.threadId === turn.threadId &&
+              event.payload.id === requestId,
+      };
+    }),
+  }),
+
+  plan: (
+    threadId: ThreadId,
+    input:
+      | {
+          readonly id: string;
+          readonly kind: "proposed_plan";
+          readonly markdown: string;
+          readonly status?: "draft" | "active" | "completed" | "superseded";
+        }
+      | {
+          readonly id: string;
+          readonly kind: "todo_list";
+          readonly steps: ReadonlyArray<{
+            readonly id: string;
+            readonly text: string;
+            readonly status: "pending" | "running" | "completed";
+          }>;
+          readonly status?: "draft" | "active" | "completed" | "superseded";
+        },
+  ): ProviderEventBuilder => ({
+    _tag: "ProviderEventBuilder",
+    label: `plan ${input.id} (${input.kind})`,
+    threadId,
+    build: Effect.fn("Story.Provider.plan")(function* (ctx) {
+      const turn = yield* resolveActiveTurn(ctx, threadId);
+      const planId = PlanId.make(input.id);
+      const status = input.status ?? "active";
       return {
         events: [
           {
-            type: "runtime_request.updated",
+            type: "plan.updated",
             driver: turn.driver,
-            threadId,
-            runtimeRequest: request,
+            plan:
+              input.kind === "proposed_plan"
+                ? {
+                    id: planId,
+                    threadId: turn.threadId,
+                    runId: turn.runId,
+                    nodeId: turn.rootNodeId,
+                    status,
+                    kind: "proposed_plan",
+                    markdown: input.markdown,
+                  }
+                : {
+                    id: planId,
+                    threadId: turn.threadId,
+                    runId: turn.runId,
+                    nodeId: turn.rootNodeId,
+                    status,
+                    kind: "todo_list",
+                    steps: [...input.steps],
+                  },
           },
         ],
         awaitEvent: (event) =>
-          event.type === "runtime-request.updated" &&
-          event.threadId === threadId &&
-          event.payload.id === requestId,
+          event.type === "plan.updated" &&
+          event.threadId === turn.threadId &&
+          event.payload.id === planId,
+      };
+    }),
+  }),
+
+  contextUsage: (
+    threadId: ThreadId,
+    usage: { readonly usedTokens: number; readonly maxTokens: number },
+  ): ProviderEventBuilder => ({
+    _tag: "ProviderEventBuilder",
+    label: `contextUsage (${usage.usedTokens}/${usage.maxTokens})`,
+    threadId,
+    build: Effect.fn("Story.Provider.contextUsage")(function* (ctx) {
+      const turn = yield* resolveActiveTurn(ctx, threadId);
+      const current = yield* ctx.orchestrator
+        .getThreadProjection(turn.threadId)
+        .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
+      const providerThread = current.providerThreads.find((pt) => pt.id === turn.providerThreadId);
+      if (providerThread === undefined) {
+        return yield* new StepFailed({
+          step: 0,
+          message: `Provider.contextUsage: no providerThread ${turn.providerThreadId}`,
+        });
+      }
+      const now = yield* DateTime.now;
+      return {
+        events: [
+          {
+            type: "provider_thread.updated",
+            driver: turn.driver,
+            providerThread: {
+              ...providerThread,
+              contextUsage: {
+                usedTokens: usage.usedTokens,
+                maxTokens: usage.maxTokens,
+                updatedAt: now,
+              },
+              updatedAt: now,
+            },
+          },
+        ],
+        awaitEvent: (event) =>
+          event.type === "provider-thread.updated" &&
+          event.threadId === turn.threadId &&
+          event.payload.id === turn.providerThreadId &&
+          event.payload.contextUsage?.usedTokens === usage.usedTokens,
       };
     }),
   }),
@@ -2246,18 +2424,31 @@ const make = (options: StoryOptions = {}) => {
                       unloadInput.providerThread.appThreadId ?? undefined,
                     ),
                   readThreadSnapshot: () => Effect.die("readThreadSnapshot is not stubbed"),
-                  rollbackThread: (rbInput) =>
-                    suspendCall<ProviderAdapter.ProviderAdapterV2ThreadSnapshot>(
-                      instanceId,
-                      driver,
-                      "rollbackThread",
-                      {
+                  rollbackThread: Effect.fn("Story.ProviderAdapter.rollbackThread")(
+                    function* (rbInput) {
+                      const result = yield* suspendCall<
+                        ProviderAdapter.ProviderAdapterV2ThreadSnapshot | undefined
+                      >(
                         instanceId,
-                        providerThreadId: rbInput.providerThread.id,
-                        target: rbInput.target,
-                      },
-                      rbInput.providerThread.appThreadId ?? undefined,
-                    ),
+                        driver,
+                        "rollbackThread",
+                        {
+                          instanceId,
+                          threadId: rbInput.providerThread.appThreadId,
+                          providerThreadId: rbInput.providerThread.id,
+                          target: rbInput.target,
+                          turnCount: rbInput.providerThreadTurns.length,
+                        },
+                        rbInput.providerThread.appThreadId ?? undefined,
+                      );
+                      if (result !== undefined) return result;
+                      return {
+                        providerThread: rbInput.providerThread,
+                        messages: [],
+                        runtimeRequests: [],
+                      };
+                    },
+                  ),
                   forkThread: Effect.fn("Story.ProviderAdapter.forkThread")(function* (forkInput) {
                     const forkNow = yield* DateTime.now;
                     activeSessionKeyByThread.set(forkInput.targetThreadId, sessionKey);
@@ -2529,7 +2720,11 @@ const make = (options: StoryOptions = {}) => {
               touchedThreads.add(s.threadId);
               const built = yield* s
                 .build(storyContext)
-                .pipe(Effect.mapError((err) => new StepFailed({ ...err, step: stepNumber })));
+                .pipe(
+                  Effect.mapError(
+                    (err) => new StepFailed({ step: stepNumber, message: err.message }),
+                  ),
+                );
               yield* eventSink
                 .write({ events: built })
                 .pipe(Effect.mapError((cause) => fail(String(cause))));
@@ -2544,7 +2739,11 @@ const make = (options: StoryOptions = {}) => {
               const command = isCommandBuilder(s.command)
                 ? yield* s.command
                     .build(storyContext)
-                    .pipe(Effect.mapError((err) => new StepFailed({ ...err, step: stepNumber })))
+                    .pipe(
+                      Effect.mapError(
+                        (err) => new StepFailed({ step: stepNumber, message: err.message }),
+                      ),
+                    )
                 : s.command;
               const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
               if (result._tag === "Success") {
@@ -2742,7 +2941,11 @@ const make = (options: StoryOptions = {}) => {
               touchedThreads.add(tid);
               const built = yield* s.event
                 .build(storyContext)
-                .pipe(Effect.mapError((err) => new StepFailed({ ...err, step: stepNumber })));
+                .pipe(
+                  Effect.mapError(
+                    (err) => new StepFailed({ step: stepNumber, message: err.message }),
+                  ),
+                );
               const sessionKey = activeSessionKeyByThread.get(tid);
               const queue =
                 sessionKey === undefined ? undefined : eventQueuesBySession.get(sessionKey);
