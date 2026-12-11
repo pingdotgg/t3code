@@ -268,7 +268,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
-  it.effect("keeps a finished thread working in its shell while a PR watch is active", () => {
+  it.effect("keeps a finished thread out of widgets while only a PR watch is active", () => {
     const story = Story.make({ name: "lifecycle-pr-watch-shell" });
     const t1 = Thread.ref("watched-pr");
     const environmentId = EnvironmentId.make("environment:watched-pr");
@@ -290,7 +290,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         assert.equal(
           projectThreadAwarenessV2({ environmentId, project: { title: "Project" }, thread: shell })
             ?.phase,
-          "running",
+          undefined,
         );
       }),
 
