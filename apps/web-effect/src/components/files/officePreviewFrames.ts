@@ -63,8 +63,12 @@ export const DOCUMENT_ATTRIBUTES = [
   "data-odf-whitespace",
   "data-odf-normal-weight",
   "data-odf-normal-style",
+  "data-odf-unmarked",
   "data-rtf-whitespace",
 ];
+
+export const DOCUMENT_IMAGE_SOURCE =
+  /^data:image\/(png|jpe?g|gif|webp);base64,[a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2}$/i;
 
 function sanitizeDocumentHtml(source: string): string {
   const fragment = DOMPurify.sanitize(source, {
@@ -74,12 +78,7 @@ function sanitizeDocumentHtml(source: string): string {
     ALLOWED_ATTR: [...DOCUMENT_ATTRIBUTES],
   });
   for (const image of fragment.querySelectorAll("img")) {
-    if (
-      !/^data:image\/(png|jpeg|gif|webp);base64,[a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2}$/i.test(
-        image.getAttribute("src") ?? "",
-      )
-    )
-      image.remove();
+    if (!DOCUMENT_IMAGE_SOURCE.test(image.getAttribute("src") ?? "")) image.remove();
   }
   const container = document.createElement("div");
   container.append(fragment);
@@ -101,7 +100,7 @@ export const documentStyle = (
   zoom: number,
   output: boolean,
 ) =>
-  `:root{color-scheme:${theme}}html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:${output ? "0" : "20px auto"};padding:${output ? "16px" : "32px"};width:${output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}[data-odf-normal-weight]{font-weight:400}[data-odf-normal-style]{font-style:normal}*{scrollbar-width:thin}${output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
+  `:root{color-scheme:${theme}}html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:${output ? "0" : "20px auto"};padding:${output ? "16px" : "32px"};width:${output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}[data-odf-normal-weight]{font-weight:400}[data-odf-normal-style]{font-style:normal}ul[data-odf-unmarked]>li{list-style:none}*{scrollbar-width:thin}${output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
 
 const documentSource = (html: string, theme: "dark" | "light", zoom: number, output = false) =>
   `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${documentStyle(documentColors(), theme, zoom, output)}</style></head><body>${sanitizeDocumentHtml(html)}</body></html>`;
@@ -135,6 +134,13 @@ export const MountDocumentFrame = Mount.make(
     ),
 );
 
+/** A classic horizontal scrollbar belongs to the frame's viewport, outside the body. */
+export const notebookOutputHeight = (
+  bodyHeight: number,
+  viewportHeight: number,
+  rootClientHeight: number,
+) => Math.ceil(bodyHeight) + Math.max(0, viewportHeight - rootClientHeight);
+
 /**
  * apps/web's DocumentPages `output` frame: a notebook cell's saved HTML output. Same-origin access
  * lets the app measure it to its content's height; scripts stay blocked.
@@ -147,15 +153,34 @@ export const MountNotebookOutputFrame = Mount.make(
   (node: HTMLIFrameElement, initial) =>
     Effect.acquireRelease(
       Effect.sync(() => {
+        const observer = new ResizeObserver(() => measure());
         const measure = () => {
-          const height = node.contentDocument?.documentElement.scrollHeight ?? 0;
+          const doc = node.contentDocument;
+          const view = doc?.defaultView;
+          if (!doc?.body || !view) return;
+          const height = notebookOutputHeight(
+            doc.body.getBoundingClientRect().height,
+            view.innerHeight,
+            doc.documentElement.clientHeight,
+          );
           if (height > 0) node.style.height = `${height}px`;
+        };
+        const loaded = () => {
+          observer.disconnect();
+          const doc = node.contentDocument;
+          if (!doc?.body) return;
+          observer.observe(doc.body);
+          observer.observe(doc.documentElement);
+          measure();
         };
         node.setAttribute("sandbox", "allow-same-origin");
         node.title = initial.title;
-        node.addEventListener("load", measure);
+        node.addEventListener("load", loaded);
         node.srcdoc = documentSource(initial.html, initial.theme, 1, true);
-        return () => node.removeEventListener("load", measure);
+        return () => {
+          node.removeEventListener("load", loaded);
+          observer.disconnect();
+        };
       }),
       (stop) => Effect.sync(stop),
     ).pipe(Effect.andThen(Effect.never)),
