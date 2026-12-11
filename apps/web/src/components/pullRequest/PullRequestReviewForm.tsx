@@ -63,15 +63,6 @@ const VERDICTS: ReadonlyArray<{
   },
 ];
 
-export function reviewSubmittedTitle(
-  verdict: PullRequestReviewVerdict,
-  term: ChangeRequestTermKind,
-): string {
-  return (
-    VERDICTS.find((entry) => entry.value === verdict)?.sent(term) ?? m(msg("Review submitted"))
-  );
-}
-
 export function PullRequestReviewForm({
   environmentId,
   active,
@@ -80,7 +71,6 @@ export function PullRequestReviewForm({
   completionScope,
   term,
   verdicts,
-  defaultVerdict,
   requestChangesSummaryRequired,
   textareaRef,
   pending,
@@ -97,8 +87,6 @@ export function PullRequestReviewForm({
   completionScope: PullRequestCompletionScope | null;
   term: ChangeRequestTermKind;
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
-  /** Reviewers start on Approve; authors, who cannot approve their own work, on Comment. */
-  defaultVerdict: PullRequestReviewVerdict;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   pending: boolean;
@@ -108,9 +96,7 @@ export function PullRequestReviewForm({
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  // Only an explicit pick sticks, so the default follows the viewer's approval as it changes.
-  const [pickedVerdict, setPickedVerdict] = useState<PullRequestReviewVerdict | null>(null);
-  const requestedVerdict = pickedVerdict ?? defaultVerdict;
+  const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
   const comments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
@@ -173,7 +159,6 @@ export function PullRequestReviewForm({
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    setPickedVerdict(null);
     toastManager.add({ type: "success", title: verdict.sent(term) });
     onSubmitted();
   };
@@ -220,7 +205,7 @@ export function PullRequestReviewForm({
             value={selectedVerdict?.value ?? null}
             disabled={pending}
             onValueChange={(value) => {
-              if (value !== null) setPickedVerdict(value);
+              if (value !== null) setRequestedVerdict(value);
             }}
           >
             <SelectTrigger size="xs" className="w-auto min-w-0" aria-label={gt`Review verdict`}>

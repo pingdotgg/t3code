@@ -24941,22 +24941,5 @@
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
-  "35f634873b4eb5dc": "Host odrzucił przegląd.",
-  "8f7ea3c09713225a": "Zakończ przegląd",
-  "426f849d433d4eda": "Prześlij rozpoczęty przegląd",
-  "f398801cdffd7c63": "Zatwierdzone przez Ciebie",
-  "24e2e2c9ce520eb0": "Najnowsze commity zatwierdzone przez Ciebie",
-  "7f0493715f389e9b": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Zatwierdź ten change request",
-        "mr": "Zatwierdź ten merge request",
-        "other": "Zatwierdź ten pull request"
-      }
-    ]
-  ],
-  "8709699744da46c5": "Zatwierdzone przez Ciebie"
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
 }

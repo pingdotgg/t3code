@@ -23414,22 +23414,5 @@
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
-  "35f634873b4eb5dc": "L’hôte a refusé la revue.",
-  "8f7ea3c09713225a": "Terminer la revue",
-  "426f849d433d4eda": "Soumettre la revue commencée",
-  "f398801cdffd7c63": "Vous avez approuvé",
-  "24e2e2c9ce520eb0": "Vous avez approuvé les commits les plus récents",
-  "7f0493715f389e9b": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Approuver cette demande de modification",
-        "mr": "Approuver cette merge request",
-        "other": "Approuver cette pull request"
-      }
-    ]
-  ],
-  "8709699744da46c5": "Vous avez approuvé"
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
 }

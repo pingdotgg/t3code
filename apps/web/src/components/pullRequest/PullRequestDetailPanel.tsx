@@ -112,6 +112,7 @@ import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import {
   PullRequestApproveWorkflowsButton,
   PullRequestCheckoutMenu,
+  PullRequestApproveAction,
   PullRequestPrimaryAction,
   PullRequestResolveConflictsButton,
 } from "./PullRequestDetailActions";
@@ -127,7 +128,6 @@ import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
-import { PullRequestReviewAction } from "./PullRequestReviewAction";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
@@ -1622,21 +1622,6 @@ export function PullRequestDetailPanel({
         canEnableAutoMerge: !stackOwnsMerge && can("enable-auto-merge"),
       })
     : null;
-  // Without the full review history, an existing approval would read as missing or a later one as current.
-  const viewerReview =
-    detail && activity !== null && !detail.commentsTruncated && !hostClient?.omitsReviewVerdicts
-      ? resolvePullRequestViewerReview({
-          viewer: detail.viewer,
-          author: detail.author,
-          state: detail.state,
-          isDraft: detail.isDraft,
-          canApprove:
-            detail.capabilities.review.verdicts.includes("approve") &&
-            detail.viewerPermissions.verdicts.includes("approve"),
-          comments: detail.comments,
-          commits: detail.commits,
-        })
-      : null;
   const showsDraftToggle =
     detail?.state === "open" &&
     can(detail.isDraft ? "ready" : "draft") &&
@@ -1695,12 +1680,26 @@ export function PullRequestDetailPanel({
     : detail
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
+  const reviewOutcomes =
+    detail && activity !== null && !detail.commentsTruncated
+      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits)
+      : null;
   const approvalCount =
-    detail && !detail.commentsTruncated
-      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits).filter(
-          (entry) => entry.outcome === "approved" && !entry.stale,
-        ).length
-      : 0;
+    reviewOutcomes?.filter((entry) => entry.outcome === "approved" && !entry.stale).length ?? 0;
+  // Without full verdict history, an existing approval would read as missing or a stale one as current.
+  const viewerReview =
+    detail && reviewOutcomes !== null && !hostClient?.omitsReviewVerdicts
+      ? resolvePullRequestViewerReview({
+          viewer: detail.viewer,
+          author: detail.author,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          canApprove:
+            detail.capabilities.review.verdicts.includes("approve") &&
+            detail.viewerPermissions.verdicts.includes("approve"),
+          outcomes: reviewOutcomes,
+        })
+      : null;
 
   const checkoutControl =
     context === "page" ? (
@@ -1834,7 +1833,7 @@ export function PullRequestDetailPanel({
                 />
               ) : null}
               {viewerReview !== null ? (
-                <PullRequestReviewAction
+                <PullRequestApproveAction
                   key={pullRequestKey}
                   environmentId={environmentId}
                   reference={reference}
@@ -2532,7 +2531,6 @@ export function PullRequestDetailPanel({
             onCommented={refreshDetail}
             onReviewSubmitted={refreshDetail}
             openReviewRequest={openReviewRequest}
-            preferApprove={viewerReview === "approve"}
           />
         </div>
       ) : null}

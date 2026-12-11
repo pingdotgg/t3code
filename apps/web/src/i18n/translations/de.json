@@ -23377,22 +23377,5 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
-  "35f634873b4eb5dc": "Der Host hat das Review abgelehnt.",
-  "8f7ea3c09713225a": "Review abschließen",
-  "426f849d433d4eda": "Das begonnene Review abschicken",
-  "f398801cdffd7c63": "Du hast genehmigt",
-  "24e2e2c9ce520eb0": "Du hast die neuesten Commits genehmigt",
-  "7f0493715f389e9b": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Diese Änderungsanfrage genehmigen",
-        "mr": "Diesen Merge Request genehmigen",
-        "other": "Diesen Pull Request genehmigen"
-      }
-    ]
-  ],
-  "8709699744da46c5": "Du hast genehmigt"
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
 }

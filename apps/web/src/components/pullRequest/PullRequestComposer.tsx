@@ -29,7 +29,6 @@ export function PullRequestComposer({
   onCommented,
   onReviewSubmitted,
   openReviewRequest,
-  preferApprove,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
@@ -44,8 +43,6 @@ export function PullRequestComposer({
   onCommented: () => void;
   onReviewSubmitted: () => void;
   openReviewRequest?: number | undefined;
-  /** The viewer is a reviewer who has yet to approve, so Review starts on Approve. */
-  preferApprove: boolean;
 }) {
   const gt = useGT();
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
@@ -229,7 +226,6 @@ export function PullRequestComposer({
               completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
               term={term}
               verdicts={verdicts}
-              defaultVerdict={preferApprove ? "approve" : "comment"}
               requestChangesSummaryRequired={sourceControlClients
                 .get(detail.provider)
                 .reviewSummaryRequired("request-changes")}
