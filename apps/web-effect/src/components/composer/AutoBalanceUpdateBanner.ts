@@ -410,89 +410,93 @@ export const AutoBalanceUpdateBanner = Html.component({
         .filter(eligible)
         .filter((machine) => machine.selfUpdate === "desktop-managed");
       return h.span.class("contents").children(
-        NoticeCard(h, {
-          id: "auto-balance-server-updates",
-          variant: failed ? "error" : "default",
-          group: "environment",
-          icon: failed
-            ? LucideIcon(h, CircleAlert, { size: 12 }).attr("class", "text-error")
-            : LucideIcon(h, Download, { size: 12 }),
-          title: Popover.Root(h, {
-            key: "auto-balance-machines",
-            props: { open: model.open, side: "top", align: "start" },
-            onEmit: Popover.events(h, {
-              onOpen: () => (model.open ? undefined : BannerMessage.RequestedOpen()),
-              onClose: () => BannerMessage.RequestedClose(),
-            }),
-            view: (popover) =>
-              h.span.class("contents").children(
-                popover
-                  .trigger({
-                    element: h.button
-                      .attr("type", "button")
-                      .attr("data-slot", "inline-button")
-                      .class(inlineButtonClass(), "max-w-full"),
-                  })
-                  .attr("aria-label", m(msg`${{ title }}. View machines`))
-                  .children(h.span.class("min-w-0 truncate").children(title)),
-                Popover.Content(h, popover, {
-                  popupClass: "w-80",
-                  children: [
-                    h.div
-                      .class("space-y-3 text-xs")
-                      .children(...machines.map((machine) => machineDetail(h, m, machine))),
-                  ],
-                }),
-              ),
-          }),
-          ...(manual > 0
-            ? {
-                description: m(
-                  msg`${plural(
-                    { manual },
-                    {
-                      one: part`${{ manual }} needs a manual update`,
-                      other: part`${{ manual }} need a manual update`,
-                    },
-                  )}`,
-                ),
-              }
-            : {}),
-          ...(running === 0 && targets.length > 0
-            ? {
-                actions: [
-                  Button(h, {
-                    size: "xs",
-                    variant: "ghost",
-                    disabled: model.pending || targets.filter(eligible).length === 0,
-                    onPress: BannerMessage.PressedUpdate(),
-                  }).children(
-                    failed > 0
-                      ? m(msg({ context: "verb, retries the server updates" })`Retry`)
-                      : targets.length === machines.length
-                        ? m(msg("Update all"))
-                        : m(
-                            msg`${plural(
-                              { count: targets.length },
-                              {
-                                one: part`Update ${{ count: targets.length }} machine`,
-                                other: part`Update ${{ count: targets.length }} machines`,
-                              },
-                            )}`,
-                          ),
-                  ),
-                ],
-              }
-            : {}),
-          ...(running
-            ? {}
-            : {
-                dismiss: {
-                  label: m(msg("Dismiss update notice")),
-                  message: BannerMessage.PressedDismiss(),
-                },
+        NoticeCard(
+          h,
+          {
+            id: "auto-balance-server-updates",
+            variant: failed ? "error" : "default",
+            group: "environment",
+            icon: failed
+              ? LucideIcon(h, CircleAlert, { size: 12 }).attr("class", "text-error")
+              : LucideIcon(h, Download, { size: 12 }),
+            title: Popover.Root(h, {
+              key: "auto-balance-machines",
+              props: { open: model.open, side: "top", align: "start" },
+              onEmit: Popover.events(h, {
+                onOpen: () => (model.open ? undefined : BannerMessage.RequestedOpen()),
+                onClose: () => BannerMessage.RequestedClose(),
               }),
-        }),
+              view: (popover) =>
+                h.span.class("contents").children(
+                  popover
+                    .trigger({
+                      element: h.button
+                        .attr("type", "button")
+                        .attr("data-slot", "inline-button")
+                        .class(inlineButtonClass(), "max-w-full"),
+                    })
+                    .attr("aria-label", m(msg`${{ title }}. View machines`))
+                    .children(h.span.class("min-w-0 truncate").children(title)),
+                  Popover.Content(h, popover, {
+                    popupClass: "w-80",
+                    children: [
+                      h.div
+                        .class("space-y-3 text-xs")
+                        .children(...machines.map((machine) => machineDetail(h, m, machine))),
+                    ],
+                  }),
+                ),
+            }),
+            ...(manual > 0
+              ? {
+                  description: m(
+                    msg`${plural(
+                      { manual },
+                      {
+                        one: part`${{ manual }} needs a manual update`,
+                        other: part`${{ manual }} need a manual update`,
+                      },
+                    )}`,
+                  ),
+                }
+              : {}),
+            ...(running === 0 && targets.length > 0
+              ? {
+                  actions: [
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      disabled: model.pending || targets.filter(eligible).length === 0,
+                      onPress: BannerMessage.PressedUpdate(),
+                    }).children(
+                      failed > 0
+                        ? m(msg({ context: "verb, retries the server updates" })`Retry`)
+                        : targets.length === machines.length
+                          ? m(msg("Update all"))
+                          : m(
+                              msg`${plural(
+                                { count: targets.length },
+                                {
+                                  one: part`Update ${{ count: targets.length }} machine`,
+                                  other: part`Update ${{ count: targets.length }} machines`,
+                                },
+                              )}`,
+                            ),
+                    ),
+                  ],
+                }
+              : {}),
+            ...(running
+              ? {}
+              : {
+                  dismiss: {
+                    label: m(msg("Dismiss update notice")),
+                    message: BannerMessage.PressedDismiss(),
+                  },
+                }),
+          },
+          m,
+        ),
         ConfirmDialog.Root(h, {
           key: "auto-balance-update-confirm",
           m,

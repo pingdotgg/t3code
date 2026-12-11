@@ -10327,6 +10327,7 @@ export const ComposerNoDeps = ComposerDef.make({
           .children(
             ComposerBannerStack(
               h,
+              m,
               composerBannerItems(h, {
                 model,
                 dismissedProviderStatus: h.reads.dismissedProviderStatus,

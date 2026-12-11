@@ -35,7 +35,8 @@ import {
 } from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
-import { Button, InlineButton, LucideIcon, Spinner } from "../../ui/index.ts";
+import { Button, InlineButton, LucideIcon, Spinner, Tooltip } from "../../ui/index.ts";
+import { MarkClippedNotice } from "./noticeOverflow.ts";
 import type {
   ComposerEnvironmentNotices,
   LimitRecoveryNotice,
@@ -145,7 +146,44 @@ const CONTENT =
 const ACTIONS =
   "col-start-3 row-start-1 flex flex-wrap items-center justify-end gap-1 group-data-[composer-banner-layout=wrap-actions]/banner-row:ms-auto min-w-14 sm:min-w-12";
 
-export const NoticeCard = <Msg, R = never>(h: Html.H<Msg>, item: BannerCardItem<Msg, R>) => {
+/**
+ * apps/web NoticeText: notice text that, once clipped, offers a details button whose popup shows
+ * it in full. `full` is null for content the popup can't carry.
+ */
+const noticeText = <Msg, R>(
+  h: Html.H<Msg>,
+  key: string,
+  text: View.Content<Msg, R>,
+  full: string | View.Content<Msg> | null,
+  detailsLabel: string,
+) =>
+  h.span
+    .class("group/notice-text contents")
+    .onMount(MarkClippedNotice({}))
+    .children(
+      text,
+      full !== null &&
+        h.span.class("hidden group-data-clipped/notice-text:contents").children(
+          Tooltip.Trigger(h, {
+            key,
+            label: full,
+            side: "top",
+            popupClass: "max-w-[min(30rem,calc(100vw-2rem))] whitespace-normal wrap-anywhere",
+            render: (trigger) =>
+              Button(h, {
+                size: "icon-xs",
+                variant: "ghost-muted",
+                element: trigger(h.button),
+              })
+                .attr("aria-label", detailsLabel)
+                .attr("data-notice-details", "")
+                .class("flex-none self-center")
+                .children(LucideIcon(h, Info, { size: 14 })),
+          }),
+        ),
+    );
+
+export const NoticeCard = <Msg, R = never>(h: Html.H<Msg>, item: BannerCardItem<Msg, R>, m: M) => {
   const hasActions = (item.actions ?? []).some(Boolean) || item.dismiss !== undefined;
   return h.div
     .attr("data-slot", "composer-banner")
@@ -170,31 +208,39 @@ export const NoticeCard = <Msg, R = never>(h: Html.H<Msg>, item: BannerCardItem<
             .attr("data-slot", "composer-banner-content")
             .class(CONTENT)
             .children(
-              h.span
-                .class("contents")
-                .children(
-                  h.span
-                    .class("min-w-0 truncate font-medium leading-7 sm:leading-6")
-                    .children(item.title),
-                ),
-              item.description &&
+              noticeText(
+                h,
+                `${item.id}:title`,
                 h.span
-                  .class("contents")
-                  .children(
-                    item.descriptionPress === undefined
-                      ? h.span
-                          .class(
-                            "w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only",
-                          )
-                          .children(item.description)
-                      : h.button
-                          .attr("type", "button")
-                          .on("click", item.descriptionPress)
-                          .class(
-                            "w-0 min-w-0 grow cursor-pointer truncate text-start text-muted-foreground hover:text-foreground @max-[400px]:sr-only",
-                          )
-                          .children(item.description),
-                  ),
+                  .class("min-w-0 truncate font-medium leading-7 sm:leading-6")
+                  .children(item.title),
+                typeof item.title === "string" ? item.title : null,
+                typeof item.title === "string"
+                  ? m(msg`Show full title: ${{ title: item.title }}`)
+                  : m(msg("Show title details")),
+              ),
+              item.description &&
+                noticeText(
+                  h,
+                  `${item.id}:description`,
+                  item.descriptionPress === undefined
+                    ? h.span
+                        .class(
+                          "w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only",
+                        )
+                        .children(item.description)
+                    : h.button
+                        .attr("type", "button")
+                        .on("click", item.descriptionPress)
+                        .class(
+                          "w-0 min-w-0 grow cursor-pointer truncate text-start text-muted-foreground hover:text-foreground @max-[400px]:sr-only",
+                        )
+                        .children(item.description),
+                  item.description,
+                  typeof item.title === "string"
+                    ? m(msg`Show details: ${{ title: item.title }}`)
+                    : m(msg("Show notice details")),
+                ),
             ),
           hasActions &&
             h.span
@@ -232,6 +278,7 @@ export const BannerAttachment = <Msg, R = never>(
  */
 export const ComposerBannerStack = <R = never, RC = never, P = never>(
   h: H,
+  m: M,
   items: ReadonlyArray<ComposerBannerItem<RC>>,
   /** apps/web's top drawer, such as an open question: the last card, against the composer. */
   drawer: View.Content<ComposerMessage, R> | null = null,
@@ -249,7 +296,11 @@ export const ComposerBannerStack = <R = never, RC = never, P = never>(
     .class(DOCK)
     .children(
       h.div.class(COLUMN).children(
-        ordered.map((item) => BannerAttachment(h, item.id, item.card ?? NoticeCard(h, item))),
+        ordered.map((item) =>
+          item.card === undefined
+            ? BannerAttachment(h, item.id, NoticeCard(h, item, m))
+            : BannerAttachment(h, item.id, item.card),
+        ),
         player !== null &&
           h.div
             .key("read-aloud")
