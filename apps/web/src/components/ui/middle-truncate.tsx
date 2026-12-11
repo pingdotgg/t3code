@@ -76,6 +76,8 @@ function scheduleFit(head: HTMLElement) {
 function fitPendingHeads() {
   const heads = [...pendingFits].filter((head) => head.isConnected);
   pendingFits.clear();
+  // Measure without the tail's ellipsis, which would keep a head that now fits overflowing.
+  heads.forEach((head) => head.removeAttribute("data-overflow"));
   const overflowing = heads.map(
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
@@ -124,6 +126,7 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
+let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -161,5 +164,17 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
-  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+  let boundary = chars.slice(0, cut).join("").length;
+  // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
+  if (/[^\x20-\x7E]/.test(value)) {
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const segments = graphemes.segment(value);
+    boundary = segments.containing(boundary)!.index;
+    // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
+    while (boundary > 0 && /^\p{M}/u.test(value.slice(boundary, boundary + 2))) {
+      boundary = segments.containing(boundary - 1)!.index;
+    }
+    if (boundary === 0) return null;
+  }
+  return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }

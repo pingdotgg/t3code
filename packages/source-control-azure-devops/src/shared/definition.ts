@@ -20,8 +20,6 @@ const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 // A legacy organization is its hostname: https://{organization}.visualstudio.com/{project}/...
 const LEGACY_WORK_ITEM_PATH = /^\/([^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 const CHECKOUT_COMMAND = /^az\s+repos\s+pr\s+checkout\s+(.+)$/i;
-const CHANGE_REQUEST_REFERENCE =
-  /^https:\/\/(?:dev\.azure\.com\/[^/\s]+(?:\/[^/\s]+)?|[^/\s]+\.visualstudio\.com(?:\/DefaultCollection)?(?:\/[^/\s]+)?)\/_git\/[^/\s]+\/pullrequest\/(\d+)(?:[/?#].*)?$/i;
 
 // `ssh.dev.azure.com` is the default SSH clone host (git@ssh.dev.azure.com:v3/org/project/repo),
 // so any `*.dev.azure.com` subdomain is Azure. Legacy hosts stay under `.visualstudio.com`,
@@ -160,7 +158,14 @@ export const definition = defineSourceControl({
     const args = CHECKOUT_COMMAND.exec(input)?.[1];
     return args ? checkoutCommandId(args) : null;
   },
-  isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
+  // A project or repository named with spaces is pasted as written; its URL encodes them.
+  isChangeRequestReference: (url) => {
+    try {
+      return parseChangeRequestPath(new URL(url), CHANGE_REQUEST_PATH) !== null;
+    } catch {
+      return false;
+    }
+  },
   checkoutChangeRequestHost: () => null,
   recognizeRemote: ({ host, hostname }) =>
     isAzureHostname(hostname)

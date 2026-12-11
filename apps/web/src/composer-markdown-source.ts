@@ -35,6 +35,7 @@ import { isPasteTransaction } from "~/composer-undo-grouping";
 // clear redo after undo or redo, so until the next edit see `normalizeDetached`.
 
 const STYLE_MARKS: RichTextMark[] = ["bold", "italic", "strike", "code"];
+const NON_CODE_STYLE_MARKS: Exclude<RichTextMark, "code">[] = ["bold", "italic", "strike"];
 const PREVIEW_TAGS: Record<Exclude<RichTextMark, "code">, string> = {
   bold: "strong",
   italic: "em",
@@ -265,6 +266,56 @@ function mapRange(mapping: Mapping, { from, to }: TextRange): TextRange {
   return { from: mapping.map(from, 1), to: mapping.map(to, -1) };
 }
 
+function stripAdjacentStyledWhitespace(tr: Transaction, from: number, to: number): void {
+  const { schema } = tr.doc.type;
+  const startOfBlock = tr.doc.resolve(from).start();
+  let leadingFrom = from;
+  while (leadingFrom > startOfBlock) {
+    const node = tr.doc.resolve(leadingFrom).nodeBefore;
+    if (!node?.isText) break;
+    const hasNonCode = NON_CODE_STYLE_MARKS.some((name) =>
+      node.marks.some((mark) => mark.type.name === name),
+    );
+    const hasCode = node.marks.some((mark) => mark.type.name === "code");
+    if (!hasNonCode || hasCode) break;
+    const text = node.text!;
+    let ws = 0;
+    while (ws < text.length && /\s/.test(text[text.length - 1 - ws]!)) ws += 1;
+    if (ws === 0) break;
+    leadingFrom -= ws;
+    if (ws < text.length) break;
+  }
+  if (leadingFrom < from) {
+    for (const name of NON_CODE_STYLE_MARKS) {
+      const markType = schema.marks[name];
+      if (markType) tr.removeMark(leadingFrom, from, markType);
+    }
+  }
+  const endOfBlock = tr.doc.resolve(to).end();
+  let trailingTo = to;
+  while (trailingTo < endOfBlock) {
+    const node = tr.doc.resolve(trailingTo).nodeAfter;
+    if (!node?.isText) break;
+    const hasNonCode = NON_CODE_STYLE_MARKS.some((name) =>
+      node.marks.some((mark) => mark.type.name === name),
+    );
+    const hasCode = node.marks.some((mark) => mark.type.name === "code");
+    if (!hasNonCode || hasCode) break;
+    const text = node.text!;
+    let ws = 0;
+    while (ws < text.length && /\s/.test(text[ws]!)) ws += 1;
+    if (ws === 0) break;
+    trailingTo += ws;
+    if (ws < text.length) break;
+  }
+  if (trailingTo > to) {
+    for (const name of NON_CODE_STYLE_MARKS) {
+      const markType = schema.marks[name];
+      if (markType) tr.removeMark(to, trailingTo, markType);
+    }
+  }
+}
+
 /** Shows styled text the selection touches as Markdown, returning the source it added. */
 function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takesBefore: boolean) {
   const { schema } = tr.doc.type;
@@ -279,6 +330,7 @@ function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takes
       const markType = schema.marks[name];
       if (markType) tr.removeMark(range.from, range.to, markType);
     }
+    stripAdjacentStyledWhitespace(tr, range.from, range.to);
     let length = 0;
     // Inserting from the end keeps earlier positions valid; at a shared
     // position the opening marker goes in first so the closing one ends up before it.
@@ -442,12 +494,33 @@ const markdownSourceKey = new PluginKey<MarkdownSourceState>("composer-markdown-
 
 function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
   let view: EditorView | null = null;
+  // Rewriting under a held mouse reflows the text, and the browser's next
+  // hit-test moves the selection. A click normalizes once the button is
+  // released; a drag's range stays as dragged, since showing markers would
+  // still move the text under the pointer.
+  let mouseSelecting = false;
   return new Plugin<MarkdownSourceState>({
     key: markdownSourceKey,
     view(editorView) {
       view = editorView;
+      // On the window, so ProseMirror's own mouseup handler has placed the selection first.
+      const target = editorView.dom.ownerDocument.defaultView ?? editorView.dom.ownerDocument;
+      const release = () => {
+        if (!mouseSelecting) return;
+        mouseSelecting = false;
+        if (view?.state.selection.empty) {
+          view.dispatch(view.state.tr.setSelection(view.state.selection));
+        }
+      };
+      target.addEventListener("mouseup", release);
+      // A native drag or a context menu takes the mouseup.
+      target.addEventListener("dragstart", release);
+      target.addEventListener("contextmenu", release);
       return {
         destroy() {
+          target.removeEventListener("mouseup", release);
+          target.removeEventListener("dragstart", release);
+          target.removeEventListener("contextmenu", release);
           view = null;
         },
       };
@@ -470,7 +543,10 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
               (tr.docChanged
                 ? old.revealed.map((range) => mapRange(tr.mapping, range))
                 : old.revealed));
-        const redraw = tr.docChanged || detached !== old.detached || (detached && tr.selectionSet);
+        const redraw =
+          tr.docChanged ||
+          detached !== old.detached ||
+          (detached && tr.selectionSet && !mouseSelecting);
         return {
           decorations: redraw
             ? previewDecorations(state.doc, type, detached ? state.selection : null)
@@ -482,13 +558,19 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
     },
     props: {
       decorations: (state) => markdownSourceKey.getState(state)?.decorations,
+      handleDOMEvents: {
+        mousedown: (_, event) => {
+          mouseSelecting = event.button === 0;
+          return false;
+        },
+      },
     },
     appendTransaction(transactions, _, state) {
       if (transactions[0]?.getMeta(replayKey)) {
         return collapseRevealed(state, markdownSourceKey.getState(state)?.revealed ?? []);
       }
       // Rewriting text mid-composition would break the IME's preedit.
-      if (view?.composing) return null;
+      if (view?.composing || mouseSelecting) return null;
       // Rewrites appended to an undo or redo join its history step, which leaves
       // the other direction unmapped. The dispatch hook normalizes after it instead.
       if (transactions.some((tr) => isHistoryTransaction(tr) || tr.getMeta(markdownSourceKey))) {

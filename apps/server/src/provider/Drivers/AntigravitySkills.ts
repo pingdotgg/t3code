@@ -60,7 +60,7 @@ const decodeSkillsConfig = Schema.decodeUnknownOption(
   ),
 );
 // agy reads only the first manifest present, and skips the plugin when that one does not parse.
-const PLUGIN_MANIFEST_PATHS = [
+export const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
   [".antigravity-plugin", "plugin.json"],
   [".gemini-plugin", "plugin.json"],
   ["plugin.json"],
@@ -71,6 +71,7 @@ const decodePluginManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       $schema: Schema.optional(Schema.Unknown),
+      disabled: Schema.optional(Schema.Boolean),
       skills: Schema.optional(
         Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
       ),
@@ -107,6 +108,14 @@ interface ScanBudget {
   remainingEntries: number;
 }
 
+// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
+const isSymlinkLoop = ({ reason }: PlatformError.PlatformError) =>
+  reason._tag === "BadResource" &&
+  typeof reason.cause === "object" &&
+  reason.cause !== null &&
+  "code" in reason.cause &&
+  reason.cause.code === "ELOOP";
+
 const readIfPresent = <A, R>(
   effect: Effect.Effect<A, PlatformError.PlatformError, R>,
   path: string,
@@ -114,7 +123,7 @@ const readIfPresent = <A, R>(
   effect.pipe(
     Effect.catchTags({
       PlatformError: (cause) =>
-        cause.reason._tag === "NotFound"
+        cause.reason._tag === "NotFound" || isSymlinkLoop(cause)
           ? Effect.undefined
           : Effect.fail(
               new AntigravitySkillsProbeError({ reason: "filesystem-error", path, cause }),
@@ -420,6 +429,12 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       baseDir: input.cwd,
       scope: "project",
     },
+    // agy loads this one (GEMINI_HOME); ~/.gemini's is linked or copied in only at launch.
+    {
+      configPath: path.join(input.profileDirectory, "config", "skills.json"),
+      baseDir: path.join(input.profileDirectory, "config"),
+      scope: "user",
+    },
     {
       configPath: path.join(input.userHome, ".gemini", "config", "skills.json"),
       baseDir: path.join(input.userHome, ".gemini", "config"),
@@ -439,12 +454,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
   const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
     pluginDirectory: string,
+    enabled: boolean | undefined,
   ): Effect.fn.Return<
     ReadonlyArray<string> | undefined,
     AntigravitySkillsProbeError,
     FileSystem.FileSystem
   > {
-    for (const segments of PLUGIN_MANIFEST_PATHS) {
+    for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
       const manifestPath = path.join(pluginDirectory, ...segments);
       const info = yield* readIfPresent(fileSystem.stat(manifestPath), manifestPath);
       if (info?.type !== "File") continue;
@@ -459,7 +475,9 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
       const manifest = decodePluginManifest(raw.replace(/^\uFEFF/, ""));
       if (manifest._tag === "None") return undefined;
-      const { $schema, skills } = manifest.value;
+      const { $schema, disabled, skills } = manifest.value;
+      // agy skips a manifest-disabled plugin unless config.json enables it.
+      if (disabled === true && enabled !== true) return undefined;
       if (typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)) return [];
       return (typeof skills === "string" ? [skills] : (skills ?? [])).map((entry) =>
         path.resolve(pluginDirectory, entry),
@@ -487,17 +505,14 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
         ? yield* readIfPresent(fileSystem.readFileString(configPath), configPath)
         : undefined;
     const preferences = config === undefined ? undefined : decodePluginPreferences(config);
-    const disabled = new Set(
-      Object.entries(
-        (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
-      ).flatMap(([name, plugin]) => (plugin.enabled === false ? [name] : [])),
-    );
+    const pluginPreferences = preferences?._tag === "Some" ? preferences.value.plugins : undefined;
     for (const plugin of plugins.toSorted()) {
-      if (disabled.has(plugin)) continue;
+      const enabled = pluginPreferences?.[plugin]?.enabled;
+      if (enabled === false) continue;
       const pluginDirectory = path.join(pluginsDirectory, plugin);
       const info = yield* readIfPresent(fileSystem.stat(pluginDirectory), pluginDirectory);
       if (info?.type !== "Directory") continue;
-      const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory);
+      const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory, enabled);
       if (manifestSkillPaths === undefined) continue;
       yield* scanDirectory(
         path.join(pluginDirectory, "skills"),

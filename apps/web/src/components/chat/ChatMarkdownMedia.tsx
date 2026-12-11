@@ -1,5 +1,6 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -34,23 +35,50 @@ const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME,
 );
 
+// A literal character reference would be decoded once the copy is pasted back.
+const CHARACTER_REFERENCE = /&(?=#?[A-Za-z0-9]+;)/g;
+
 export function markdownImageCopy(alt: string, src: string, title: string | undefined): string {
-  const escapedAlt = alt.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
+  const escapedAlt = alt
+    .replaceAll("\\", "\\\\")
+    .replaceAll("[", "\\[")
+    .replaceAll("]", "\\]")
+    .replaceAll("<", "\\<")
+    // Alt text is plain, so its emphasis and code marks were literal.
+    .replace(/[*_`~]/g, "\\$&")
+    .replace(CHARACTER_REFERENCE, "\\&");
   const titleSuffix =
-    title === undefined ? "" : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-  return `![${escapedAlt}](${markdownDestination(src)}${titleSuffix})`;
+    title === undefined
+      ? ""
+      : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(CHARACTER_REFERENCE, "\\&")}"`;
+  // A raw line break in alt or title would end the paragraph or start a new block once pasted back.
+  return markdownImageSource(escapedAlt, src, titleSuffix).replace(
+    /[\r\n]/g,
+    (lineBreak) => `&#${lineBreak.charCodeAt(0)};`,
+  );
+}
+
+/** Builds an image from alt that is already Markdown source, such as a link's label. */
+export function markdownImageSource(altSource: string, src: string, titleSuffix = ""): string {
+  return `![${altSource}](${markdownDestination(src)}${titleSuffix})`;
 }
 
 // Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
-function markdownDestination(src: string): string {
-  if (!/[\s<>()]/.test(src)) return src;
-  const escaped = src
-    .replaceAll("\\", "\\\\")
-    .replaceAll("<", "\\<")
-    .replaceAll(">", "\\>")
-    .replaceAll("\n", "%0A")
-    .replaceAll("\r", "%0D");
-  return `<${escaped}>`;
+export function markdownDestination(src: string): string {
+  // Renderers keep escapes inside a drive path literally, so it keeps its backslashes as written.
+  const windowsPath = isWindowsAbsolutePath(src);
+  // A literal character reference would be decoded once the copy is pasted back, and `&amp;`
+  // survives both `decodeString` and the drive-path rule that keeps `\&` a literal backslash.
+  const referenced = src.replace(CHARACTER_REFERENCE, "&amp;");
+  const escaped = windowsPath
+    ? // `\>` inside `<...>` keeps the closer open, so angle brackets become character references.
+      referenced.replaceAll("<", "&#60;").replaceAll(">", "&#62;")
+    : referenced.replaceAll("\\", "\\\\").replaceAll("<", "\\<").replaceAll(">", "\\>");
+  const destination = escaped.replaceAll("\n", "%0A").replaceAll("\r", "%0D");
+  // A drive path ending in `\` would escape the closer; `&#92;` restores the same character.
+  const closed =
+    windowsPath && destination.endsWith("\\") ? `${destination.slice(0, -1)}&#92;` : destination;
+  return /[\s<>()]/.test(src) ? `<${closed}>` : closed;
 }
 
 function parseImageDimension(value: string | number | undefined): number {
@@ -120,7 +148,7 @@ function expandableMarkdownImageProps(
     role: "button" as const,
     tabIndex: 0,
     "aria-label": previewName
-      ? resolve(msg("Preview {name}", { name: previewName }))
+      ? resolve(msg`Preview ${{ name: previewName }}`)
       : resolve(msg("Preview image")),
     onClick: expand,
     onKeyDown: (event: ReactKeyboardEvent) => {
@@ -137,10 +165,10 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   const gt = useGT();
   const label =
     props.kind === "audio"
-      ? gt("Audio unavailable")
+      ? gt`Audio unavailable`
       : props.kind === "video"
-        ? gt("Video unavailable")
-        : gt("Image unavailable");
+        ? gt`Video unavailable`
+        : gt`Image unavailable`;
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
@@ -243,7 +271,6 @@ export function ChatMarkdownImage(props: {
           data-markdown-copy={props.copyMarkdown}
           decoding="async"
           loading="lazy"
-          draggable={false}
           className={cn(
             CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
             props.className,
@@ -269,7 +296,7 @@ export function ChatMarkdownImage(props: {
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
         role="status"
-        aria-label={gt("Loading image")}
+        aria-label={gt`Loading image`}
         className={CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME}
       />
     );
@@ -287,7 +314,7 @@ export function ChatMarkdownImage(props: {
         style={props.frameStyle ?? props.style}
         {...(failed
           ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": gt("Loading image") })}
+          : { role: "status" as const, "aria-label": gt`Loading image` })}
       >
         {failed ? (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
@@ -353,6 +380,7 @@ type ChatMarkdownAssetResource = Extract<
     readonly _tag:
       | "attachment"
       | "workspace-file"
+      | "draft-workspace-file"
       | "media-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
       | "tool-output-image";
@@ -373,7 +401,7 @@ export function assetMediaActionsSource(input: {
 }): MediaActionSource {
   const { environmentId, resource } = input;
   const path =
-    resource._tag === "media-file"
+    resource._tag === "media-file" || resource._tag === "draft-workspace-file"
       ? resource.path
       : resource._tag === "workspace-file" && input.workspaceRoot
         ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
@@ -437,7 +465,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     props.pending ? null : resource,
     workspaceMutationId !== undefined &&
       props.kind !== "video" &&
-      (resource._tag === "media-file" || resource._tag === "workspace-file")
+      (resource._tag === "media-file" ||
+        resource._tag === "workspace-file" ||
+        resource._tag === "draft-workspace-file")
       ? workspaceMutationId
       : undefined,
   );
@@ -448,7 +478,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     assetUrl.reason === "missing-file-access" &&
     fallbackSrc === undefined;
   const unavailableDetail = missingFileAccess
-    ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+    ? gt`This connection cannot read host files. Pair again with a new link to view it.`
     : undefined;
   const src =
     assetUrl._tag === "Success"

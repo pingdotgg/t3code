@@ -111,6 +111,7 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
 function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
   try {
     const raw = baseStashStorage.getItem(PROMPT_STASH_STORAGE_KEY);
+    if (raw === null) return [];
     if (typeof raw !== "string" || raw.length === 0) return null;
     const parsed: unknown = JSON.parse(raw);
     const state = (parsed as { state?: unknown } | null)?.state;
@@ -228,6 +229,13 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   const persisted = readPersistedEntries();
   if (persisted) {
     usePromptStashStore.setState({ entries: persisted });
+  }
+  // Storage events fire only for other tabs' writes; a null key means storage was cleared.
+  if (storageIsDurable && typeof window !== "undefined") {
+    window.addEventListener("storage", (event) => {
+      if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
+      usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
+    });
   }
 }
 

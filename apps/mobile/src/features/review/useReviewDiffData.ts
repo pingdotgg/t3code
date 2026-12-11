@@ -2,7 +2,8 @@ import { msg, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
-import { parseReviewInlineComments } from "./reviewCommentSelection";
+import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
+import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
 import {
@@ -132,13 +133,13 @@ function formatHeaderDiffSummary(
   if (files) {
     return {
       additions: `+${formatDiffCount(files.reduce((total, file) => total + file.additions, 0))}`,
-      deletions: `-${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
+      deletions: `−${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
     };
   }
   if (parsedDiff.kind !== "files") return { additions: null, deletions: null };
   return {
     additions: `+${formatDiffCount(parsedDiff.additions)}`,
-    deletions: `-${formatDiffCount(parsedDiff.deletions)}`,
+    deletions: `−${formatDiffCount(parsedDiff.deletions)}`,
   };
 }
 
@@ -283,6 +284,19 @@ export function useReviewDiffData(input: {
     () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files),
     [parsedDiff, selectedSection?.files],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
+  useEffect(() => {
+    if (!threadKey || !selectedSectionId || parsedDiff.kind !== "files") return;
+    const moved = relocateDraftReviewComments(
+      draftMessage,
+      draftContext,
+      selectedSectionId,
+      parsedDiff.files,
+    );
+    if (!moved) return;
+    setComposerDraftContext(threadKey, moved.context);
+    setComposerDraftText(threadKey, moved.text);
+  }, [draftContext, draftMessage, parsedDiff, selectedSectionId, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
   const selectedSectionInlineComments = useMemo(() => {
     if (!selectedSectionId || inlineReviewComments.length === 0) {

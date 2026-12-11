@@ -121,6 +121,15 @@ export const PeerLinkThreadInput = Schema.Struct({
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
+export const PeerLinkSubscribeThreadInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  /** Opt in to compact snapshots where local turn items appear once in `visibleTurnItems`. */
+  acceptCompactTurnItems: Schema.optional(Schema.Boolean),
+  /** Opt in to body deduplication within the initial bounded snapshot. */
+  acceptDedupedBodies: Schema.optional(Schema.Boolean),
+});
+export type PeerLinkSubscribeThreadInput = typeof PeerLinkSubscribeThreadInput.Type;
+
 export const PeerLinkThreadHistoryInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
   /** The `historyCursor` of the snapshot or of the page before. */
@@ -286,3 +295,16 @@ export class PeerLinkRequestError extends Schema.TaggedError<PeerLinkRequestErro
     return PEER_LINK_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }
+
+/**
+ * Moving a thread to a linked environment failed or was refused. The message
+ * says why and what to do; the move itself, when one started, records it too.
+ */
+export class ThreadHandoffError extends Schema.TaggedError<ThreadHandoffError>()(
+  "ThreadHandoffError",
+  {
+    reason: Schema.Literals(["not_found", "refused", "failed", "project_required"]),
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
