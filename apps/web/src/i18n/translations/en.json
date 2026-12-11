@@ -10,6 +10,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
+  "d168aa43f84324d6": "Check project and base branch",
   "246f4ced8ab2303e": "Fetch base branch",
   "3086508951da85a5": "Check out files",
   "fcf990eb937638a9": "Init submodules",
@@ -47,6 +48,11 @@
   "dd51c3de69b95eeb": [
     ["organization"],
     "'s policy does not allow project worktree layout commands."
+  ],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -112,6 +118,12 @@
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
   "d507ee6caf81d7fd": "Closed",
+  "24f1e0e2fb2873bb": "macOS can include local agents and their tools in T2 Code’s memory total.",
+  "ab42d23c00842961": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in T2 Code’s memory total."
+  ],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
   "1dde5015333c008e": "reopened this",
@@ -146,6 +158,14 @@
   "8e4409d2062d8f3d": "Could not get a pairing code there",
   "123b603bb41f3798": "Could not link",
   "778771cda9fabf61": "a machine",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "9f1a31217e8fa005": [["target"], " is not online in T2 Code."],
+  "eeae7890791ddc1c": "Start T2 Code there, then reconnect to link without a pairing code.",
   "3286abe604774ebb": "Waiting for an answer in the original thread",
   "c2214771bde36125": "Linked a machine",
   "2cf067643b7be5e5": ["Linked ", ["target"]],
@@ -249,8 +269,18 @@
   "05c1655392b7b6f4": "exists",
   "6c14f01f5493a9d3": ["Use at most ", ["max"], " filters."],
   "bfb70041503745f6": ["Filter ", ["number"], " needs a path under body, headers or query."],
-  "997200b2ed842ff1": ["Filter ", ["number"], " needs a path under body, headers or query, and at least one value."],
-  "448bc0ed8f61f0f1": ["Filter ", ["number"], " needs a path under body, headers or query, and a value."],
+  "997200b2ed842ff1": [
+    "Filter ",
+    ["number"],
+    " needs a path under body, headers or query, and at least one value."
+  ],
+  "448bc0ed8f61f0f1": [
+    "Filter ",
+    ["number"],
+    " needs a path under body, headers or query, and a value."
+  ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",

@@ -527,8 +527,8 @@ describe("spaceAgentReviewErrorMessage", () => {
     expect(spaceAgentReviewErrorMessage(new Error("boom"))).toBe(
       "Couldn't change the page. Try again.",
     );
-    expect(spaceAgentReviewErrorMessage(translatableError(msg("Server said no.")))).toBe(
-      "Server said no.",
-    );
+    expect(
+      spaceAgentReviewErrorMessage(translatableError(msg("Restore the page from Trash first."))),
+    ).toBe("Restore the page from Trash first.");
   });
 });
