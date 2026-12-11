@@ -4,6 +4,7 @@ import {
   RunId,
   RunAttemptId,
   RuntimeRequestId,
+  type AgentFeedbackMode,
   type ChatAttachment,
   type ThreadId,
   type OrchestrationV2ConversationMessage,
@@ -350,7 +351,14 @@ interface AdapterState {
   >;
   steering: number;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
-  instructionsDelivered: { orchestration: boolean; device: boolean; browser: boolean };
+  instructionsDelivered: {
+    orchestration: boolean;
+    device: boolean;
+    browser: boolean;
+    runtime?: string;
+  };
+  /** Resumed turns carry no feedback mode, so they reuse the last one sent. */
+  agentFeedback: AgentFeedbackMode;
   /** Maps a T3 runtime-request id to the native callback id answered via `callback/result`. */
   callbackByRequest: Map<
     RuntimeRequestId,
@@ -631,6 +639,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       steering: 0,
       callbackByRequest: new Map(),
       instructionsDelivered: { orchestration: false, device: false, browser: false },
+      agentFeedback: "off",
     };
 
     const sessionIdOf = () => state.thread?.nativeThreadRef?.nativeId ?? undefined;
@@ -1829,6 +1838,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const hasDeviceTools = mcpSession?.capabilities?.has("device") === true;
       const hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
+      state.agentFeedback = turnInput.agentFeedback ?? state.agentFeedback;
+      // Leave out the model, which can change between turns; resend when the feedback mode changes.
+      const runtimeInstructions = buildRuntimeInstructions({
+        harness: "Mistral Vibe",
+        agentFeedback: state.agentFeedback,
+        runtimePolicy: turnInput.runtimePolicy,
+      });
       const promptText = t3OrchestrationPrompt({
         prompt: message.text,
         hasT3Mcp: mcpSession !== undefined,
@@ -1837,13 +1853,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         orchestrationDelivered: state.instructionsDelivered.orchestration,
         deviceInstructionsDelivered: state.instructionsDelivered.device,
         browserInstructionsDelivered: state.instructionsDelivered.browser,
-        // Sent once per session, so leave out the model, which can change between turns.
-        providerInstructions: buildRuntimeInstructions({
-          harness: "Mistral Vibe",
-          agentFeedback: turnInput.agentFeedback ?? "off",
-          runtimePolicy: turnInput.runtimePolicy,
-        }),
-        providerInstructionsDelivered: state.instructionsDelivered.orchestration,
+        providerInstructions: runtimeInstructions,
+        providerInstructionsDelivered: state.instructionsDelivered.runtime === runtimeInstructions,
       });
       const startingRun = {
         runId: turnInput.runId,
@@ -1898,13 +1909,17 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           ),
         );
       if (turn !== undefined) {
-        yield* onNotification("turn/started", { sessionId: nativeSessionId, turn });
+        // Vibe already runs the turn, so finish projecting it even if this start is interrupted.
+        yield* Effect.uninterruptible(
+          onNotification("turn/started", { sessionId: nativeSessionId, turn }),
+        );
       }
       if (mcpSession !== undefined) {
         state.instructionsDelivered = {
           orchestration: true,
           device: state.instructionsDelivered.device || hasDeviceTools,
           browser: state.instructionsDelivered.browser || hasBrowserTools,
+          runtime: runtimeInstructions,
         };
       }
     }, turnInputLock.withPermits(1));
