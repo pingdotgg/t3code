@@ -1,4 +1,8 @@
-import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
+} from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -14,6 +18,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import * as DesktopPreviewHost from "../../services/desktop/DesktopPreviewHost.ts";
+import * as PreviewApi from "../../services/PreviewApi.ts";
 import { PreviewSurface, PreviewSurfaceProps } from "./PreviewSurface.ts";
 
 const threadId = ThreadId.make("thread-preview-surface");
@@ -64,6 +69,45 @@ it.effect("an unreachable page names its error in words, with what to try under 
     yield* play.click(HtmlLocator.role("button", { name: "Hide details" }));
     yield* play.expect(Locator.text("Checking your connection")).toBeAbsent();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
+it.effect(
+  "the device toolbar's size fields resize the page, with the ratio locked from its button",
+  () =>
+    Effect.gen(function* () {
+      const resized: Array<PreviewViewportSetting> = [];
+      const recording = Layer.effect(
+        PreviewApi.PreviewApi,
+        Effect.map(PreviewApi.PreviewApi, (api) =>
+          PreviewApi.PreviewApi.of({
+            ...api,
+            resize: ({ viewport }) => Effect.sync(() => void resized.push(viewport)),
+          }),
+        ),
+      );
+      const play = yield* HtmlPlay.make(HostedPreview, {
+        threadId,
+        snapshot: {
+          ...tab({ _tag: "Idle" }),
+          viewport: { _tag: "freeform", width: 1280, height: 720 },
+        },
+        keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+      }).pipe(Effect.provide(recording));
+      yield* play.click(HtmlLocator.role("button", { name: "Preview menu" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Show device toolbar" }));
+      const width = HtmlLocator.label("Viewport width");
+      yield* play.expect(width).toHaveValue("1280");
+      yield* play.type(width, "900");
+      yield* play.submit(width);
+      assert.deepStrictEqual(resized, [{ _tag: "freeform", width: 900, height: 720 }]);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Lock viewport aspect ratio" }));
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Unlock viewport aspect ratio" }))
+        .toExist();
+      yield* play.type(width, "640");
+      yield* play.expect(HtmlLocator.label("Viewport height")).toHaveValue("360");
+    }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
 );
 
 it.effect("a blank tab offers the live local servers to open", () =>

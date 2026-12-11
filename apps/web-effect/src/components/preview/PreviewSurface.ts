@@ -55,12 +55,14 @@ import {
   ChevronUp,
   EllipsisVertical,
   ExternalLink,
+  Link2,
   Minus,
   MousePointerClick,
   PictureInPicture2,
   Plus,
   RefreshCw,
   RotateCcw,
+  Unlink2,
   X,
 } from "lucide";
 
@@ -73,6 +75,7 @@ import {
   LucideIcon,
   type LucideIconNode,
   Menu,
+  Input,
   NativeSelect,
   Toast,
 } from "../../ui/index.ts";
@@ -122,6 +125,25 @@ import {
   previewAnnotationScreenshot,
 } from "./previewAnnotation.ts";
 import { resolveAddressBar, snapshotTitle, snapshotUrl } from "./previewUrl.ts";
+import {
+  draftSize,
+  editMatches,
+  effectiveViewport,
+  hostedViewportRect,
+  keyboardResize,
+  lockedViewportAspectRatio,
+  ResizeDirection,
+  SizeDraft,
+  typedDimension,
+  VIEWPORT_RESIZE_RAIL,
+  ViewportEdit,
+  viewportSettingKey,
+} from "./browserViewport.ts";
+import {
+  MeasurePageArea,
+  ViewportDragEvent,
+  ViewportResizeHandles,
+} from "./ViewportResizeHandles.ts";
 
 /** The fields that ask the page for `action`; its mount runs it once and reports `HandledCommand`. */
 const command = (model: { readonly commandSeq: number }, action: BrowserAction) => ({
@@ -292,6 +314,20 @@ export const PreviewSurfaceModel = Schema.Struct({
   /** Bumped by Try again; a new key reconnects the stream. */
   attempt: Schema.Number,
   deviceToolbarOpen: Schema.Boolean,
+  /** apps/web's useBrowserViewportResize: a resize shown until the server takes it. */
+  viewportEdit: Schema.NullOr(ViewportEdit),
+  /** Bumped by each edit and commit; a commit that settles clears only its own edit. */
+  editVersion: Schema.Number,
+  /** Viewports sent and not yet settled, whose acknowledgement keeps a newer edit. */
+  inFlightViewports: Schema.Array(Schema.String),
+  /** Arrow-key resizes wait for a pause before they are sent. */
+  keyboardResizePending: Schema.Boolean,
+  /** The device toolbar's size fields while they differ from the viewport. */
+  sizeDraft: Schema.NullOr(SizeDraft),
+  /** The locked aspect ratio, as chosen; null while unlocked. */
+  aspectRatio: Schema.NullOr(Schema.Number),
+  /** The page area's size, which places a desktop page and its resize handles. */
+  pageArea: Schema.NullOr(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
   moreMenuOpen: Schema.Boolean,
   appearanceMenuOpen: Schema.Boolean,
   promptText: Schema.String,
@@ -355,6 +391,19 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   ToggledDeviceToolbar: {},
   PickedPreset: { value: Schema.String },
   PressedRotate: {},
+  UpdatedViewportSize: { axis: Schema.Literals(["width", "height"]), value: Schema.String },
+  SubmittedViewportSize: {},
+  LeftDeviceToolbar: {},
+  PressedAspectLock: {},
+  PressedResizeKey: { direction: ResizeDirection, key: Schema.String, shift: Schema.Boolean },
+  ElapsedResizeKeys: {},
+  DraggedViewport: { direction: ResizeDirection, event: ViewportDragEvent },
+  SettledViewportCommit: {
+    key: Schema.String,
+    version: Schema.Number,
+    failure: Schema.NullOr(Schema.String),
+  },
+  MeasuredPageArea: { width: Schema.Number, height: Schema.Number },
   OpenedMoreMenu: {},
   DismissedMoreMenu: {},
   OpenedAppearanceMenu: {},
@@ -518,6 +567,13 @@ export const PreviewSurfaceNoDeps = Html.component({
       unavailable: null,
       attempt: 0,
       deviceToolbarOpen: false,
+      viewportEdit: null,
+      editVersion: 0,
+      inFlightViewports: [],
+      keyboardResizePending: false,
+      sizeDraft: null,
+      aspectRatio: null,
+      pageArea: null,
       moreMenuOpen: false,
       appearanceMenuOpen: false,
       promptText: "",
@@ -668,15 +724,24 @@ export const PreviewSurfaceNoDeps = Html.component({
       }),
     ToggledDeviceToolbar: ($) => {
       const open = !$.model.deviceToolbarOpen;
-      const step = $.evolve({ deviceToolbarOpen: open });
+      const step = $.evolve({ deviceToolbarOpen: open, sizeDraft: null, aspectRatio: null });
       // Closing the toolbar returns the page to the panel's size, as in apps/web.
       return open ? step : step.run(resizeCommand($.props, { _tag: "fill" }));
     },
     PickedPreset: ($, { value }) => {
-      if (value === "responsive") return $.run(resizeCommand($.props, { _tag: "fill" }));
+      if (value === "responsive") {
+        return $.evolve({ sizeDraft: null, aspectRatio: null }).run(
+          resizeCommand($.props, { _tag: "fill" }),
+        );
+      }
       const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
+      // A locked ratio takes the preset's own.
+      const locked = lockedRatio($.props, $.model);
       return preset
-        ? $.run(
+        ? $.evolve({
+            sizeDraft: null,
+            aspectRatio: locked === null ? null : preset.width / preset.height,
+          }).run(
             resizeCommand($.props, {
               _tag: "preset",
               width: preset.width,
@@ -687,16 +752,113 @@ export const PreviewSurfaceNoDeps = Html.component({
         : $;
     },
     PressedRotate: ($) => {
-      const viewport = $.props.snapshot.viewport;
-      if (viewport === undefined || viewport._tag === "fill") return $;
-      return $.run(
+      const viewport = shownViewport($.props, $.model);
+      if (viewport === null) return $;
+      // apps/web: typed sizes that apply are what turns.
+      const locked = lockedRatio($.props, $.model);
+      const typed = draftSize(viewport, $.model.sizeDraft, locked);
+      const source =
+        typed.valid && (typed.width !== viewport.width || typed.height !== viewport.height)
+          ? ({ _tag: "freeform", width: typed.width, height: typed.height } as const)
+          : viewport;
+      return $.evolve({
+        sizeDraft: null,
+        aspectRatio: locked === null ? null : 1 / locked,
+      }).run(
         resizeCommand($.props, {
-          ...viewport,
-          width: clampDimension(viewport.height),
-          height: clampDimension(viewport.width),
+          ...source,
+          width: clampDimension(source.height),
+          height: clampDimension(source.width),
         }),
       );
     },
+    UpdatedViewportSize: ($, { axis, value }) => {
+      const viewport = shownViewport($.props, $.model);
+      if (viewport === null) return $;
+      const locked = lockedRatio($.props, $.model);
+      return $.evolve({
+        aspectRatio: locked,
+        sizeDraft: typedDimension(viewport, $.model.sizeDraft, axis, value, locked),
+      });
+    },
+    SubmittedViewportSize: ($) => applySizeDraft($),
+    // apps/web's toolbar blur: leaving it applies typed sizes, and an untouched field keeps the
+    // viewport another client may have changed since.
+    LeftDeviceToolbar: ($) => applySizeDraft($),
+    PressedAspectLock: ($) => {
+      const viewport = shownViewport($.props, $.model);
+      if (viewport === null) return $;
+      if (lockedRatio($.props, $.model) !== null) return $.evolve({ aspectRatio: null });
+      const typed = draftSize(viewport, $.model.sizeDraft, null);
+      return typed.valid ? $.evolve({ aspectRatio: typed.width / typed.height }) : $;
+    },
+    PressedResizeKey: ($, { direction, key, shift }) => {
+      const locked = lockedRatio($.props, $.model);
+      const next = keyboardResize({
+        viewport: $.props.snapshot.viewport ?? { _tag: "fill" },
+        edit: $.model.viewportEdit,
+        inFlight: $.model.inFlightViewports,
+        direction,
+        key,
+        shift,
+        aspectRatio: locked,
+      });
+      if (next === null) return $;
+      // An in-flight commit settling must not clear this newer edit.
+      return $.evolve({
+        viewportEdit: next,
+        editVersion: (version) => version + 1,
+        keyboardResizePending: true,
+        aspectRatio: locked,
+      }).run(WaitResizeKeys.make({}));
+    },
+    ElapsedResizeKeys: ($) => {
+      const edit = $.model.viewportEdit;
+      const viewport = $.props.snapshot.viewport ?? { _tag: "fill" };
+      if (!$.model.keyboardResizePending || edit === null || !editMatches(edit, viewport)) {
+        return $.evolve({ keyboardResizePending: false });
+      }
+      return commitViewportEdit($, edit, { keyboardResizePending: false });
+    },
+    DraggedViewport: ($, { direction, event }) =>
+      ViewportDragEvent.match(event, {
+        Moved: ({ width, height }) =>
+          $.evolve({
+            viewportEdit: {
+              width,
+              height,
+              sourceKey: viewportSettingKey($.props.snapshot.viewport ?? { _tag: "fill" }),
+              ackKeys: [],
+              direction,
+            },
+            editVersion: (version) => version + 1,
+            keyboardResizePending: false,
+          }),
+        Finished: () => {
+          const edit = $.model.viewportEdit;
+          const viewport = $.props.snapshot.viewport ?? { _tag: "fill" };
+          if (
+            edit === null ||
+            viewport._tag === "fill" ||
+            !editMatches(edit, viewport) ||
+            (edit.width === viewport.width && edit.height === viewport.height)
+          ) {
+            return $.evolve({ viewportEdit: null });
+          }
+          return commitViewportEdit($, edit);
+        },
+        Cancelled: () => $.evolve({ viewportEdit: null, editVersion: (version) => version + 1 }),
+      }),
+    SettledViewportCommit: ($, { key, version, failure }) => {
+      const index = $.model.inFlightViewports.indexOf(key);
+      return $.evolve({
+        inFlightViewports:
+          index === -1 ? $.model.inFlightViewports : $.model.inFlightViewports.toSpliced(index, 1),
+        ...($.model.editVersion === version ? { viewportEdit: null } : {}),
+        ...(failure === null ? {} : { error: failure }),
+      });
+    },
+    MeasuredPageArea: ($, size) => $.evolve({ pageArea: size }),
     PressedFocusUrl: ($) => $.run(FocusUrl.make({})),
     PressedFind: ($) => {
       if ($.model.desktopHosted !== true || !hostsNatively($.props.snapshot)) {
@@ -1275,12 +1437,32 @@ export const PreviewSurfaceNoDeps = Html.component({
       })),
     ];
 
+    const sized = shownViewport(props, model);
+    const locked = lockedRatio(props, model);
+    const typed = sized === null ? null : draftSize(sized, model.sizeDraft, locked);
+    const sizeField = (axis: "width" | "height", label: string) =>
+      Input(h, {
+        value: model.sizeDraft?.[axis] ?? String(sized?.[axis] ?? ""),
+        onUpdate: (value) => PreviewSurfaceMessage.UpdatedViewportSize({ axis, value }),
+        size: "compact",
+        width: "w-14",
+        monospace: true,
+        invalid: typed?.valid === false,
+      })
+        .attr("type", "number")
+        .attr("inputmode", "numeric")
+        .attr("min", String(PREVIEW_VIEWPORT_MIN_DIMENSION))
+        .attr("max", String(PREVIEW_VIEWPORT_MAX_DIMENSION))
+        .attr("aria-label", label);
     const deviceToolbar = model.deviceToolbarOpen
       ? h.div
           .attr("role", "toolbar")
           .attr("aria-label", m(msg("Browser device toolbar")))
           .class(
-            "flex h-9 shrink-0 items-center justify-center gap-2 border-b border-border bg-card px-2",
+            "flex h-9 shrink-0 items-center justify-center gap-1 border-b border-border bg-card px-2",
+          )
+          .on("focusout", ({ within }) =>
+            within ? undefined : PreviewSurfaceMessage.LeftDeviceToolbar(),
           )
           .children(
             NativeSelect(h, {
@@ -1290,17 +1472,46 @@ export const PreviewSurfaceNoDeps = Html.component({
               onChange: (value) => PreviewSurfaceMessage.PickedPreset({ value }),
               size: "sm",
             }).class("max-w-56"),
-            viewport && viewport._tag !== "fill"
-              ? h.span
-                  .attr("aria-label", m(msg("Viewport dimensions")))
-                  .class("font-mono text-[11px] text-muted-foreground tabular-nums")
-                  .children(`${viewport.width} × ${viewport.height}`)
-              : null,
+            sized === null || typed === null
+              ? null
+              : [
+                  h.form
+                    .attr("aria-label", m(msg("Viewport dimensions")))
+                    .class("m-0 flex shrink-0 items-center gap-0.5 border-0 p-0")
+                    .on("submit", () => PreviewSurfaceMessage.SubmittedViewportSize())
+                    .children(
+                      sizeField("width", m(msg("Viewport width"))),
+                      h.span.class("text-xs text-muted-foreground").children("×"),
+                      sizeField("height", m(msg("Viewport height"))),
+                    ),
+                  WithTooltip(h, tips, {
+                    id: "aspect-lock",
+                    label:
+                      locked === null ? m(msg("Lock aspect ratio")) : m(msg("Unlock aspect ratio")),
+                    trigger: (tooltip) =>
+                      Button(h, {
+                        variant: locked === null ? "ghost" : "secondary",
+                        size: "icon-xs",
+                        onPress: PreviewSurfaceMessage.PressedAspectLock(),
+                        disabled: !typed.valid,
+                        element: tooltip.trigger(h.button),
+                      })
+                        .attr(
+                          "aria-label",
+                          locked === null
+                            ? m(msg("Lock viewport aspect ratio"))
+                            : m(msg("Unlock viewport aspect ratio")),
+                        )
+                        .attr("aria-pressed", locked === null ? "false" : "true")
+                        .class("shrink-0")
+                        .children(navIcon(locked === null ? Unlink2 : Link2)),
+                  }),
+                ],
             IconButton(h, tips, {
               id: "rotate",
               label: m(msg("Rotate viewport")),
               onPress: PreviewSurfaceMessage.PressedRotate(),
-              disabled: viewport === undefined || viewport._tag === "fill",
+              disabled: sized === null,
               size: "icon-xs",
               children: PanelIcons.rotate(h, 13),
             }),
@@ -1542,25 +1753,39 @@ export const PreviewSurfaceNoDeps = Html.component({
                 ? null
                 : native
                   ? h.div
-                      .key(`native:${snapshot.tabId}`)
-                      .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
+                      .key(`native-area:${snapshot.tabId}`)
                       .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
-                      .onMount(
-                        HostedBrowserPage({
-                          threadId: props.threadId,
-                          tabId: snapshot.tabId,
-                          snapshot,
-                          command: model.command,
-                        }).pipe(
-                          Mount.map((event) =>
-                            HostedBrowserEvent.match(event, {
-                              FailedCommand: ({ seq, message }) =>
-                                PreviewSurfaceMessage.FailedBrowserCommand({ seq, message }),
-                              HandledCommand: ({ seq }) =>
-                                PreviewSurfaceMessage.HandledBrowserCommand({ seq }),
-                            }),
+                      .children(
+                        h.div
+                          .key(`native:${snapshot.tabId}`)
+                          .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
+                          .class("absolute overflow-hidden")
+                          .style(nativePageStyle(props, model))
+                          .onMount(
+                            HostedBrowserPage({
+                              threadId: props.threadId,
+                              tabId: snapshot.tabId,
+                              // A resize shows at once, before the server takes it.
+                              snapshot: {
+                                ...snapshot,
+                                viewport: effectiveViewport(
+                                  snapshot.viewport ?? { _tag: "fill" },
+                                  model.viewportEdit,
+                                ),
+                              },
+                              command: model.command,
+                            }).pipe(
+                              Mount.map((event) =>
+                                HostedBrowserEvent.match(event, {
+                                  FailedCommand: ({ seq, message }) =>
+                                    PreviewSurfaceMessage.FailedBrowserCommand({ seq, message }),
+                                  HandledCommand: ({ seq }) =>
+                                    PreviewSurfaceMessage.HandledBrowserCommand({ seq }),
+                                }),
+                              ),
+                            ),
                           ),
-                        ),
+                        ViewportHandles(h, props, model, m),
                       )
                   : h.div
                       .key(`stream:${snapshot.tabId}:${model.attempt}`)
@@ -1632,6 +1857,184 @@ const chooserAnswer = (model: PreviewSurfaceModel, files: ReadonlyArray<File>) =
   return chooser === null || model.uploadingChooser === chooser.uploadUrl
     ? null
     : { uploadUrl: chooser.uploadUrl, command: UploadChooserFiles.make({ chooser, files }) };
+};
+
+/** The sized viewport shown, with a resize not yet taken; null while the page fills the panel. */
+const shownViewport = (props: PreviewSurfaceProps, model: PreviewSurfaceModel) => {
+  const shown = effectiveViewport(props.snapshot.viewport ?? { _tag: "fill" }, model.viewportEdit);
+  return shown._tag === "fill" ? null : shown;
+};
+
+/** apps/web's lockedViewportAspectRatio for the server's current viewport. */
+const lockedRatio = (props: PreviewSurfaceProps, model: PreviewSurfaceModel) =>
+  lockedViewportAspectRatio(model.aspectRatio, props.snapshot.viewport ?? { _tag: "fill" });
+
+export class CommitViewport extends Command.Service<CommitViewport>()("t3/preview/CommitViewport", {
+  args: {
+    threadId: ThreadId,
+    tabId: Schema.String,
+    width: Schema.Number,
+    height: Schema.Number,
+    key: Schema.String,
+    version: Schema.Number,
+  },
+  success: PreviewSurfaceMessage,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const preview = yield* PreviewApi.PreviewApi;
+      return ({ threadId, tabId, width, height, key, version }) =>
+        preview.resize({ threadId, tabId, viewport: { _tag: "freeform", width, height } }).pipe(
+          Effect.match({
+            onSuccess: () =>
+              PreviewSurfaceMessage.SettledViewportCommit({ key, version, failure: null }),
+            onFailure: (error) =>
+              PreviewSurfaceMessage.SettledViewportCommit({
+                key,
+                version,
+                failure: PreviewApi.previewErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web's keyboard commit delay: arrow presses in quick succession send one resize. */
+export const WaitResizeKeys = Command.make("t3/preview/WaitResizeKeys", { mode: "switch" }, () =>
+  Effect.sleep("150 millis").pipe(Effect.as(PreviewSurfaceMessage.ElapsedResizeKeys())),
+);
+
+type PreviewStep = Component.Update<
+  PreviewSurfaceModel,
+  PreviewSurfaceMessage,
+  PreviewSurfaceEvents,
+  PreviewSurfaceProps
+>;
+
+/** Sends `size`, shown meanwhile; the commit's version clears it once settled, unless edited since. */
+const commitViewportEdit = (
+  $: PreviewStep,
+  size: { readonly width: number; readonly height: number; readonly direction: ResizeDirection },
+  patch: Partial<Pick<PreviewSurfaceModel, "sizeDraft" | "keyboardResizePending">> = {},
+) => {
+  const version = $.model.editVersion + 1;
+  const key = viewportSettingKey({ _tag: "freeform", width: size.width, height: size.height });
+  return $.evolve({
+    aspectRatio: lockedRatio($.props, $.model),
+    ...patch,
+    viewportEdit: {
+      width: size.width,
+      height: size.height,
+      sourceKey: viewportSettingKey($.props.snapshot.viewport ?? { _tag: "fill" }),
+      ackKeys: [...$.model.inFlightViewports],
+      direction: size.direction,
+    },
+    editVersion: version,
+    inFlightViewports: [...$.model.inFlightViewports, key],
+  }).run(
+    CommitViewport.make({
+      threadId: $.props.threadId,
+      tabId: $.props.snapshot.tabId,
+      width: size.width,
+      height: size.height,
+      key,
+      version,
+    }),
+  );
+};
+
+/** apps/web's applyCustomSize: typed sizes that the server takes and that change it are sent. */
+const applySizeDraft = ($: PreviewStep) => {
+  const viewport = shownViewport($.props, $.model);
+  const draft = $.model.sizeDraft;
+  if (viewport === null || draft === null) return $;
+  const typed = draftSize(viewport, draft, lockedRatio($.props, $.model));
+  if (!typed.valid || (typed.width === viewport.width && typed.height === viewport.height)) {
+    return $.evolve({ sizeDraft: null });
+  }
+  return commitViewportEdit(
+    $,
+    { width: typed.width, height: typed.height, direction: "east" },
+    { sizeDraft: null },
+  );
+};
+
+/** The room a sized desktop page is centred in: the page area less its resize rails. */
+const pageRoom = (area: { readonly width: number; readonly height: number }) => ({
+  width: Math.max(1, area.width - VIEWPORT_RESIZE_RAIL * 2),
+  height: Math.max(1, area.height - VIEWPORT_RESIZE_RAIL),
+});
+
+/** Where the desktop draws a sized page: inside the rails, so its handles sit by its edges. */
+const nativePageRect = (props: PreviewSurfaceProps, model: PreviewSurfaceModel) => {
+  const sized = shownViewport(props, model);
+  if (sized === null || model.pageArea === null || !model.deviceToolbarOpen) return null;
+  const rect = hostedViewportRect(pageRoom(model.pageArea), sized);
+  return { ...rect, x: rect.x + VIEWPORT_RESIZE_RAIL };
+};
+
+const nativePageStyle = (props: PreviewSurfaceProps, model: PreviewSurfaceModel) => {
+  const rect = nativePageRect(props, model);
+  return rect === null
+    ? { left: "0px", top: "0px", width: "100%", height: "100%" }
+    : {
+        left: `${rect.x}px`,
+        top: `${rect.y}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+      };
+};
+
+/**
+ * apps/web's BrowserViewportResizeHandles around a sized desktop page. The layer measures the
+ * page area, so only an open device toolbar measures it.
+ */
+const ViewportHandles = (
+  h: Html.H<PreviewSurfaceMessage>,
+  props: PreviewSurfaceProps,
+  model: PreviewSurfaceModel,
+  m: M,
+) => {
+  const sized = shownViewport(props, model);
+  if (sized === null || !model.deviceToolbarOpen) return null;
+  const viewport = props.snapshot.viewport ?? { _tag: "fill" };
+  const edit =
+    model.viewportEdit !== null && editMatches(model.viewportEdit, viewport)
+      ? model.viewportEdit
+      : null;
+  const rect = nativePageRect(props, model);
+  return h.div
+    .key("viewport-handles")
+    .class("pointer-events-none absolute inset-0 z-20")
+    .onMount(
+      MeasurePageArea({}).pipe(Mount.map((size) => PreviewSurfaceMessage.MeasuredPageArea(size))),
+    )
+    .children(
+      rect === null || model.pageArea === null
+        ? null
+        : ViewportResizeHandles(h, {
+            rect,
+            drag: {
+              start: { width: sized.width, height: sized.height },
+              available: pageRoom(model.pageArea),
+              scale: rect.width / sized.width,
+              aspectRatio: lockedRatio(props, model),
+            },
+            active: edit?.direction ?? null,
+            onKey: (direction, key, shift) =>
+              key === "ArrowLeft" ||
+              key === "ArrowRight" ||
+              key === "ArrowUp" ||
+              key === "ArrowDown"
+                ? PreviewSurfaceMessage.PressedResizeKey({ direction, key, shift })
+                : undefined,
+            onDrag: (direction, event) =>
+              PreviewSurfaceMessage.DraggedViewport({ direction, event }),
+            m,
+          }),
+    );
 };
 
 const resizeCommand = (props: PreviewSurfaceProps, viewport: PreviewViewportSetting) =>
@@ -2291,6 +2694,7 @@ export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       AdjustPreview.layer,
+      CommitViewport.layer,
       OpenDevTools.layer,
       DownloadFile.layer,
       LiveClientSettings.layer,
