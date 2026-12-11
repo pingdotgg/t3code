@@ -13,6 +13,11 @@ import {
   type VoiceRecordingContext,
 } from "./voiceInputSession";
 
+import {
+  setGlobalDictationPermissions,
+  startGlobalDictationPermissionChecks,
+} from "./globalDictationPermissions";
+
 function reportError(error: unknown) {
   toastManager.add({
     type: "error",
@@ -54,6 +59,13 @@ function listenForGlobalDictation(
     });
   });
   const unsubscribe = subscribe((event) => {
+    if (event.type === "permissions") {
+      setGlobalDictationPermissions({
+        accessibility: event.accessibility,
+        inputMonitoring: event.inputMonitoring,
+      });
+      return;
+    }
     if (event.type === "error") {
       settle(true);
       reportError(event.message);
@@ -147,9 +159,17 @@ export function GlobalDictationCoordinator() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts and stops the macOS helper with the saved preference
   useEffect(() => {
     if (!hydrated || !bridge?.setGlobalDictationEnabled) return;
-    void bridge.setGlobalDictationEnabled(enabled).catch(reportError);
+    if (!enabled) {
+      void bridge.setGlobalDictationEnabled(false).catch(reportError);
+      return;
+    }
+    const stopChecks = startGlobalDictationPermissionChecks(
+      () => bridge.setGlobalDictationEnabled!(true),
+      reportError,
+    );
     return () => {
-      if (enabled) void bridge.setGlobalDictationEnabled?.(false).catch(reportError);
+      stopChecks();
+      void bridge.setGlobalDictationEnabled?.(false).catch(reportError);
     };
   }, [hydrated, enabled, bridge]);
   return null;

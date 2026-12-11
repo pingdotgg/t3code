@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 
-private func emit(_ fields: [String: String]) {
+private func emit(_ fields: [String: Any]) {
     guard var data = try? JSONSerialization.data(withJSONObject: fields) else { return }
     data.append(10)
     FileHandle.standardOutput.write(data)
@@ -81,10 +81,10 @@ private final class Helper {
     }
 
     static func main() {
-        guard AXIsProcessTrusted(), CGPreflightListenEventAccess() else {
-            emit(["type": "error", "message": "Global dictation needs Accessibility and Input Monitoring access in macOS System Settings."])
-            exit(1)
-        }
+        let accessibility = AXIsProcessTrusted()
+        let inputMonitoring = CGPreflightListenEventAccess()
+        emit(["type": "permissions", "accessibility": accessibility, "inputMonitoring": inputMonitoring])
+        guard accessibility && inputMonitoring else { return }
         _ = NSApplication.shared
         let helper = Helper()
         guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: helper.changed) else {

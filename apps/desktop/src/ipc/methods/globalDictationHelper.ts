@@ -15,6 +15,7 @@ export function bindGlobalDictationHelper(
   let closed = false;
   let active: string | undefined;
   let released = false;
+  let missingPermissions: Extract<DesktopGlobalDictationEvent, { type: "permissions" }> | undefined;
   let reportedError = false;
 
   function send(event: DesktopGlobalDictationEvent) {
@@ -44,7 +45,15 @@ export function bindGlobalDictationHelper(
   contents.on("did-start-navigation", navigate);
   child.on("error", fail);
   child.stdin.on("error", fail);
-  child.once("close", () => {
+  child.once("close", (code, signal) => {
+    if (closed) return;
+    if (missingPermissions && code === 0 && !signal) {
+      // Release the session before the renderer can request a retry.
+      stop();
+      if (!contents.isDestroyed())
+        contents.send(Channels.GLOBAL_DICTATION_EVENT, missingPermissions);
+      return;
+    }
     if (reportedError) stop();
     else fail(new Error("Global dictation helper exited."));
   });
@@ -52,7 +61,14 @@ export function bindGlobalDictationHelper(
     if (closed) return;
     try {
       const event = JSON.parse(line);
-      if (event?.type === "error" && typeof event.message === "string") {
+      if (event?.type === "permissions") {
+        const { accessibility, inputMonitoring } = event;
+        if (typeof accessibility !== "boolean" || typeof inputMonitoring !== "boolean")
+          return fail(new Error("Invalid global dictation permission response."));
+        const permissions = { type: "permissions" as const, accessibility, inputMonitoring };
+        if (accessibility && inputMonitoring) send(permissions);
+        else missingPermissions = permissions;
+      } else if (event?.type === "error" && typeof event.message === "string") {
         reportedError = true;
         send({ type: "error", message: event.message });
       } else if (typeof event?.id === "string") {

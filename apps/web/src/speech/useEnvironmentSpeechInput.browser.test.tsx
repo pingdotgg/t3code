@@ -17,6 +17,10 @@ import {
 } from "@t3tools/contracts";
 
 import { act, render, stubGlobal } from "../../test/render";
+import {
+  useGlobalDictationPermissions,
+  retryGlobalDictationPermissions,
+} from "./globalDictationPermissions";
 import { GlobalDictationCoordinator } from "./GlobalDictationCoordinator";
 import { toastManager } from "../components/ui/toast";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -722,8 +726,45 @@ function setupGlobalDictation(destination: string | null = "env-a") {
       };
     },
   };
-  return { bridge, send: (type: "start" | "stop", id = "external") => listener?.({ type, id }) };
+  return {
+    bridge,
+    emit: (event: DesktopGlobalDictationEvent) => listener?.(event),
+    send: (type: "start" | "stop", id = "external") => listener?.({ type, id }),
+  };
 }
+
+it("reports permissions and retries on focus only while a permission is missing", async () => {
+  const { bridge, emit } = setupGlobalDictation();
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  function Permissions() {
+    const value = useGlobalDictationPermissions();
+    return <output>{JSON.stringify(value)}</output>;
+  }
+  await using screen = await render(
+    <>
+      <GlobalDictationCoordinator />
+      <Permissions />
+    </>,
+  );
+  await act(async () => emit({ type: "permissions", accessibility: false, inputMonitoring: true }));
+  expect(document.querySelector("output")?.textContent).toBe(
+    '{"accessibility":false,"inputMonitoring":true}',
+  );
+  expect(bridge.finishGlobalDictation).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    retryGlobalDictationPermissions();
+  });
+  expect(bridge.setGlobalDictationEnabled).toHaveBeenCalledTimes(2);
+  await act(async () => emit({ type: "permissions", accessibility: true, inputMonitoring: true }));
+  window.dispatchEvent(new Event("focus"));
+  expect(bridge.setGlobalDictationEnabled).toHaveBeenCalledTimes(2);
+  await screen.rerender(<Permissions />);
+  retryGlobalDictationPermissions();
+  window.dispatchEvent(new Event("focus"));
+  expect(bridge.setGlobalDictationEnabled.mock.calls).toEqual([[true], [true], [false]]);
+  expect(document.querySelector("output")?.textContent).toBe("null");
+});
 
 it("dictates into an external draft through the configured destination while T3 is in the background", async () => {
   const { bridge, send } = setupGlobalDictation();

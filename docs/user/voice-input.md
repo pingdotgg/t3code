@@ -29,7 +29,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 ### Dictate in other Mac apps
 
-Choose your transcription destination in **Settings → Voice**, then open **Advanced** and enable **Dictate in other Mac apps**. Allow T3 under **Accessibility** and **Input Monitoring** in macOS **System Settings → Privacy & Security**. If you grant access after enabling the switch, restart T3.
+Choose your transcription destination in **Settings → Voice**, then open **Advanced** and enable **Dictate in other Mac apps**. Use the buttons below the switch to open each missing permission in **System Settings → Privacy & Security**. T3 checks again when you return. You can also select **Check again**. If macOS asks you to quit and reopen T3, follow its prompt.
 
 Keep T3 open, click a text field in another app, hold **Right Option** and speak. Release it and keep the field focused while T3 transcribes. T3 inserts the result through macOS Accessibility. This works in fields that expose writable selected text, such as a TextEdit document. Password fields are excluded.
 

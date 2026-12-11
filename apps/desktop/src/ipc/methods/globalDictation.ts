@@ -1,5 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the native helper is tied to the Electron renderer lifecycle and terminated synchronously on reload
 import * as NodeChildProcess from "node:child_process";
+import { shell } from "electron";
+import { MAC_PERMISSION_SETTINGS_URLS } from "../../permissions/MacPermission.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -62,6 +64,29 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
             session = undefined;
           },
         );
+      }),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: Channels.GLOBAL_DICTATION_OPEN_PERMISSION,
+      payload: Schema.Literals(["accessibility", "inputMonitoring"]),
+      result: Schema.Void,
+      handler: Effect.fn(function* (permission, event) {
+        const main = yield* windows.main;
+        if (Option.isNone(main) || !event || main.value.webContents.mainFrame !== event.senderFrame)
+          return yield* new DesktopIpc.DesktopIpcUntrustedSenderError({
+            channel: Channels.GLOBAL_DICTATION_OPEN_PERMISSION,
+          });
+        if (env.platform !== "darwin")
+          return yield* new GlobalDictationUnavailable({
+            message: "Global dictation requires macOS.",
+          });
+        const url =
+          permission === "accessibility"
+            ? MAC_PERMISSION_SETTINGS_URLS.accessibility
+            : "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+        yield* Effect.promise(() => shell.openExternal(url));
       }),
     }),
   );

@@ -1,3 +1,4 @@
+import { GlobalDictationPermissionSetup } from "./GlobalDictationPermissionSetup";
 import { isElectron } from "~/env";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1872,7 +1873,9 @@ export function VoiceSettingsPanel() {
                     }
                   />
                 }
-              />
+              >
+                {settings.globalDictationEnabled && <GlobalDictationPermissionSetup />}
+              </SettingsRow>
             )}
           </AdvancedGroup>
           <AdvancedGroup title={gt`Recognition`}>

@@ -165,5 +165,6 @@ export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-fronten
 export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = "desktop:choose-custom-frontend";
 
 export const GLOBAL_DICTATION_ENABLE = "desktop:global-dictation-enable";
+export const GLOBAL_DICTATION_OPEN_PERMISSION = "desktop:global-dictation-open-permission";
 export const GLOBAL_DICTATION_FINISH = "desktop:global-dictation-finish";
 export const GLOBAL_DICTATION_EVENT = "desktop:global-dictation-event";
