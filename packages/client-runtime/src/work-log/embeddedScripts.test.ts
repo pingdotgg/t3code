@@ -47,6 +47,8 @@ describe("embeddedScripts", () => {
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
+    [`arch -arch x86_64 node -e 'console.log(1)'`, "javascript", "console.log(1)"],
+    [`arch -d DEBUG -e FOO=1 -arm64 ruby -e 'puts 1'`, "ruby", "puts 1"],
     [`pwsh -NoP -exec bypass -c "Get-Date"`, "powershell", "Get-Date"],
     [`pwsh -SettingsFile s.json -c "Get-Date"`, "powershell", "Get-Date"],
     [`powershell.exe -NoProfile -Comm "Get-Date"`, "powershell", "Get-Date"],

@@ -85,7 +85,7 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-Enable **Settings → Labs → Suggest next prompt** (web, desktop, and mobile) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
+After a Claude or Codex turn completes, the empty composer shows a predicted next message (tab complete). This is on by default. Turn it off in **Settings → Threads → Suggest next prompt** on web and desktop, or **Settings → Labs → Suggest next prompt** on mobile. Each environment keeps its own setting.
 
 - On web and desktop, press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. On mobile, tap the insert button beside send to fill it in.
 - Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.

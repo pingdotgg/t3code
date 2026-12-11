@@ -590,6 +590,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           },
         ],
         disabledSkills: ["grill-me"],
+        disabledAgentMcpServers: ["figma"],
         fingerprint: "a",
       },
     };
@@ -625,7 +626,11 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         gmail,
         ...T3_MCP_SERVERS,
       },
-      sdkSettings: { skillOverrides: { "grill-me": "off" } },
+      sdkSettings: {
+        skillOverrides: { "grill-me": "off" },
+        // The agent's own server stays out whichever file names it.
+        deniedMcpServers: [{ serverName: "figma" }],
+      },
     });
 
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);

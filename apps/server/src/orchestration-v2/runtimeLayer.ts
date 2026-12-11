@@ -59,6 +59,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as HostPlacement from "../peer/HostPlacement.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
@@ -360,6 +361,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
         // Layers memoize by reference, so these are the links Settings and agents use.
         Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
       ),
+      ProcessRunner.layer,
     ),
   ),
 );

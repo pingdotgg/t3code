@@ -316,7 +316,14 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   if (options.signedIn) {
     const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
     yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
-    yield* fs.writeFileString(tokenPath, "fixture-token");
+    yield* fs.writeFileString(
+      tokenPath,
+      JSON.stringify({
+        token: { access_token: "fixture-token", refresh_token: "fixture-refresh" },
+        auth_method: "oauth-personal",
+        id_token_email: "person@example.com",
+      }),
+    );
   }
   const instance = yield* AntigravityDriver.create({
     instanceId,
@@ -1436,6 +1443,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       });
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
+      expect(snapshot.auth.email).toBeUndefined();
       expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
       yield* h.assertClosed;
     }),
@@ -1452,6 +1460,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
+      expect(snapshot.auth.email).toBeUndefined();
       expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
       yield* h.assertClosed;
     }),
@@ -1483,6 +1492,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         h.launches.filter((launch) => launch.args[0] === "usage").map((launch) => launch.args);
       const before = yield* usageLimitsMatching(h);
       expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
+      expect(before.auth.email).toBe("person@example.com");
       expect(usageArgs()).toEqual([["usage", "--json"]]);
 
       allowed = false;
@@ -1492,6 +1502,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.instance.snapshot.refreshUsage!({ fresh: true });
       const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
       expect(after.usageLimits?.windows).toEqual([]);
+      expect(after.auth.email).toBeUndefined();
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
