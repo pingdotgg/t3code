@@ -292,8 +292,7 @@ export function makeAssistantStreamingFilter(
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
       const hasHeld = message.text !== delivered;
       const heldSince = hasHeld ? (previous?.heldSince ?? now) : null;
-      const dueAt =
-        heldSince === null ? now : Math.min(now + idleFlushMs, heldSince + maxHoldMs);
+      const dueAt = heldSince === null ? now : Math.min(now + idleFlushMs, heldSince + maxHoldMs);
       return {
         delivered: null,
         key,
