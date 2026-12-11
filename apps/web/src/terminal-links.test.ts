@@ -174,6 +174,34 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
 
+  it.each([
+    ["'Smith, John.pdf'  notes.md", [["Smith, John.pdf", []]]],
+    ['  File "Launch plan, v2!.py", line 3, in <module>', [["Launch plan, v2!.py:3", []]]],
+    ["'Q&A notes/file.md'", [["Q&A notes/file.md", ["notes/file.md"]]]],
+    [
+      'raise ValueError("Bad config, config/app.yaml:12 and src/a.ts")',
+      [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
+    ],
+    ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    [
+      'echo "Bad config, a/b redis://host/0 src/a.ts"',
+      [
+        ["a/b", []],
+        ["src/a.ts", []],
+      ],
+    ],
+  ])(
+    "keeps a comma, ampersand or exclamation mark in the quoted name of %j and offers the paths inside it",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((inner) => inner.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
+
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
   });
