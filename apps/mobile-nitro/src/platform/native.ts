@@ -47,12 +47,6 @@ export function copyText(text: string): void {
   t3Platform().copyText(text);
 }
 
-/** Copies a link that rich-text apps paste as `html` and plain-text apps as `url`. */
-export function copyLink(url: string, html: string): void {
-  notifyClipboardWriteStart();
-  t3Platform().copyLink(url, html);
-}
-
 /** Opens a web link in Safari (or the app that claims it). */
 export function openUrl(url: string): void {
   void t3Platform().openURL(url);

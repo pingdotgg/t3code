@@ -1,4 +1,3 @@
-import { changeRequestTitleLinkHtml } from "@t3tools/client-runtime/change-request-links";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -75,7 +74,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
-import { copyLink, openUrl } from "../../platform/native.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -1279,10 +1278,7 @@ export function PullRequestScreen() {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () =>
-              identity
-                ? copyLink(identity.url, changeRequestTitleLinkHtml(identity))
-                : copyText(link.url),
+            onPress: () => copyText(link.url),
           },
           {
             id: "share",
