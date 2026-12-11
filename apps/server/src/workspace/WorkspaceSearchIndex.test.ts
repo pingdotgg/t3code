@@ -548,6 +548,24 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds non-ASCII capitals for a lowercase query with match case off", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-lowercase-" });
+    yield* fileSystem.writeFileString(path.join(cwd, "notes.md"), "Über alles\nüber alles\n");
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string, wholeWord: boolean) =>
+      searchIndex
+        .searchContents({ query, limit: 10, caseSensitive: false, wholeWord, useRegex: false })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* search("über", false)).toEqual([1, 2]);
+    expect(yield* search("über", true)).toEqual([1, 2]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live(
   "whole-word regex search finds a word past 100 lines that hold it inside longer words",
   () =>
