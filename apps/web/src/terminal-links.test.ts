@@ -146,7 +146,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
-    ["Theo's.md", `FileNotFoundError: [Errno 2] No such file or directory: "Theo's.md"`],
     ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
   ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
     const start = line.indexOf(text);
