@@ -1,5 +1,4 @@
 import {
-  AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
@@ -12,23 +11,20 @@ import {
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
-import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { environmentCatalog } from "../connection/catalog";
 import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
 import { resolveShortcutCommand } from "../keybindings";
-import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createProviderLastCheckedAtAtom,
   createShortcutKeybindingsAtom,
   latestProviderCheckedAt,
   primaryRelayTracingAllowedAtom,
-  primaryServerKeybindingsAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
 } from "./server";
@@ -58,16 +54,19 @@ type Environment = ReturnType<typeof environment>;
 
 function makeHarness(input: {
   primaryEnvironmentId?: EnvironmentId | null;
+  localEnvironmentId?: EnvironmentId | null;
   primaryConfig?: ServerConfig | null;
   environments?: ReadonlyArray<readonly [EnvironmentId, Environment]>;
 }) {
   const primaryEnvironmentIdAtom = Atom.make(input.primaryEnvironmentId ?? null);
+  const localEnvironmentIdAtom = Atom.make(input.localEnvironmentId ?? null);
   const primaryConfigAtom = Atom.make(input.primaryConfig ?? null);
   const environmentsAtom = Atom.make<ReadonlyMap<EnvironmentId, Environment>>(
     new Map(input.environments ?? []),
   );
   const keybindingsAtom = createShortcutKeybindingsAtom({
     primaryEnvironmentIdAtom,
+    localEnvironmentIdAtom,
     primaryConfigAtom,
     environmentsAtom,
   });
@@ -96,52 +95,24 @@ afterEach(() => {
 });
 
 describe("createShortcutKeybindingsAtom", () => {
-  it("uses this computer's saved service shortcuts when the built-in server is off", () => {
-    const connected = AsyncResult.success({
-      ...AVAILABLE_CONNECTION_STATE,
-      phase: "connected" as const,
-      desired: true,
-    });
-    const savedConnections = [A, B].map(
-      (environmentId) =>
-        [
-          environmentId,
-          {
-            target: new BearerConnectionTarget({
-              environmentId,
-              label: environmentId,
-              connectionId: environmentId,
-            }),
-            enabled: true,
-            profile: Option.none(),
-          },
-        ] as const,
-    );
-    const registry = AtomRegistry.make({
-      initialValues: [
-        [
-          environmentCatalog.catalogAtom,
-          AsyncResult.success({
-            isReady: true,
-            entries: new Map(savedConnections),
-          }),
-        ],
-        [hostEnvironmentIdAtom, B],
-        [environmentCatalog.stateAtom(A), connected],
-        [environmentCatalog.stateAtom(B), connected],
-        [serverEnvironment.configValueAtom(A), config(STALE)],
-        [serverEnvironment.configValueAtom(B), config(SWAPPED)],
+  it("prefers this computer's connected environment without a primary", () => {
+    const harness = makeHarness({
+      localEnvironmentId: B,
+      environments: [
+        [A, environment("connected", config(STALE))],
+        [B, environment("connected", config(SWAPPED))],
       ],
     });
-    registries.push(registry);
+    expect(harness.cmdN()).toBe("chat.newLocal");
 
-    expect(
-      resolveShortcutCommand(
-        { key: "n", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false },
-        registry.get(primaryServerKeybindingsAtom),
-        { platform: "MacIntel" },
-      ),
-    ).toBe("chat.newLocal");
+    harness.registry.set(
+      harness.environmentsAtom,
+      new Map([
+        [A, environment("connected", config(STALE))],
+        [B, environment("offline", config(SWAPPED))],
+      ]),
+    );
+    expect(harness.cmdN()).toBe("chat.newWithoutProject");
   });
 
   it("updates shortcuts from the first connected, configured environment without a primary", () => {

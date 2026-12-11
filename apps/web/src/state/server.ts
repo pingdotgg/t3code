@@ -126,6 +126,7 @@ export const primaryServerProvidersAtom = Atom.make(
 /** Without a primary, global shortcuts follow unscoped Settings. */
 export function createShortcutKeybindingsAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly localEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
@@ -137,8 +138,14 @@ export function createShortcutKeybindingsAtom(input: {
       // A primary stays authoritative while its config loads.
       return get(input.primaryConfigAtom)?.keybindings ?? null;
     }
-    const environments = [...get(input.environmentsAtom).values()];
-    return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
+    const environments = get(input.environmentsAtom);
+    const localEnvironmentId = get(input.localEnvironmentIdAtom);
+    const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
+    const source =
+      local !== undefined && isConnectedWithConfig(local)
+        ? local
+        : [...environments.values()].find(isConnectedWithConfig);
+    return source?.serverConfig?.keybindings ?? null;
   });
   return Atom.make((get): ServerConfig["keybindings"] =>
     mergeWithDefaultKeybindings(get(customAtom) ?? []),
@@ -146,22 +153,13 @@ export function createShortcutKeybindingsAtom(input: {
 }
 
 // Settings' presentations import this module; mirror their catalog order and
-// connection presentation here to avoid a cycle. Like Settings, this computer's
-// environment comes first.
+// connection presentation here to avoid a cycle.
 const environmentConnectionsAtom = Atom.make((get) => {
   const environments = new Map<
     EnvironmentId,
     Pick<EnvironmentPresentation, "connection" | "serverConfig">
   >();
-  const entries = get(environmentCatalog.catalogValueAtom).entries;
-  const localEnvironmentId = get(localEnvironmentIdAtom);
-  const localEntry = localEnvironmentId === null ? undefined : entries.get(localEnvironmentId);
-  const orderedEntries =
-    localEnvironmentId === null || localEntry === undefined
-      ? entries
-      : [[localEnvironmentId, localEntry] as const, ...entries];
-  for (const [environmentId, entry] of orderedEntries) {
-    if (environments.has(environmentId)) continue;
+  for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
     const state = AsyncResult.getOrElse(
       get(environmentCatalog.stateAtom(environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
@@ -179,6 +177,7 @@ const environmentConnectionsAtom = Atom.make((get) => {
 
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,
+  localEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
