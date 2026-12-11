@@ -65,4 +65,30 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.assistantText).toBe("Press Ctrl+C, then vp test.");
   });
+  it("previews Codex citations, follow-ups and templates as the chip and label they show", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText:
+        'Is <div class="x"> in :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} or `:codex-file-citation{path="/a.ts"}`?',
+      assistantText:
+        'See :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} and :codex-followup[**run** `vp test`]{prompt="Run the tests"}.\n\n::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/hello" display_name="Hello World" artifact_kind="document"}',
+    });
+    expect(preview?.userText).toBe(
+      'Is <div class="x"> in app.ts or :codex-file-citation{path="/a.ts"}?',
+    );
+    expect(preview?.assistantText).toBe(
+      "See app.ts and run vp test. Hello World (Document template)",
+    );
+  });
+
+  it("runs the text inside u, mark and small together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
+    });
+    expect(preview?.assistantText).toBe("Note: run vp test. See docs.");
+  });
 });

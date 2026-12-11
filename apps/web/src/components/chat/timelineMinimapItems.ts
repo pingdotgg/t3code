@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
+import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
@@ -94,6 +95,16 @@ const INLINE_PARENTS = new Set([
   "samp",
   "tt",
   "var",
+  // Inline raw HTML the chat unwraps to its text.
+  "u",
+  "mark",
+  "small",
+  "big",
+  "abbr",
+  "cite",
+  "dfn",
+  "font",
+  "time",
 ]);
 
 function markdownNodeText(node: Nodes): string {
@@ -134,7 +145,9 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
+  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.

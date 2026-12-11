@@ -112,7 +112,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -276,6 +276,42 @@ export type ProjectionSettlementCandidate = Pick<
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
   };
+
+const epochMillis = (value: DateTime.Utc | null | undefined) =>
+  value == null ? null : DateTime.toEpochMillis(value);
+
+/** Match client effectiveSnoozed so agents and sidebar agree. */
+export function isSnoozed(
+  thread: Pick<
+    ProjectionSettlementCandidate,
+    | "snoozedUntil"
+    | "snoozedAt"
+    | "latestRunCompletedAt"
+    | "status"
+    | "pendingRuntimeRequest"
+    | "pendingGuestMessageCount"
+  >,
+  nowMs: number,
+): boolean {
+  const snoozedUntilMs = epochMillis(thread.snoozedUntil);
+  if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
+  // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  const snoozedAtMs = epochMillis(thread.snoozedAt);
+  if (
+    thread.pendingRuntimeRequest !== null &&
+    (thread.pendingRuntimeRequest.kind !== "user_input" ||
+      snoozedAtMs === null ||
+      DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
+  ) {
+    return false;
+  }
+  const completedAtMs = epochMillis(thread.latestRunCompletedAt);
+  const wokeOnError =
+    thread.status === "failed" &&
+    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
+  return !wokeOnError;
+}
 
 const ProjectionCheckpointContext = Schema.Struct({
   runs: Schema.Array(
@@ -606,9 +642,8 @@ export interface ShellSnapshotOptions {
    */
   readonly familyOf?: ThreadId;
   readonly worktreePath?: string;
-  /** Also the threads in folders inside `worktreePath`. */
-  readonly insideWorktreePath?: boolean;
   readonly threadIds?: ReadonlyArray<ThreadId>;
+  readonly groupId?: string;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -10488,8 +10523,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         unsettledOnly = false,
         familyOf,
         worktreePath,
-        insideWorktreePath = false,
         threadIds,
+        groupId,
         listedOnly = false,
         includeDeleted = false,
       }: ShellSnapshotOptions & {
@@ -10664,12 +10699,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
-            FROM orchestration_v2_projection_threads t${
-              // Without statistics SQLite prefers scanning another index to this range.
-              worktreePath !== undefined && insideWorktreePath
-                ? sql` INDEXED BY orchestration_v2_projection_threads_worktree_path_key_idx`
-                : sql``
-            }
+            FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
               FROM orchestration_v2_projection_runs r
@@ -10728,16 +10758,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : // Matches orchestration_v2_projection_threads_worktree_path_key_idx, so this never
                   // scans. SQLite lower() folds only ASCII: Windows paths differing only in the case
                   // of another letter are not found. readShellSnapshotRows keeps the exact comparison.
-                  insideWorktreePath
-                  ? // '0' follows '/', so the range holds the path and every key under it.
-                    sql` AND CASE WHEN json_valid(t.payload_json)
-                    THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
-                  END BETWEEN lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
-                    AND lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/')) || '0'`
-                  : sql` AND CASE WHEN json_valid(t.payload_json)
+                  sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
-            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
+            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
+              groupId === undefined
+                ? sql``
+                : sql` AND json_extract(t.payload_json, '$.group.id') = ${groupId}`
+            }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
 
@@ -11508,9 +11536,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         (row) =>
           worktreePath === undefined ||
           (row.worktree_path !== null &&
-            (options?.insideWorktreePath === true
-              ? isSameOrInsideProjectPath(worktreePath, row.worktree_path)
-              : normalizeProjectPathForComparison(row.worktree_path) === worktreeKey)),
+            normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
       );
       const targetThreadIds = new Set(targetThreadRows.map((row) => ThreadId.make(row.thread_id)));
       const rowsByThreadId = new Map(
