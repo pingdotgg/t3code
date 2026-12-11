@@ -325,8 +325,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             edits.append(UIAction(title: String(localized: "Rename view…")) { [weak self] _ in self?.nameView(renaming: true) })
             edits.append(UIAction(title: String(localized: "Delete view"), attributes: .destructive) { [weak self] _ in
                 guard let self else { return }
-                let alert = UIAlertController(title: String(localized: "Delete “\(view.name)”?"), message: nil, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                let alert = presenter.paneConfirmation(title: String(localized: "Delete “\(view.name)”?"))
                 alert.addAction(UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self] _ in
                     self?.saved.delete()
                     self?.saveViews()

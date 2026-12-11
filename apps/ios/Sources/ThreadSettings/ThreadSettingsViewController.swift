@@ -220,9 +220,8 @@ final class ThreadSettingsViewController: SettingsList {
 
     private func confirmReset() {
         guard let tools else { return }
-        let alert = tools.paneAlert(title: String(localized: "Reset all tools?"),
-                                    message: String(localized: "This thread will use the default MCP servers and skills."))
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = tools.paneConfirmation(title: String(localized: "Reset all tools?"),
+                                           message: String(localized: "This thread will use the default MCP servers and skills."))
         alert.addAction(UIAlertAction(title: String(localized: "Reset"), style: .destructive) { [weak self, shown = preferences.overrides] _ in
             guard let self else { return }
             guard shown == preferences.overrides else {

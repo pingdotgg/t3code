@@ -97,8 +97,7 @@ final class ReviewReplyViewController: UIViewController, UITextViewDelegate {
 
     private func cancel() {
         guard hasUnsavedChanges else { dismiss(animated: true); return }
-        let alert = UIAlertController(title: String(localized: "Discard changes?"), message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Keep editing"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Discard changes?"), cancel: String(localized: "Keep editing"))
         alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in self?.dismiss(animated: true) })
         present(alert, animated: true)
     }
@@ -114,7 +113,7 @@ final class ReviewReplyViewController: UIViewController, UITextViewDelegate {
             } catch {
                 posting = false
                 update()
-                let alert = UIAlertController(title: String(localized: "Couldn’t save"), message: error.localizedDescription, preferredStyle: .alert)
+                let alert = paneAlert(title: String(localized: "Couldn’t save"), message: error.localizedDescription)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                 present(alert, animated: true)
             }

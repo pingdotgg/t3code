@@ -589,18 +589,14 @@ final class TerminalViewController: UIViewController {
             show(title + "\n" + message)
             return
         }
-        let inPane = chat.workspace?.canShowInspector == true
-        let alert = UIAlertController(title: title + "\n" + message, message: nil, preferredStyle: inPane ? .actionSheet : .alert)
-        alert.popoverPresentationController?.sourceItem = more
         let canOpen = chat.workspace?.availableActions(for: chat).contains(.changes) == true
+        let alert = paneConfirmation(title: title, message: message, cancel: canOpen ? String(localized: "Cancel") : String(localized: "OK"))
         if canOpen {
             alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self, weak chat] _ in
                 guard let self, let chat, activeChat === chat, chat.checkoutSocket == run.socket else { return }
                 chat.workspace?.runTool(.changes, from: chat)
             })
         }
-        alert.addAction(UIAlertAction(title: canOpen ? String(localized: "Cancel") : String(localized: "OK"),
-                                      style: canOpen ? .cancel : .default))
         present(alert, animated: true)
     }
 
@@ -686,11 +682,10 @@ final class TerminalViewController: UIViewController {
                 [weak self] _ in
                 guard let self, attached?.tab == tab else { return }
                 let path = visibleApprovalText(tab.cwd)
-                let alert = UIAlertController(title: tabLabel, message: String(localized: "Started in \(path)"), preferredStyle: .alert)
+                let alert = paneConfirmation(title: tabLabel, message: String(localized: "Started in \(path)"), cancel: String(localized: "Close"))
                 alert.addAction(UIAlertAction(title: String(localized: "Copy full path"), style: .default) { _ in
                     UIPasteboard.general.string = tab.cwd
                 })
-                alert.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
                 present(alert, animated: true)
             })
         }
@@ -987,8 +982,7 @@ final class TerminalViewController: UIViewController {
     }
 
     private func confirm(_ title: String, message: String, action: String, perform: @escaping (TerminalViewController) -> Void) {
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: title, message: message)
         alert.addAction(
             UIAlertAction(title: action, style: .destructive) { [weak self] _ in
                 if let self { perform(self) }

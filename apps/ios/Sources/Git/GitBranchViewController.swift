@@ -43,7 +43,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
             })
         let create = UIAction(title: String(localized: "New branch"), image: UIImage(systemName: "arrow.triangle.branch")) {
             [weak self] _ in
-            self?.confirm(nil)
+            self?.create(worktree: false)
         }
         if let projectRoot {
             title = String(localized: "Branches and worktrees")
@@ -51,7 +51,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
             options.append(
                 UIAction(title: String(localized: "New worktree"), image: UIImage(systemName: "folder.badge.plus")) {
                     [weak self] _ in
-                    self?.newWorktree()
+                    self?.create(worktree: true)
                 })
             if cwd != projectRoot {
                 options.append(
@@ -71,7 +71,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
             var config = UIContentUnavailableConfiguration.empty()
             config.text = String(localized: "This folder tracks separate repositories.")
             config.button.title = String(localized: "New worktree")
-            config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.newWorktree() }
+            config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.create(worktree: true) }
             contentUnavailableConfiguration = config
             return
         }
@@ -185,80 +185,107 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private func confirmMove(_ choice: GitBranchChoice, path: String) {
-        let alert = UIAlertController(
+        let alert = paneConfirmation(
             title: String(localized: "Move this thread?"),
-            message: destination + "\n" + String(localized: "Future messages will use \(path). Uncommitted files stay in their current folder."),
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(
-            UIAlertAction(title: String(localized: "Move"), style: .default) { [weak self] _ in self?.finish(choice) })
+            message: destination + "\n" + String(localized: "Future messages will use \(path). Uncommitted files stay in their current folder."))
+        alert.addAction(UIAlertAction(title: String(localized: "Move"), style: .default) { [weak self] _ in self?.finish(choice) })
         present(alert, animated: true)
     }
 
-    private func newWorktree() {
-        let alert = UIAlertController(
-            title: String(localized: "New worktree"),
-            message: destination + "\n" + String(localized: "Move this thread to the new worktree. Uncommitted files stay here."),
-            preferredStyle: .alert)
-        alert.addTextField { [currentBranch] field in
-            field.placeholder = String(localized: "Base branch")
-            field.accessibilityLabel = field.placeholder
-            field.text = currentBranch ?? "HEAD"
-        }
-        alert.addTextField { field in
-            field.placeholder = String(localized: "New branch name")
-            field.accessibilityLabel = field.placeholder
-        }
-        for field in alert.textFields ?? [] {
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.smartDashesType = .no
-            field.smartQuotesType = .no
-        }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        let create = UIAlertAction(title: String(localized: "Create and move"), style: .default) {
-            [weak self, weak alert] _ in
-            guard let fields = alert?.textFields,
-                let base = fields[0].text?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty,
-                let branch = fields[1].text?.trimmingCharacters(in: .whitespacesAndNewlines), !branch.isEmpty
-            else { return }
-            self?.finish(.worktree(base: base, branch: branch))
-        }
-        create.isEnabled = false
-        for field in alert.textFields ?? [] {
-            field.addAction(
-                UIAction { [weak alert] _ in
-                    create.isEnabled =
-                        alert?.textFields?.allSatisfy {
-                            !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        } == true
-                }, for: .editingChanged)
-        }
-        alert.addAction(create)
+    private func confirm(_ branch: String) {
+        let alert = paneConfirmation(title: String(localized: "Switch to \(visibleApprovalText(branch))?"),
+                                     message: destination + "\n" + visibleApprovalText(cwd))
+        alert.addAction(UIAlertAction(title: String(localized: "Switch"), style: .default) { [weak self] _ in
+            self?.finish(.checkout(branch))
+        })
         present(alert, animated: true)
     }
 
-    private func confirm(_ branch: String?) {
-        let title =
-            branch.map { String(localized: "Switch to \($0)?") } ?? String(localized: "Create and switch to a new branch?")
-        let alert = UIAlertController(title: title, message: destination + "\n" + cwd, preferredStyle: .alert)
-        if branch == nil {
-            alert.addTextField { [query] field in
-                field.text = query
-                field.placeholder = String(localized: "Branch name")
-                field.autocapitalizationType = .none
-                field.autocorrectionType = .no
-            }
+    private func create(worktree: Bool) {
+        let form = BranchForm(base: worktree ? currentBranch ?? "HEAD" : nil, name: worktree ? "" : query,
+                              location: destination + "\n" + visibleApprovalText(worktree ? projectRoot ?? cwd : cwd)) {
+            [weak self] choice in self?.finish(choice)
         }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(
-            UIAlertAction(title: String(localized: "Switch"), style: .default) { [weak self, weak alert] _ in
-                guard let self,
-                    let name = branch ?? alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                    !name.isEmpty
-                else { return }
-                finish(branch == nil ? .create(name) : .checkout(name))
-            })
-        present(alert, animated: true)
+        navigationItem.searchController?.searchBar.resignFirstResponder()
+        navigationController?.pushViewController(form, animated: true)
+    }
+}
+
+// Keep text input in the branch sheet. Alerts with text fields cannot be anchored to a Duo pane.
+private final class BranchForm: UITableViewController {
+    private let branch = ProjectField()
+    private let base: ProjectField?
+    private let location: String
+    private let create: (GitBranchChoice) -> Void
+
+    init(base: String?, name: String, location: String, create: @escaping (GitBranchChoice) -> Void) {
+        self.base = base.map { _ in ProjectField() }
+        self.location = location
+        self.create = create
+        super.init(style: .insetGrouped)
+        self.base?.text = base
+        branch.text = name
+        title = base == nil ? String(localized: "New branch") : String(localized: "New worktree")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = .black
+        tableView.keyboardDismissMode = .interactive
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+            self?.navigationController?.popViewController(animated: true)
+        })
+        let action = base == nil ? String(localized: "Switch") : String(localized: "Create and move")
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: action, primaryAction: UIAction { [weak self] _ in
+            guard let self, let choice else { return }
+            create(choice)
+        })
+        base?.accessibilityLabel = String(localized: "Base branch")
+        base?.returnKeyType = .next
+        base?.addAction(UIAction { [weak self] _ in self?.branch.becomeFirstResponder() }, for: .editingDidEndOnExit)
+        branch.accessibilityLabel = String(localized: "New branch name")
+        for field in [base, branch].compactMap({ $0 }) {
+            field.addAction(UIAction { [weak self] _ in self?.updateAction() }, for: .editingChanged)
+        }
+        updateAction()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        branch.becomeFirstResponder()
+    }
+
+    private var choice: GitBranchChoice? {
+        guard let name = branch.text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        guard let base else { return .create(name) }
+        guard let start = base.text?.trimmingCharacters(in: .whitespacesAndNewlines), !start.isEmpty else { return nil }
+        return .worktree(base: start, branch: name)
+    }
+
+    private func updateAction() { navigationItem.rightBarButtonItem?.isEnabled = choice != nil }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { base == nil ? 1 : 2 }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
+
+    private func field(_ section: Int) -> ProjectField { section == 0 ? base ?? branch : branch }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        field(section).accessibilityLabel
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard field(section) === branch else { return nil }
+        let detail = base == nil ? String(localized: "Create and switch to a new branch?")
+            : String(localized: "Move this thread to the new worktree. Uncommitted files stay here.")
+        return location + "\n\n" + detail
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = ProjectFormCell(field(indexPath.section))
+        cell.backgroundColor = .secondarySystemGroupedBackground
+        return cell
     }
 }

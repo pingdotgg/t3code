@@ -295,8 +295,7 @@ final class SharedItemsController: SettingsList {
     }
 
     private func discard(_ id: UUID) {
-        let alert = UIAlertController(title: String(localized: "Delete shared item?"), message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Delete shared item?"))
         alert.addAction(UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self] _ in
             self?.performAction { [weak self] in
                 try await Task.detached { try SharedInbox().remove(id) }.value

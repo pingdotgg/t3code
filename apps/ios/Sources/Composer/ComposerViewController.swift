@@ -1952,9 +1952,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let warning = String(localized: "Codex will send this thread’s ID, diagnostic logs and any note you entered. Logs may contain private code.")
         let source = visibleApprovalText("\(chat.machineName) · \(thread.title.prefix(96))")
         let note = reason.isEmpty ? "" : "\n\n" + visibleApprovalText(String(reason.prefix(500))) + (reason.count > 500 ? "…" : "")
-        let alert = UIAlertController(title: String(localized: "Send feedback to OpenAI?"),
-                                      message: warning + "\n\n" + source + note, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Send feedback to OpenAI?"),
+                                      message: warning + "\n\n" + source + note)
         alert.addAction(UIAlertAction(title: String(localized: "Send feedback"), style: .default) {
             [weak self, weak chat, draftIdentity, submitted = draft] _ in
             guard let self, self.draftIdentity == draftIdentity else { return }
@@ -2536,8 +2535,7 @@ extension ComposerViewController {
             let discard = UIAction(title: String(localized: "Discard"), image: UIImage(systemName: "trash"),
                                    attributes: .destructive) { [weak self] _ in
                 guard let self, draftKey == key else { return }
-                let alert = UIAlertController(title: String(localized: "Discard draft?"), message: item.preview, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                let alert = paneConfirmation(title: String(localized: "Discard draft?"), message: item.preview)
                 alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in
                     self?.takeSavedDraft(item, key: key, discard: true)
                 })
@@ -2614,8 +2612,7 @@ extension ComposerViewController {
     private func cancelEdit() {
         guard let edit = draft.edit, !savingEdit, !importing else { return }
         guard edit.changed(draft) else { finishEdit(); return }
-        let alert = UIAlertController(title: String(localized: "Discard changes to the queued message?"), message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Keep editing"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Discard changes to the queued message?"), cancel: String(localized: "Keep editing"))
         alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in
             if self?.draft.edit?.runID == edit.runID { self?.finishEdit() }
         })

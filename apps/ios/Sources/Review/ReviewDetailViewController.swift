@@ -945,8 +945,7 @@ private extension ReviewDetailViewController {
         guard !writing else { return }
         let message = [location, "\(item.key) · \(detail["title"].string ?? item.title)", mutation.explanation]
             .compactMap { $0 }.joined(separator: "\n\n")
-        let alert = paneAlert(title: mutation.title, message: message)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: mutation.title, message: message)
         alert.addAction(UIAlertAction(title: mutation.title, style: mutation.destructive ? .destructive : .default) { [weak self] _ in
             guard let self, !writing else { return }
             writing = true
@@ -1094,13 +1093,13 @@ private extension ReviewDetailViewController {
             })
         }
         menu.addAction(UIAlertAction(title: String(localized: "Delete draft"), style: .destructive) { [weak self] _ in
-            let confirm = UIAlertController(title: String(localized: "Delete draft?"), message: draft.body, preferredStyle: .alert)
-            confirm.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            guard let self else { return }
+            let confirm = paneConfirmation(title: String(localized: "Delete draft?"), message: draft.body)
             confirm.addAction(UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self] _ in
                 self?.drafts.current.comments.removeAll { $0.id == draft.id }
                 self?.render()
             })
-            self?.present(confirm, animated: true)
+            present(confirm, animated: true)
         })
         showMenu(menu, at: indexPath)
     }

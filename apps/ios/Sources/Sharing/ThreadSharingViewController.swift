@@ -192,8 +192,7 @@ final class ThreadSharingViewController: SettingsList {
         let detail = replacing
             ? String(localized: "This ends the current guest’s access. The new link lets one person read this thread for 24 hours.")
             : String(localized: "One person can use this link to read the full thread, including command output and reasoning, for 24 hours.")
-        let alert = UIAlertController(title: title, message: detail, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: title, message: detail)
         alert.addAction(UIAlertAction(title: replacing ? String(localized: "Replace") : String(localized: "Create"),
                                       style: replacing ? .destructive : .default) { [weak self] _ in
             guard let self, canInvite, !archived, share?.id == previous, share?.pending.isEmpty != false else { return }
@@ -214,8 +213,7 @@ final class ThreadSharingViewController: SettingsList {
         let message = current.pending.isEmpty
             ? String(localized: "The guest loses access and the link stops working.")
             : String(localized: "The guest loses access. Waiting messages and their attachments will be removed.")
-        let alert = UIAlertController(title: String(localized: "Stop sharing?"), message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Stop sharing?"), message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Stop sharing"), style: .destructive) { [weak self] _ in
             guard let self, canOperate, (invitation?.share ?? share) == current else { return }
             run {

@@ -73,9 +73,8 @@ extension WorkspaceController {
                       let socketID else { return }
                 let title = row.title.isEmpty ? String(localized: "Untitled thread") : row.title
                 let warning = String(localized: "This permanently deletes the thread, its side chats, scheduled tasks and terminal history.")
-                let alert = UIAlertController(title: String(localized: "Delete “\(title)”?"),
-                                              message: environment.name + "\n\n" + warning, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                let alert = presenter.paneConfirmation(title: String(localized: "Delete “\(title)”?"),
+                                              message: environment.name + "\n\n" + warning)
                 alert.addAction(UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self, weak presenter] _ in
                     presenter?.performAction {
                         guard let self, self.canOperate, self.socketID == socketID, let latest = current(),

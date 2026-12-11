@@ -43,8 +43,7 @@ final class QueueEditReviewController: UIViewController {
         })
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .trash, primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
-            let alert = UIAlertController(title: String(localized: "Discard draft?"), message: saved.preview, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            let alert = paneConfirmation(title: String(localized: "Discard draft?"), message: saved.preview)
             alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in
                 guard let self else { return }
                 dismiss(animated: true, completion: discard)

@@ -575,9 +575,8 @@ private final class WorkflowRunViewController: WorkflowDetailList {
     }
 
     private func confirmCancellation() {
-        let alert = UIAlertController(title: String(localized: "Cancel this run?"),
-                                      message: String(localized: "Its agents will stop. You cannot resume this run."), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Keep running"), style: .cancel))
+        let alert = paneConfirmation(title: String(localized: "Cancel this run?"),
+                                      message: String(localized: "Its agents will stop. You cannot resume this run."), cancel: String(localized: "Keep running"))
         alert.addAction(UIAlertAction(title: String(localized: "Cancel run"), style: .destructive) { [weak self] _ in
             guard let self else { return }
             send("workflows.cancel", ["runId": .string(id)])

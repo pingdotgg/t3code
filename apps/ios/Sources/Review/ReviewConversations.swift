@@ -38,8 +38,7 @@ extension ChatController {
         } catch {
             let title = String(localized: "Append to the existing draft?")
             let message = checkout.map { String(localized: "This draft will use \(NewWorkspacePicker.title(for: $0)).") }
-            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            let alert = paneConfirmation(title: title, message: message)
             alert.addAction(UIAlertAction(title: String(localized: "Append"), style: .default) { [self] _ in
                 guard threadID == nil, composer.pendingSend == nil else { return }
                 do {

@@ -34,13 +34,12 @@ import UIKit
                 }
             }
             guard let host, host.viewIfLoaded?.window != nil, !composer.isRewinding else { return }
-            let alert = UIAlertController(title: String(localized: "Edit from here?"), message: message, preferredStyle: .alert)
+            let alert = host.paneConfirmation(title: String(localized: "Edit from here?"), message: message)
             @MainActor func action(_ title: String, restoreFiles: Bool) -> UIAlertAction {
                 UIAlertAction(title: title, style: .destructive) { [weak host] _ in
                     Task { await self.perform(item, target: target, catalog: catalog, restoreFiles: restoreFiles, host: host) }
                 }
             }
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
             alert.addAction(action(String(localized: "Rewind chat and keep files"), restoreFiles: false))
             if let restoreTitle { alert.addAction(action(restoreTitle, restoreFiles: true)) }
             host.present(alert, animated: true)

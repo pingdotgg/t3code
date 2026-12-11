@@ -23,8 +23,7 @@ struct ForceStop: Equatable, Sendable {
         guard !host.forceStopping.contains(thread) else { return }
         let machineName = MachineInbox.name(host.environment, among: host.sessions?.machines.map(\.environment) ?? [])
         let message = String(localized: "End the turn in “\(name)” on \(machineName) and kill its agent processes? Processes shared with other working threads stay open.")
-        let alert = UIAlertController(title: String(localized: "Force stop the agent?"), message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = page.paneConfirmation(title: String(localized: "Force stop the agent?"), message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Force stop"), style: .destructive) { [weak host, weak page] _ in
             guard let host, let page else { return }
             guard current() == self else {

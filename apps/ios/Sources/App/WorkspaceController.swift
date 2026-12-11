@@ -22,10 +22,17 @@ extension UIViewController {
         present(navigation, animated: true, completion: completion)
     }
 
-    func paneAlert(title: String, message: String) -> UIAlertController {
+    func paneConfirmation(title: String, message: String? = nil, cancel: String = String(localized: "Cancel")) -> UIAlertController {
+        let alert = paneAlert(title: title, message: message)
+        // UIKit removes cancel-style buttons from a popover. Keep an explicit way out on Duo.
+        alert.addAction(UIAlertAction(title: cancel, style: alert.preferredStyle == .actionSheet ? .default : .cancel))
+        return alert
+    }
+
+    func paneAlert(title: String, message: String? = nil) -> UIAlertController {
         // Anchor on the cover too. A centered alert stays across the hinge after unfolding.
         guard enclosingWorkspace?.hasHinge == true,
-              let bar = navigationController?.navigationBar, bar.window != nil else {
+              let bar = (self as? UINavigationController ?? navigationController)?.navigationBar, bar.window != nil else {
             return UIAlertController(title: title, message: message, preferredStyle: .alert)
         }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)

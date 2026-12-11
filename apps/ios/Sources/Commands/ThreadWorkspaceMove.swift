@@ -123,9 +123,8 @@ extension WorkspaceController {
             ? String(localized: "All threads using this folder, including archived threads, will use the new folder and its current branch. Files stay in place.")
             : String(localized: "The conversation stays with the thread. Files stay in their current folder.")
         let button = wholeProject ? String(localized: "Change project folder") : String(localized: "Move thread")
-        let alert = UIAlertController(title: wholeProject ? button : String(localized: "Move this thread?"),
-                                      message: route + "\n\n" + note, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = presenter.paneConfirmation(title: wholeProject ? button : String(localized: "Move this thread?"),
+                                      message: route + "\n\n" + note)
         alert.addAction(UIAlertAction(title: button, style: .default) { [weak self, weak presenter] _ in
             presenter?.performAction { [weak self, weak presenter] in
                 guard let self, let presenter else { return }

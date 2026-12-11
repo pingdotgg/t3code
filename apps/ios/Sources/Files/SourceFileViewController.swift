@@ -373,6 +373,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        text.accessibilityLabel = title
         // The nested tool bar can change height during a fold.
         text.contentInsetAdjustmentBehavior = .never
         text.translatesAutoresizingMaskIntoConstraints = false
@@ -392,9 +393,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         search.replacementOwner = self
         search.onReplacementError = { [weak self] message in
             // A replacement error must leave any recovery or conflict notice available.
-            let alert = UIAlertController(title: String(localized: "Replace"), message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
-            self?.present(alert, animated: true)
+            guard let self else { return }
+            let alert = paneAlert(title: String(localized: "Replace"), message: message)
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+            present(alert, animated: true)
         }
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -729,7 +731,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard editable != nil else {
             return document?.truncated == false ? UIBarButtonItem(primaryAction: copyAll) : nil
         }
-        return UIBarButtonItem(systemItem: .edit, primaryAction: UIAction { [weak self] _ in self?.editFile() })
+        let edit = UIAction(title: String(localized: "Edit")) { [weak self] _ in self?.editFile() }
+        if enclosingWorkspace?.hasHinge == true {
+            let button = UIBarButtonItem(image: UIImage(systemName: "pencil"), primaryAction: edit)
+            button.accessibilityLabel = edit.title
+            return button
+        }
+        return UIBarButtonItem(systemItem: .edit, primaryAction: edit)
     }
 
     private func preview() {
@@ -2279,12 +2287,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         // A disk error can arrive after Back has already removed this file.
         guard let presenter = viewIfLoaded?.window != nil ? self : fallback?.frontController,
               presenter.presentedViewController == nil else { return }
-        let alert = UIAlertController(
-            title: String(localized: "Couldn’t save"), message: message, preferredStyle: .alert)
+        let alert = presenter.paneAlert(title: String(localized: "Couldn’t save"), message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Copy All"), style: .default) { [contents = text.text] _ in
             UIPasteboard.general.string = contents
         })
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         presenter.present(alert, animated: true)
     }
 }

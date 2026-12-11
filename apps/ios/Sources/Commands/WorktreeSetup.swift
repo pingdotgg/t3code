@@ -213,8 +213,7 @@ final class WorktreeSetupButton: UIButton {
     private func confirm(_ target: Stop, from presenter: UIViewController) {
         guard stopping == nil, target == stopTarget, let chat, let thread = chat.thread else { return }
         let message = [chat.machineName, thread.title].map(visibleApprovalText).joined(separator: " · ")
-        let alert = UIAlertController(title: String(localized: "Stop worktree setup?"), message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let alert = presenter.paneConfirmation(title: String(localized: "Stop worktree setup?"), message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, weak presenter] _ in
             presenter?.performAction { [weak self] in
                 guard let self, let chat = self.chat, stopping == nil else { return }

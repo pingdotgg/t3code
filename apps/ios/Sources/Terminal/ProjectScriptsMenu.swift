@@ -145,21 +145,12 @@ struct TerminalScriptRun {
                 details.append(script.command.replacingOccurrences(of: "\r\n", with: "\n"))
             }
             let title = draft == nil ? String(localized: "Run \(label)") : String(localized: "Scripts use saved files") + "\n" + label
-            let inPane = chat.workspace?.canShowInspector == true && !multiline
             let message = details.joined(separator: "\n\n")
-            let alert = UIAlertController(title: inPane ? title + "\n" + message : title,
-                                          message: inPane ? nil : message,
-                                          preferredStyle: inPane ? .actionSheet : .alert)
-            if let popover = alert.popoverPresentationController, let bar = sender.navigationController?.navigationBar ?? sender.view {
-                popover.sourceView = bar
-                popover.sourceRect = CGRect(x: bar.bounds.midX, y: bar.bounds.maxY, width: 1, height: 1)
-                popover.permittedArrowDirections = .up
-            }
+            let alert = sender.paneConfirmation(title: title, message: message)
             if let draft {
                 let path = visibleApprovalText(draft.path)
                 alert.addAction(UIAlertAction(title: String(localized: "Resume editing \(path)"), style: .default) { _ in resume(draft) })
             }
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
             let run = draft == nil ? String(localized: "Run script") : String(localized: "Run saved files")
             alert.addAction(UIAlertAction(title: run, style: .default) { [weak sender] _ in
                 if let sender { Task { await start(from: sender, confirmed: true) } }
