@@ -244,11 +244,39 @@ function wordDocuments(
   return { documents, truncated };
 }
 
+const isSpreadsheetTag = (uri: string) =>
+  !uri ||
+  uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+  uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
+
+function omitPhoneticRuns(xml: string, maxDepth = Infinity) {
+  if (!xml.includes("rPh")) return xml;
+  const parser = xmlParser();
+  let kept = "";
+  let offset = 0;
+  let depth = 0;
+  let runDepth = 0;
+  parser.on("opentag", (tag) => {
+    if (++depth > maxDepth) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (runDepth || tag.local !== "rPh" || !isSpreadsheetTag(tag.uri)) return;
+    runDepth = depth;
+    kept += xml.slice(offset, xml.lastIndexOf("<", parser.position - 1));
+  });
+  parser.on("closetag", () => {
+    if (depth-- !== runDepth) return;
+    runDepth = 0;
+    offset = parser.position;
+  });
+  parser.write(xml).close();
+  return kept + xml.slice(offset);
+}
+
 function boundedWorksheet(
   xml: string,
   strings: readonly string[],
   budget: { remaining: number; cells: number },
 ) {
+  xml = omitPhoneticRuns(xml, 64);
   const parser = xmlParser();
   const rows = new Map<number, Map<number, string>>();
   const rowTags = new Map<number, string>();
@@ -293,10 +321,6 @@ function boundedWorksheet(
     if (col > 16384 || line > 1048576) throw new PreviewError({ code: "workbook-dimensions" });
     return { col, line };
   };
-  const isSpreadsheetTag = (uri: string) =>
-    !uri ||
-    uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
-    uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
@@ -584,8 +608,9 @@ async function boundWorkbook(archive: JSZip) {
   const styles = await archive.file(stylesPath)?.async("string");
   const digitWidth = styles ? workbookColumnDigitWidth(styles) : columnDigitWidth();
   const strings: string[] = [];
-  const shared = await archive.file(sharedPath)?.async("string");
+  const shared = omitPhoneticRuns((await archive.file(sharedPath)?.async("string")) ?? "");
   if (shared) {
+    archive.file(sharedPath, shared);
     const parser = xmlParser();
     let text = "";
     let reading = false;
