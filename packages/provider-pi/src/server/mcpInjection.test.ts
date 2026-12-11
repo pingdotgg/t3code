@@ -155,6 +155,19 @@ describe("pi T3 MCP injection", () => {
     assert.deepInclude(resolvePiLaunchArgs("prompt pi immediately"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("--plan @instructions.md"), { ok: false });
   });
+
+  // --offline leaves Pi's built-in MCP on, so a probe stopped mid OAuth refresh loses the rotated token.
+  it("keeps short-lived probes away from the user's MCP servers", () => {
+    const probe = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      ephemeral: true,
+      shortLived: true,
+    });
+    expect(probe.args).toContain("--no-mcp");
+  });
 });
 
 describe("materializePiT3McpExtension", () => {
