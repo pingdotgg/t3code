@@ -189,6 +189,15 @@ function resolveSafeStatePath(stateDir: string, relativePosixPath: string): stri
   return resolvedTarget;
 }
 
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { readonly code?: unknown }).code === "ENOENT"
+  );
+}
+
 function collectLocalFiles(stateDir: string): ReadonlyArray<{
   readonly relPath: string;
   readonly fullPath: string;
@@ -201,8 +210,8 @@ function collectLocalFiles(stateDir: string): ReadonlyArray<{
       if (NodeFS.statSync(fullPath).isFile()) {
         results.push({ relPath: fileName, fullPath });
       }
-    } catch {
-      // Missing optional file.
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
     }
   }
 
@@ -210,8 +219,9 @@ function collectLocalFiles(stateDir: string): ReadonlyArray<{
     let entries: ReadonlyArray<NodeFS.Dirent>;
     try {
       entries = NodeFS.readdirSync(dirPath, { withFileTypes: true });
-    } catch {
-      return;
+    } catch (error) {
+      if (isEnoent(error)) return;
+      throw error;
     }
     for (const entry of entries) {
       if (entry.name.endsWith(".tmp") || entry.name.includes(".tmp.")) continue;
@@ -304,15 +314,9 @@ function filesPrefix(credentials: SandboxBackupCredentials): string {
   return `${credentials.Prefix}files/`;
 }
 
-/**
- * Restores all backed-up state files (`${Prefix}files/**`) from R2 into `stateDir`
- * with private permissions (`0600` files, `0700` dirs) and populates `syncedDigests`.
- */
-export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(function* (input: {
-  readonly stateDir: string;
-  readonly credentials: SandboxBackupCredentials;
+const listRemoteKeys = Effect.fn("SandboxBackupSync.listRemoteKeys")(function* (input: {
   readonly httpClient: HttpClient.HttpClient;
-  readonly syncedDigests?: Map<string, string> | undefined;
+  readonly credentials: SandboxBackupCredentials;
 }) {
   const prefix = filesPrefix(input.credentials);
   const allKeys: Array<string> = [];
@@ -337,6 +341,34 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
     continuationToken = parsed.nextContinuationToken;
   }
 
+  return allKeys;
+});
+
+export interface SandboxBackupSyncState {
+  readonly digests: Map<string, string>;
+  remoteInventoryLoaded: boolean;
+}
+
+export function createSandboxBackupSyncState(): SandboxBackupSyncState {
+  return { digests: new Map<string, string>(), remoteInventoryLoaded: false };
+}
+
+/**
+ * Restores all backed-up state files (`${Prefix}files/**`) from R2 into `stateDir`
+ * with private permissions (`0600` files, `0700` dirs) and populates `syncState`.
+ */
+export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(function* (input: {
+  readonly stateDir: string;
+  readonly credentials: SandboxBackupCredentials;
+  readonly httpClient: HttpClient.HttpClient;
+  readonly syncState?: SandboxBackupSyncState | undefined;
+}) {
+  const prefix = filesPrefix(input.credentials);
+  const allKeys = yield* listRemoteKeys({
+    httpClient: input.httpClient,
+    credentials: input.credentials,
+  });
+
   yield* Effect.forEach(
     allKeys,
     (objectKey) =>
@@ -360,11 +392,14 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
           const tmpPath = `${destPath}.tmp.${process.pid}`;
           NodeFS.writeFileSync(tmpPath, bytes, { mode: 0o600 });
           NodeFS.renameSync(tmpPath, destPath);
-          input.syncedDigests?.set(relPath, sha256Hex(bytes));
+          input.syncState?.digests.set(relPath, sha256Hex(bytes));
         });
       }),
     { concurrency: SYNC_CONCURRENCY, discard: true },
   );
+  if (input.syncState !== undefined) {
+    input.syncState.remoteInventoryLoaded = true;
+  }
 });
 
 function readFileBytesOrUndefined(fullPath: string): Uint8Array | undefined {
@@ -377,18 +412,43 @@ function readFileBytesOrUndefined(fullPath: string): Uint8Array | undefined {
 
 /**
  * Incrementally syncs `settings.json`, `keybindings.json`, `attachments/**`, and `secrets/**`
- * from `stateDir` to R2 (`${Prefix}files/**`). Unchanged files (matching `syncedDigests`) are
- * skipped with zero HTTP requests; removed files are deleted from R2.
+ * from `stateDir` to R2 (`${Prefix}files/**`). Unchanged files (matching `syncState.digests`)
+ * are skipped with zero HTTP requests; removed files are deleted from R2 (reconciling remote
+ * inventory once after restarts that skipped restore).
  */
 export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (input: {
   readonly stateDir: string;
   readonly credentials: SandboxBackupCredentials;
   readonly httpClient: HttpClient.HttpClient;
-  readonly syncedDigests: Map<string, string>;
+  readonly syncState: SandboxBackupSyncState;
 }) {
   const prefix = filesPrefix(input.credentials);
-  const localFiles = collectLocalFiles(input.stateDir);
+  // Fail before any destructive DELETE if directory enumeration fails for reasons other than ENOENT.
+  const localFiles = yield* Effect.try({
+    try: () => collectLocalFiles(input.stateDir),
+    catch: (error) =>
+      new SandboxBackupSyncError({
+        operation: "list",
+        detail: `Failed to enumerate local state directory: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+  });
   const presentRelPaths = new Set(localFiles.map((file) => file.relPath));
+
+  if (!input.syncState.remoteInventoryLoaded) {
+    const remoteKeys = yield* listRemoteKeys({
+      httpClient: input.httpClient,
+      credentials: input.credentials,
+    });
+    for (const objectKey of remoteKeys) {
+      if (!objectKey.startsWith(prefix)) continue;
+      const relPath = objectKey.slice(prefix.length);
+      if (resolveSafeStatePath(input.stateDir, relPath) === undefined) continue;
+      if (!input.syncState.digests.has(relPath)) {
+        input.syncState.digests.set(relPath, "");
+      }
+    }
+    input.syncState.remoteInventoryLoaded = true;
+  }
 
   // Read, hash, and upload inside the concurrency-limited loop so memory stays bounded.
   yield* Effect.forEach(
@@ -398,7 +458,7 @@ export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (i
         const bytes = readFileBytesOrUndefined(file.fullPath);
         if (bytes === undefined) return;
         const digest = sha256Hex(bytes);
-        if (input.syncedDigests.get(file.relPath) === digest) {
+        if (input.syncState.digests.get(file.relPath) === digest) {
           return;
         }
         yield* executeSigned({
@@ -409,12 +469,12 @@ export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (i
           key: `${prefix}${file.relPath}`,
           body: bytes,
         });
-        input.syncedDigests.set(file.relPath, digest);
+        input.syncState.digests.set(file.relPath, digest);
       }),
     { concurrency: SYNC_CONCURRENCY, discard: true },
   );
 
-  const deletedRelPaths = [...input.syncedDigests.keys()].filter(
+  const deletedRelPaths = [...input.syncState.digests.keys()].filter(
     (relPath) => !presentRelPaths.has(relPath),
   );
   yield* Effect.forEach(
@@ -429,7 +489,7 @@ export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (i
       }).pipe(
         Effect.andThen(
           Effect.sync(() => {
-            input.syncedDigests.delete(relPath);
+            input.syncState.digests.delete(relPath);
           }),
         ),
       ),

@@ -9,7 +9,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { restoreSandboxFiles, signS3Request, syncSandboxFiles } from "./sandboxBackupSync.ts";
+import {
+  createSandboxBackupSyncState,
+  restoreSandboxFiles,
+  signS3Request,
+  syncSandboxFiles,
+} from "./sandboxBackupSync.ts";
 
 const TEST_CREDS: SandboxBackupCredentials = {
   AccessKeyId: "AKIA_TEST_KEY",
@@ -127,13 +132,13 @@ describe("sandboxBackupSync", () => {
           },
           2,
         );
-        const syncedDigests = new Map<string, string>();
+        const syncState = createSandboxBackupSyncState();
 
         yield* restoreSandboxFiles({
           stateDir,
           credentials: TEST_CREDS,
           httpClient: r2.httpClient,
-          syncedDigests,
+          syncState,
         });
 
         expect(NodeFS.readFileSync(NodePath.join(stateDir, "settings.json"), "utf8")).toBe(
@@ -146,7 +151,7 @@ describe("sandboxBackupSync", () => {
           "hello attachment",
         );
         expect(NodeFS.existsSync(NodePath.join(stateDir, "..", "escape.txt"))).toBe(false);
-        expect(syncedDigests.size).toBe(3);
+        expect(syncState.digests.size).toBe(3);
 
         // Immediately syncing with no local changes issues zero HTTP requests.
         const countBefore = r2.requests.length;
@@ -154,7 +159,7 @@ describe("sandboxBackupSync", () => {
           stateDir,
           credentials: TEST_CREDS,
           httpClient: r2.httpClient,
-          syncedDigests,
+          syncState,
         });
         expect(r2.requests.length).toBe(countBefore);
       }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
@@ -166,8 +171,8 @@ describe("sandboxBackupSync", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
-        const r2 = makeFakeR2();
-        const syncedDigests = new Map<string, string>();
+        const r2 = makeFakeR2({ "env-1/files/secrets/stale.json": "old-secret" });
+        const syncState = createSandboxBackupSyncState();
 
         NodeFS.mkdirSync(NodePath.join(stateDir, "attachments"), { recursive: true });
         NodeFS.mkdirSync(NodePath.join(stateDir, "secrets"), { recursive: true });
@@ -181,15 +186,17 @@ describe("sandboxBackupSync", () => {
           stateDir,
           credentials: TEST_CREDS,
           httpClient: r2.httpClient,
-          syncedDigests,
+          syncState,
         });
 
+        // First sync reconciles remote inventory and removes stale objects from prior boots.
         expect([...r2.objects.keys()].sort()).toEqual([
           "env-1/files/attachments/doc.bin",
           "env-1/files/secrets/key.json",
           "env-1/files/settings.json",
         ]);
         expect(r2.requests.filter((r) => r.method === "PUT")).toHaveLength(3);
+        expect(r2.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
 
         // Update settings.json and remove secrets/key.json; attachment stays untouched (0 PUTs for it).
         NodeFS.writeFileSync(NodePath.join(stateDir, "settings.json"), '{"v":2}');
@@ -200,7 +207,7 @@ describe("sandboxBackupSync", () => {
           stateDir,
           credentials: TEST_CREDS,
           httpClient: r2.httpClient,
-          syncedDigests,
+          syncState,
         });
 
         const secondRequests = r2.requests.slice(beforeSecond);

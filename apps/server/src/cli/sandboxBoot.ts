@@ -20,7 +20,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { restoreSandboxFiles, syncSandboxFiles } from "./sandboxBackupSync.ts";
+import {
+  createSandboxBackupSyncState,
+  restoreSandboxFiles,
+  syncSandboxFiles,
+} from "./sandboxBackupSync.ts";
 
 const encodeBootPhase = Schema.encodeSync(Schema.fromJsonString(SandboxBootPhase));
 
@@ -421,7 +425,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 });
 
 function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
-  const syncedDigests = new Map<string, string>();
+  const syncState = createSandboxBackupSyncState();
   return {
     dbExists: (dbPath) => Effect.sync(() => NodeFS.existsSync(dbPath)),
     writeStatus: (statusPath, phase) =>
@@ -475,7 +479,7 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
       return decoded.value;
     }),
     restoreFiles: (stateDir, credentials) =>
-      restoreSandboxFiles({ stateDir, credentials, httpClient, syncedDigests }).pipe(
+      restoreSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(
         Effect.mapError(
           (error) =>
             new SandboxBootStepError({
@@ -485,7 +489,7 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
         ),
       ),
     syncFiles: (stateDir, credentials) =>
-      syncSandboxFiles({ stateDir, credentials, httpClient, syncedDigests }).pipe(
+      syncSandboxFiles({ stateDir, credentials, httpClient, syncState }).pipe(
         Effect.mapError(
           (error) =>
             new SandboxBootStepError({
