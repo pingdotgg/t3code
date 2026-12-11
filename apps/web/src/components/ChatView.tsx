@@ -4290,7 +4290,9 @@ export default function ChatView(props: ChatViewProps) {
                               ? createPortal(
                                   <ComposerBanner.Root
                                     density="comfortable"
-                                    className="flex min-h-0 flex-col after:shrink-0"
+                                    // Not a size container: in the dock's flex row, Chrome kept the old
+                                    // height when a still-saving row joined the list, hiding that row.
+                                    className="@container-normal flex min-h-0 flex-col after:shrink-0"
                                   >
                                     {queuedRunsControl}
                                   </ComposerBanner.Root>,

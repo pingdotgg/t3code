@@ -394,7 +394,7 @@ export function QueuedRunsControl({
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
               className={cn(
-                "group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md ps-1 text-muted-foreground hover:bg-foreground/5",
+                "group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md ps-1 has-[[aria-expanded=true]]:items-start text-muted-foreground hover:bg-foreground/5",
                 draggedRunId !== null && draggedRunId === item.runId && "bg-foreground/8 shadow-md",
               )}
               onDragOver={(event) => {
@@ -413,40 +413,44 @@ export function QueuedRunsControl({
                 }
               }}
             >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                // Puts the grip's ink, not its padding, on the composer's text line.
-                className="-ms-2 sm:-ms-1.5"
-                aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
-                disabled={item.runId === null || busyRunId !== null}
-                draggable={item.runId !== null}
-                onDragStart={(event) => {
-                  if (!item.runId) return;
-                  event.dataTransfer.setData("text/plain", item.runId);
-                  event.dataTransfer.effectAllowed = "move";
-                  setShowAll(true);
-                  setDrag({ runId: item.runId, beforeRunId: items[position + 1]?.runId ?? null });
-                }}
-                onDragEnd={() => setDrag(null)}
-                onKeyDown={(event) => {
-                  if (!item.runId || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
-                  event.preventDefault();
-                  const next = position + (event.key === "ArrowUp" ? -1 : 2);
-                  if (next < 0 || (position === items.length - 1 && event.key === "ArrowDown"))
-                    return;
-                  void reorder({
-                    environmentId: props.environmentId,
-                    input: {
-                      threadId: props.threadId,
-                      runId: item.runId,
-                      beforeRunId: items[next]?.runId ?? null,
-                    },
-                  });
-                }}
-              >
-                <GripVerticalIcon />
-              </Button>
+              {/* A line-high box: opened, the grip sits on the first line and stays in view while the row scrolls. */}
+              <span className="top-0.5 box-content flex h-lh items-center py-1 group-has-[[aria-expanded=true]]/queued:sticky sm:top-0">
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  // Puts the grip's ink, not its padding, on the composer's text line.
+                  className="-ms-2 sm:-ms-1.5"
+                  aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
+                  disabled={item.runId === null || busyRunId !== null}
+                  draggable={item.runId !== null}
+                  onDragStart={(event) => {
+                    if (!item.runId) return;
+                    event.dataTransfer.setData("text/plain", item.runId);
+                    event.dataTransfer.effectAllowed = "move";
+                    setShowAll(true);
+                    setDrag({ runId: item.runId, beforeRunId: items[position + 1]?.runId ?? null });
+                  }}
+                  onDragEnd={() => setDrag(null)}
+                  onKeyDown={(event) => {
+                    if (!item.runId || (event.key !== "ArrowUp" && event.key !== "ArrowDown"))
+                      return;
+                    event.preventDefault();
+                    const next = position + (event.key === "ArrowUp" ? -1 : 2);
+                    if (next < 0 || (position === items.length - 1 && event.key === "ArrowDown"))
+                      return;
+                    void reorder({
+                      environmentId: props.environmentId,
+                      input: {
+                        threadId: props.threadId,
+                        runId: item.runId,
+                        beforeRunId: items[next]?.runId ?? null,
+                      },
+                    });
+                  }}
+                >
+                  <GripVerticalIcon />
+                </Button>
+              </span>
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
@@ -802,7 +806,12 @@ function QueuedMessage(props: {
           />
         ) : null}
       </div>
-      <div className="col-start-3 flex shrink-0 items-center gap-0.5 text-muted-foreground">
+      <div
+        className={cn(
+          "col-start-3 flex shrink-0 items-center gap-0.5 text-muted-foreground",
+          expanded && "sticky top-0.5 box-content h-lh py-1 sm:top-0",
+        )}
+      >
         {props.previewText ? (
           <SharedTooltipTrigger
             render={
