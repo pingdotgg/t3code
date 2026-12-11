@@ -340,6 +340,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         commandId: CommandId.make("pr-watch-agent-verdict"),
         threadId,
         ...key,
+        agentVerdict: { id: "review-1", verdict: "approve" },
       });
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
@@ -349,7 +350,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         startedAt: started.startedAt,
         watch: recorded,
       });
-      assert.equal((yield* watchOf)?.agentVerdicts, 1);
+      assert.deepEqual((yield* watchOf)?.agentVerdicts, [{ id: "review-1", verdict: "approve" }]);
 
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",

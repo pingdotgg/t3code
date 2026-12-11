@@ -84,6 +84,12 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+export const ThreadPullRequestAgentVerdict = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  verdict: Schema.Literals(["approve", "request-changes"]),
+});
+export type ThreadPullRequestAgentVerdict = typeof ThreadPullRequestAgentVerdict.Type;
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   headSha: Schema.NullOr(TrimmedNonEmptyString),
@@ -105,11 +111,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
   /**
-   * Approvals and change requests this thread's agent submitted, and how many of them reads have
-   * since seen. The agent shares the signed-in account, so its verdicts are told apart by count.
+   * Approvals and change requests this thread's agent submitted, and the ones reads have matched
+   * since. The agent shares the signed-in account, so its verdicts are told apart by kind.
    */
-  agentVerdicts: Schema.optional(NonNegativeInt),
-  agentVerdictsSeen: Schema.optional(NonNegativeInt),
+  agentVerdicts: Schema.optional(Schema.Array(ThreadPullRequestAgentVerdict)),
+  agentVerdictsSeen: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */

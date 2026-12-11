@@ -169,10 +169,19 @@ export const PullRequestComment = Schema.Struct({
 export type PullRequestComment = typeof PullRequestComment.Type;
 
 // Hosts spell review states differently ("APPROVED", "approved", "changes_requested").
-export function isPullRequestVerdict(reviewState: string | null): boolean {
+export function pullRequestVerdictOf(
+  reviewState: string | null,
+): "approve" | "request-changes" | null {
   const state = reviewState?.trim().toUpperCase().replaceAll("-", "_");
-  return state === "APPROVED" || state === "CHANGES_REQUESTED";
+  return state === "APPROVED"
+    ? "approve"
+    : state === "CHANGES_REQUESTED"
+      ? "request-changes"
+      : null;
 }
+
+export const isPullRequestVerdict = (reviewState: string | null) =>
+  pullRequestVerdictOf(reviewState) !== null;
 
 export const PullRequestDiffSide = Schema.Literals(["left", "right"]);
 export type PullRequestDiffSide = typeof PullRequestDiffSide.Type;

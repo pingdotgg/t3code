@@ -724,7 +724,7 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
   });
 
-  it("skips the verdicts the agent submitted itself, oldest first", () => {
+  it("skips the verdict the agent submitted, not a person's from the same account", () => {
     const verdict = (id: string, reviewState: string, createdAt: string): PullRequestComment => ({
       ...remark("agent-user", createdAt, ""),
       id,
@@ -732,15 +732,20 @@ describe("evaluatePullRequestWatch", () => {
       path: null,
       reviewState,
     });
-    const agents = verdict("agents", "CHANGES_REQUESTED", "2026-10-02T12:05:00Z");
-    const persons = verdict("persons", "APPROVED", "2026-10-02T12:06:00Z");
+    const persons = verdict("persons", "APPROVED", "2026-10-02T12:05:00Z");
+    const agents = verdict("agents", "CHANGES_REQUESTED", "2026-10-02T12:06:00Z");
     const botAuthored = detail({ author: { login: "bot-user", name: null, avatarUrl: null } });
-    const report = evaluatePullRequestWatch(watch({ agentVerdicts: 1 }), botAuthored, [agents]);
-    assert.deepEqual(report.changes, []);
-    assert.equal(report.next.agentVerdictsSeen, 1);
+    const pending = watch({ agentVerdicts: [{ id: "review-1", verdict: "request-changes" }] });
+    // Recorded before the host has the review, so a read can come before it shows up.
+    const early = evaluatePullRequestWatch(pending, botAuthored, [persons]);
+    assert.deepEqual(early.changes, [{ kind: "remarks", remarks: [persons] }]);
+    const report = evaluatePullRequestWatch(pending, botAuthored, [persons, agents]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [persons] }]);
+    assert.deepEqual(report.next.agentVerdictsSeen, ["review-1"]);
+    const later = verdict("later", "CHANGES_REQUESTED", "2026-10-02T12:07:00Z");
     assert.deepEqual(
-      evaluatePullRequestWatch(report.next, botAuthored, [agents, persons]).changes,
-      [{ kind: "remarks", remarks: [persons] }],
+      evaluatePullRequestWatch(report.next, botAuthored, [persons, agents, later]).changes,
+      [{ kind: "remarks", remarks: [later] }],
     );
   });
 

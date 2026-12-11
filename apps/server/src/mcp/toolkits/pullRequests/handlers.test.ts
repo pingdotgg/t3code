@@ -1044,7 +1044,7 @@ describe("source control tools", () => {
     }),
   );
 
-  it.effect("counts the agent's approvals and change requests on a watched PR", () =>
+  it.effect("records the agent's verdict on a watched PR before the host has it", () =>
     Effect.gen(function* () {
       const watch = {
         startedAt: "2026-08-20T00:00:00.000Z",
@@ -1057,20 +1057,48 @@ describe("source control tools", () => {
         conflicting: false,
         wakes: 0,
       };
-      const review = (watched: boolean, verdict: "comment" | "request-changes") =>
+      const review = (watched: boolean, verdict: "comment" | "request-changes", refused = false) =>
         Effect.gen(function* () {
+          let atSubmit: ReadonlyArray<unknown> = [];
+          let readCommands: Effect.Effect<ReadonlyArray<unknown>> = Effect.succeed([]);
           const harness = yield* makeHarness({
             thread: {
               ...branchThread,
               pullRequests: [makeLink(42, watched ? { watch } : {})],
             },
-            pullRequests: { submitReview: () => Effect.void },
+            pullRequests: {
+              submitReview: () =>
+                Effect.gen(function* () {
+                  atSubmit = yield* readCommands;
+                  if (refused) {
+                    return yield* new PullRequestOperationError({
+                      operation: "submitReview",
+                      detail: "Refused.",
+                    });
+                  }
+                }),
+            },
           });
-          yield* harness.call("pull_request_review", { verdict, body: "Two things." });
-          return yield* Ref.get(harness.commands);
+          readCommands = Ref.get(harness.commands);
+          yield* harness
+            .call("pull_request_review", { verdict, body: "Two things." })
+            .pipe(Effect.exit);
+          const commands = yield* Ref.get(harness.commands);
+          // No read can see the review before the watch knows it is the agent's.
+          expect(atSubmit).toEqual(commands.slice(0, 1));
+          return commands;
         });
-      expect(yield* review(true, "request-changes")).toMatchObject([
-        { type: "thread.pull-request-watch.agent-verdict", threadId: THREAD_ID, number: 42 },
+      const [recorded] = yield* review(true, "request-changes");
+      expect(recorded).toMatchObject({
+        type: "thread.pull-request-watch.agent-verdict",
+        threadId: THREAD_ID,
+        number: 42,
+        agentVerdict: { verdict: "request-changes" },
+      });
+      expect(recorded).not.toHaveProperty("withdrawn");
+      expect(yield* review(true, "request-changes", true)).toMatchObject([
+        { agentVerdict: { verdict: "request-changes" } },
+        { agentVerdict: { verdict: "request-changes" }, withdrawn: true },
       ]);
       expect(yield* review(true, "comment")).toEqual([]);
       expect(yield* review(false, "request-changes")).toEqual([]);

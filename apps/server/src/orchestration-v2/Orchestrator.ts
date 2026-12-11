@@ -1014,7 +1014,7 @@ function syncedPullRequestWatch(
 
 function withAgentVerdicts(
   watch: ThreadPullRequestWatch,
-  agentVerdicts: number | undefined,
+  agentVerdicts: ThreadPullRequestWatch["agentVerdicts"],
 ): ThreadPullRequestWatch {
   if (agentVerdicts === watch.agentVerdicts) return watch;
   if (agentVerdicts !== undefined) return { ...watch, agentVerdicts };
@@ -5983,7 +5983,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadPullRequestKeysEqual(link, normalizeThreadPullRequestKey(command)),
           );
           if (watched?.watch === undefined) return thread;
-          const watch = { ...watched.watch, agentVerdicts: (watched.watch.agentVerdicts ?? 0) + 1 };
+          const others = (watched.watch.agentVerdicts ?? []).filter(
+            (entry) => entry.id !== command.agentVerdict.id,
+          );
+          const watch = withAgentVerdicts(
+            watched.watch,
+            command.withdrawn === true ? others : [...others, command.agentVerdict],
+          );
           return {
             ...thread,
             pullRequests: linked.map((link) => (link === watched ? { ...link, watch } : link)),

@@ -1457,6 +1457,36 @@ const make = Effect.gen(function* () {
         }
         const { thread, target, ref } = yield* locate(input);
         const comments = yield* reviewComments(ref, input.comments ?? []);
+        // The review is posted as the signed-in account, whose verdicts the watch otherwise
+        // reports. Recorded before the host has it, so no read can see it first.
+        const verdict = input.verdict === "comment" ? null : input.verdict;
+        const agentVerdict =
+          verdict !== null &&
+          threadPullRequestsOf(thread).some(
+            (link) => link.watch !== undefined && threadPullRequestKeysEqual(link, target),
+          )
+            ? { id: yield* random.uuidV4().pipe(Effect.orDie), verdict }
+            : undefined;
+        const recordVerdict = (withdrawn: boolean) =>
+          agentVerdict === undefined
+            ? Effect.void
+            : Effect.gen(function* () {
+                yield* engine.dispatch({
+                  type: "thread.pull-request-watch.agent-verdict",
+                  commandId: yield* commandId("mcp-pull-request-review", thread.id),
+                  threadId: thread.id,
+                  host: target.host,
+                  repository: target.repository,
+                  number: target.number,
+                  agentVerdict,
+                  ...(withdrawn && { withdrawn }),
+                });
+              }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("recording the agent's review on a watch failed", cause),
+                ),
+              );
+        yield* recordVerdict(false);
         yield* pullRequests
           .submitReview({
             ...ref,
@@ -1467,30 +1497,10 @@ const make = Effect.gen(function* () {
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),
           })
-          .pipe(Effect.mapError(forgeFailure));
-        // The review is posted as the signed-in account, which the watch otherwise reports when
-        // someone approves from it. The review already happened, so a failed count only logs.
-        if (
-          input.verdict !== "comment" &&
-          threadPullRequestsOf(thread).some(
-            (link) => link.watch !== undefined && threadPullRequestKeysEqual(link, target),
-          )
-        ) {
-          yield* engine
-            .dispatch({
-              type: "thread.pull-request-watch.agent-verdict",
-              commandId: yield* commandId("mcp-pull-request-review", thread.id),
-              threadId: thread.id,
-              host: target.host,
-              repository: target.repository,
-              number: target.number,
-            })
-            .pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("counting the agent's review on a watch failed", cause),
-              ),
-            );
-        }
+          .pipe(
+            Effect.mapError(forgeFailure),
+            Effect.tapError(() => recordVerdict(true)),
+          );
         return identityOf(target);
       }),
     ),
