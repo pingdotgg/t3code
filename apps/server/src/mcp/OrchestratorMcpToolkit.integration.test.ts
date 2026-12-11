@@ -5,6 +5,8 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  ShowUiInput,
+  ShowUiAnswerInput,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
@@ -20,6 +22,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
@@ -30,6 +33,7 @@ import * as Tracer from "effect/Tracer";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -56,6 +60,9 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+
+const isShowUiAnswerInput = Schema.is(ShowUiAnswerInput);
+const isShowUiInput = Schema.is(ShowUiInput);
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -268,6 +275,9 @@ describe("orchestrator MCP toolkit", () => {
       const layerTest = layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(layerOrchestration),
+        Layer.provideMerge(
+          ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
         Layer.provide(
           CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(transcript).pipe(
             Layer.provide(McpProviderSessions.layer),
@@ -366,6 +376,215 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
               Effect.provideService(McpSchema.McpServerClient, client),
             );
+
+        for (const view of [
+          {
+            type: "composition",
+            title: "Release counts",
+            mode: "display",
+            source: 'root = Stack([Table([Col("Count", [4, 12], "number")])])',
+          },
+          {
+            type: "draft",
+            title: "Announcement",
+            body: "  First paragraph.\n\n  Second.\n",
+            suggestions: [{ before: "Second.", after: "Friday, not Thursday." }],
+          },
+        ] as const) {
+          const args = { view, clientRequestId: `display:${view.type}` };
+          expect((yield* invoke("show_ui", args)).structuredContent).toEqual({
+            status: "displayed",
+          });
+          const history = yield* orchestrator.getThreadProjection(parentThreadId);
+          const item = history.turnItems.find(
+            (entry) => entry.type === "ui_request" && entry.view.title === view.title,
+          );
+          if (!item) return yield* Effect.die("Missing displayed card");
+          expect(item).toMatchObject({
+            view,
+            status: "completed",
+            result: { status: "displayed" },
+          });
+          expect(item.completedAt).not.toBeNull();
+          if (view.type === "draft") {
+            const edit = {
+              type: "ui_request.edit-draft",
+              threadId: parentThreadId,
+              turnItemId: item.id,
+            } as const;
+            const body = "  Saved invitation.\n\nFriday, not Thursday.\n";
+            yield* orchestrator.dispatch({
+              ...edit,
+              commandId: CommandId.make("draft:edit"),
+              expectedRevision: 0,
+              reviewed: [0],
+              body,
+            });
+            const stale = yield* orchestrator
+              .dispatch({
+                ...edit,
+                commandId: CommandId.make("draft:stale"),
+                expectedRevision: 0,
+                body: "Old tab",
+              })
+              .pipe(Effect.result);
+            expect(stale._tag).toBe("Failure");
+            expect(
+              yield* orchestrator.getTurnItem({ threadId: parentThreadId, itemId: item.id }),
+            ).toMatchObject({ view, draftEdit: { revision: 1, body, reviewed: [0] } });
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            expect(
+              yield* store.getLastEditedDraft({
+                threadId: parentThreadId,
+                fromRunOrdinal: 0,
+                throughRunOrdinal: 1,
+              }),
+            ).toEqual({ title: view.title, body });
+            expect(
+              yield* store.getLastEditedDraft({
+                threadId: parentThreadId,
+                fromRunOrdinal: 2,
+                throughRunOrdinal: 2,
+              }),
+            ).toBeNull();
+          }
+          expect((yield* invoke("show_ui", args)).structuredContent).toEqual({
+            status: "displayed",
+          });
+          const answer = { threadId: parentThreadId, turnItemId: item.id };
+          expect(isShowUiAnswerInput({ ...answer, result: { status: "displayed" } })).toBe(false);
+          expect(
+            (yield* orchestrator
+              .dispatch({
+                ...answer,
+                commandId: CommandId.make(`display:${view.type}:answer`),
+                type: "ui_request.answer",
+                result: { status: "cancelled" },
+              })
+              .pipe(Effect.result))._tag,
+          ).toBe("Failure");
+        }
+        for (const scenario of [
+          {
+            view: {
+              type: "plan",
+              title: "Choose rollout",
+              plans: [
+                { id: "slow", title: "Slow", detail: "One region" },
+                { id: "fast", title: "Fast", detail: "All regions" },
+              ],
+            },
+            result: {
+              status: "submitted",
+              answer: { type: "plan", planId: "slow", note: "Monitor metrics" },
+            },
+          },
+          {
+            view: {
+              type: "checklist",
+              title: "Release checks",
+              items: [{ id: "tested", label: "Tests passed" }],
+            },
+            result: { status: "cancelled" },
+          },
+          {
+            view: {
+              type: "composition",
+              mode: "question",
+              title: "Deployment targets",
+              source: 'root = Stack([FormControl("Targets", Input("targets"))])',
+            },
+            result: {
+              status: "submitted",
+              answer: {
+                type: "composition",
+                values: { targets: [{ region: "west", ready: true }, null], count: 2 },
+              },
+            },
+          },
+        ] as const) {
+          const { view, result } = scenario;
+          const afterSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
+          const args = { view, clientRequestId: view.type };
+          const call = yield* invoke("show_ui", args).pipe(Effect.forkChild);
+          const opened = yield* orchestrator
+            .streamStoredEventsFrom({
+              threadId: parentThreadId,
+              afterSequence,
+              eventType: "turn-item.updated",
+            })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "turn-item.updated" && event.payload.type === "ui_request",
+              ),
+              Stream.runHead,
+            );
+          if (Option.isNone(opened) || opened.value.event.type !== "turn-item.updated")
+            return yield* Effect.die("Missing card");
+          const turnItemId = opened.value.event.payload.id;
+          expect(opened.value.event.payload).toMatchObject({
+            view,
+            result: null,
+            status: "waiting",
+          });
+          expect(isShowUiInput({ view })).toBe(false);
+          yield* Fiber.interrupt(call);
+          const retry = yield* invoke("show_ui", args).pipe(Effect.forkChild);
+          const answer = {
+            type: "ui_request.answer",
+            turnItemId,
+            threadId: parentThreadId,
+          } as const;
+          if (view.type === "composition") {
+            const oversized = {
+              status: "submitted",
+              answer: { type: "composition", values: { notes: "x".repeat(16_384) } },
+            } as const;
+            expect(isShowUiAnswerInput({ ...answer, result: oversized })).toBe(false);
+            expect(
+              (yield* orchestrator
+                .dispatch({
+                  ...answer,
+                  commandId: CommandId.make("composition:oversized"),
+                  result: oversized,
+                })
+                .pipe(Effect.result))._tag,
+            ).toBe("Failure");
+          }
+          const invalid = yield* orchestrator
+            .dispatch({
+              ...answer,
+              commandId: CommandId.make(`${view.type}:invalid`),
+              result: { status: "submitted", answer: { type: "plan", planId: "other", note: "" } },
+            })
+            .pipe(Effect.result);
+          expect(invalid._tag).toBe("Failure");
+          yield* orchestrator.dispatch({
+            ...answer,
+            commandId: CommandId.make(`${view.type}:finish`),
+            result,
+          });
+          expect((yield* Fiber.join(retry)).structuredContent).toEqual(result);
+          const repeat = yield* orchestrator.dispatch({
+            ...answer,
+            commandId: CommandId.make(`${view.type}:repeat`),
+            result,
+          });
+          expect(repeat.storedEvents).toEqual([]);
+          const conflict = yield* orchestrator
+            .dispatch({
+              ...answer,
+              commandId: CommandId.make(`${view.type}:conflict`),
+              result:
+                result.status === "submitted"
+                  ? { status: "cancelled" }
+                  : { status: "submitted", answer: { type: "checklist", checkedIds: [] } },
+            })
+            .pipe(Effect.result);
+          expect(conflict._tag).toBe("Failure");
+          expect((yield* invoke("show_ui", args)).structuredContent).toEqual(result);
+        }
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
@@ -821,6 +1040,57 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+
+        const beforeStop = yield* orchestrator.getThreadEventSequence(parentThreadId);
+        const stopView = {
+          type: "checklist",
+          title: "Stop while disconnected",
+          items: [{ id: "stop", label: "Stop" }],
+        };
+        const disconnected = yield* invoke("show_ui", {
+          view: stopView,
+          clientRequestId: "stop-without-retry",
+        }).pipe(Effect.forkChild);
+        const cardEvents = orchestrator.streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: beforeStop,
+          eventType: "turn-item.updated",
+        });
+        const opened = yield* cardEvents.pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "ui_request" &&
+              event.payload.view.title === stopView.title,
+          ),
+          Stream.runHead,
+        );
+        if (
+          Option.isNone(opened) ||
+          opened.value.event.type !== "turn-item.updated" ||
+          !opened.value.event.payload.runId
+        )
+          return yield* Effect.die("Missing pending request");
+        const card = opened.value.event.payload;
+        yield* Fiber.interrupt(disconnected);
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop-without-retry"),
+          threadId: parentThreadId,
+          runId: opened.value.event.payload.runId,
+          reason: "user_stop",
+        });
+        const closed = yield* cardEvents.pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "turn-item.updated" &&
+              event.payload.id === card.id &&
+              event.payload.type === "ui_request" &&
+              event.payload.result?.status === "cancelled",
+          ),
+          Stream.runHead,
+        );
+        expect(Option.isSome(closed)).toBe(true);
       }).pipe(Effect.provide(layerTest));
     }),
   );

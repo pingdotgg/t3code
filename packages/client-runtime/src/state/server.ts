@@ -2659,6 +2659,24 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    answerUiRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui:answer-request",
+      tag: WS_METHODS.uiAnswerRequest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
+    editUiDraft: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui:edit-draft",
+      tag: WS_METHODS.uiEditDraft,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

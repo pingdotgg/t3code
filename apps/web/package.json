@@ -33,6 +33,9 @@
     "@legendapp/list": "catalog:",
     "@noble/ciphers": "2.4.0",
     "@noble/hashes": "catalog:",
+    "@openuidev/react-headless": "0.20.3",
+    "@openuidev/react-lang": "1.3.0",
+    "@openuidev/react-ui": "0.20.3",
     "@pierre/diffs": "catalog:",
     "@pierre/trees": "catalog:",
     "@pierre/words": "file:deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz",
@@ -60,6 +63,7 @@
     "@tiptap/pm": "^3.31.3",
     "@tiptap/react": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
+    "ai": "7.0.187",
     "canvas-confetti": "1.9.4",
     "class-variance-authority": "^0.7.1",
     "culori": "^4.0.2",
@@ -89,7 +93,8 @@
     "tailwind-merge": "^3.4.0",
     "tiff": "7.1.3",
     "use-sync-external-store": "^1.6.0",
-    "zustand": "^5.0.11"
+    "zod": "^4.6.7",
+    "zustand": "4.5.7"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",

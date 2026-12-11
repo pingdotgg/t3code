@@ -64,6 +64,7 @@ function isThinReply(text: string): boolean {
 const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "user_input_request",
   "approval_request",
+  "ui_request",
   "secret_request",
   "link_request",
   "feedback_request",
@@ -73,9 +74,22 @@ const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
 /** How a non-reply turn item counts between two replies. Anything unlisted is work. */
 export function turnItemFoldReplyEntry(
   item:
-    | (Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null | undefined })
+    | (Pick<OrchestrationV2TurnItem, "type"> & {
+        readonly toolName?: string | null | undefined;
+        readonly result?: unknown;
+        readonly displayedUi?: boolean | undefined;
+      })
     | undefined,
 ): TurnFoldReplyEntry {
+  if (
+    item?.type === "ui_request" &&
+    (item.displayedUi ||
+      (typeof item.result === "object" &&
+        item.result !== null &&
+        "status" in item.result &&
+        item.result.status === "displayed"))
+  )
+    return { kind: "work" };
   if (item?.type === "reasoning") return { kind: "reasoning" };
   if (item !== undefined && INTERACTIVE_REQUEST_TYPES.has(item.type)) {
     return { kind: "interactive-pause" };

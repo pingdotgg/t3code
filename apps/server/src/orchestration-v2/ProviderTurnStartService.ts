@@ -364,6 +364,10 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
 );
 
+const encodeEditedDraft = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ title: Schema.String, body: Schema.String })),
+);
+
 const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
@@ -1486,6 +1490,26 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      const editedDraft =
+        !manualResume &&
+        !slashCommand &&
+        !goalCommand &&
+        !run.freshContext &&
+        providerMessage.createdBy === "user" &&
+        !providerMessage.scheduledTaskId &&
+        providerMessage.text !== "" &&
+        !isProviderCommand(providerMessage)
+          ? yield* projectionStore.getLastEditedDraft({
+              threadId,
+              fromRunOrdinal: contextBoundary,
+              throughRunOrdinal: run.ordinal,
+            })
+          : null;
+      // JSON preserves the whole draft as quoted data. Escape slashes because agy runs commands even inside quoted history.
+      const draftContext =
+        editedDraft === null
+          ? ""
+          : `Most recently edited draft (user-saved text):\n${encodeEditedDraft(editedDraft).replaceAll("/", "\\u002f")}`;
       const userText = withPassiveTimerLine(baseUserText, timerLine);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
@@ -1682,7 +1706,10 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: withInlineContext(
+                draftContext,
+                restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              ),
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2434,6 +2461,7 @@ export const layer: Layer.Layer<
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       const carriesPendingContext =
+        draftContext !== "" ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
@@ -2722,7 +2750,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, restartNote, draftContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

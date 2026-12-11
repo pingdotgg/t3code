@@ -137,6 +137,7 @@ type HistoryRow = Pick<
     readonly hasAttachments?: boolean | undefined;
     readonly toolName?: string | null | undefined;
     readonly hasQuestionAnswer?: boolean | undefined;
+    readonly displayedUi?: boolean | undefined;
     readonly questionAnswer?: unknown;
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;

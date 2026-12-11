@@ -220,6 +220,7 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed(projection);
           },
+          getLastEditedDraft: () => Effect.succeed(null),
           getTurnStartContext: () => {
             projectionReadCount += 1;
             return Effect.succeed({
@@ -526,6 +527,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly editedDraft?: { readonly title: string; readonly body: string };
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1482,6 +1484,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
+          getLastEditedDraft: () => Effect.succeed(input.editedDraft ?? null),
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),
           getInheritedBackgroundTurnItems,
@@ -2211,6 +2214,20 @@ effectIt.effect.each([
       },
     );
     expect(source).toBe(input.source);
+  }),
+);
+
+effectIt.effect("delivers the saved draft and the whole-draft follow-up to the provider", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "$50 is the new price. Update the invitation.",
+      sideChat: { contextRun: "delivered" },
+      editedDraft: { title: "Invitation", body: "Dear Kim,\n\nWe moved to Friday.\n" },
+    });
+    yield* harness.start;
+    const text = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(text).toContain(JSON.stringify("Dear Kim,\n\nWe moved to Friday.\n"));
+    expect(text).toContain("$50 is the new price. Update the invitation.");
   }),
 );
 

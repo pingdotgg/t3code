@@ -2076,7 +2076,17 @@ export function deriveMessagesTimelineRows(
     endedRunId !== null &&
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
+  const waitingForCard =
+    unsettledRunId !== null &&
+    timelineEntries.some(
+      (entry) =>
+        entry.kind === "event" &&
+        entry.projectedItem.item.type === "ui_request" &&
+        entry.projectedItem.item.runId === unsettledRunId &&
+        entry.projectedItem.item.result === null,
+    );
   const workingRowSuppressed =
+    waitingForCard ||
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
     (runningCompactionRunId !== null && activeCompactionRunId === null);
@@ -2628,6 +2638,7 @@ export function deriveMessagesTimelineRows(
   if (
     input.isWorking &&
     input.latestRun?.turnEnded !== true &&
+    !waitingForCard &&
     !replyIsStreaming &&
     !setupOwnsWorkingSlot &&
     !hasActiveCompaction &&

@@ -3271,6 +3271,36 @@ export const layerWsRpc = (
             Effect.andThen(goalWatchdog.set(input)),
           ),
         [WS_METHODS.goalWatchdogSubscribe]: (_input) => goalWatchdog.subscribe(),
+        [WS_METHODS.uiAnswerRequest]: Effect.fn("ws.uiAnswerRequest")(function* (input) {
+          const commandId = yield* serverCommandId("ui-answer");
+          yield* threadManagement.dispatch({ ...input, type: "ui_request.answer", commandId }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2DispatchCommandError({
+                  commandId,
+                  commandType: "ui_request.answer",
+                  message: userFacingDispatchErrorMessage(cause) ?? "Could not answer this card.",
+                  cause,
+                }),
+            ),
+          );
+        }),
+        [WS_METHODS.uiEditDraft]: Effect.fn("ws.uiEditDraft")(function* (input) {
+          const commandId = yield* serverCommandId("ui-edit-draft");
+          yield* threadManagement
+            .dispatch({ ...input, type: "ui_request.edit-draft", commandId })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2DispatchCommandError({
+                    commandId,
+                    commandType: "ui_request.edit-draft",
+                    message: userFacingDispatchErrorMessage(cause) ?? "Could not save this draft.",
+                    cause,
+                  }),
+              ),
+            );
+        }),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(secretRequests.answer(input)),

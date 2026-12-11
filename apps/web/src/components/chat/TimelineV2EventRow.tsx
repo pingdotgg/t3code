@@ -7,7 +7,7 @@ import {
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { useGT, useMessages, plural, part } from "gt-react";
-import { memo, use, useState } from "react";
+import { lazy, memo, Suspense, use, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../ui/collapsible";
@@ -18,6 +18,11 @@ import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
+
+import { MessageId } from "@t3tools/contracts";
+import { AssistantCitationSource } from "./AssistantCitationSource";
+
+const UiRequestCard = lazy(() => import("./UiRequestCard"));
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -31,6 +36,30 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       : null;
   if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
     return <V2SubagentGroup key={row.id} row={row} />;
+  }
+  if (item.type === "ui_request") {
+    const card = (
+      <Suspense fallback={<p>{item.view.title}</p>}>
+        <UiRequestCard
+          environmentId={ctx.activeThreadEnvironmentId}
+          item={item}
+          visibility={visibility}
+        />
+      </Suspense>
+    );
+    return item.view.type === "draft" ? (
+      <AssistantCitationSource
+        messageId={MessageId.make(item.id)}
+        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+        itemKey={row.id}
+        request={ctx.citationRequest}
+        listRef={ctx.listRef}
+      >
+        {card}
+      </AssistantCitationSource>
+    ) : (
+      card
+    );
   }
   if (item.type === "secret_request") {
     return (

@@ -15,6 +15,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as NodeUtil from "node:util";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -91,6 +92,8 @@ import {
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
+  showUiIsDisplay,
+  ShowUiCompositionValues,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -246,6 +249,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
+const isShowUiCompositionValues = Schema.is(ShowUiCompositionValues);
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
@@ -797,6 +801,9 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.completion-delivery.dispose":
     case "thread.created.record":
       return command.parentThreadId;
+    case "ui_request.edit-draft":
+    case "ui_request.open":
+    case "ui_request.answer":
     case "secret_request.record":
     case "link_request.record":
     case "feedback_request.record":
@@ -12105,6 +12112,158 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchUiRequest = Effect.fn("Orchestrator.dispatchUiRequest")(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { type: "ui_request.open" | "ui_request.answer" | "ui_request.edit-draft" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { threadId, turnItemId } = command;
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const item = yield* projectionStore
+      .getTurnItem({ threadId, itemId: turnItemId })
+      .pipe(mapDispatchError(command));
+    const now = yield* DateTime.now;
+    if (command.type === "ui_request.open") {
+      if (item !== null) {
+        if (
+          item.type === "ui_request" &&
+          item.runId === command.runId &&
+          item.nodeId === command.nodeId &&
+          NodeUtil.isDeepStrictEqual(item.view, command.view)
+        )
+          return;
+        return yield* reject("Request ID already used for another card.");
+      }
+      const projection = yield* projectionStore
+        .getRunProviderRecords(threadId, command.runId, command.nodeId)
+        .pipe(mapDispatchError(command));
+      const run = projection.runs.find((candidate) => candidate.id === command.runId);
+      if (
+        !run ||
+        run.rootNodeId !== command.nodeId ||
+        !isActiveRun(run) ||
+        (yield* stopReachedRun(command, threadId, run.id))
+      )
+        return yield* reject("The requesting run is no longer active.");
+      const displayed = showUiIsDisplay(command.view);
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        nodeId: command.nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          type: "ui_request",
+          id: turnItemId,
+          threadId,
+          runId: run.id,
+          nodeId: command.nodeId,
+          providerThreadId: run.providerThreadId,
+          providerTurnId: providerTurnForRun(projection, run)?.id ?? null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(projection),
+          status: displayed ? "completed" : "waiting",
+          title: command.view.title,
+          startedAt: now,
+          completedAt: displayed ? now : null,
+          updatedAt: now,
+          view: command.view,
+          result: displayed ? { status: "displayed" } : null,
+        },
+      });
+      return;
+    }
+    if (item?.type !== "ui_request" || item.runId === null || item.nodeId === null)
+      return yield* reject("No such interactive request in this thread.");
+    if (command.type === "ui_request.edit-draft") {
+      if (item.view.type !== "draft") return yield* reject("This card is not a draft.");
+      if ((item.draftEdit?.revision ?? 0) !== command.expectedRevision)
+        return yield* reject("This draft has changed. Reopen the latest version before editing.");
+      const run = yield* projectionStore
+        .getRun(threadId, item.runId)
+        .pipe(mapDispatchError(command));
+      if (!run || run.status === "rolled_back")
+        return yield* reject("This draft is no longer available.");
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId,
+        runId: item.runId,
+        nodeId: item.nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          updatedAt: now,
+          draftEdit: {
+            revision: command.expectedRevision + 1,
+            body: command.body,
+            reviewed: command.reviewed ?? item.draftEdit?.reviewed ?? [],
+          },
+        },
+      });
+      return;
+    }
+    if (showUiIsDisplay(item.view)) return yield* reject("This card does not accept answers.");
+    if (item.result !== null) {
+      if (NodeUtil.isDeepStrictEqual(item.result, command.result)) return;
+      return yield* reject("This card was already answered.");
+    }
+    const run = yield* projectionStore.getRun(threadId, item.runId).pipe(mapDispatchError(command));
+    if (!run) return yield* reject("Requesting run no longer exists.");
+    if (command.result.status === "submitted") {
+      if (
+        !isActiveRun(run) ||
+        run.rootNodeId !== item.nodeId ||
+        (yield* stopReachedRun(command, threadId, run.id))
+      )
+        return yield* reject("The requesting run is no longer active.");
+      const { view } = item;
+      const { answer } = command.result;
+      const valid =
+        view.type === "plan" && answer.type === "plan"
+          ? view.plans.some((plan) => plan.id === answer.planId)
+          : view.type === "composition" && answer.type === "composition"
+            ? view.mode === "question" && isShowUiCompositionValues(answer.values)
+            : view.type === "checklist" &&
+              answer.type === "checklist" &&
+              answer.checkedIds.every((id) => view.items.some((opt) => opt.id === id));
+      if (!valid) return yield* reject("Answer does not match this card's options.");
+    }
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...item,
+        result: command.result,
+        status: command.result.status === "submitted" ? "completed" : "cancelled",
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+  });
+
   const dispatchSecretRequestRecord = Effect.fn("orchestrationV2.dispatch.secretRequestRecord")(
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "secret_request.record" }>,
@@ -16915,7 +17074,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
       const parentTurnItem = parentTask.turnItems.find(
-        (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
+        (candidate): candidate is Extract<typeof candidate, { type: "subagent" }> =>
+          candidate.type === "subagent" && candidate.subagentId === task.id,
       );
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
@@ -18082,6 +18242,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.created.record":
         yield* dispatchCreatedThreadRecord(command, events);
         break;
+      case "ui_request.edit-draft":
+      case "ui_request.open":
+      case "ui_request.answer":
+        yield* dispatchUiRequest(command, events);
+        break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
         break;
@@ -18223,6 +18388,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           planned.events.length > 0 ||
           // A pending restart may already have a stop marker from another command.
           pendingRestartStop !== undefined ||
+          command.type === "ui_request.open" ||
+          command.type === "ui_request.answer" ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.

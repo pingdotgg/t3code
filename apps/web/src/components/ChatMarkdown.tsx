@@ -1,3 +1,4 @@
+import { PlanCardScope } from "./chat/planCardScope";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -255,6 +256,8 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+
+const PlanComparisonFence = React.lazy(() => import("./chat/PlanComparisonFence"));
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -1990,6 +1993,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       onRunShellCommand,
       previewMarkdownFences,
     } = use(ChatMarkdownRendererContext);
+    const cardScope = use(PlanCardScope);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
@@ -2019,6 +2023,21 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
+    if (cardScope && language === "t3-plan-v1" && node?.position?.start.offset !== undefined) {
+      const fallback = <pre {...props}>{children}</pre>;
+      return (
+        <RenderErrorBoundary resetKeys={[codeBlock.code]} fallback={fallback}>
+          <Suspense fallback={fallback}>
+            <PlanComparisonFence
+              occurrence={node.position.start.offset}
+              scope={cardScope}
+              code={codeBlock.code}
+              fallback={fallback}
+            />
+          </Suspense>
+        </RenderErrorBoundary>
+      );
+    }
     if (language === "mermaid") {
       return (
         <MarkdownMermaidCodeBlock

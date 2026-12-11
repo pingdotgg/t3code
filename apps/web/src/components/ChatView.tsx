@@ -1,3 +1,4 @@
+import type { PlanCardSubmission } from "./chat/planCardScope";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -101,7 +102,8 @@ import {
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
-  type MessageId,
+  MessageId,
+  CommandId,
   type ModelSelection,
   type PreviewAnnotationPayload,
   ProviderInstanceId,
@@ -2242,15 +2244,25 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string) => {
-    if (!isServerThread || activeThreadId === null) {
+  const sendAppMessage = async (text: string, submission?: PlanCardSubmission) => {
+    if (
+      !isServerThread ||
+      activeThreadId === null ||
+      (submission && submission.threadId !== activeThreadId)
+    ) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
     const result = await startThreadTurn({
       environmentId,
       input: {
         threadId: activeThreadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        ...(submission ? { commandId: CommandId.make(submission.key) } : {}),
+        message: {
+          messageId: submission ? MessageId.make(submission.key) : newMessageId(),
+          role: "user",
+          text,
+          attachments: [],
+        },
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "queue",

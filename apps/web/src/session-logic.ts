@@ -267,6 +267,7 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "run_interrupt_result",
   "secret_request",
   "feedback_request",
+  "ui_request",
   "handoff_request",
   "link_request",
   "subagent",
@@ -278,6 +279,7 @@ const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"
   // Still answerable after a steer supersedes the attempt that asked.
   "secret_request",
   "feedback_request",
+  "ui_request",
   "handoff_request",
   "link_request",
 ]);

@@ -1,3 +1,5 @@
+import { ShowUiAnswerResult, ShowUiView, ShowUiResult } from "./showUi.ts";
+import { ShowUiDraftEdit, ShowUiDraftEditInput } from "./showUiDraft.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -2050,6 +2052,13 @@ export const OrchestrationV2SecretRequestField = Schema.Struct({
 });
 export type OrchestrationV2SecretRequestField = typeof OrchestrationV2SecretRequestField.Type;
 
+const OrchestrationV2UiRequestFields = {
+  type: Schema.Literal("ui_request"),
+  draftEdit: Schema.optional(ShowUiDraftEdit),
+  view: ShowUiView,
+  result: Schema.NullOr(ShowUiResult),
+};
+
 const OrchestrationV2SecretRequestFields = {
   type: Schema.Literal("secret_request"),
   label: TrimmedNonEmptyString,
@@ -2348,6 +2357,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2SecretRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemBaseFields,
+    ...OrchestrationV2UiRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3404,6 +3417,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2SecretRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemJsonBaseFields,
+    ...OrchestrationV2UiRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4499,6 +4516,27 @@ const OrchestrationV2InternalCommand = Schema.Union([
         }),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("ui_request.open"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    view: ShowUiView,
+  }),
+  Schema.Struct({
+    ...ShowUiDraftEditInput.fields,
+    type: Schema.Literal("ui_request.edit-draft"),
+    commandId: CommandId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("ui_request.answer"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    turnItemId: TurnItemId,
+    result: ShowUiAnswerResult,
   }),
   /**
    * Internal so no client can mark a request saved without the value being

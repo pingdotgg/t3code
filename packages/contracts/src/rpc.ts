@@ -501,6 +501,8 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import { ShowUiDraftEditInput } from "./showUiDraft.ts";
+import { ShowUiAnswerInput } from "./showUi.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -721,6 +723,8 @@ export const WS_METHODS = {
   goalWatchdogGet: "goalWatchdog.get",
   goalWatchdogSet: "goalWatchdog.set",
   goalWatchdogSubscribe: "goalWatchdog.subscribe",
+  uiEditDraft: "ui.editDraft",
+  uiAnswerRequest: "ui.answerRequest",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   threadTimerSubscribe: "threadTimer.subscribe",
@@ -2740,6 +2744,16 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsUiEditDraftRpc = Rpc.make(WS_METHODS.uiEditDraft, {
+  payload: ShowUiDraftEditInput,
+  error: Schema.Union([OrchestrationV2DispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsUiAnswerRequestRpc = Rpc.make(WS_METHODS.uiAnswerRequest, {
+  payload: ShowUiAnswerInput,
+  error: Schema.Union([OrchestrationV2DispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -2901,6 +2915,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsUiEditDraftRpc,
+  WsUiAnswerRequestRpc,
   WsSecretsAnswerRequestRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,

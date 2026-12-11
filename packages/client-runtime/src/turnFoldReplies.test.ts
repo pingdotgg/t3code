@@ -4,10 +4,20 @@ import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
   selectTurnFoldSteerAnswerIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
 
 describe("turnFoldReplies", () => {
+  it("does not treat a displayed card as a pause in full or compact history", () => {
+    expect(
+      turnItemFoldReplyEntry({ type: "ui_request", result: { status: "displayed" } }).kind,
+    ).toBe("work");
+    expect(turnItemFoldReplyEntry({ type: "ui_request", displayedUi: true }).kind).toBe("work");
+    expect(
+      turnItemFoldReplyEntry({ type: "ui_request", result: { status: "submitted" } }).kind,
+    ).toBe("interactive-pause");
+  });
   it("keeps the assistant context immediately before an answered question", () => {
     const entries: TurnFoldReplyEntry[] = [
       { kind: "assistant", id: "early", text: "Checking the codebase." },

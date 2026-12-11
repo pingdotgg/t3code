@@ -26,6 +26,9 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
+  showUiIsDisplay,
+  type ShowUiInput,
+  type ShowUiResult,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
   type OrchestratorMcpDeleteScheduledTaskResult,
@@ -87,6 +90,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -243,6 +248,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeleteScheduledTaskInput,
   ) => Effect.Effect<OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpFailure>;
+  readonly showUi: (
+    scope: McpInvocationScope,
+    input: ShowUiInput,
+  ) => Effect.Effect<ShowUiResult, OrchestratorMcpFailure>;
   /** Only status reaches the agent, never this value. */
   readonly requestSecret: (
     scope: McpInvocationScope,
@@ -1332,6 +1341,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return `Forked to thread ${item.targetThreadId}.`;
     case "thread_created":
       return `Created thread ${item.targetThreadId} with ${item.targetProviderInstanceId} (${item.targetModel}).`;
+    case "ui_request":
+      return jsonText({ view: item.view, result: item.result ?? "pending" });
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
     case "feedback_request":
@@ -1416,6 +1427,7 @@ function timelineItem(input: {
   };
 }
 
+const encodeCardKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
 /** The longest prefix length in [low, high] that `fits`, or `low - 1`. */
@@ -1491,6 +1503,8 @@ function timelineItemsWithinBudget(
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const uiWaits = yield* FiberMap.make<TurnItemId, ShowUiResult, OrchestratorMcpFailure>();
+  const startUiWait = yield* FiberMap.runtime(uiWaits)();
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -2813,6 +2827,102 @@ const make = Effect.gen(function* () {
         return { scheduledTaskId: existing.id, deleted: true };
       },
     ),
+    showUi: Effect.fn("OrchestratorMcpService.showUi")(function* (scope, input) {
+      const { scope: caller, parent } = yield* loadThreadCaller(scope, "show_ui");
+      const run = ThreadManagementService.latestActiveRun(parent);
+      if (
+        !run ||
+        run.rootNodeId === null ||
+        run.providerInstanceId !== caller.thread.providerInstanceId
+      )
+        return yield* failure(
+          "parent_not_active",
+          "An interactive card needs an active run owned by this provider session.",
+        );
+      const threadId = caller.thread.threadId;
+      const nodeId = run.rootNodeId;
+      const key = encodeCardKey([run.id, nodeId, scope.requestNamespace, input.clientRequestId]);
+      const turnItemId = TurnItemId.make(`turn-item:ui:${stablePart(threadId)}:${stablePart(key)}`);
+      const open = threadManagement
+        .dispatch({
+          type: "ui_request.open",
+          commandId: CommandId.make(yield* random.uuidV4()),
+          threadId,
+          runId: run.id,
+          nodeId,
+          turnItemId,
+          view: input.view,
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (showUiIsDisplay(input.view)) {
+        yield* open;
+        return { status: "displayed" as const };
+      }
+      const cancel = threadManagement.dispatch({
+        type: "ui_request.answer",
+        commandId: stableCommandId({ scope, requestKey: key, operation: "ui-cancel" }),
+        threadId,
+        turnItemId,
+        result: { status: "cancelled" },
+      });
+      const read = threadManagement
+        .getTurnItem({ threadId, itemId: turnItemId })
+        .pipe(Effect.map(({ item }) => (item?.type === "ui_request" ? item.result : null)));
+      // Replay from before opening to cover a client answering before the subscription is installed.
+      const afterSequence = yield* threadManagement
+        .getThreadEventSequence(threadId)
+        .pipe(Effect.mapError(threadManagementFailure));
+      const waitForResult = Effect.gen(function* () {
+        const initial = yield* read;
+        if (initial !== null) return initial;
+        const next = yield* Stream.mergeAll(
+          (["turn-item.updated", "run.updated", "thread.deleted"] as const).map((eventType) =>
+            threadManagement.streamStoredEventsFrom({ threadId, eventType, afterSequence }),
+          ),
+          { concurrency: "unbounded" },
+        ).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.deleted" ||
+              (event.type === "turn-item.updated" &&
+                event.payload.id === turnItemId &&
+                event.payload.type === "ui_request" &&
+                event.payload.result !== null) ||
+              (event.type === "turn-item.updated" &&
+                event.payload.type === "run_interrupt_request" &&
+                event.payload.runId === run.id) ||
+              (event.type === "run.updated" &&
+                event.payload.id === run.id &&
+                (event.payload.rootNodeId !== nodeId ||
+                  ThreadManagementService.isTerminalRunStatus(event.payload.status))),
+          ),
+          Stream.runHead,
+        );
+        if (Option.isSome(next) && next.value.event.type === "turn-item.updated") {
+          const answered = yield* read;
+          if (answered !== null) return answered;
+        }
+        // An answer racing termination owns the result if it committed first.
+        const closed = yield* cancel.pipe(Effect.result);
+        const result = yield* read;
+        if (result !== null) return result;
+        if (closed._tag === "Failure") return yield* closed.failure;
+        return yield* failure(
+          "orchestration_error",
+          "The interactive request ended without a recorded result.",
+        );
+      }).pipe(Effect.mapError(threadManagementFailure));
+      // The run owns the wait. Disconnecting an MCP transport only detaches that caller.
+      const waiter = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* open;
+          return Option.getOrElse(FiberMap.getUnsafe(uiWaits, turnItemId), () =>
+            startUiWait(turnItemId, waitForResult),
+          );
+        }),
+      );
+      return yield* Fiber.join(waiter);
+    }),
     requestSecret: Effect.fn("OrchestratorMcpService.requestSecret")(function* (scope, input) {
       const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "request_secret");
       const threadId = threadScope.thread.threadId;
