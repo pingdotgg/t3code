@@ -192,8 +192,14 @@ function separateRubyReadings(ruby: XmlNode) {
   const isFallback = (part: XmlNode | string | undefined) =>
     typeof part !== "string" && part?.name === "rp";
   for (const [index, part] of parts.entries()) {
-    if (typeof part === "string" || part.name !== "rt" || !part.hasText) continue;
-    if (isFallback(parts[index - 1]) || isFallback(parts[index + 1])) continue;
+    if (typeof part === "string" || (part.name !== "rt" && part.name !== "rtc") || !part.hasText)
+      continue;
+    const rtc = part.name === "rtc";
+    if (rtc && part.children.some(isFallback)) continue;
+    const before = isFallback(parts[index - 1]);
+    const after = isFallback(parts[index + 1]);
+    // A lone <rp> beside an <rtc> closes or opens the <rt> brackets next to it.
+    if (rtc ? before && after : before || after) continue;
     part.children.unshift("(");
     part.children.push(")");
   }

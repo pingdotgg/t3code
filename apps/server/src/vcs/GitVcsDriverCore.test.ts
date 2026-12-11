@@ -4511,6 +4511,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           [status.workingTree.insertions, status.workingTree.deletions, status.branchChanges],
           [0, 0, { baseRef: null, insertions: 0, deletions: 0 }],
         );
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.notInclude(context?.stagedPatch, "%PDF-1.4");
+        assert.include(context?.stagedPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
+        yield* git(cwd, ["commit", "-m", "add pdf"]);
+        const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+        assert.notInclude(range.diffPatch, "%PDF-1.4");
+        assert.include(range.diffPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
       }),
     );
 
