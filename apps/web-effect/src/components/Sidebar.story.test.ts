@@ -687,6 +687,18 @@ describe("Sidebar", () => {
     assert.isNull(s.model.menu);
   });
 
+  it("pops a thread out into its own window, and returns it, while pop-outs are on", () => {
+    const s = story();
+    s.props((props) => ({ ...props, threadPopouts: { poppedOut: [] } }))
+      .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "popout" }))
+      .emitted(SidebarEvents.RequestedThreadPopout({ thread: first!.ref, open: true }));
+    s.props((props) => ({ ...props, threadPopouts: { poppedOut: [threadKey(first!.ref)] } }))
+      .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "popout" }))
+      .emitted(SidebarEvents.RequestedThreadPopout({ thread: first!.ref, open: false }));
+  });
+
   it("adds a thread to a group named in the dialog, and takes it out again, as apps/web (#51000)", () => {
     const s = story().loaded(
       "configs",
