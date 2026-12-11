@@ -3634,7 +3634,6 @@
   "2623428ac6566efa": [["count"], "h"],
   "0494da6b334ce1dc": [["count"], "d"],
   "99176868269d7231": "Mais",
-  "d45dc451f6f567a2": "Organizar",
   "768276567a03861e": "Concluir",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fixar",
@@ -8525,6 +8524,7 @@
   "2015dc02d7941a79": "Captura de tela indisponível",
   "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
   "235efc13ab0959f1": ["Abrir ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Imagem anexada, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
   "37f1cbba3275d771": "Esta instalação usa a arquitetura correta.",
@@ -23360,5 +23360,7 @@
         "other": [["shown"], " threads com pull request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }
