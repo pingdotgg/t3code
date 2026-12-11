@@ -2592,7 +2592,7 @@ function ProductAnalyticsRow() {
     )
     .find((message) => message !== undefined);
   const envVar = connectedEnvironments
-    .map((environment) => environment.serverConfig?.observability.telemetryDisabledByEnv)
+    .map((environment) => environment.serverConfig?.observability?.telemetryDisabledByEnv)
     .find((variable) => variable !== undefined);
   const lockedOff =
     policyOff ??

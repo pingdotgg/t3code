@@ -661,7 +661,7 @@ export function ServerSettingsScreen() {
     .map((target) => target.environment.serverConfig.managedPolicy)
     .find((policy) => policy?.limits?.telemetry === false);
   const telemetryEnvVar = targets
-    .map((target) => target.environment.serverConfig.observability.telemetryDisabledByEnv)
+    .map((target) => target.environment.serverConfig.observability?.telemetryDisabledByEnv)
     .find((variable) => variable !== undefined);
   const telemetryLockedOff =
     telemetryPolicy !== undefined
