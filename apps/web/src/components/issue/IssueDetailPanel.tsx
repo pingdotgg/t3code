@@ -58,6 +58,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
@@ -366,7 +367,9 @@ function LinkedPullRequestRow({
   const body = (
     <>
       <PullRequestStateGlyph state={link.state} isDraft={link.isDraft} />
-      <span className="min-w-0 flex-1 truncate text-sm">{link.title}</span>
+      <span className="min-w-0 flex-1 truncate text-sm" dir={textDirection(link.title)}>
+        {link.title}
+      </span>
       <PullRequestMetaLine className="shrink-0 text-xs text-muted-foreground">
         {link.closesIssue ? (
           <span>
