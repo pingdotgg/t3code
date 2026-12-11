@@ -13,7 +13,7 @@ import {
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
+import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
@@ -968,7 +968,14 @@ export const make = Effect.gen(function* () {
             : item.type === "dynamic_tool"
               ? changeRequestsMergedByTool(item.toolName, item.input)
               : undefined;
-        if (closes === undefined) return Effect.void;
+        if (closes === undefined) {
+          // An update can reveal `auto` after an earlier one, without the input, counted it.
+          const commands = agentEnds.get(event.threadId);
+          if (commands?.delete(item.id) === true && commands.size === 0) {
+            agentEnds.delete(event.threadId);
+          }
+          return Effect.void;
+        }
         const commands = agentEnds.get(event.threadId) ?? new Map();
         agentEnds.set(event.threadId, commands);
         commands.set(item.id, closes);
@@ -983,7 +990,9 @@ export const make = Effect.gen(function* () {
         // Some providers report a command that failed as completed.
         return Effect.andThen(
           item.status === "completed" &&
-            (item.type !== "command_execution" || !commandIndicatesFailure(item))
+            !(item.type === "command_execution"
+              ? commandIndicatesFailure(item)
+              : compactDynamicToolOutput(item.output, item.toolName)?.isError === true)
             ? Effect.void
             : done,
           FiberMap.run(

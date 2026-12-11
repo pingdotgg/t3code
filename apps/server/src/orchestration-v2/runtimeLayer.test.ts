@@ -5032,6 +5032,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       tool: true,
       wakes: ["#20: closed, stopped watching"],
     },
+    // A tool call that failed merged nothing, though some providers report it as completed.
+    {
+      name: "failed-tool",
+      status: "completed",
+      tool: true,
+      output: { isError: true, content: [{ type: "text", text: "PR #19 is already merged." }] },
+      wakes: ["#19: merged, stopped watching", "#20: closed, stopped watching"],
+    },
     // A merge command that failed ended nothing itself.
     {
       name: "failed",
@@ -5166,6 +5174,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     type: "dynamic_tool" as const,
                     toolName: "mcp__t3-code__pull_request_merge",
                     input: { number: 19, expectedHeadSha: "abc1234" },
+                    ...("output" in row && status !== "running" ? { output: row.output } : {}),
                   }
                 : { type: "command_execution" as const, input: "gh pr merge 19 --squash" }),
             },
