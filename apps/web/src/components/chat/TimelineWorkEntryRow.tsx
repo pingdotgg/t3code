@@ -1,5 +1,6 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { AssistantCitationEmbed } from "./AssistantCitationChip";
 import {
   getQuestionAnswerPreview,
   getQuestionAnswerText,
@@ -977,21 +978,26 @@ function QuestionAnswerHistory({
 }
 
 function QuestionAnswerBody({ text }: { readonly text: string }) {
+  const citations = collectAssistantCitations(text);
   const parts: ReactNode[] = [];
   let cursor = 0;
-  for (const { citation, start, end } of collectAssistantCitations(text)) {
+  for (const { citation, start, end } of citations) {
+    const before = text.slice(cursor, start).trim();
     parts.push(
-      text.slice(cursor, start).trim(),
-      <span key={start} className="my-1 block border-s-2 border-border ps-2 italic">
-        {citation.text.trim()}
-      </span>,
-      citation.comment?.trim(),
+      before,
+      <AssistantCitationEmbed
+        key={start}
+        citation={citation}
+        leading={cursor === 0 && !before}
+        trailing={!text.slice(end).trim()}
+      />,
     );
     cursor = end;
   }
+  parts.push(text.slice(cursor).trim());
   return (
     <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
-      {cursor === 0 ? text : [...parts, text.slice(cursor).trim()]}
+      {citations.length === 0 ? text : parts}
     </p>
   );
 }
