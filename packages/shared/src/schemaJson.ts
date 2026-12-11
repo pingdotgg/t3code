@@ -91,14 +91,12 @@ export function extractJsonObject(raw: string): string {
     return trimmed;
   }
 
+  // Try every brace in order: a brace quoted in prose (`Use the "{" placeholder`) shifts the
+  // string state, so its scan may never balance or may balance on a brace inside the object.
   let firstObject: string | undefined;
-  let start = firstStart;
-  while (start >= 0) {
+  for (let start = firstStart; start >= 0; start = trimmed.indexOf("{", start + 1)) {
     const end = balancedObjectEnd(trimmed, start);
     if (end < 0) {
-      // A brace quoted in prose (`Use the "{" placeholder`) pairs its closing quote with the
-      // object's quotes and never balances, so retry from the next brace.
-      start = trimmed.indexOf("{", start + 1);
       continue;
     }
     const candidate = trimmed.slice(start, end + 1);
@@ -106,7 +104,6 @@ export function extractJsonObject(raw: string): string {
       return candidate;
     }
     firstObject ??= candidate;
-    start = trimmed.indexOf("{", end + 1);
   }
 
   return firstObject ?? trimmed.slice(firstStart);
