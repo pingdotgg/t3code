@@ -166,6 +166,14 @@ function typeText(editor: Editor, from: number, to: number, text: string) {
   }
 }
 
+function skillChipCount(editor: Editor) {
+  let count = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "composer-skill") count += 1;
+  });
+  return count;
+}
+
 function textWithMark(editor: Editor, name: string) {
   const text: string[] = [];
   editor.state.doc.descendants((node) => {
@@ -364,11 +372,27 @@ it.each([
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
-  let chips = 0;
-  editor.state.doc.descendants((node) => {
-    if (node.type.name === "composer-skill") chips += 1;
-  });
-  expect(chips).toBe(chipCount);
+  expect(skillChipCount(editor)).toBe(chipCount);
+});
+
+it.each([
+  ["$babysit check", "$babysit check", 1],
+  ["/babysit check", "$babysit check", 1],
+  ["run /babysit.", "run $babysit.", 1],
+  ["/babysit", "/babysit", 0],
+  ["/babysitter ", "/babysitter ", 0],
+  ["src/babysit ", "src/babysit ", 0],
+])("types %j as %j with %i skill chip", async (typed, expected, chipCount) => {
+  await using screen = await mountEditor("", true, [babysit]);
+  const { editor } = screen;
+  for (const character of typed) {
+    await act(async () => {
+      const { from, to } = editor.state.selection;
+      typeText(editor, from, to, character);
+    });
+  }
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  expect(skillChipCount(editor)).toBe(chipCount);
 });
 
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time

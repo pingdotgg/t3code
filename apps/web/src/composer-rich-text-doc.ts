@@ -1918,16 +1918,8 @@ export function skillChipReplacements(
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
-    // Only text needs converting; an existing chip is a token run.
-    const run = map.runs.find(
-      (candidate) =>
-        candidate.kind === "text" &&
-        candidate.nodeName !== "codeBlock" &&
-        start >= candidate.mdStart + candidate.openLen &&
-        end <= candidate.mdStart + candidate.openLen + candidate.docLen,
-    );
-    if (!run) continue;
-    const from = run.pmPos + (start - run.mdStart - run.openLen);
+    const from = textPosAt(map, start, end);
+    if (from === null) continue;
     replacements.push({
       from,
       to: from + segment.source.length,
@@ -1935,6 +1927,46 @@ export function skillChipReplacements(
     });
   }
   return replacements.sort((left, right) => right.from - left.from);
+}
+
+// Only text needs converting; an existing chip is a token run.
+function textPosAt(map: RichDocMap, start: number, end: number): number | null {
+  const run = map.runs.find(
+    (candidate) =>
+      candidate.kind === "text" &&
+      candidate.nodeName !== "codeBlock" &&
+      start >= candidate.mdStart + candidate.openLen &&
+      end <= candidate.mdStart + candidate.openLen + candidate.docLen,
+  );
+  return run ? run.pmPos + (start - run.mdStart - run.openLen) : null;
+}
+
+/** Typed `$name` and `/name` of known skills, once whitespace or punctuation completes the name. */
+export function typedSkillChipReplacements(
+  doc: ProseMirrorNode,
+  skillLabelFor: (name: string) => SkillMeta | null,
+): SkillChipReplacement[] {
+  const map = serializeEditorDoc(doc);
+  const chips = { skill: skillLabelFor, model: NO_MODELS };
+  const slash = slashSkillMatches(map.value, (name) => skillLabelFor(name) !== null).flatMap(
+    ({ start, end, name }) => {
+      const from = end < map.value.length ? textPosAt(map, start, end) : null;
+      const atom = atomJsonForSegment({ type: "skill", name, source: `/${name}` }, chips);
+      if (from === null || !atom) return [];
+      const node = doc.type.schema.nodes[atom.type]!.create(
+        atom.attrs,
+        null,
+        doc.nodeAt(from)?.marks,
+      );
+      return [{ from, to: from + end - start, node }];
+    },
+  );
+  return [
+    ...skillChipReplacements(doc, skillLabelFor).filter(
+      ({ node }) => node.type.name === "composer-skill",
+    ),
+    ...slash,
+  ].sort((left, right) => right.from - left.from);
 }
 
 // Run ends belong to the next run, except code ends must stay inside their closing fence.

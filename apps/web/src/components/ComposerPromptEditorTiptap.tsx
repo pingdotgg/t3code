@@ -108,6 +108,7 @@ import {
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
+  typedSkillChipReplacements,
   type IsKnownModel,
   type RichDocMap,
   type RichRun,
@@ -963,6 +964,42 @@ const ComposerChipSelectionExtension = Extension.create({
   },
 });
 
+/** Chips a typed or dictated `$name` or `/name` of a known skill once the name is complete. */
+const ComposerTypedSkillChipsExtension = Extension.create<{
+  skillLabelFor: (name: string) => SkillMeta | null;
+}>({
+  name: "composer-typed-skill-chips",
+  addOptions: () => ({ skillLabelFor: () => null }),
+  addProseMirrorPlugins() {
+    const { editor, options } = this;
+    return [
+      new Plugin({
+        appendTransaction(transactions, _previous, state) {
+          if (
+            editor.view.composing ||
+            !transactions.some(
+              (transaction) =>
+                transaction.docChanged &&
+                !isHistoryTransaction(transaction) &&
+                // The flush that commits a composition runs after `composing` clears.
+                transaction.getMeta("composition") == null &&
+                transaction.getMeta("addToHistory") !== false,
+            )
+          ) {
+            return null;
+          }
+          const replacements = typedSkillChipReplacements(state.doc, options.skillLabelFor);
+          if (replacements.length === 0) return null;
+          // Appending keeps the chip in the keystroke's undo step and keeps its selection.
+          const transaction = state.tr;
+          for (const { from, to, node } of replacements) transaction.replaceWith(from, to, node);
+          return transaction;
+        },
+      }),
+    ];
+  },
+});
+
 function chipSelectionDecorations({ doc, selection }: EditorState): DecorationSet {
   if (selection.empty) return DecorationSet.empty;
   const decorations: Decoration[] = [];
@@ -1572,7 +1609,10 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: [
+        ...(richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS),
+        ...(literalText ? [] : [ComposerTypedSkillChipsExtension.configure({ skillLabelFor })]),
+      ],
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
