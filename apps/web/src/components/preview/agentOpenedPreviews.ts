@@ -59,6 +59,7 @@ export function revealServerTabs(
     );
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
+      setActivePreviewTab(threadRef, session.tabId);
       dockFloatingPreviewInPanel(threadRef);
     } else if (!surface || !panel?.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
@@ -103,8 +104,15 @@ export function followPreviewSessions(
     ),
     openerTabIds,
   );
-  const panelOpenerTabId = panelTabId ? openerTabIds.get(panelTabId) : undefined;
-  if (panelOpenerTabId) setActivePreviewTab(threadRef, panelOpenerTabId);
+  if (panelTabId && !state.sessions[panelTabId]) {
+    // The preview store picks its own fallback tab, which can differ from the panel's.
+    const next = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    );
+    if (next?.kind === "preview" && next.resourceId)
+      setActivePreviewTab(threadRef, next.resourceId);
+  }
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
   const moving = source?.kind === "browser" && !state.sessions[source.tabId];
