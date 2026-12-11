@@ -922,7 +922,11 @@ const make = Effect.gen(function* () {
 
   const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
     // The token is the one whose account the caller checked, so the link acts as that account.
-    function* (localOrigin: string, token: CliTokenManager.PersistedToken) {
+    function* (
+      localOrigin: string,
+      token: CliTokenManager.PersistedToken,
+      expectedLinkedAt: string | undefined,
+    ) {
       const parsedOrigin = yield* Effect.try({
         try: () => parseManagedEndpointLocalOrigin(localOrigin),
         catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
@@ -954,6 +958,7 @@ const make = Effect.gen(function* () {
           notificationsEnabled: true,
           liveActivitiesEnabled: true,
           managedTunnelsEnabled,
+          ...(expectedLinkedAt === undefined ? {} : { expectedLinkedAt }),
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
@@ -1038,7 +1043,9 @@ const make = Effect.gen(function* () {
         if (Option.isNone(token)) return yield* new CloudLinkAuthorizationMissingError({});
         // Without its own account confirming the link, a relink could move this host to another one.
         if (stored === "unconfirmed") return yield* new CloudLinkAccountMismatchError({});
-        return yield* reconcileDesiredCloudLinkWith(localOrigin, token.value);
+        // A listed link is refreshed only while it is that link; with none stored, it links anew.
+        const expectedLinkedAt = typeof stored === "object" ? stored.linkedAt : undefined;
+        return yield* reconcileDesiredCloudLinkWith(localOrigin, token.value, expectedLinkedAt);
       }),
     );
   });

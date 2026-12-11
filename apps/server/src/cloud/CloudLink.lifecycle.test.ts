@@ -828,11 +828,19 @@ describe("releaseManagedTunnelOnShutdown", () => {
           expect(linkPosts()).toEqual([]);
           expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
           break;
-        case "relinked":
+        case "relinked": {
           expect(linkPosts()).toHaveLength(1);
+          // Startup renews only the link the account listed; linking anew names none.
+          const body = linkPosts()[0]!.body;
+          const sent =
+            body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : {};
+          expect(sent.expectedLinkedAt).toBe(
+            listings.at(-1) === "listed" ? "2026-01-01T00:00:00.000Z" : undefined,
+          );
           expect(text(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe("fresh-credential");
           expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
           break;
+        }
       }
     }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests, respond }));
   });

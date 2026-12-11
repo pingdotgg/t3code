@@ -65,7 +65,8 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
 /**
  * Asks the CLI sign-in's account about the stored link, never through the environment credential
  * the relay briefly caches. The account comes from a relay-signed challenge: tokens may be opaque.
- * `removed` marks the link revoked; `unconfirmed` (no sign-in, other account) proves nothing.
+ * A listed link returns its `linkedAt`; `removed` marks the link revoked; `unconfirmed` (no
+ * sign-in, other account) proves nothing.
  */
 export const checkStoredCloudLink = Effect.fn("cloud.cli_state.check_stored_link")(
   function* (input: {
@@ -114,9 +115,10 @@ export const checkStoredCloudLink = Effect.fn("cloud.cli_state.check_stored_link
       HttpClientRequest.get(`${input.relayUrl}/v1/environments`),
       RelayListEnvironmentsResponse,
     );
-    if (environments.some((listed) => listed.environmentId === input.environmentId)) {
-      return "listed" as const;
-    }
+    const listed = environments.find(
+      (environment) => environment.environmentId === input.environmentId,
+    );
+    if (listed !== undefined) return { linkedAt: listed.linkedAt };
     yield* secrets.set(CLOUD_LINK_REVOKED, new TextEncoder().encode("true"));
     return "removed" as const;
   },

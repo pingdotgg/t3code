@@ -345,6 +345,12 @@ export const RelayEnvironmentLinkRequest = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
+  expectedLinkedAt: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "The active link an automatic refresh saw. The relay refuses the refresh when that link is gone.",
+    }),
+  ),
 }).annotate({ description: "Links an authenticated cloud user to a T3 environment." });
 export type RelayEnvironmentLinkRequest = typeof RelayEnvironmentLinkRequest.Type;
 
