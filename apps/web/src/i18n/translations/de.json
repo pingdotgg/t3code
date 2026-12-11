@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Erlaubte Tools",
+  "5f1db3e8630da7a9": "Erlaubte Tools",
+  "f2a98e3f21905754": "Alle Tools",
+  "61e53ea6ef00cec3": "Nur ausgewählte Tools",
+  "7cda5136d4ccc024": "Tool-Namen, einer pro Zeile",
+  "bfc91bbb2625b038": "Nur exakte Namen sind erlaubt. Neue Tools sind gesperrt. Das MCP-Gateway und eine Anmeldung über T3 Code sind erforderlich.",
   "9e5f3d3698e3268a": "Feedback konnte nicht gespeichert werden",
   "5fc8a6bfc1c0552b": "Gespeicherte Elemente",
   "3d7bbc303ccd2dd1": "Weitere Aktionen",

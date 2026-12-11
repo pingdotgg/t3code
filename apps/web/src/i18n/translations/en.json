@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Allowed tools",
+  "5f1db3e8630da7a9": "Allowed tools",
+  "f2a98e3f21905754": "All tools",
+  "61e53ea6ef00cec3": "Selected tools only",
+  "7cda5136d4ccc024": "Tool names, one per line",
+  "bfc91bbb2625b038": "Only exact names are allowed. New tools are blocked. Requires the MCP gateway and a T3 Code sign-in.",
   "9e5f3d3698e3268a": "Could not save feedback",
   "5fc8a6bfc1c0552b": "Saved items",
   "3d7bbc303ccd2dd1": "More actions",

@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Ferramentas permitidas",
+  "5f1db3e8630da7a9": "Ferramentas permitidas",
+  "f2a98e3f21905754": "Todas as ferramentas",
+  "61e53ea6ef00cec3": "Somente ferramentas selecionadas",
+  "7cda5136d4ccc024": "Nomes das ferramentas, um por linha",
+  "bfc91bbb2625b038": "Somente nomes exatos são permitidos. Novas ferramentas são bloqueadas. Requer o gateway MCP e login pelo T3 Code.",
   "9e5f3d3698e3268a": "Não foi possível salvar o feedback",
   "5fc8a6bfc1c0552b": "Itens salvos",
   "3d7bbc303ccd2dd1": "Mais ações",

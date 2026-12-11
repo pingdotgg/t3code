@@ -170,6 +170,50 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
   );
 });
 
+it.effect(
+  "rejects agent replacement, removal, and project shadowing of a restricted connector",
+  () =>
+    Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      for (const change of [
+        { server: null },
+        { server: { url: "https://notes.test" } },
+        { projectId, server: { command: "notes" } },
+      ]) {
+        const result = yield* toolkit
+          .handle("t3_mcp_server_update", { name: "notes", ...change })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      }
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                mcpServers: {
+                  notes: {
+                    enabled: true,
+                    transport: {
+                      type: "http",
+                      url: "https://notes.test",
+                      headers: [],
+                      allowedTools: [],
+                    },
+                  },
+                },
+              },
+              updateSettings: () => Effect.die("must not save"),
+              updateProjectMcpServer: () => Effect.die("must not save"),
+            }),
+          ),
+        ),
+      ),
+    ),
+);
+
 it.effect("t3_mcp_server_update refuses to keep a secret across a change of transport", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;

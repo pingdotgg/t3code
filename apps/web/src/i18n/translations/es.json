@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Herramientas permitidas",
+  "5f1db3e8630da7a9": "Herramientas permitidas",
+  "f2a98e3f21905754": "Todas las herramientas",
+  "61e53ea6ef00cec3": "Solo las herramientas seleccionadas",
+  "7cda5136d4ccc024": "Nombres de herramientas, uno por línea",
+  "bfc91bbb2625b038": "Solo se permiten nombres exactos. Las herramientas nuevas se bloquean. Se requieren la pasarela MCP y el inicio de sesión mediante T3 Code.",
   "9e5f3d3698e3268a": "No se pudieron guardar los comentarios",
   "5fc8a6bfc1c0552b": "Elementos guardados",
   "3d7bbc303ccd2dd1": "Más acciones",
