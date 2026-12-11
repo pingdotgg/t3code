@@ -77,25 +77,66 @@ struct GitCommitDraft {
     }
 }
 
-// The sheet gets shorter when Duo unfolds. Keep the action outside the scrolling files.
-private final class GitCommitReview: SettingsList {
-    var approved = false
-    var button = UIBarButtonItem() {
-        didSet { toolbarItems = [.flexibleSpace(), button, .flexibleSpace()] }
+private final class GitCommitReview: UIViewController {
+    final class List: SettingsList {
+        var approved = false
+
+        override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+            (cell.accessoryView as? UISwitch)?.isOn = approved
+        }
+
+        override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+            sections[section].footer == nil ? .leastNormalMagnitude : UITableView.automaticDimension
+        }
+
+        override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+            guard let text = sections[section].footer else { return nil }
+            let footer = UITableViewHeaderFooterView(reuseIdentifier: nil)
+            var content = UIListContentConfiguration.footer()
+            content.text = text
+            content.textProperties.numberOfLines = 0
+            footer.contentConfiguration = content
+            return footer
+        }
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(false, animated: animated)
+    let list = List(style: .plain)
+    let button = UIButton(configuration: .filled())
+    private var performAction: (() -> Void)?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        navigationItem.largeTitleDisplayMode = .never
+        addChild(list)
+        view.addSubview(list.view)
+        list.tableView.sectionHeaderTopPadding = 0
+        list.view.translatesAutoresizingMaskIntoConstraints = false
+        list.didMove(toParent: self)
+        // The floating toolbar can cover the replacement switch when Duo unfolds.
+        button.configuration?.buttonSize = .large
+        button.configuration?.titleLineBreakMode = .byWordWrapping
+        button.accessibilityIdentifier = "git.review.action"
+        button.addAction(UIAction { [weak self] _ in self?.performAction?() }, for: .primaryActionTriggered)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(button)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            list.view.topAnchor.constraint(equalTo: safe.topAnchor),
+            list.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            list.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            list.view.bottomAnchor.constraint(equalTo: button.topAnchor, constant: -8),
+            button.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            button.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            button.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
-    }
-
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        (cell.accessoryView as? UISwitch)?.isOn = approved
+    func setAction(_ title: String, enabled: Bool = false, perform: (() -> Void)? = nil) {
+        button.configuration?.title = title
+        button.isEnabled = enabled
+        performAction = perform
     }
 }
 
@@ -300,7 +341,7 @@ final class GitCommitViewController: UITableViewController {
         message.resignFirstResponder()
         let draft = self.draft
         guard !busy, !draft.files.isEmpty, let nav = navigationController, nav.topViewController === self else { return }
-        let page = GitCommitReview(style: .insetGrouped)
+        let page = GitCommitReview()
         review = page
         page.title = String(localized: "Review changes")
         page.navigationItem.backButtonDisplayMode = .minimal
@@ -310,7 +351,7 @@ final class GitCommitViewController: UITableViewController {
 
     private func showReview(_ page: GitCommitReview, in nav: UINavigationController) {
         let draft = self.draft
-        page.approved = false
+        page.list.approved = false
         page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Cancel"), primaryAction: UIAction {
             [weak nav] _ in nav?.popViewController(animated: true)
         })
@@ -327,16 +368,15 @@ final class GitCommitViewController: UITableViewController {
         if needsReview {
             page.navigationItem.leftBarButtonItem?.isEnabled = !busy
             let retry = busy ? String(localized: "Reading repository…") : String(localized: "Review updated files")
-            page.button = UIBarButtonItem(primaryAction: UIAction(title: retry) { [weak self] _ in self?.reloadSelection() })
-            page.button.isEnabled = !busy
-            page.sections = [
+            page.setAction(retry, enabled: !busy) { [weak self] in self?.reloadSelection() }
+            page.list.sections = [
                 .init(nil, [
                     .init(String(localized: "Selected files changed"), detail: String(localized: "Nothing was committed. Your message and selection are saved."),
                           symbol: "exclamationmark.triangle", color: .systemOrange),
                 ]),
                 details,
             ]
-            page.tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+            page.list.tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
             return
         }
         func fileRow(_ file: GitCommitFile, _ kind: GitCommitFile.Patch) -> SettingsList.Row {
@@ -369,40 +409,38 @@ final class GitCommitViewController: UITableViewController {
             staged.append(.init(String(localized: "Replace staged changes"), accessory: .toggle(false) {
                 [weak self, weak page] value in
                 guard let self, let page, review === page, !busy, !needsReview else { return }
-                page.approved = value
+                page.list.approved = value
                 page.button.isEnabled = value
             }))
             sections.append(.init(String(localized: "Staged changes"), staged,
                 footer: String(localized: "Commit uses the working copies. To keep the staged changes, go back and deselect these files.")))
         }
-        page.button = UIBarButtonItem(primaryAction: UIAction(title: action.title) { [weak self, weak nav, weak page] _ in
+        page.setAction(action.title, enabled: separate.isEmpty) { [weak self, weak nav, weak page] in
             guard let self, !busy, !needsReview, let nav, let page, review === page,
-                  nav.topViewController === page, !nav.isBeingDismissed, separate.isEmpty || page.approved else { return }
+                  nav.topViewController === page, !nav.isBeingDismissed, separate.isEmpty || page.list.approved else { return }
             var confirmed = draft
-            confirmed.replaceStaged = page.approved
+            confirmed.replaceStaged = page.list.approved
             setBusy(true, on: page)
             page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Hide"), primaryAction: UIAction {
                 [weak nav] _ in nav?.dismiss(animated: true)
             })
             showProgress(String(localized: "Working…"))
             submit(confirmed, self)
-        })
-        page.button.isEnabled = separate.isEmpty
-        page.sections = sections
+        }
+        page.list.sections = sections
     }
 
     func showProgress(_ label: String) {
         guard busy, let review else { return }
-        review.button = UIBarButtonItem(title: label, style: .plain, target: nil, action: nil)
-        review.button.isEnabled = false
+        review.setAction(label)
     }
 
-    private func setBusy(_ value: Bool, on page: SettingsList) {
+    private func setBusy(_ value: Bool, on page: GitCommitReview) {
         busy = value
         navigationController?.interactivePopGestureRecognizer?.isEnabled = !value
         navigationItem.rightBarButtonItem?.isEnabled = !value && !included.isEmpty
         page.navigationItem.leftBarButtonItem?.isEnabled = !value
-        page.tableView.isUserInteractionEnabled = !value
+        page.list.tableView.isUserInteractionEnabled = !value
     }
 
     func selectionChanged() {
