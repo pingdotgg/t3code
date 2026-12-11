@@ -599,9 +599,7 @@ describe("Working shelf (beta)", () => {
         activeOrder: ["a1", "a2", "p1"],
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
-    });
 
-    it("resolves pinned and active drop targets when the Working shelf is at the top", () => {
       const topWorkingItems: readonly SidebarListItem[] = [
         marker("pinned-header"),
         row("p1", "pinned"),

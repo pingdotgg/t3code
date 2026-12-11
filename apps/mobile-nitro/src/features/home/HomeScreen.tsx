@@ -98,7 +98,12 @@ import {
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  loadPreferences,
+  preferencesAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
   threadShellSyncAtom,
@@ -1095,8 +1100,10 @@ function ChatsContent() {
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
   const toggleWorkingShelfPosition = useCallback(() => {
-    const current = readPreferences().workingShelfPosition;
-    void savePreferences({ workingShelfPosition: current === "top" ? "bottom" : "top" });
+    void loadPreferences().then(() => {
+      const current = readPreferences().workingShelfPosition;
+      void savePreferences({ workingShelfPosition: current === "top" ? "bottom" : "top" });
+    });
   }, []);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
