@@ -259,6 +259,7 @@ export const make = (
     topLevel: string,
     paths: ReadonlyArray<string>,
     fingerprint: string,
+    head: string,
   ) {
     // The fingerprint starts with the capture's Git config.
     const ignoreCase = lastConfigValue(fingerprint, "core.ignorecase");
@@ -307,7 +308,7 @@ export const make = (
     const listed = yield* execute({
       operation,
       cwd: topLevel,
-      args: ["ls-tree", "-d", "--name-only", "-z", "HEAD", "--", ...folders],
+      args: ["ls-tree", "-d", "--name-only", "-z", head, "--", ...folders],
       env: { GIT_LITERAL_PATHSPECS: "1" },
       allowNonZeroExit: true,
       maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
@@ -423,7 +424,12 @@ export const make = (
         const candidatePaths = candidates.map((entry) => entry.path);
         const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
         if (dropped === undefined) return undefined;
-        const renamed = yield* respelled(input.topLevel, candidatePaths, input.fingerprint);
+        const renamed = yield* respelled(
+          input.topLevel,
+          candidatePaths,
+          input.fingerprint,
+          input.head,
+        );
         for (const entry of candidates) {
           if (dropped.has(entry.path) || renamed.has(entry.path)) {
             updates.push(`0 ${entry.oid}\t${entry.path}`);
@@ -577,7 +583,8 @@ export const make = (
       );
       if (restored.includes(true)) return false;
       if (added.length === 0) return true;
-      if ((yield* respelled(input.topLevel, added, meta.fingerprint)).size > 0) return false;
+      if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
+        return false;
       return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
     },
     Effect.orElseSucceed(() => false),
