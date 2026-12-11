@@ -129,6 +129,7 @@ function LinkedCommit<Msg>(
     .class("mt-2 min-w-0")
     .children(
       h.p
+        .attr("dir", textDirection(commit.messageHeadline))
         .class("text-sm font-medium leading-snug text-foreground text-pretty")
         .children(commit.messageHeadline),
       h.div
