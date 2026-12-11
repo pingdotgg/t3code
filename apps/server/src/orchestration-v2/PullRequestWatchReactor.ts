@@ -32,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -55,11 +56,6 @@ import {
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
 
-const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
-  typeof value === "object" && value !== null
-    ? (value as Readonly<Record<string, unknown>>)
-    : undefined;
-
 /**
  * The pull requests a `pull_request_merge` call merges, or undefined for any other tool or an
  * `auto` merge, which the host makes later. Some providers nest the arguments under `args`.
@@ -69,7 +65,11 @@ const changeRequestsMergedByTool = (
   input: unknown,
 ): ReadonlySet<number> | "any" | undefined => {
   if (resolveT3McpToolId(toolName) !== "pull_request_merge") return undefined;
-  const fields = fieldsOf(fieldsOf(input)?.args) ?? fieldsOf(input);
+  const fields = Predicate.isObject(input)
+    ? Predicate.isObject(input.args)
+      ? input.args
+      : input
+    : undefined;
   if (fields?.auto === true) return undefined;
   // A stack merge also merges the layers below the one it names.
   return typeof fields?.number === "number" && fields.stack !== true
