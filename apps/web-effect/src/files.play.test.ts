@@ -132,6 +132,19 @@ it.effect("a bare key on the empty panel opens its surface, as the launcher list
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("the + button's tooltip names its shortcut, as apps/web's (#53210)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.fire(HtmlLocator.role("button", { name: "Add panel surface" }), "focus", {
+      focusVisible: true,
+    });
+    yield* play
+      .expect(Locator.attr("data-slot", "tooltip-popup"))
+      .toHaveText(/^Add panel surface \((⌘|Ctrl\+)T\)$/);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("reviews branch and uncommitted diffs with test files hidden", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, panelProps);

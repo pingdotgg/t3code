@@ -62,7 +62,7 @@ import {
   SquareMenu,
 } from "lucide";
 
-import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip } from "../ui/index.ts";
+import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip, Tooltip } from "../ui/index.ts";
 import { TabStripScroller } from "../ui/TabStrip.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
@@ -2372,6 +2372,11 @@ export const DiffViewNoDeps = Html.component({
         : undefined;
     const actions = surfaceActions(m, availability, sideChatOffer);
 
+    // The panel is open whenever this button shows, so the label resolves the binding as open.
+    const addSurfaceShortcut = shortcutLabelForCommand("rightPanel.new", {
+      keybindings,
+      context: { rightPanelOpen: true, terminalFocus: false },
+    });
     const addMenu = Menu.Root(h, {
       props: {
         open: model.addMenuOpen,
@@ -2391,16 +2396,25 @@ export const DiffViewNoDeps = Html.component({
       }),
       view: (menu) =>
         h.div.class("contents").children(
-          Button(h, {
-            variant: "ghost-muted",
-            size: "icon-xs",
-            element: menu.trigger({ element: h.button }),
-          })
-            .attr("aria-label", m(msg("Add panel surface")))
-            .class("shrink-0")
-            .children(
-              LucideIcon(h, Plus, { size: 14 }).attr("class", "pointer-events-none size-3.5"),
-            ),
+          Tooltip.Trigger(h, {
+            key: "add-surface-tip",
+            label:
+              addSurfaceShortcut === null
+                ? m(msg("Add panel surface"))
+                : m(msg`Add panel surface (${{ shortcut: addSurfaceShortcut }})`),
+            side: "bottom",
+            disabled: model.addMenuOpen,
+            control: Button(h, {
+              variant: "ghost-muted",
+              size: "icon-xs",
+              element: menu.trigger({ element: h.button }),
+            })
+              .attr("aria-label", m(msg("Add panel surface")))
+              .class("shrink-0")
+              .children(
+                LucideIcon(h, Plus, { size: 14 }).attr("class", "pointer-events-none size-3.5"),
+              ),
+          }),
           Menu.Popup(h, menu).children(
             actions.map((action) => {
               const actionIcon = LucideIcon(h, action.icon, { size: 16 }).attr(
