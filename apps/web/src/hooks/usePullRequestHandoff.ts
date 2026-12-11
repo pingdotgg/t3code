@@ -33,7 +33,7 @@ export function pullRequestHandoffUrls(
   if (!answer) return [];
   return [...new Set(pullRequests.map(({ url }) => url))].filter((url) => {
     const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`${escaped}(?=$|[\\s)\\]}>?#.,;!])`).test(answer.text);
+    return new RegExp(`${escaped}(?=$|[\\s)\\]}>?#.,;!\`])`).test(answer.text);
   });
 }
 

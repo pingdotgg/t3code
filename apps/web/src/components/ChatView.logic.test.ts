@@ -82,7 +82,7 @@ describe("pull request handoffs", () => {
       runId,
       nodeId: null,
       role: "assistant" as const,
-      text: `Review [first](${url}) and [second](${nextUrl}).`,
+      text: `Review [first](${url}) and \`${nextUrl}\`.`,
       attachments: [],
       streaming: false,
       createdBy: "agent" as const,
