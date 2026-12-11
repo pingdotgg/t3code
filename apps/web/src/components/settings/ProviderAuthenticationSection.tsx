@@ -96,8 +96,9 @@ export function ProviderAuthenticationSection({
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const providerName = provider.displayName?.trim() || provider.driver;
+  // Another client's active flow exposes only its status message.
   const accountDescription = active
-    ? auth?.phase === "starting"
+    ? auth?.phase === "starting" || auth?.flowId === null
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
       : auth?.phase === "verifying"
         ? usesCredentials
@@ -256,11 +257,15 @@ export function ProviderAuthenticationSection({
   }
 
   function copyUserCode(code: string) {
+    const copyError = gt`Could not copy the sign-in code.`;
     void writeTextToClipboard(code, {
       target: "Sign-in code",
       unavailableMessage: msg("Clipboard API is unavailable while copying Sign-in code."),
       failureMessage: msg("Failed to copy Sign-in code to the clipboard."),
-    }).catch(() => setError(gt`Could not copy the sign-in code.`));
+    }).then(
+      () => setError((current) => (current === copyError ? null : current)),
+      () => setError(copyError),
+    );
   }
 
   function updateDraft(name: string, value: string) {
@@ -403,7 +408,10 @@ export function ProviderAuthenticationSection({
         </>
       ) : (
         <p role="status" className="text-sm text-muted-foreground">
-          {auth?.message ?? <T>Enter your credentials below.</T>}
+          <T>Enter your credentials below.</T>
+          {auth?.message && auth.message !== "Complete sign-in to continue." ? (
+            <span className="block text-xs [overflow-wrap:anywhere]">{auth.message}</span>
+          ) : null}
         </p>
       )}
       <ProviderAuthCredentialsForm
@@ -419,7 +427,7 @@ export function ProviderAuthenticationSection({
         <T>Enter this code in your browser to finish signing in.</T>
       </p>
       <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
-        <code className="select-all font-mono text-xl tracking-widest text-foreground">
+        <code className="min-w-0 select-all font-mono text-xl tracking-widest text-foreground [overflow-wrap:anywhere]">
           {interaction.userCode}
         </code>
         <Button
@@ -505,7 +513,7 @@ export function ProviderAuthenticationSection({
           {accountDescription}
         </p>
       </div>
-      {hasMethodChoice ? (
+      {!active && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
           <Select
