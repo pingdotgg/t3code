@@ -277,9 +277,14 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   );
 });
 
-const VoiceWaveform = memo(function VoiceWaveform(props: {
+export const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly height?: number;
 }) {
+  const height = Math.max(
+    WAVEFORM_MIN_BAR_HEIGHT,
+    Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
+  );
   const [barCount, setBarCount] = useState(0);
   const handleLayout = (event: LayoutChangeEvent) => {
     setBarCount(
@@ -298,13 +303,14 @@ const VoiceWaveform = memo(function VoiceWaveform(props: {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
-      style={{ height: WAVEFORM_BAR_HEIGHT }}
+      style={{ height }}
       onLayout={handleLayout}
     >
       {Array.from({ length: barCount }, (_, index) => (
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
+          height={height}
           sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
         />
       ))}
