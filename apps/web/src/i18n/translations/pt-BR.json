@@ -15964,7 +15964,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23362,5 +23371,23 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "5216fc94fd008e45": "Novo arquivo…",
+  "cb436f3a8331e433": "Nova pasta…",
+  "dda0b75fc5854fda": "Excluir",
+  "d4f9d17f4d9fa33a": "Não foi possível mover os arquivos",
+  "b69a0d4350d07a17": ["Já existe um arquivo ou pasta chamado \"", ["name"], "\" aqui."],
+  "066af1c79de2a919": ["Não foi possível renomear \"", ["name"], "\""],
+  "2ed79391c52122e4": "Não foi possível criar a pasta",
+  "85cebad640522e76": "Não foi possível criar o arquivo",
+  "28fd13c048c5b965": "Não foi possível renomear",
+  "1986196d66760da4": ["Não foi possível mover \"", ["name"], "\""],
+  "bbe0206d49272e4b": ["Excluir \"", ["name"], "\"?"],
+  "207a8be338b02949": "A pasta e todo o seu conteúdo serão excluídos permanentemente.",
+  "f547bb485371d087": "O arquivo será excluído permanentemente.",
+  "8d193ab77db44a49": ["Excluir ", ["count"], " itens?"],
+  "b2caf61f81f00086": "Eles serão excluídos permanentemente, junto com todo o seu conteúdo.",
+  "da42a085b05e53db": ["Não foi possível excluir \"", ["name"], "\""],
+  "8e999a3e77c6d9cc": "Novo arquivo",
+  "b746ff89419e03ef": "Nova pasta"
 }

@@ -16005,7 +16005,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23461,5 +23470,23 @@
     ]
   ],
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "5216fc94fd008e45": "Nouveau fichier…",
+  "cb436f3a8331e433": "Nouveau dossier…",
+  "dda0b75fc5854fda": "Supprimer",
+  "d4f9d17f4d9fa33a": "Impossible de déplacer les fichiers",
+  "b69a0d4350d07a17": ["Un fichier ou dossier nommé « ", ["name"], " » existe déjà ici."],
+  "066af1c79de2a919": ["Impossible de renommer « ", ["name"], " »"],
+  "2ed79391c52122e4": "Impossible de créer le dossier",
+  "85cebad640522e76": "Impossible de créer le fichier",
+  "28fd13c048c5b965": "Impossible de renommer",
+  "1986196d66760da4": ["Impossible de déplacer « ", ["name"], " »"],
+  "bbe0206d49272e4b": ["Supprimer « ", ["name"], " » ?"],
+  "207a8be338b02949": "Le dossier et tout son contenu seront supprimés définitivement.",
+  "f547bb485371d087": "Le fichier sera supprimé définitivement.",
+  "8d193ab77db44a49": ["Supprimer ", ["count"], " éléments ?"],
+  "b2caf61f81f00086": "Ils seront supprimés définitivement, avec tout leur contenu.",
+  "da42a085b05e53db": ["Impossible de supprimer « ", ["name"], " »"],
+  "8e999a3e77c6d9cc": "Nouveau fichier",
+  "b746ff89419e03ef": "Nouveau dossier"
 }

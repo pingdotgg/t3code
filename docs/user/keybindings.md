@@ -40,6 +40,10 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 - **PDF** (`preview.find`, default `mod+f`): Search the loaded document with the PDF pane focused. Press Esc to close Find.
 - **Browser page** (`preview.find`, default `mod+f` in a desktop browser tab): Searches the open page. If a page handles `mod+f` itself, use the browser's **⋮** menu. Not supported in web clients or streamed browser tabs.
 
+## Files panel
+
+With a row in the Files panel focused, `F2` renames it and `Delete` (or `Cmd+Backspace` on macOS) deletes the selected files and folders after you confirm. Deleting is permanent: it does not move anything to the Trash. Not configurable.
+
 ## Hardware keyboards on iPad and Android
 
 - **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads; `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.

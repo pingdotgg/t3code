@@ -228,6 +228,10 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
+  /** Points file tabs at or under `fromPath` to `toPath` after the entry moved on disk. */
+  renameFileSurfaces: (ref: ScopedThreadRef, fromPath: string, toPath: string) => void;
+  /** Closes file tabs at or under `path` after it was deleted; the active one becomes the explorer. */
+  closeFileSurfaces: (ref: ScopedThreadRef, path: string) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -384,6 +388,9 @@ function normalizeWorkspaceFilePath(requestedPath: string): string {
     ? requestedPath
     : requestedPath.replace(/\/+$/, "") || requestedPath;
 }
+
+const isPathAtOrUnder = (path: string, ancestor: string) =>
+  path === ancestor || path.startsWith(`${ancestor}/`);
 
 const fileSurface = (
   relativePath: string,
@@ -1331,6 +1338,44 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
+      renameFileSurfaces: (ref, fromPath, toPath) =>
+        set((state) => {
+          const from = normalizeWorkspaceFilePath(fromPath);
+          const to = normalizeWorkspaceFilePath(toPath);
+          const movedPath = (path: string) =>
+            isPathAtOrUnder(path, from) ? `${to}${path.slice(from.length)}` : null;
+          return automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) => {
+            let activeSurfaceId = current.activeSurfaceId;
+            let changed = false;
+            const surfaces = current.surfaces.map((surface) => {
+              if (surface.kind !== "file" || surface.attachment !== undefined) return surface;
+              const relativePath = movedPath(surface.relativePath);
+              if (relativePath === null) return surface;
+              changed = true;
+              const id = `file:${relativePath}` as const;
+              if (surface.id === current.activeSurfaceId) activeSurfaceId = id;
+              return { ...surface, id, relativePath };
+            });
+            return changed ? { ...current, surfaces, activeSurfaceId } : current;
+          });
+        }),
+      closeFileSurfaces: (ref, path) => {
+        const hostRef = rightPanelHostRef(ref);
+        const threadKey = scopedThreadKey(hostRef);
+        const deleted = normalizeWorkspaceFilePath(path);
+        const isDeleted = (surface: RightPanelSurface) =>
+          surface.kind === "file" &&
+          surface.attachment === undefined &&
+          isPathAtOrUnder(surface.relativePath, deleted);
+        const current = get().byThreadKey[threadKey];
+        const active = current?.surfaces.find((surface) => surface.id === current.activeSurfaceId);
+        // The active tab holds the tree the delete came from, so it turns back into the explorer.
+        if (active && isDeleted(active)) get().navigateFolder(hostRef, active.id, "", "");
+        const surfaceIds = (get().byThreadKey[threadKey]?.surfaces ?? [])
+          .filter(isDeleted)
+          .map((surface) => surface.id);
+        if (surfaceIds.length > 0) get().closeSurfaces(hostRef, surfaceIds);
+      },
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {

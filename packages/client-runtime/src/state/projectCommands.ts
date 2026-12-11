@@ -95,6 +95,22 @@ export function createProjectEnvironmentAtoms<R, E>(
   },
 ) {
   const fileMetadata = createFileMetadataAtoms(runtime);
+  // One workspace's creates, moves and deletes run in order, as the user made them.
+  const entryMutationConcurrency = {
+    mode: "serial",
+    key: ({ environmentId, input }: { environmentId: EnvironmentId; input: { cwd: string } }) =>
+      JSON.stringify([environmentId, input.cwd]),
+  } as const;
+  const refreshEntryMetadata = (
+    environmentId: EnvironmentId,
+    cwd: string,
+    relativePaths: readonly string[],
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      for (const path of relativePaths)
+        fileMetadata.refreshPath(environmentId, resolveWorkspaceFilePath(path, cwd), registry);
+    });
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
   const optimisticFileFamily = Atom.family((key: string) =>
@@ -264,6 +280,35 @@ export function createProjectEnvironmentAtoms<R, E>(
           for (const path of writtenFilePaths(input, result))
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
+    }),
+    createEntry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:create-entry",
+      tag: WS_METHODS.projectsCreateEntry,
+      scheduler: fileScheduler,
+      concurrency: entryMutationConcurrency,
+      onSuccess: ({ environmentId, input }, registry) =>
+        refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+    }),
+    moveEntry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:move-entry",
+      tag: WS_METHODS.projectsMoveEntry,
+      scheduler: fileScheduler,
+      concurrency: entryMutationConcurrency,
+      onSuccess: ({ environmentId, input }, registry) =>
+        refreshEntryMetadata(
+          environmentId,
+          input.cwd,
+          [input.relativePath, input.destinationPath],
+          registry,
+        ),
+    }),
+    deleteEntry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:delete-entry",
+      tag: WS_METHODS.projectsDeleteEntry,
+      scheduler: fileScheduler,
+      concurrency: entryMutationConcurrency,
+      onSuccess: ({ environmentId, input }, registry) =>
+        refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
     }),
   };
 }

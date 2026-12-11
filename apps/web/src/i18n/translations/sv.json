@@ -15850,7 +15850,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23195,5 +23204,23 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "5216fc94fd008e45": "Ny fil…",
+  "cb436f3a8331e433": "Ny mapp…",
+  "dda0b75fc5854fda": "Ta bort",
+  "d4f9d17f4d9fa33a": "Det gick inte att flytta filerna",
+  "b69a0d4350d07a17": ["Det finns redan en fil eller mapp som heter ”", ["name"], "” här."],
+  "066af1c79de2a919": ["Det gick inte att byta namn på ”", ["name"], "”"],
+  "2ed79391c52122e4": "Det gick inte att skapa mappen",
+  "85cebad640522e76": "Det gick inte att skapa filen",
+  "28fd13c048c5b965": "Det gick inte att byta namn",
+  "1986196d66760da4": ["Det gick inte att flytta ”", ["name"], "”"],
+  "bbe0206d49272e4b": ["Ta bort ”", ["name"], "”?"],
+  "207a8be338b02949": "Mappen och allt i den tas bort permanent.",
+  "f547bb485371d087": "Filen tas bort permanent.",
+  "8d193ab77db44a49": ["Ta bort ", ["count"], " objekt?"],
+  "b2caf61f81f00086": "De tas bort permanent, tillsammans med allt i dem.",
+  "da42a085b05e53db": ["Det gick inte att ta bort ”", ["name"], "”"],
+  "8e999a3e77c6d9cc": "Ny fil",
+  "b746ff89419e03ef": "Ny mapp"
 }

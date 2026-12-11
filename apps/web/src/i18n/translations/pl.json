@@ -17278,7 +17278,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -24996,5 +25001,23 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "5216fc94fd008e45": "Nowy plik…",
+  "cb436f3a8331e433": "Nowy folder…",
+  "dda0b75fc5854fda": "Usuń",
+  "d4f9d17f4d9fa33a": "Nie udało się przenieść plików",
+  "b69a0d4350d07a17": ["Plik lub folder o nazwie „", ["name"], "” już tu istnieje."],
+  "066af1c79de2a919": ["Nie udało się zmienić nazwy „", ["name"], "”"],
+  "2ed79391c52122e4": "Nie udało się utworzyć folderu",
+  "85cebad640522e76": "Nie udało się utworzyć pliku",
+  "28fd13c048c5b965": "Nie udało się zmienić nazwy",
+  "1986196d66760da4": ["Nie udało się przenieść „", ["name"], "”"],
+  "bbe0206d49272e4b": ["Usunąć „", ["name"], "”?"],
+  "207a8be338b02949": "Folder i cała jego zawartość zostaną trwale usunięte.",
+  "f547bb485371d087": "Plik zostanie trwale usunięty.",
+  "8d193ab77db44a49": ["Usunąć zaznaczone elementy (", ["count"], ")?"],
+  "b2caf61f81f00086": "Zostaną trwale usunięte wraz z całą zawartością.",
+  "da42a085b05e53db": ["Nie udało się usunąć „", ["name"], "”"],
+  "8e999a3e77c6d9cc": "Nowy plik",
+  "b746ff89419e03ef": "Nowy folder"
 }

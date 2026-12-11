@@ -587,6 +587,28 @@ describe("rightPanelStore", () => {
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
+  it("moves and closes file tabs with the files and folders changed on disk", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const ids = () => state().surfaces.map((surface) => surface.id);
+    store.openFile(refA, "src/a.ts");
+    store.openFile(refA, "src-old.ts");
+    store.openFile(refA, "src/lib/b.ts");
+
+    store.renameFileSurfaces(refA, "src", "app");
+    expect(ids()).toEqual(["file:app/a.ts", "file:src-old.ts", "file:app/lib/b.ts"]);
+    expect(state().activeSurfaceId).toBe("file:app/lib/b.ts");
+
+    store.closeFileSurfaces(refA, "app/lib");
+    expect(ids()).toEqual(["file:app/a.ts", "file:src-old.ts", "files"]);
+    expect(state().activeSurfaceId).toBe("files");
+
+    store.closeFileSurfaces(refA, "app");
+    expect(ids()).toEqual(["file:src-old.ts", "files"]);
+    expect(state().isOpen).toBe(true);
+  });
+
   it("keeps hosted and trailing-slash file previews consistently with openFile", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

@@ -15994,7 +15994,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23424,5 +23433,27 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "5216fc94fd008e45": "Neue Datei…",
+  "cb436f3a8331e433": "Neuer Ordner…",
+  "dda0b75fc5854fda": "Löschen",
+  "d4f9d17f4d9fa33a": "Dateien konnten nicht verschoben werden",
+  "b69a0d4350d07a17": [
+    "Hier gibt es bereits eine Datei oder einen Ordner namens „",
+    ["name"],
+    "“."
+  ],
+  "066af1c79de2a919": ["„", ["name"], "“ konnte nicht umbenannt werden"],
+  "2ed79391c52122e4": "Ordner konnte nicht erstellt werden",
+  "85cebad640522e76": "Datei konnte nicht erstellt werden",
+  "28fd13c048c5b965": "Umbenennen fehlgeschlagen",
+  "1986196d66760da4": ["„", ["name"], "“ konnte nicht verschoben werden"],
+  "bbe0206d49272e4b": ["„", ["name"], "“ löschen?"],
+  "207a8be338b02949": "Der Ordner und sein gesamter Inhalt werden dauerhaft gelöscht.",
+  "f547bb485371d087": "Die Datei wird dauerhaft gelöscht.",
+  "8d193ab77db44a49": ["", ["count"], " Elemente löschen?"],
+  "b2caf61f81f00086": "Sie werden samt Inhalt dauerhaft gelöscht.",
+  "da42a085b05e53db": ["„", ["name"], "“ konnte nicht gelöscht werden"],
+  "8e999a3e77c6d9cc": "Neue Datei",
+  "b746ff89419e03ef": "Neuer Ordner"
 }

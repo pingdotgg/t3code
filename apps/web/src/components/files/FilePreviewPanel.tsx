@@ -2095,6 +2095,12 @@ function FilePreviewPanelContent({
                 }
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
+                onEntryMoved={(fromPath, toPath) =>
+                  useRightPanelStore.getState().renameFileSurfaces(threadRef, fromPath, toPath)
+                }
+                onEntryDeleted={(path) =>
+                  useRightPanelStore.getState().closeFileSurfaces(threadRef, path)
+                }
                 onOpenFilePreview={(path) => {
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);
