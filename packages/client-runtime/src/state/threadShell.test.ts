@@ -207,7 +207,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("flags a live subagent question once its coordinator stops running", () => {
+  it("flags a live subagent question once its coordinator stops without answering", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = {
       ...v2ThreadShell,
@@ -231,33 +231,31 @@ describe("v2 thread shell lists", () => {
         createdAt: v2Now,
       },
     };
+    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
     const inputs = threads.childThreadInputsAtom({ environmentId, threadId: root.id });
     const dispose = registry.mount(inputs);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
-    expect(
-      registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
-        ?.pendingSubagentRequest,
-    ).toBeNull();
-    const waitingParent = {
-      ...root,
-      status: "completed" as const,
-      activityRunStatus: null,
-      pendingBackgroundTasks: [
-        { taskId: "child", kind: "subagent" as const, childThreadId: child.id },
-      ],
+    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
+    const requestWith = (coordinator: Partial<OrchestrationV2ThreadShell>) => {
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [{ ...root, activityRunStatus: null, ...coordinator }, child],
+      });
+      return registry.get(parent)?.pendingSubagentRequest;
     };
-    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
-    registry.set(snapshotAtom(environmentId), {
-      ...v2ShellSnapshot,
-      threads: [waitingParent, child],
-    });
-    expect(resolveThreadListStatus(registry.get(parent)!)).toBe("input");
-    registry.set(snapshotAtom(environmentId), {
-      ...v2ShellSnapshot,
-      threads: [waitingParent, { ...child, pendingRuntimeRequest: null }],
-    });
-    expect(isThreadWorking(registry.get(parent)!)).toBe(true);
+    // An idle coordinator is woken for the question in a later commit.
+    const before = DateTime.makeUnsafe("2026-06-19T23:00:00.000Z");
+    expect(requestWith({ status: "completed", latestRunRequestedAt: before })).toBeNull();
+    expect(requestWith({ status: "queued", latestRunRequestedAt: v2Now })).toBeNull();
+    expect(requestWith({ status: "completed", latestRunRequestedAt: v2Now })).toBe("user_input");
+    expect(
+      requestWith({
+        status: "interrupted",
+        latestRunRequestedAt: before,
+        latestRunCompletedAt: v2Now,
+      }),
+    ).toBe("user_input");
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "queued" as const }],
@@ -276,51 +274,6 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(inputs)).toEqual([]);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
-    dispose();
-    registry.dispose();
-  });
-
-  it("stops ordinary questions at an active intermediate coordinator", () => {
-    const { registry, threads, snapshotAtom } = makeHarness();
-    const root = { ...v2ThreadShell, status: "completed" as const, activityRunStatus: null };
-    const coordinator = {
-      ...root,
-      id: ThreadId.make("coordinator"),
-      creationSource: "mcp" as const,
-      status: "running" as const,
-      activityRunStatus: "running" as const,
-      lineage: {
-        ...root.lineage,
-        parentThreadId: root.id,
-        relationshipToParent: "subagent" as const,
-      },
-    };
-    const child = {
-      ...coordinator,
-      id: ThreadId.make("child"),
-      lineage: { ...coordinator.lineage, parentThreadId: coordinator.id },
-      pendingRuntimeRequest: {
-        id: RuntimeRequestId.make("question"),
-        kind: "user_input" as const,
-        createdAt: v2Now,
-      },
-    };
-    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
-    const dispose = registry.mount(parent);
-    registry.set(snapshotAtom(environmentId), {
-      ...v2ShellSnapshot,
-      threads: [root, coordinator, child],
-    });
-    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
-    registry.set(snapshotAtom(environmentId), {
-      ...v2ShellSnapshot,
-      threads: [
-        root,
-        { ...coordinator, status: "completed" as const, activityRunStatus: null },
-        child,
-      ],
-    });
-    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
     dispose();
     registry.dispose();
   });
@@ -604,6 +557,23 @@ describe("v2 thread shell lists", () => {
     expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
     expect(childThreadInputsTitle(asking)).toBe("Subagent needs approval");
 
+    // A question stops at the running reviewer and reaches the root once the reviewer stops.
+    const question = {
+      ...grandchild,
+      pendingRuntimeRequest: { ...approval, kind: "user_input" as const },
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, question],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
+    const reviewed = { ...child, status: "completed" as const, latestRunRequestedAt: v2Now };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...reviewed, activityRunStatus: null }, question],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
+
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, child, grandchild],
@@ -708,6 +678,7 @@ describe("v2 thread shell lists", () => {
           ...task,
           status: "completed" as const,
           activityRunStatus: null,
+          latestRunRequestedAt: v2Now,
           pendingBackgroundTasks: [
             { taskId: "login", kind: "command" as const, awaited: true, needsUserAction: true },
           ],
