@@ -12,6 +12,7 @@ import {
 import { flushSync } from "react-dom";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
@@ -19,6 +20,7 @@ import { textDirection } from "~/textDirection";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
 
 /** Lets the popover settle the editor's draft when the popover itself is dismissed. */
@@ -136,6 +138,10 @@ export function AssistantCitationCommentEditor({
     confirmDiscard,
   }));
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
+  const submitDisabled = speech.preparing || (commentTooLong && !speech.blocksSubmission);
+  const saveShortcut = "⏎";
+  const sendShortcut = isMacPlatform(navigator.platform) ? "⌘⏎" : "Ctrl+⏎";
+  const canSend = onSubmitAndSend !== undefined && !commentTooLong;
   const submit = () => {
     speech.submitAfterDictation((text) => {
       if (mountedRef.current && text.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
@@ -250,18 +256,45 @@ export function AssistantCitationCommentEditor({
                 <T>View source</T>
               </Button>
             ) : null}
-            <Button
-              size="xs"
-              disabled={speech.preparing || (commentTooLong && !speech.blocksSubmission)}
-              aria-keyshortcuts="Enter"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={submit}
+            <SharedTooltipTrigger
+              disabled={commentTooLong}
+              label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
+              render={
+                <Button
+                  size="xs"
+                  aria-keyshortcuts="Enter"
+                  disabled={submitDisabled}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={submit}
+                />
+              }
             >
-              {commentTooLong
-                ? gt`Shorten comment`
-                : gt({ context: "verb, saves the comment" })`Save`}
-              {commentTooLong ? null : <Kbd aria-hidden="true">⏎</Kbd>}
-            </Button>
+              {commentTooLong ? (
+                gt`Shorten comment`
+              ) : (
+                <>
+                  {gt({ context: "verb, saves the comment" })`Save`}
+                  <Kbd aria-hidden="true">{saveShortcut}</Kbd>
+                </>
+              )}
+            </SharedTooltipTrigger>
+            {canSend ? (
+              <SharedTooltipTrigger
+                label={gt`Save and send (${{ shortcut: sendShortcut }})`}
+                render={
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={submitDisabled}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={submitAndSend}
+                  />
+                }
+              >
+                {gt({ context: "verb, saves the citation comment and sends the message" })`Send`}
+                <Kbd aria-hidden="true">{sendShortcut}</Kbd>
+              </SharedTooltipTrigger>
+            ) : null}
           </>
         )}
       </div>
