@@ -457,22 +457,13 @@ export class VoiceInputController {
       this.dependencies.recorder.record();
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
-      if (this.isCurrent(operationToken)) {
-        const microphoneMissing = isMicrophoneNotFoundError(error);
-        this.setError(
-          isMicrophonePermissionError(error)
-            ? this.text(MICROPHONE_PERMISSION_ERROR)
-            : microphoneMissing
-              ? this.text(msg("No microphone found."))
-              : this.text(msg("Could not start voice recording.")),
-          microphoneMissing ? "settings" : "retry",
-          isMicrophonePermissionError(error)
-            ? "microphone-blocked"
-            : microphoneMissing
-              ? "microphone-missing"
-              : "start-failed",
-        );
-      }
+      if (!this.isCurrent(operationToken)) return;
+      if (isMicrophonePermissionError(error))
+        this.setError(this.text(MICROPHONE_PERMISSION_ERROR), "retry", "microphone-blocked");
+      else if (isMicrophoneNotFoundError(error))
+        this.setError(this.text(msg("No microphone found.")), "settings", "microphone-missing");
+      else
+        this.setError(this.text(msg("Could not start voice recording.")), "retry", "start-failed");
     } finally {
       if (sessionToken && this.sessionToken === sessionToken) {
         // Idle here is a failed start cancelled from inside `onStateChange`.
