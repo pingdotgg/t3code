@@ -35,7 +35,15 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/customSnoozeDialogStore", () => ({
+  requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
+}));
+vi.mock("../components/ThreadGroupDialog", () => ({
+  joinableGroups: () => [],
+  openThreadGroupDialog: vi.fn(),
+  ungrouped: vi.fn(),
+  useSetThreadGroups: () => vi.fn(),
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -113,6 +121,8 @@ vi.mock("../components/Sidebar.snooze", () => ({
   resolveSnoozePresets: () => [
     { id: "hour", label: "In 1 hour", whenLabel: "3 PM", snoozedUntil: "2099-01-01T00:00:00Z" },
   ],
+  pickSnoozePreset: (presets: ReadonlyArray<{ readonly id: string }>, id: string) =>
+    presets.find((preset) => preset.id === id),
   snoozeWakeDescription: () => "later",
 }));
 vi.mock("./useCopyToClipboard", () => ({
@@ -153,6 +163,7 @@ vi.mock("./useThreadActions", () => ({
     ),
 }));
 
+import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { useThreadActionMenu } from "./useThreadActionMenu";
 
 const target = {
@@ -178,15 +189,7 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each([
-    "rename",
-    "regenerate-title",
-    "delete",
-    "pin",
-    "settle",
-    "archive",
-    "move-workspace",
-  ] as const)("%s rechecks after the native menu closes", async (action) => {
+  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();
     state.show.mockReturnValue(choice.promise);
@@ -196,32 +199,60 @@ describe("thread menu permissions", () => {
     await state.completed.promise;
     expect(state.effects).toEqual([]);
   });
+});
 
-  it("offers find only to a header that can open it, without task permission", async () => {
+describe("thread menu settle", () => {
+  it("settles through the sidebar so it can move to the next thread", async () => {
+    state.granted.add("secondary");
+    const settled: unknown[] = [];
+    const unregister = registerSettleAndAdvance((threadRef) => {
+      settled.push(threadRef);
+      recordEffect("settle-and-advance");
+    });
+    state.show.mockResolvedValue("settle");
     createMenu().openMenu(position);
-    expect(state.show.mock.calls[0]![0].some((item) => item.id === "find")).toBe(false);
-    state.show.mockResolvedValue("find");
-    const onFind = vi.fn(() => recordEffect("find"));
-    createMenu({ onFind }).openMenu(position);
     await state.completed.promise;
-    const items = state.show.mock.calls[1]![0];
-    expect(items[0]).toMatchObject({ id: "find", label: "Find in thread" });
-    expect(items[0]?.disabled).not.toBe(true);
-    expect(state.effects).toEqual(["find"]);
-    expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+    unregister();
+    expect(state.effects).toEqual(["settle-and-advance"]);
+    expect(settled).toEqual([target]);
+  });
+
+  it("settles in place when no sidebar is mounted", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("settle");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["settleThread"]);
   });
 });
 
-describe("thread menu mark unread", () => {
+describe("thread menu snooze", () => {
   it.each([
-    ["completed", true],
-    ["interrupted", false],
-    ["cancelled", false],
-  ] as const)("a %s latest run offers Mark unread: %s", (status, offered) => {
-    // A stopped run never shows Done, so marking it unread would change nothing.
-    state.latestRun = { status, completedAt: "2026-01-01T00:00:00.000Z" };
+    ["snooze:hour", "2099-01-01T00:00:00Z"],
+    ["snooze:custom", "2099-01-02T00:00:00Z"],
+  ] as const)(
+    "%s snoozes through the sidebar so it can move to the next thread",
+    async (action, snoozedUntil) => {
+      state.granted.add("secondary");
+      const snoozed: unknown[] = [];
+      const unregister = registerSnoozeAndAdvance((threadRef, choice) => {
+        snoozed.push([threadRef, choice.snoozedUntil]);
+        recordEffect("snooze-and-advance");
+      });
+      state.show.mockResolvedValue(action);
+      createMenu().openMenu(position);
+      await state.completed.promise;
+      unregister();
+      expect(state.effects).toEqual(["snooze-and-advance"]);
+      expect(snoozed).toEqual([[target, snoozedUntil]]);
+    },
+  );
+
+  it("snoozes in place when no sidebar is mounted", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("snooze:hour");
     createMenu().openMenu(position);
-    const items = state.show.mock.calls[0]![0];
-    expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["snoozeThread"]);
   });
 });

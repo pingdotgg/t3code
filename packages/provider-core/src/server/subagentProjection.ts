@@ -25,6 +25,8 @@ import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
   return result && result.length > 0 ? result : undefined;
@@ -41,13 +43,12 @@ export function subagentThreadTitle(input: {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
   if (detail.length <= 72) return detail;
-  let end = 69;
-  const previous = detail.charCodeAt(end - 1);
-  const next = detail.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  let prefix = "";
+  for (const { segment } of titleGraphemes.segment(detail)) {
+    if (prefix.length + segment.length > 69) break;
+    prefix += segment;
   }
-  return `${detail.slice(0, end)}...`;
+  return `${prefix}...`;
 }
 
 export function makeSubagentChildThread(input: {
@@ -180,13 +181,25 @@ export function makeSubagentConversationArtifacts(input: {
   return { message, turnItem };
 }
 
+const THINKING_LEVEL_SUFFIXES = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/** Some agents (e.g. Antigravity) report the model ID with its thinking level appended. */
+function reportsRequestedModel(requestedModel: string, executedModel: string): boolean {
+  if (executedModel === requestedModel) return true;
+  const prefix = `${requestedModel}-`;
+  return (
+    executedModel.startsWith(prefix) &&
+    THINKING_LEVEL_SUFFIXES.has(executedModel.slice(prefix.length))
+  );
+}
+
 /** A delegated result, led by a note when the provider reported running another model than requested. */
 export function withExecutedModelNote(
   result: string,
   requestedModel: string,
   executedModel: string | null | undefined,
 ): string {
-  return executedModel == null || executedModel === requestedModel
+  return executedModel == null || reportsRequestedModel(requestedModel, executedModel)
     ? result
     : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${result}`;
 }

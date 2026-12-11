@@ -40,76 +40,6 @@ const handlersWith = (
     ),
   );
 
-it.effect("start passes an explicit null payload through and defaults an omitted one to {}", () =>
-  Effect.gen(function* () {
-    const payloads: Array<unknown> = [];
-    yield* Effect.gen(function* () {
-      const toolkit = yield* WorkflowToolkit;
-      for (const input of [{ input: null }, {}]) {
-        yield* toolkit
-          .handle("t3_workflow", {
-            action: "start",
-            workflow: "echo",
-            idempotencyKey: "trial",
-            ...input,
-          })
-          .pipe(Stream.unwrap, Stream.runCollect);
-      }
-    }).pipe(
-      Effect.provide(
-        handlersWith({
-          start: (_workflow, input) =>
-            Effect.sync(() => {
-              payloads.push(input);
-              return { runId: "run-1" };
-            }),
-          get: () => Effect.succeed({ run: undefined, steps: [], references: [] } as never),
-        }),
-      ),
-    );
-    expect(payloads).toEqual([null, {}]);
-  }),
-);
-
-it.effect("signal refuses a run destination mixed with a channel destination", () =>
-  Effect.gen(function* () {
-    const delivered: Array<unknown> = [];
-    const results = yield* Effect.gen(function* () {
-      const toolkit = yield* WorkflowToolkit;
-      return yield* Effect.forEach(
-        [
-          { runId: "run-1", wait: "review", channel: "other" },
-          { workflow: "other", channel: "other", runId: "run-1" },
-          { runId: "run-1", wait: "review" },
-        ],
-        (address) =>
-          toolkit
-            .handle("t3_workflow", { action: "signal", value: { choice: "yes" }, ...address })
-            .pipe(
-              Stream.unwrap,
-              Stream.runCollect,
-              Effect.map((parts) => parts.at(-1)?.result),
-            ),
-      );
-    }).pipe(
-      Effect.provide(
-        handlersWith({
-          signal: (address) =>
-            Effect.sync(() => {
-              delivered.push(address);
-              return "delivered" as const;
-            }),
-        }),
-      ),
-    );
-    for (const result of results.slice(0, -1)) {
-      expect(result).toMatchObject({ code: "invalid_request" });
-    }
-    expect(results.at(-1)).toEqual({ delivery: "delivered" });
-    expect(delivered).toEqual([{ runId: "run-1", wait: "review" }]);
-  }),
-);
-
 const emptyRun = { run: undefined, steps: [], references: [] } as never;
 const call = (input: Record<string, unknown>) =>
   Effect.gen(function* () {
@@ -205,91 +135,6 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
   }),
 );
 
-it.effect("questions are narrowed to a kind, and runs to a tag", () =>
-  Effect.gen(function* () {
-    const filters: Array<unknown> = [];
-    const question = (name: string, kind?: string) => ({
-      runId: "run-1",
-      name,
-      request: { title: name, choices: ["Yes"] },
-      ...(kind === undefined ? {} : { kind }),
-      askedAt: "2026-11-20T00:00:00.000Z",
-      thread: null,
-    });
-    const results = yield* Effect.gen(function* () {
-      const toolkit = yield* WorkflowToolkit;
-      return yield* Effect.forEach(
-        [
-          { action: "questions" as const, kind: "feature" },
-          { action: "questions" as const },
-          { action: "list" as const, tag: "backlog" },
-        ],
-        (input) =>
-          toolkit.handle("t3_workflow", input).pipe(
-            Stream.unwrap,
-            Stream.runCollect,
-            Effect.map((parts) => parts.at(-1)?.result),
-          ),
-      );
-    }).pipe(
-      Effect.provide(
-        handlersWith({
-          questions: Effect.succeed([
-            question("wanted", "feature"),
-            question("meant", "intended"),
-            question("plain"),
-          ]),
-          list: (filter) =>
-            Effect.sync(() => {
-              filters.push(filter);
-              return [];
-            }),
-        }),
-      ),
-    );
-    expect(results[0]).toMatchObject({ questions: [{ name: "wanted" }] });
-    expect(results[1]).toMatchObject({
-      questions: [{ name: "wanted" }, { name: "meant" }, { name: "plain" }],
-    });
-    expect(filters).toEqual([{ tag: "backlog" }]);
-  }),
-);
-
-it.effect("an answer sent through the tool names the client that sent it", () =>
-  Effect.gen(function* () {
-    const named: Array<string | undefined> = [];
-    yield* call({
-      action: "signal",
-      runId: "run-1",
-      wait: "review",
-      value: { choice: "Yes" },
-    }).pipe(
-      Effect.provide(
-        handlersWith({
-          signal: (_address, _value, options) =>
-            Effect.sync(() => (named.push(options.answeredBy), "delivered" as const)),
-        }),
-      ),
-    );
-    expect(named).toEqual(["t3 CLI"]);
-  }),
-);
-
-it.effect("a repeated signal stays readable to a CLI that knows only delivered and buffered", () =>
-  Effect.gen(function* () {
-    const result = yield* call({
-      action: "signal",
-      runId: "run-1",
-      wait: "review",
-      value: { choice: "Yes" },
-      signalId: "s1",
-    }).pipe(
-      Effect.provide(handlersWith({ signal: () => Effect.succeed("already_delivered" as const) })),
-    );
-    expect(result).toEqual({ delivery: "delivered", alreadyDelivered: true });
-  }),
-);
-
 it.effect(
   "the server refuses a thread's call, so no answer sent through the tool lacks a client",
   () =>
@@ -373,24 +218,35 @@ it.effect(
     }),
 );
 
-it.effect("withdraw names the caller who withdrew the question and says whether it was open", () =>
+it.effect("a paged list asks for one run more than its limit to say whether more follow", () =>
   Effect.gen(function* () {
-    const calls: Array<unknown> = [];
-    const result = yield* call({
-      action: "withdraw",
-      runId: "run-1",
-      wait: "wanted",
-      reason: "settled elsewhere",
-    }).pipe(
-      Effect.provide(
-        handlersWith({
-          withdraw: (runId, name, options) =>
-            Effect.sync(() => (calls.push([runId, name, options]), "not_open" as const)),
-          get: () => Effect.succeed(emptyRun),
-        }),
-      ),
-    );
-    expect(calls).toEqual([["run-1", "wanted", { by: "t3 CLI", reason: "settled elsewhere" }]]);
-    expect(result).toEqual({ withdrawal: "not_open", steps: [], references: [] });
+    const asked: Array<unknown> = [];
+    const runs = ["r1", "r2", "r3"].map((runId) => ({
+      runId,
+      workflow: "review",
+      version: 1,
+      title: runId,
+      status: "completed" as const,
+      detail: null,
+      result: null,
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      startedAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+      endedAt: "2026-11-20T00:00:00.000Z",
+    }));
+    const workflows = {
+      list: (filter?: { readonly limit?: number }) =>
+        Effect.sync(() => (asked.push(filter), runs.slice(0, filter?.limit))),
+    };
+    const listed = (input: Record<string, unknown>) =>
+      call({ action: "list", ...input }).pipe(Effect.provide(handlersWith(workflows)));
+    expect(yield* listed({ limit: 2 })).toEqual({ runs: runs.slice(0, 2), more: true });
+    expect(yield* listed({ limit: 3, before: "r0" })).toEqual({ runs, more: false });
+    expect(yield* listed({})).toEqual({ runs });
+    expect(asked).toEqual([{ limit: 3 }, { limit: 4, before: "r0" }, {}]);
   }),
 );

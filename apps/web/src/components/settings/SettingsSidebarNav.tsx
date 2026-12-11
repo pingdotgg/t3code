@@ -7,10 +7,12 @@ import {
   type ComponentType,
   type KeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
+  PlugIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -63,6 +65,7 @@ import {
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
+  useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -104,6 +107,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
+  "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
@@ -143,13 +147,17 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups(
+    useHasSecretProvidersEnvironment(),
+    useHasMcpGatewayEnvironment(),
+  );
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -206,6 +214,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   }, [compactSearchOpen]);
 
   const handleSectionClick = (to: SettingsPath) => {
+    setCompactSearchOpen(false);
     void navigate({
       to,
       hash: "",
@@ -271,10 +280,39 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     }
   };
 
+  const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!compactSearchOpen || isSearching || !window.matchMedia("(width < 48rem)").matches) return;
+    event.preventDefault();
+    event.stopPropagation();
+    flushSync(() => setCompactSearchOpen(false));
+    if (event.target === searchInputRef.current) compactSearchButtonRef.current?.focus();
+  };
+
   return (
     <nav
       {...navArea}
       role="navigation"
+      onKeyDown={handleNavKeyDown}
+      onBlur={(event) => {
+        if (!isSearching && !event.currentTarget.contains(event.relatedTarget)) {
+          setCompactSearchOpen(false);
+        }
+      }}
+      // Safari and macOS Firefox do not focus clicked buttons, so a blur would collapse the
+      // overlay before the click lands; keep focus on the search input instead.
+      onMouseDown={(event) => {
+        if (compactSearchOpen && event.target !== searchInputRef.current) event.preventDefault();
+      }}
+      onClick={(event) => {
+        if (
+          !isSearching &&
+          event.target instanceof Element &&
+          !event.target.closest("button, input")
+        ) {
+          setCompactSearchOpen(false);
+        }
+      }}
       className={cn(
         "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
         compactSearchOpen &&
@@ -304,9 +342,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 }}
                 onKeyDown={handleSearchKeyDown}
                 onFocus={() => setCompactSearchOpen(true)}
-                onBlur={() => {
-                  if (!isSearching) setCompactSearchOpen(false);
-                }}
                 placeholder={gt`Search`}
                 aria-label={gt`Search settings`}
                 role="combobox"
@@ -400,6 +435,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   <SidebarMenu className="md:hidden">
                     <SidebarMenuItem>
                       <SidebarMenuButton
+                        ref={compactSearchButtonRef}
                         aria-label={gt`Search settings`}
                         onClick={() => setCompactSearchOpen(true)}
                       >

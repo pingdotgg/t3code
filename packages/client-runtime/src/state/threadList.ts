@@ -15,6 +15,7 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "./threadSearch.ts";
+import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -148,6 +149,7 @@ export type PartitionableThread = Pick<
   | "createdAt"
   | "environmentId"
   | "handoff"
+  | "group"
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
@@ -255,19 +257,30 @@ export function partitionThreadList<T extends PartitionableThread>(
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned,
-      working: !isSnoozed && !isSettled && !isPinned && workingShelfEnabled && checkWorking(thread),
+      // A group stays in place while its members work, so its threads never wait in Working.
+      working:
+        !isSnoozed &&
+        !isSettled &&
+        !isPinned &&
+        workingShelfEnabled &&
+        !thread.group &&
+        checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  const pinnedThreads = sortPinnedThreadsByOrderKey(pinned);
-  const activeThreads = input.sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
-    : workingShelfEnabled
-      ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-      : sortActiveThreadsByOrderKey(active);
-  const workingThreads = sortWorkingThreadsBySend(working);
-  const snoozedThreads = sortSnoozedThreads(snoozed);
+  placePinnedGroups(pinned, active);
+  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+  const activeThreads = adjacentGroupMembers(
+    input.sortActiveBySend
+      ? sortWorkingThreadsBySend(active)
+      : workingShelfEnabled
+        ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+        : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+  );
+  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
+  const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
+  // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
   const nextSnoozeWakeAt =
     snoozedThreads.find((thread) => thread.snoozedUntil != null)?.snoozedUntil ?? null;
@@ -358,13 +371,15 @@ export interface DerivedThreadListShelves<T> {
 }
 
 export function deriveThreadListShelves<
-  T extends Pick<EnvironmentThreadShell, "environmentId" | "id">,
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">,
 >(input: DeriveThreadListShelvesInput<T>): DerivedThreadListShelves<T> {
   const listedSettledThreads =
     input.isListedSettled === undefined
       ? input.settledThreads
       : input.settledThreads.filter(input.isListedSettled);
   const settledCount = input.settledThreads.length + (input.unloadedSettledCount ?? 0);
+  // The limit counts threads in settled order, so a large group fills a page and loads no further.
+  // Older members sort below the rows already shown, so they never push one off the page.
   const limited =
     listedSettledThreads.length > input.settledLimit
       ? listedSettledThreads.slice(0, input.settledLimit)
@@ -383,8 +398,10 @@ export function deriveThreadListShelves<
             input.parkedRouteThreadKey,
         );
   const pagedSettled = routeSettled === undefined ? limited : [...limited, routeSettled];
-  const visibleSettledThreads =
-    pagedSettled.length === input.settledThreads.length ? input.settledThreads : pagedSettled;
+  // A group's shown members list together under one heading, at its newest member's place.
+  const visibleSettledThreads = adjacentGroupMembers(
+    pagedSettled.length === input.settledThreads.length ? input.settledThreads : pagedSettled,
+  );
   const renderedSettledThreads = input.settledShelfExpanded
     ? visibleSettledThreads
     : routeThreadOnly(visibleSettledThreads, input.parkedRouteThreadKey);
@@ -408,10 +425,16 @@ export function deriveThreadListShelves<
   };
 }
 
+export interface ThreadListSearchOptions<T> {
+  readonly projectTitleOf?: (thread: T) => string | null | undefined;
+  readonly environmentLabelOf?: (thread: T) => string | null | undefined;
+  readonly titleLimit?: number;
+}
+
 /**
- * Thread list search results: title, branch, and pull request matches ranked as
- * the command palette ranks them, then threads listed only because their
- * messages match, in `contentMatchKeys` order.
+ * Thread list search results: title, branch, project, environment, and pull
+ * request matches ranked as the command palette ranks them, then threads listed
+ * only because their messages match, in `contentMatchKeys` order.
  */
 export function searchThreadList<
   T extends ThreadSearchShell & {
@@ -424,15 +447,30 @@ export function searchThreadList<
   contentMatchKeys: ReadonlySet<string> = EMPTY_KEYS,
   // @effect-diagnostics-next-line globalDate:off -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
+  searchOptions?: ThreadListSearchOptions<T>,
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
-  const titleMatches = rankSearchItems(threads, (thread, options) =>
-    scoreThreadSearch(normalizedQuery, threadSearchSubject(thread, null), now, {
-      ...options,
-      picks: false,
-    }),
+  const rankedTitles = rankSearchItems(threads, (thread, options) =>
+    scoreThreadSearch(
+      normalizedQuery,
+      threadSearchSubject(
+        thread,
+        searchOptions?.projectTitleOf?.(thread) ?? null,
+        searchOptions?.environmentLabelOf?.(thread),
+      ),
+      now,
+      {
+        ...options,
+        picks: false,
+      },
+    ),
   ).map(({ item }) => item);
+  // Apply any title cap before excluding title matches from contentMatches so overflow message hits stay reachable.
+  const titleMatches =
+    searchOptions?.titleLimit === undefined
+      ? rankedTitles
+      : rankedTitles.slice(0, searchOptions.titleLimit);
   const listed = new Set(titleMatches);
   // In the order the server ranked their messages, as the palette lists them.
   const threadByKey = new Map(
