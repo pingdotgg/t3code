@@ -238,6 +238,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getThreadRecords: () => Effect.die("unused record read"),
     getWorkspaceMoveBlocker: unused,
     hasUnsettledCheckpointCapture: unused,
+    wakeSettledThread: unused,
     awaitActiveSteerDelivery: unused,
     getThreadProjection: unused,
     getCheckpointContext: unused,

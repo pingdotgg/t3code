@@ -745,6 +745,22 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "thread.wake":
+            return threads
+              .wakeSettledThread({
+                threadId: effect.threadId,
+                ...(effect.request.runId === undefined ? {} : { runId: effect.request.runId }),
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({

@@ -1491,6 +1491,8 @@ type ShellThreadRow = {
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
   readonly latest_run_completed_at: string | null;
+  readonly quiet_run_id: string | null;
+  readonly quiet_run_status: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
@@ -1535,6 +1537,8 @@ type SettlementThreadRow = Pick<
   | "latest_run_requested_at"
   | "latest_run_started_at"
   | "latest_run_completed_at"
+  | "quiet_run_id"
+  | "quiet_run_status"
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
@@ -2181,8 +2185,11 @@ export function threadShellFromProjection(
     }
   }
   const latestUserMessage = userMessages[0] ?? null;
+  // With no run shown, a quiet run is still the latest work, so its background work holds.
+  const backgroundRun =
+    latestRun ?? silentRuns.toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
   const pendingBackgroundTasks = derivePendingBackgroundWork({
-    latestRun,
+    latestRun: backgroundRun,
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
@@ -2190,7 +2197,7 @@ export function threadShellFromProjection(
     pullRequests: projection.thread.pullRequests,
   });
   const runningSubagentCount = deriveRunningSubagentCount({
-    latestRun,
+    latestRun: backgroundRun,
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
@@ -2360,7 +2367,7 @@ export function isSilentRunForShell(
 /**
  * A scheduled run that completed without a report, such as a monitor that found nothing. It
  * keeps its history, but the thread stays where its earlier turn left it. A steer or an answer
- * in the run makes it a normal turn.
+ * in the run, with text or attachments, makes it a normal turn.
  */
 function isEmptyScheduledRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
@@ -2374,7 +2381,9 @@ function isEmptyScheduledRunForShell(
     ) &&
     !projection.messages.some(
       (message) =>
-        message.runId === run.id && message.id !== run.userMessageId && message.text.trim() !== "",
+        message.runId === run.id &&
+        message.id !== run.userMessageId &&
+        (message.text.trim() !== "" || message.attachments.length > 0),
     )
   );
 }
@@ -2463,6 +2472,14 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
     default:
       return "failed";
   }
+}
+
+/** Mirrors the background run threadShellFromProjection falls back to when no run shows. */
+function quietRunForBackground(row: Pick<ShellThreadRow, "quiet_run_id" | "quiet_run_status">) {
+  const status = shellStatusFromStoredRunStatus(row.quiet_run_status);
+  return row.quiet_run_id === null || status === "idle"
+    ? null
+    : { id: RunId.make(row.quiet_run_id), ordinal: 0, status };
 }
 
 function itemCountThroughRun(input: {
@@ -10497,7 +10514,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 FROM orchestration_v2_projection_messages run_message
           WHERE run_message.run_id = ${run}.run_id
             AND run_message.message_id <> json_extract(${run}.payload_json, '$.userMessageId')
-            AND ${trimmedText(sql.literal("run_message.payload_json"))} <> ''
+            AND (
+              ${trimmedText(sql.literal("run_message.payload_json"))} <> ''
+              OR coalesce(json_array_length(run_message.payload_json, '$.attachments'), 0) > 0
+            )
         )
       )`;
     };
@@ -10531,6 +10551,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
+    // The newest run the shell leaves out, read only when no run shows (`shown` is null).
+    const quietRunField = (shown: string, field: "run_id" | "status") => sql`CASE
+      WHEN ${sql.literal(`${shown}.run_id`)} IS NULL THEN (
+        SELECT ${sql.literal(`quiet.${field}`)} FROM orchestration_v2_projection_runs quiet
+        WHERE quiet.thread_id = t.thread_id AND ${isSilentShellRun("quiet")}
+        ORDER BY quiet.ordinal DESC, quiet.run_id DESC
+        LIMIT 1
+      )
+    END`;
     // The newest run not held or outlived before it started, matching latestUnheldRun.
     const presentedShellRunId = (threadId: Statement.Fragment) => sql`(
       SELECT candidate.run_id
@@ -10615,6 +10644,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
               presented.completed_at AS latest_run_completed_at,
+              ${quietRunField("presented", "run_id")} AS quiet_run_id,
+              ${quietRunField("presented", "status")} AS quiet_run_status,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
                   INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
@@ -11096,6 +11127,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.requested_at AS latest_run_requested_at,
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
+              ${quietRunField("r", "run_id")} AS quiet_run_id,
+              ${quietRunField("r", "status")} AS quiet_run_status,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -11252,7 +11285,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
                       latestRunId === null || status === "idle"
-                        ? null
+                        ? quietRunForBackground(row)
                         : { id: latestRunId, ordinal: 0, status },
                     providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
                     turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
@@ -11507,7 +11540,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const pendingTurnItems = pendingTurnItemsByThreadId.get(thread.id) ?? [];
         const latestRunForBackground =
           latestRunId === null || latestRunStatus === "idle"
-            ? null
+            ? quietRunForBackground(row)
             : {
                 id: latestRunId,
                 ordinal: 0,

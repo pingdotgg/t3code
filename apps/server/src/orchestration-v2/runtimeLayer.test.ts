@@ -3693,6 +3693,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = ThreadId.make("runtime-layer-scheduled-settled-thread");
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -3783,10 +3785,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               },
             ],
           });
+          // The wake commits with the run's end, so a stop before it runs still reopens the thread.
+          assert.isTrue(Option.isSome(yield* outbox.get(`effect:${run.id}:thread.wake`)));
+          assert.equal((yield* projectionStore.getThread(threadId)).settledOverride, "settled");
+          yield* worker.drain();
           return { runId: run.id, sequence };
         });
 
-      // Thread reactions run in order, so the report's wake also shows the quiet check left it.
+      // The wake runs after the report commits, so it also shows the quiet check left the shell.
       const latestRunIds = Effect.gen(function* () {
         const memory = ProjectionStore.threadShellFromProjection(
           yield* projectionStore.getThreadProjection(threadId),
