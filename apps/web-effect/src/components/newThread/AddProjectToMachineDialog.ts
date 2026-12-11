@@ -24,6 +24,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { ProjectCloneToasts } from "../../services/ProjectCloneToasts.ts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -187,6 +188,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const route = yield* environmentRouter<FilesApi | T3Rpc.T3Rpc>();
+      const cloneToasts = yield* Effect.serviceOption(ProjectCloneToasts);
       return (input) =>
         Effect.gen(function* () {
           const reads = yield* Effect.forEach(
@@ -220,13 +222,26 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
               ? yield* route.effect(input.targetEnvironmentId, currentClones)
               : [];
           const createdAt = DateTime.formatIso(yield* DateTime.now);
+          const requested = {
+            environmentId: input.targetEnvironmentId,
+            projectId: ProjectId.make(SecureRandom.uuidV4Unsafe()),
+          };
+          // apps/web's toast hold: the clone list can arrive before the start reply, and the
+          // project this dialog opens shows the clone's progress itself.
+          const toasts = (silenced: boolean) =>
+            Option.match(cloneToasts, {
+              onNone: () => Effect.void,
+              onSome: (service) =>
+                silenced ? service.silence(requested) : service.unsilence(requested),
+            });
+          yield* toasts(true);
           const started = yield* route
             .effect(
               input.targetEnvironmentId,
               Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client).pipe(
                 Effect.flatMap((client) =>
                   client[WS_METHODS.projectCloneStart]({
-                    projectId: ProjectId.make(SecureRandom.uuidV4Unsafe()),
+                    projectId: requested.projectId,
                     title: input.title,
                     createdAt,
                     remoteUrl: input.remoteUrl,
@@ -237,12 +252,19 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
             )
             .pipe(Effect.result);
           if (started._tag === "Failure") {
+            yield* toasts(false);
             return AddProjectToMachineMessage.FailedStartClone({
               message: failureReason(started.failure),
             });
           }
           const { projectId, cwd } = started.success;
           if (input.waitUntilReady !== true) {
+            if (Option.isSome(cloneToasts) && projectId !== requested.projectId) {
+              yield* cloneToasts.value.silence({
+                environmentId: input.targetEnvironmentId,
+                projectId,
+              });
+            }
             return AddProjectToMachineMessage.SucceededStartClone({ projectId, cwd, reads });
           }
           const failure = yield* route.effect(
@@ -255,6 +277,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
               earlierStart: earlierClones.find((clone) => clone.projectId === projectId)?.startedAt,
             }),
           );
+          yield* toasts(false);
           return failure === null
             ? AddProjectToMachineMessage.SucceededCloneReady({ projectId })
             : AddProjectToMachineMessage.FailedStartClone({ message: failure });

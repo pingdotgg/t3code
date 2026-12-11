@@ -166,6 +166,12 @@ import {
   permissionNoticeActions,
 } from "./app/PermissionUpdateNotices.ts";
 import * as PromptsSent from "../services/PromptsSent.ts";
+import * as ProjectCloneToastsService from "../services/ProjectCloneToasts.ts";
+import {
+  ChooseProjectCloneAction,
+  parseProjectCloneToastId,
+  projectCloneToastActions,
+} from "./app/ProjectCloneToasts.ts";
 import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
@@ -1623,6 +1629,8 @@ export const AppNoDeps = Html.component({
       PressedGitHubStarPrompt: ($, { choice }) => $.run(ChooseStarPromptAction.make({ choice })),
       PressedPermissionNotice: ($, { environmentId, choice }) =>
         $.run(ChoosePermissionNoticeAction.make({ environmentId, choice })),
+      PressedProjectCloneToast: ($, { project, choice }) =>
+        $.run(ChooseProjectCloneAction.make({ project, choice })),
       PressedConnectDeviceDecision: ($, { decision, linkId }) =>
         $.run(
           RunAccessAction.make({
@@ -2103,6 +2111,13 @@ export const AppNoDeps = Html.component({
               if (id === GITHUB_STAR_TOAST_ID) {
                 return AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" });
               }
+              const cloneProject = parseProjectCloneToastId(id);
+              if (cloneProject !== null) {
+                return AppMessage.PressedProjectCloneToast({
+                  project: cloneProject,
+                  choice: "closed",
+                });
+              }
               const permissionEnvironment = parsePermissionNoticeToastId(id);
               return permissionEnvironment === null
                 ? undefined
@@ -2115,6 +2130,12 @@ export const AppNoDeps = Html.component({
               if (toast.id === GITHUB_STAR_TOAST_ID) {
                 return starToastActions(messagesFor(model.locale), toast.type, (choice) =>
                   AppMessage.PressedGitHubStarPrompt({ choice }),
+                );
+              }
+              const cloneProject = parseProjectCloneToastId(toast.id);
+              if (cloneProject !== null) {
+                return projectCloneToastActions(messagesFor(model.locale), toast.type, (choice) =>
+                  AppMessage.PressedProjectCloneToast({ project: cloneProject, choice }),
                 );
               }
               const permissionEnvironment = parsePermissionNoticeToastId(toast.id);
@@ -2235,6 +2256,7 @@ export const AppNoDeps = Html.component({
       ChoosePermissionNoticeAction.layer.pipe(
         Layer.provideMerge(PermissionUpdateNoticesService.layer),
       ),
+      ChooseProjectCloneAction.layer.pipe(Layer.provideMerge(ProjectCloneToastsService.layer)),
     ]),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),

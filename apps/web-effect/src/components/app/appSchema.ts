@@ -15,6 +15,7 @@ import { AppRoute, DraftId } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { StarPromptChoice } from "../../services/GitHubStarPrompt.ts";
 import { PermissionNoticeChoice } from "../../services/PermissionUpdateNotices.ts";
+import { ProjectCloneChoice } from "../../services/ProjectCloneToasts.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
@@ -351,6 +352,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedGitHubStarPrompt: { choice: StarPromptChoice },
   /** A permission update notice's button, or its close button ("dismiss"). */
   PressedPermissionNotice: { environmentId: EnvironmentId, choice: PermissionNoticeChoice },
+  /** A project clone toast's button, or the toast closing ("closed"). */
+  PressedProjectCloneToast: { project: ScopedProjectRef, choice: ProjectCloneChoice },
   RequestedNavigateWorkspace: {
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },

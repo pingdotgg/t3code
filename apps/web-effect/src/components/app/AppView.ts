@@ -47,6 +47,8 @@ import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
+import { ProjectCloneToasts } from "./ProjectCloneToasts.ts";
+import { draftSessionProject } from "../sidebar/draftSessions.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
@@ -71,6 +73,10 @@ import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
 /** A linked-thread route's environment, `LINK_HERE` being the primary until App resolves it. */
+/** The project whose new-thread draft is open, as apps/web's isViewingProjectDraft. */
+const draftProjectOf = (route: AppRoute) =>
+  route._tag === "Draft" ? draftSessionProject(route.params.draftId) : null;
+
 const hereOr = (environmentId: EnvironmentId | typeof LINK_HERE, primaryId: EnvironmentId) =>
   environmentId === LINK_HERE ? primaryId : environmentId;
 
@@ -829,6 +835,11 @@ export function AppView(
         }),
         GitHubStarPrompt(h, { key: "github-star-prompt" }),
         PermissionUpdateNotices(h, { key: "permission-update-notices" }),
+        ProjectCloneToasts(h, {
+          key: "project-clone-toasts",
+          props: { viewingProject: draftProjectOf(model.route) },
+          onEmit: (event) => AppMessage.RequestedNewThreadInProject({ project: event.project }),
+        }),
         AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),
 
         ConfirmationsRelay(h, {}),
