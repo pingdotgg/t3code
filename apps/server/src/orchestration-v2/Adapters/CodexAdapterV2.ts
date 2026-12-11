@@ -8441,7 +8441,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* restoreAdditionalContext(payload.threadId).pipe(
                 Effect.forkIn(scope, { startImmediately: true }),
               );
-            yield* endOrphanTurn(payload.threadId, payload.turn.id);
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (context === undefined) {
               return;
@@ -8480,7 +8479,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
             };
             if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
-          }),
+          }).pipe(
+            // The retry watchdog can register an orphan while completion waits for the permit.
+            Effect.ensuring(endOrphanTurn(payload.threadId, payload.turn.id)),
+          ),
         );
 
         /** Settles a /goal turn that never reaches Codex. State changes reply through the goal row. */
