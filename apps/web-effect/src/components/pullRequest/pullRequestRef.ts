@@ -165,9 +165,9 @@ export function findReviewPosition(
   return null;
 }
 
-// A byte-order mark is \s to the regex, but adding or dropping one is a real change.
-const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
-const squash = (line: string) => line.slice(1).replace(WHITESPACE_EXCEPT_BOM, "");
+// Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
+const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+const squash = (line: string) => line.slice(1).replace(GIT_IGNORED_WHITESPACE, "");
 
 /** The longest run of pairs whose text matches once whitespace is dropped, in order. */
 function matchedPairs(
