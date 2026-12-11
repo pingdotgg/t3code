@@ -4526,6 +4526,7 @@ export default function ChatView(props: ChatViewProps) {
                                               : projectCloneSendBlockReason))
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
+                              scrollToEndShown={showScrollToBottom && !isThreadFindActive}
                               bannerItems={
                                 trayBannerItems.length === 0
                                   ? EMPTY_COMPOSER_BANNER_ITEMS

@@ -9840,7 +9840,6 @@
     " for transcription. You can switch back to This device at any time."
   ],
   "1409add0e5c69e07": "Use environment",
-  "4c038f36c3acf7ca": ["Method on ", ["environment"]],
   "f524249a7d244eac": "Transcribe on",
   "b9ae8ebd3b9b0fa2": "Audio stays on this device and is transcribed here.",
   "c632156df451dfc8": "Previously selected environment",
@@ -9853,7 +9852,6 @@
     ["product"],
     " in Settings to use voice input."
   ],
-  "8826d571202a4a94": "Preferred order",
   "e24e7413a7f190ff": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
   "a8d3f1c412a28aa6": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " of ", ["count"]],
@@ -11495,7 +11493,6 @@
   "31bba4f1e8eedc76": "Syncing messages…",
   "df4264a13829e7f0": "Loading messages…",
   "99176868269d7231": "More",
-  "d45dc451f6f567a2": "Arrange",
   "ed12ae36a17a12b7": [
     [
       "count",
@@ -13910,5 +13907,24 @@
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
-  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code."
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "875130258f1dc96e": ["Could not upload '", ["name"], "'. Check the connection and retry."],
+  "caba0d2991f8a230": "Advanced",
+  "9915f362476c5c3d": ["Ready on ", ["environment"]],
+  "44393bcb4395f090": ["Recommended for ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Models",
+  "bc80ec6e30170e5f": "On-device transcription",
+  "5d91deb6e6c5cb88": "Ready",
+  "b4239818d2052662": "Not available on this device",
+  "e88db7d860006478": "Models, cloud providers, and microphones",
+  "514df1d43762b1f4": "Choose an environment under Transcribe on to manage its models and cloud provider.",
+  "5e35e364facce359": "Microphones",
+  "19263db00cd9f2e1": "Models, cloud providers, microphones, and read aloud",
+  "488fc9e2bd5323f0": ["Download ", ["model"]],
+  "af3f008d527296eb": "Stop voice input",
+  "c582e63ceef6b938": "Gate script (optional)",
+  "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "41c31c6ea26aba37": "Organize",
+  "cdba86ce40c29852": "Hand off"
 }

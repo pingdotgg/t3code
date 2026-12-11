@@ -1,3 +1,4 @@
+import { markdownProseDirection } from "~/textDirection";
 import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
@@ -129,7 +130,12 @@ export function PullRequestReviewEntry({
             aria-label={open ? gt`Hide review text` : gt`Show review text`}
             className="min-w-0 flex-1 shrink gap-1 text-left"
           >
-            <span className="min-w-0 flex-1 truncate">{open ? null : preview}</span>
+            <span
+              className="min-w-0 flex-1 truncate text-start"
+              dir={preview ? markdownProseDirection(preview) : undefined}
+            >
+              {open ? null : preview}
+            </span>
             <ChevronDownIcon
               aria-hidden
               className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")}
