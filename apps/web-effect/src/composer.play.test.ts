@@ -397,35 +397,46 @@ const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (
   }),
 );
 
-it.effect("dictation shows the live transcript, and Skip inserts it without cleanup", () =>
-  Effect.gen(function* () {
-    const core = yield* SettingsCoreApi.SettingsCoreApi;
-    yield* chooseEnvironmentVoice;
-    yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
 
-    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-    yield* play.expect(HtmlLocator.label("Live transcription")).toHaveText("hello wor");
-    yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
-    yield* play.expect(Locator.text("Cleaning up…")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
-    yield* expectDraft(play, "hello world");
-    yield* play.expect(HtmlLocator.label("Live transcription")).toBeAbsent();
-  }).pipe(
-    Effect.provide(
-      composerLayers({
-        voice: {
-          activity: Stream.concat(
-            Stream.succeed({ level: 0.4, preview: { committed: "hello ", tentative: "wor" } }),
-            Stream.never,
-          ),
-          stop: Effect.succeed("hello world"),
-          // Cleanup never answers, so only Skip can finish the dictation.
-          cleanUp: () => Effect.never,
-        },
-      }),
+it.effect(
+  "the mic becomes Stop and a level row covers the draft; Skip inserts without cleanup",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* chooseEnvironmentVoice;
+      yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(dictationLevel).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      // The level row stays until the transcript lands, so the placeholder never flashes.
+      yield* play.expect(Locator.text("Cleaning up…")).toExist();
+      yield* play.expect(dictationLevel).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
+      yield* expectDraft(play, "hello world");
+      yield* play.expect(dictationLevel).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: {
+            activity: Stream.concat(
+              Stream.succeed({
+                level: 0.4,
+                levels: 1,
+                preview: { committed: "hello ", tentative: "wor" },
+              }),
+              Stream.never,
+            ),
+            stop: Effect.succeed("hello world"),
+            // Cleanup never answers, so only Skip can finish the dictation.
+            cleanUp: () => Effect.never,
+          },
+        }),
+      ),
     ),
-  ),
 );
 
 it.effect("a failed transcription offers Retry, which transcribes the kept recording", () => {
@@ -435,12 +446,18 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
     yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
 
     yield* play.expect(Locator.text("Transcription failed")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
+    // The failure floats above the mic, which now retries the kept recording too.
     yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
-    yield* play.click(HtmlLocator.role("button", { name: "Retry transcription" }));
+    yield* play.click(
+      Locator.and(
+        HtmlLocator.role("button", { name: "Retry transcription" }),
+        Locator.className("ms-auto"),
+      ),
+    );
 
     yield* expectDraft(play, "hello world");
     assert.deepStrictEqual(retried, ["voice-recording-1"]);
@@ -477,11 +494,9 @@ it.effect("a microphone that failed to open offers Record again, which records a
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* play.expect(Locator.text("Mic blocked")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Record again" }));
-    yield* play.expect(HtmlLocator.role("button", { name: "Finish voice input" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
     assert.strictEqual(starts, 2);
-    // Dismiss puts the microphone back.
-    yield* play.click(HtmlLocator.role("button", { name: "Cancel voice input" }));
-    yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toExist();
+    yield* play.expect(Locator.text("Mic blocked")).toBeAbsent();
   }).pipe(
     Effect.provide(
       composerLayers({
@@ -512,7 +527,7 @@ it.effect("a cloud choice records at once and transcribes with that provider", (
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
 
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     yield* expectDraft(play, "hello world");
     // No status probe, so no "Set up voice input" model download.
     yield* play.expect(Locator.text("Set up voice input")).toBeAbsent();

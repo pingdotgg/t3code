@@ -223,10 +223,12 @@ export class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()(
 /** The microphone level (0–1) and the live transcript of the recording now running. */
 export interface VoiceActivity {
   readonly level: number;
+  /** Counts levels received, so a level row scrolls on even when the level repeats. */
+  readonly levels: number;
   readonly preview: SpeechStreamText | null;
 }
 
-export const IDLE_ACTIVITY: VoiceActivity = { level: 0, preview: null };
+export const IDLE_ACTIVITY: VoiceActivity = { level: 0, levels: 0, preview: null };
 
 /** apps/web's cloud destination: a provider's API, reached through the environment that holds its key. */
 export interface CloudVoiceTarget {
@@ -1641,7 +1643,13 @@ const make = Effect.gen(function* () {
   let activityNow = IDLE_ACTIVITY;
   const activityListeners = new Set<(activity: VoiceActivity) => void>();
   const publishActivity = (next: VoiceActivity) => {
-    if (next.level === activityNow.level && next.preview === activityNow.preview) return;
+    if (
+      next.level === activityNow.level &&
+      next.levels === activityNow.levels &&
+      next.preview === activityNow.preview
+    ) {
+      return;
+    }
     activityNow = next;
     for (const listener of activityListeners) listener(next);
   };
@@ -1809,7 +1817,11 @@ const make = Effect.gen(function* () {
             created.chunks.push(chunk);
             created.live?.feed(chunk);
             level = nextLevel(level, chunk, context.sampleRate);
-            publishActivity({ ...activityNow, level: Math.round(level * 50) / 50 });
+            publishActivity({
+              ...activityNow,
+              level: Math.round(level * 50) / 50,
+              levels: activityNow.levels + 1,
+            });
           };
           context.createMediaStreamSource(stream).connect(processor);
           processor.connect(context.destination);

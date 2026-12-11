@@ -1,6 +1,6 @@
 import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import type { SpeechStreamText, VoiceMicrophoneEntry } from "@t3tools/contracts";
+import type { VoiceMicrophoneEntry } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -92,6 +92,218 @@ const MountVoiceMeter = Mount.makeStream(
       }),
     ),
 );
+
+const LEVEL_HISTORY = 512;
+const BAR_WIDTH = 2;
+const BAR_PITCH = 5;
+const MIN_BAR_HEIGHT = 2;
+// Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
+const LEVEL_GAIN = 2.5;
+const LEVEL_CURVE = 0.75;
+// Fractions of the row over which bars fade in from the oldest end and out at the newest.
+const OLD_EDGE_FADE = 0.28;
+const NEW_EDGE_FADE = 0.06;
+
+/**
+ * apps/web's VoiceLevelLine: one row of thin bars scrolling the microphone level across its width,
+ * in the text color it inherits. It draws on each level, never on a timer, and never passes the
+ * levels through the composer's Model.
+ */
+const MountVoiceLevel = Mount.makeStream(
+  "t3/ComposerVoiceLevel",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const api = yield* ComposerApi.ComposerApi;
+        const view = node.ownerDocument.defaultView;
+        if (view === null) return Stream.empty;
+        const canvas = node.ownerDocument.createElement("canvas");
+        canvas.setAttribute("aria-hidden", "true");
+        canvas.className = "block h-8 w-full min-w-0";
+        node.replaceChildren(canvas);
+        const context = canvas.getContext("2d");
+        if (context === null) return Stream.empty;
+        const reduced = view.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const history = new Float32Array(LEVEL_HISTORY);
+        let seen: number | null = null;
+        const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
+        const draw = () => {
+          const width = canvas.clientWidth;
+          const height = canvas.clientHeight;
+          const scale = view.devicePixelRatio || 1;
+          if (canvas.width !== Math.round(width * scale)) canvas.width = Math.round(width * scale);
+          if (canvas.height !== Math.round(height * scale)) {
+            canvas.height = Math.round(height * scale);
+          }
+          context.setTransform(scale, 0, 0, scale, 0, 0);
+          context.clearRect(0, 0, width, height);
+          context.fillStyle = view.getComputedStyle(canvas).color;
+          const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
+          const current = lift(history[LEVEL_HISTORY - 1] ?? 0);
+          for (let bar = 0; bar < bars; bar++) {
+            // Reduced motion holds every bar still and lets only its opacity follow the voice.
+            const level = reduced ? 0.4 : lift(history[LEVEL_HISTORY - bars + bar] ?? 0);
+            const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
+            const position = bars > 1 ? bar / (bars - 1) : 1;
+            const edge = Math.min(1, position / OLD_EDGE_FADE, (1 - position) / NEW_EDGE_FADE);
+            context.globalAlpha = (reduced ? 0.3 + current * 0.6 : 0.4 + level * 0.6) * edge;
+            context.beginPath();
+            context.roundRect(bar * BAR_PITCH, (height - barHeight) / 2, BAR_WIDTH, barHeight, 1);
+            context.fill();
+          }
+        };
+        draw();
+        return api.voice.activity.pipe(
+          Stream.tap((activity) =>
+            Effect.sync(() => {
+              if (seen === null || activity.levels === seen) {
+                seen = activity.levels;
+                return;
+              }
+              seen = activity.levels;
+              history.copyWithin(0, 1);
+              history[LEVEL_HISTORY - 1] = activity.level;
+              draw();
+            }),
+          ),
+          Stream.drain,
+        );
+      }),
+    ),
+);
+
+/**
+ * apps/web's ComposerDictationLevel: while the draft records, a full row of level bars stands in
+ * for its text, until the transcript lands. After Stop the bars hold their shape, dimmed.
+ */
+export const VoiceLevelRow = <Msg>(h: Html.H<Msg>, live: boolean) =>
+  h.div
+    .key("dictation-level")
+    .attr("data-chat-composer-dictation-level", "true")
+    // Reaches past the editor's inset, so the row lines up with attach and send.
+    .class(
+      "pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center text-foreground sm:-inset-x-2",
+      live ? "" : "opacity-50",
+    )
+    .children(h.div.class("w-full").onMount(MountVoiceLevel({})));
+
+/** apps/web's StopGlyph: the recording-stop square, the composer's Interrupt shape. */
+const stopGlyph = <Msg>(h: Html.H<Msg>) =>
+  h.span.attr("aria-hidden", "true").class("block size-2 rounded-[2px] bg-destructive");
+
+/**
+ * apps/web's ComposerSpeechButton: the one dictation control. A mic that becomes Stop while it
+ * records, and a spinner while dictation starts or the transcript is on its way; it never moves.
+ */
+export const DictationControl = (
+  h: H,
+  options: {
+    readonly voice: VoiceState;
+    readonly error: VoiceError | null;
+    readonly m: M;
+    readonly shortcut: string | null;
+    readonly disabled: boolean;
+    readonly buttonClass: string;
+  },
+) => {
+  const { voice, m } = options;
+  const recording = voice === "recording";
+  // With its notice floating, a failed dictation leaves the mic ready to record again.
+  const idle = voice === "idle" || voice === "failed";
+  // A failed transcription keeps its audio, so the next press retries it instead of recording.
+  const retries = voice === "failed" && options.error?.code === "transcription-failed";
+  const label = idle
+    ? retries
+      ? m(msg("Retry transcription"))
+      : m(msg("Start voice input"))
+    : recording
+      ? m(msg("Stop voice input"))
+      : (voiceStatus(voice, m) ?? "");
+  const busy = !idle && !recording;
+  const button = h.button
+    .attr("type", "button")
+    .attr("aria-label", label)
+    .attr("aria-busy", busy ? "true" : undefined)
+    .attr("aria-disabled", busy ? "true" : undefined)
+    .attr("disabled", idle && options.disabled ? "" : undefined)
+    .class(options.buttonClass, "disabled:pointer-events-none disabled:opacity-64")
+    .on("pointerdown", () => undefined, { preventDefault: "always" })
+    .children(
+      idle
+        ? LucideIcon(h, Mic, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0")
+        : recording
+          ? stopGlyph(h)
+          : Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
+    );
+  return Tooltip.Trigger(h, {
+    key: "tooltip-voice",
+    label: h.div.children(
+      h.div.children(
+        (idle || recording) && options.shortcut ? `${label} (${options.shortcut})` : label,
+      ),
+      recording && h.div.children(m(msg("Esc discards the recording"))),
+    ),
+    render: (trigger) =>
+      trigger(
+        busy
+          ? button
+          : button.on(
+              "click",
+              recording ? ComposerMessage.PressedFinishVoice() : ComposerMessage.PressedVoice(),
+            ),
+      ),
+  });
+};
+
+/**
+ * apps/web's ComposerSpeechNotice: what dictation has to say while its control stays put, a
+ * failure and how to recover or transcript cleanup with Skip, floating above the control.
+ */
+export const DictationNotice = (
+  h: H,
+  options: {
+    readonly voice: VoiceState;
+    readonly error: VoiceError | null;
+    readonly m: M;
+    readonly disabled: boolean;
+  },
+) => {
+  const { m } = options;
+  const content =
+    options.error !== null
+      ? VoiceErrorPill(h, { error: options.error, m, disabled: options.disabled })
+      : options.voice === "cleaning"
+        ? pillShell(h, "default", "default")
+            .key("voice-cleaning")
+            .children(
+              h.div
+                .attr("role", "status")
+                .class("flex min-w-0 items-center gap-2 ps-3")
+                .children(
+                  Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
+                  h.span
+                    .class("min-w-0 truncate text-sm text-muted-foreground")
+                    .children(voiceStatus("cleaning", m)),
+                ),
+              Button(h, {
+                variant: "ghost",
+                size: "sm-pill",
+                onPress: ComposerMessage.PressedSkipCleanup(),
+              })
+                .class("shrink-0")
+                .on("pointerdown", () => undefined, { preventDefault: "always" })
+                .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`)),
+            )
+        : null;
+  return content === null
+    ? null
+    : h.span
+        .key("voice-notice")
+        .class("absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]")
+        // The capsules are translucent; this backs them so text under the notice does not show.
+        .children(h.div.class("rounded-full bg-popover shadow-lg").children(content));
+};
 
 /** apps/web's resolveSpeechPresentation: one short status line per phase. */
 export const voiceStatus = (voice: VoiceState, m: M) => {
@@ -324,21 +536,6 @@ export const VoiceErrorPill = (
         .children(action.text),
     );
 };
-
-/** apps/web's live transcription box: committed text, then the still-changing tail. */
-export const LiveTranscript = (h: H, preview: SpeechStreamText, m: M) =>
-  // column-reverse pins the scroll to the bottom; the single inner div keeps the text in order.
-  h.div
-    .attr("aria-label", m(msg("Live transcription")))
-    .class(
-      "mx-3 mb-3 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap sm:mx-4",
-    )
-    .children(
-      h.div.children(
-        h.span.children(preview.committed),
-        h.span.class("text-muted-foreground").children(preview.tentative),
-      ),
-    );
 
 const languageLabel = (code: string, locale: string) => {
   try {

@@ -90,7 +90,6 @@ import {
   Folder as FolderIcon,
   Image as ImageIcon,
   ListPlus,
-  Mic,
   Minimize2,
   Paperclip,
   Play,
@@ -307,9 +306,9 @@ import {
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import {
-  LiveTranscript,
-  VoiceErrorPill,
-  VoicePill,
+  DictationControl,
+  DictationNotice,
+  VoiceLevelRow,
   VoiceSetupDialog,
 } from "./composer/ComposerVoice.ts";
 import { ComposerQuestionPanel } from "./composer/ComposerQuestionPanel.ts";
@@ -2937,7 +2936,6 @@ function ComposerFooter(
     model.catalog?.keybindings === undefined
       ? DICTATION_SHORTCUT
       : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
-  const voiceLabel = m(msg("Start voice input"));
   // apps/web's dictationDisabled: a choice-only or answered question takes no dictation.
   const voiceBlocked = asking && !questionTyping;
   const compactsBeforeSend = compactTokens !== null && !model.keepFullHistory;
@@ -3045,11 +3043,6 @@ function ComposerFooter(
         scanning: scanningWorkspace(model, props),
         lockedInstance: props.lockedProviderInstance ?? null,
       });
-  // apps/web: below the footer's compact width, a dictation's recording pill takes the footer.
-  const takesFooter =
-    voiceShown(model) && model.voiceTarget === "prompt"
-      ? "@max-[620px]/composer-surface:hidden"
-      : "";
   // apps/web's resolveComposerControlsOwnership: permissions hide while they match the default.
   const showPermissions =
     runtimeMode !== null &&
@@ -3118,14 +3111,14 @@ function ComposerFooter(
             fileAttachmentStagingLimit(
               model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
             ) !== null &&
-            h.div.class("me-2", takesFooter).children(AttachButton(h, model, m)),
+            h.div.class("me-2").children(AttachButton(h, model, m)),
           h.div
             .attr("data-chat-composer-actions", "right")
             .class("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
             .children(
               h.div
                 .attr("data-chat-composer-controls", "footer")
-                .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5", takesFooter)
+                .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")
                 .onMount(permissionsFit("self"))
                 .children(
                   leadingControl,
@@ -3189,7 +3182,7 @@ function ComposerFooter(
                           ),
                         )
                         .attr("aria-pressed", model.keepFullHistory ? "false" : "true")
-                        .class(COMPACT_TOGGLE, takesFooter)
+                        .class(COMPACT_TOGGLE)
                         .on("click", ComposerMessage.ToggledKeepFullHistory())
                         .children(
                           LucideIcon(h, Minimize2, { size: 16 }),
@@ -3209,45 +3202,28 @@ function ComposerFooter(
                           h.span.class("text-muted-foreground").children(compactTokens),
                         ),
                     }),
-                  model.voiceError !== null &&
-                    model.voiceTarget === "prompt" &&
-                    VoiceErrorPill(h, {
-                      error: model.voiceError,
-                      m,
-                      disabled: voiceBlocked,
-                    }),
-                  dictating(model) &&
-                    model.voiceTarget === "prompt" &&
-                    VoicePill(h, {
-                      voice: model.voice,
-                      m,
-                      finishShortcut: dictationShortcut,
-                      onCancel: ComposerMessage.CancelledVoice(),
-                      onFinish: ComposerMessage.PressedFinishVoice(),
-                      onSkip: ComposerMessage.PressedSkipCleanup(),
-                    }),
-                  model.voice === "idle" &&
-                    WithTooltip(h, {
-                      id: "voice",
-                      label: dictationShortcut
-                        ? `${voiceLabel} (${dictationShortcut})`
-                        : voiceLabel,
-                      element: h.button
-                        .attr("type", "button")
-                        .attr("aria-label", voiceLabel)
-                        .attr("disabled", voiceBlocked ? "" : undefined)
-                        .class(
-                          COMPOSER_ICON_BUTTON,
-                          "disabled:pointer-events-none disabled:opacity-64",
-                        )
-                        .on("click", ComposerMessage.PressedVoice())
-                        .children(
-                          LucideIcon(h, Mic, { size: 16 }).attr(
-                            "class",
-                            "pointer-events-none size-4 shrink-0",
-                          ),
-                        ),
-                    }),
+                  // apps/web: one dictation control that never moves; its status floats above it.
+                  model.voice !== "unavailable" &&
+                    h.span
+                      .key("voice-control")
+                      .class("relative flex shrink-0")
+                      .children(
+                        model.voiceTarget === "prompt" &&
+                          DictationNotice(h, {
+                            voice: model.voice,
+                            error: model.voiceError,
+                            m,
+                            disabled: voiceBlocked,
+                          }),
+                        DictationControl(h, {
+                          voice: model.voiceTarget === "prompt" ? model.voice : "idle",
+                          error: model.voiceError,
+                          m,
+                          shortcut: dictationShortcut,
+                          disabled: voiceBlocked || model.voiceTarget !== "prompt",
+                          buttonClass: COMPOSER_ICON_BUTTON,
+                        }),
+                      ),
                   asking
                     ? [
                         questionIndex > 0 &&
@@ -10156,6 +10132,9 @@ export const ComposerNoDeps = ComposerDef.make({
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
+    const coversDraft =
+      model.voiceTarget === "prompt" &&
+      (model.voice === "recording" || model.voice === "transcribing" || model.voice === "cleaning");
     const menuOpen = menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
       findCatalogProvider(model.catalog, props.provider),
@@ -10446,6 +10425,9 @@ export const ComposerNoDeps = ComposerDef.make({
                           m,
                         ),
                     h.div.class("relative grid text-sm leading-relaxed").children(
+                      // apps/web: the level row covers the draft from the first sound until the
+                      // transcript lands, so stopping never flashes the placeholder.
+                      coversDraft && VoiceLevelRow(h, model.voice === "recording"),
                       h.div
                         .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
                         .ref(PromptRef)
@@ -10456,7 +10438,10 @@ export const ComposerNoDeps = ComposerDef.make({
                         .attr("data-composer-key", composerFocusKey(props))
                         .attr("data-composer-prompt", "true")
                         .attr("tabindex", "-1")
+                        // The draft keeps its place and height under the level row; only its text
+                        // hides. Opacity, not visibility: a hidden editor hands focus elsewhere.
                         .class(
+                          coversDraft ? "opacity-0" : "",
                           "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                         )
                         .onMount(
@@ -10492,6 +10477,7 @@ export const ComposerNoDeps = ComposerDef.make({
                       // The host shows none of the draft until the editor loads; this holds its text
                       // and height meanwhile, so a saved draft is there from the first frame.
                       promptText.length > 0 &&
+                        !coversDraft &&
                         h.div
                           .key("draft-preview")
                           .attr("aria-hidden", "true")
@@ -10500,7 +10486,8 @@ export const ComposerNoDeps = ComposerDef.make({
                           )
                           .children(promptText),
                       // apps/web shows the placeholder only while the draft holds nothing at all.
-                      promptText.length === 0 &&
+                      !coversDraft &&
+                        promptText.length === 0 &&
                         model.attachments.length === 0 &&
                         model.pending.length === 0 &&
                         model.reattach.length === 0 &&
@@ -10604,9 +10591,6 @@ export const ComposerNoDeps = ComposerDef.make({
                           ),
                         ),
                   ),
-                model.voicePreview !== null &&
-                  (model.voice === "recording" || model.voice === "transcribing") &&
-                  LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
                 // One tooltip group for the footer's controls, as apps/web's shared tooltip. The
                 // resting row has its own Send, so the footer keeps only its controls there; a
                 // recording keeps the whole footer for its pill.
