@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -545,7 +546,7 @@ describe("SlackFixture", () => {
         const group = yield* gateway.call("slack_get_channel_history", { channel_id: groupDm });
         const days = new Set(
           (group.messages ?? []).map(({ ts }) =>
-            new Date(Number(ts.split(".")[0]) * 1_000).toISOString().slice(0, 10),
+            DateTime.formatIso(DateTime.makeUnsafe(Number(ts.split(".")[0]) * 1_000)).slice(0, 10),
           ),
         );
         expect(days.size).toBeGreaterThanOrEqual(3);
