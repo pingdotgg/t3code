@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   displayedPlanMarkdown,
   proposedPlanTitle,
@@ -67,12 +68,16 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   return previewLines.join("\n");
 }
 
+// Three UTF-8 bytes per unit at most, so the name fits a 255-byte file name limit.
+const MAX_PLAN_FILE_SEGMENT_LENGTH = 80;
+
 function sanitizePlanFileSegment(input: string): string {
-  const sanitized = input
-    .toLowerCase()
-    .replace(/[`'".,!?()[\]{}]+/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const sanitized = foldSearchText(input)
+    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/^-+/, "")
+    .slice(0, MAX_PLAN_FILE_SEGMENT_LENGTH)
+    .replace(/[-\p{Cs}]+$/u, "");
   return sanitized.length > 0 ? sanitized : "plan";
 }
 
