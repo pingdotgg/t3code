@@ -135,7 +135,6 @@ export function threadMenuEntries(
   const items = buildThreadMenuItems(
     {
       branch: thread.branch,
-      projectFilter: null,
       isPinned: thread.pinned === true,
       isSettled: thread.settled === true,
       isSnoozed: isSnoozedNow(thread, nowIso),

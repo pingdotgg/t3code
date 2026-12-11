@@ -857,7 +857,6 @@ function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem
   return buildThreadMenuItems(
     {
       branch: thread.branch,
-      projectFilter: null,
       isPinned: thread.pinned === true,
       isSettled: thread.settled === true,
       isSnoozed: isSnoozedNow(thread, input.now),

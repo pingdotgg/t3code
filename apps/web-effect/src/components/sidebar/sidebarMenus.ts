@@ -51,7 +51,6 @@ export interface ThreadMenuState {
   /** False when the thread's host answered without the operate scope. */
   readonly canOperate?: boolean;
   readonly branch: string | null;
-  readonly projectFilter: { readonly label: string; readonly isActive: boolean } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly isSnoozed: boolean;
@@ -238,15 +237,21 @@ const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
 
 /** `items` with every action a read-only session can't run disabled, submenus included. */
 function readOnly(items: ReadonlyArray<SidebarMenuItem>): ReadonlyArray<SidebarMenuItem> {
-  return items.map((item) =>
-    READ_ONLY_ACTIONS.has(item.id)
-      ? item
-      : {
-          ...item,
-          disabled: true,
-          ...(item.children ? { children: readOnly(item.children) } : {}),
-        },
-  );
+  return items.map((item) => {
+    if (READ_ONLY_ACTIONS.has(item.id)) return item;
+    // apps/web's lockForReadOnly: a submenu stays open while any of its actions does.
+    if (item.children && (item.id === "organize" || item.id === "hand-off")) {
+      const children = readOnly(item.children);
+      return children.every((child) => child.disabled)
+        ? { ...item, disabled: true, children }
+        : { ...item, children };
+    }
+    return {
+      ...item,
+      disabled: true,
+      ...(item.children ? { children: readOnly(item.children) } : {}),
+    };
+  });
 }
 
 /** The thread context menu, in the order and wording of the web app's menu. */
@@ -255,6 +260,199 @@ export function buildThreadMenuItems(
   resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
   const items = threadMenuItems(state, resolve);
+  return state.canOperate === false ? readOnly(items) : items;
+}
+
+/** apps/web's copyChildren: the thread's ids first, then where its work lives. */
+function copyChildren(branch: string | null, resolve: M): ReadonlyArray<SidebarMenuItem> {
+  return [
+    { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
+    {
+      id: "copy-thread",
+      label: resolve(msg({ context: "copy a link to the thread" })`Thread link`),
+      icon: "message-square",
+    },
+    ...(branch
+      ? [
+          {
+            id: "copy-branch",
+            label: resolve(msg({ context: "copy the git branch name" })`Branch`),
+            icon: "branch" as const,
+            separatorBefore: true,
+          },
+        ]
+      : []),
+    {
+      id: "copy-path",
+      label: resolve(msg({ context: "copy the file path" })`Path`),
+      icon: "move-folder",
+      separatorBefore: !branch,
+    },
+  ];
+}
+
+function snoozeChildren(
+  presets: ReadonlyArray<SnoozePreset>,
+  resolve: M,
+): ReadonlyArray<SidebarMenuItem> {
+  return [
+    ...presets.map((preset) => ({
+      id: `snooze:${preset.id}`,
+      label: preset.label,
+      detail: preset.whenLabel,
+    })),
+    { id: "snooze:custom", label: resolve(msg("Custom…")), separatorBefore: presets.length > 0 },
+  ];
+}
+
+/** apps/web's joinMenuGroups: the non-empty groups, a separator before each after the first. */
+function joinMenuGroups(
+  groups: ReadonlyArray<ReadonlyArray<SidebarMenuItem>>,
+): ReadonlyArray<SidebarMenuItem> {
+  return groups
+    .filter((group) => group.length > 0)
+    .flatMap((group, index) =>
+      group.map((item, itemIndex) =>
+        index > 0 && itemIndex === 0 ? { ...item, separatorBefore: true } : item,
+      ),
+    );
+}
+
+/** A submenu for two or more actions; one stays a plain item. */
+function submenuOrSingle(
+  item: SidebarMenuItem,
+  children: ReadonlyArray<SidebarMenuItem>,
+): ReadonlyArray<SidebarMenuItem> {
+  return children.length <= 1 ? children : [{ ...item, children }];
+}
+
+export interface SidebarThreadMenuState extends Omit<
+  ThreadMenuState,
+  "autoSettleEnabled" | "supportsAutoSettleOptOut"
+> {
+  /** The delete asks first, so its label ends in an ellipsis. */
+  readonly confirmsDelete: boolean;
+}
+
+/** apps/web's buildSidebarThreadMenuItems: the sidebar's trimmed menu, in four groups. */
+export function buildSidebarThreadMenuItems(
+  state: SidebarThreadMenuState,
+  resolve: M = mFallback,
+): ReadonlyArray<SidebarMenuItem> {
+  const status: ReadonlyArray<SidebarMenuItem> = [
+    state.isPinned
+      ? { id: "unpin", label: resolve(msg({ context: "verb, unpin the thread" })`Unpin`) }
+      : { id: "pin", label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
+    state.isSnoozed
+      ? { id: "unsnooze", label: resolve(msg({ context: "verb, wake a snoozed thread" })`Wake`) }
+      : {
+          id: "snooze",
+          label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
+          disabled: !state.canSnoozeNow,
+          children: snoozeChildren(state.snoozePresets, resolve),
+        },
+    state.isSettled
+      ? {
+          id: "unsettle",
+          label: resolve(msg({ context: "verb, un-settle the thread" })`Un-settle`),
+        }
+      : { id: "settle", label: resolve(msg({ context: "verb, settle the thread" })`Settle`) },
+    ...(state.hasCompletedRun && !state.isRunning
+      ? [{ id: "mark-unread", label: resolve(msg("Mark unread")) }]
+      : []),
+  ];
+  const organize: ReadonlyArray<SidebarMenuItem> = [
+    ...(state.grouped !== undefined
+      ? [
+          {
+            id: "group",
+            label: state.grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          },
+          ...(state.grouped ? [{ id: "ungroup", label: resolve(msg("Remove from group")) }] : []),
+        ]
+      : []),
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace",
+            label: resolve(msg("Move to project…")),
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canTurnIntoProject
+      ? [
+          {
+            id: "turn-into-project",
+            label: resolve(msg("Turn into project")),
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+  ];
+  const handOff: ReadonlyArray<SidebarMenuItem> = [
+    ...(state.canContinueElsewhere
+      ? [
+          {
+            id: "continue-elsewhere",
+            label: resolve(msg("Continue on another machine…")),
+            // A move waits for nothing: the server refuses one while a turn runs.
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canShareWithGuest
+      ? [{ id: "share-guest", label: resolve(msg("Share with guest…")) }]
+      : []),
+  ];
+  const items = joinMenuGroups([
+    status,
+    [
+      { id: "rename", label: resolve(msg("Rename…")), disabled: !state.canRename },
+      {
+        id: "regenerate-title",
+        label: state.isRegeneratingTitle
+          ? resolve(msg("Regenerating…"))
+          : resolve(msg("Regenerate title")),
+        disabled: state.isRegeneratingTitle,
+      },
+      ...submenuOrSingle(
+        {
+          id: "organize",
+          label: resolve(msg({ context: "submenu, organize the thread" })`Organize`),
+        },
+        organize,
+      ),
+    ],
+    [
+      ...submenuOrSingle(
+        {
+          id: "hand-off",
+          label: resolve(msg({ context: "submenu, move or share the thread" })`Hand off`),
+        },
+        handOff,
+      ),
+      {
+        id: "copy",
+        label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
+        children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
+      },
+    ],
+    [
+      {
+        id: "archive",
+        label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
+        disabled: state.isRunning,
+      },
+      {
+        id: "delete",
+        label: state.confirmsDelete
+          ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
+          : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        destructive: true,
+      },
+    ],
+  ]);
   return state.canOperate === false ? readOnly(items) : items;
 }
 
@@ -282,18 +480,7 @@ function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Side
           label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
           icon: "clock",
           disabled: !state.canSnoozeNow,
-          children: [
-            ...state.snoozePresets.map((preset) => ({
-              id: `snooze:${preset.id}`,
-              label: preset.label,
-              detail: preset.whenLabel,
-            })),
-            {
-              id: "snooze:custom",
-              label: resolve(msg("Custom…")),
-              separatorBefore: state.snoozePresets.length > 0,
-            },
-          ],
+          children: snoozeChildren(state.snoozePresets, resolve),
         },
     {
       id: "rename",
@@ -338,17 +525,6 @@ function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Side
           },
         ]
       : []),
-    ...(state.projectFilter
-      ? [
-          {
-            id: "filter-by-project",
-            label: state.projectFilter.isActive
-              ? resolve(msg("Show all projects"))
-              : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
-            icon: "folder-tree" as const,
-          },
-        ]
-      : []),
     ...(state.canTurnIntoProject
       ? [
           {
@@ -385,28 +561,7 @@ function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Side
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
       separatorBefore: true,
-      children: [
-        {
-          id: "copy-path",
-          label: resolve(msg({ context: "copy the file path" })`Path`),
-          icon: "move-folder",
-        },
-        ...(state.branch
-          ? [
-              {
-                id: "copy-branch",
-                label: resolve(msg({ context: "copy the git branch name" })`Branch`),
-                icon: "branch" as const,
-              },
-            ]
-          : []),
-        {
-          id: "copy-thread",
-          label: resolve(msg({ context: "copy the thread contents" })`Thread`),
-          icon: "message-square",
-        },
-        { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
-      ],
+      children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {

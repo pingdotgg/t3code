@@ -68,7 +68,7 @@ import {
   buildDraftMenuItems,
   buildGroupHeadingMenuItems,
   buildProjectMenuItems,
-  buildThreadMenuItems,
+  buildSidebarThreadMenuItems,
   currentSnoozePresets,
   findMenuItem,
   type SidebarMenuItem,
@@ -1151,21 +1151,14 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
   }
   const thread = threadOf(ctx.derived, menu.thread);
   if (!thread) return [];
-  const project = projectOf(ctx.derived, thread.groupProject);
-  return buildThreadMenuItems(
+  return buildSidebarThreadMenuItems(
     {
       canOperate: !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       branch: thread.branch,
-      // An archived project is not a filter choice.
-      projectFilter:
-        project && project.archived !== true
-          ? { label: project.title, isActive: includesProject(ctx.model.projectScope, project.ref) }
-          : null,
       isPinned: thread.pinned === true,
       isSettled: thread.settled === true,
       isSnoozed: isSnoozedNow(thread, ctx.derived.now),
       canSnoozeNow: canSnoozeNow(thread, ctx.derived.now),
-      autoSettleEnabled: thread.autoSettleDisabled !== true,
       isRegeneratingTitle: thread.titleRegenerating === true,
       isRunning: isThreadActiveStatus(thread.status),
       hasCompletedRun: canMarkUnread(thread),
@@ -1182,7 +1175,7 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
         ctx.linkEnvironments.includes(thread.ref.environmentId) &&
         !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       canTurnIntoProject: canTurnIntoProject(ctx, thread),
-      supportsAutoSettleOptOut: ctx.model.environment.autoSettleOptOut,
+      confirmsDelete: ctx.props.confirmThreadDelete !== false,
       ...(ctx.threadGroupEnvironments.includes(thread.ref.environmentId)
         ? { grouped: thread.group !== undefined }
         : {}),
@@ -1355,17 +1348,6 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
     const project = projectOf(ctx.derived, thread.groupProject);
     const ref = thread.ref;
     switch (menuItemId) {
-      case "new-thread-on-branch":
-        return thread.branch
-          ? $.combine(
-              closeAndEmit(
-                SidebarEvents.RequestedCreateThreadOnBranch({
-                  project: thread.groupProject,
-                  branch: thread.branch,
-                }),
-              ),
-            )
-          : $.combine(closeMenu);
       case "pin":
         return $.combine(
           closeAndEmit(SidebarEvents.RequestedTogglePinThread({ thread: ref, pinned: true })),
@@ -1386,22 +1368,6 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
         return $.combine(closeAndEmit(SidebarEvents.RequestedMarkThreadUnread({ thread: ref })));
       case "fork":
         return $.combine(closeAndEmit(SidebarEvents.RequestedForkThread({ thread: ref })));
-      case "filter-by-project":
-        return $.combine(
-          scopedTo(
-            includesProject($.model.projectScope, thread.groupProject) ? [] : [thread.groupProject],
-          ),
-        ).evolve({ menu: null });
-      case "auto-settle:enabled":
-      case "auto-settle:disabled":
-        return $.combine(
-          closeAndRun([
-            SidebarOperation.SetAutoSettle({
-              thread: ref,
-              enabled: menuItemId === "auto-settle:enabled",
-            }),
-          ]),
-        );
       case "copy-path": {
         const path = thread.worktreePath ?? project?.workspaceRoot ?? null;
         return path === null
@@ -1421,12 +1387,6 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
         );
       case "copy-thread-id":
         return $.combine(closeAndRun([SidebarOperation.CopyText({ text: ref.threadId })]));
-      case "project-settings":
-        return $.combine(
-          closeAndEmit(
-            SidebarEvents.RequestedOpenProjectSettings({ project: thread.groupProject }),
-          ),
-        );
       case "archive":
         return $.combine(archiveThread(ref));
       case "share-guest":

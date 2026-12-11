@@ -629,7 +629,7 @@ it.effect(
         x: 10,
         y: 10,
       });
-      yield* play.click(HtmlLocator.role("menuitem", { name: "Pin thread" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Pin" }));
       yield* play
         .expect(
           Locator.inside(

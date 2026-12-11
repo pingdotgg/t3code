@@ -80,7 +80,7 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
     const router = yield* Router.Router;
 
     yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename thread" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename…" }));
     yield* play.type(HtmlLocator.label("Thread title"), "Port the Effect sidebar");
     yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
     yield* play.expect(row("Port the Effect sidebar")).toExist();
@@ -120,7 +120,7 @@ it.effect("Shift-click does not reselect a thread Cmd-click deselected, as apps/
     yield* play.fire(row("Wire keybindings"), "click", { ...click, ctrl: true });
     yield* play.fire(row("Try Effect UI"), "click", { ...click, shift: true });
     yield* play.fire(row("Try Effect UI"), "contextmenu", pointer);
-    yield* play.expect(HtmlLocator.role("menuitem", { name: "Rename thread" })).toExist();
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Rename…" })).toExist();
     yield* play.expect(HtmlLocator.role("menuitem", { name: "Settle (3)" })).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );
@@ -321,7 +321,7 @@ it.effect("snoozes from the clock menu, shares with a guest, and drops files int
     yield* play.expect(HtmlLocator.role("button", { name: /^Snoozed\s*1/ })).toExist();
 
     yield* play.fire(row("Wire keybindings"), "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Share with guest" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Share with guest…" }));
     // Opening the dialog makes no link: a new one would end a guest's current link.
     yield* play.expect(HtmlLocator.label("Guest link")).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
@@ -403,7 +403,7 @@ it.effect("archiving the open thread opens a draft in its own project", () => {
   return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.fire(row("Try Effect UI"), "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Archive thread" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Archive" }));
     yield* play.expect(row("Try Effect UI")).toBeAbsent();
     assert.deepStrictEqual(pushed, ["/new?env=local&project=proj-1"]);
 

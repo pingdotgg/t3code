@@ -107,7 +107,7 @@ const moveItem = HtmlLocator.role("menuitem", { name: "Move to project…" });
 const openThreadMenu = Effect.gen(function* () {
   const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
   yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
-  yield* play.expect(HtmlLocator.role("menuitem", { name: "Rename thread" })).toExist();
+  yield* play.expect(HtmlLocator.role("menuitem", { name: "Rename…" })).toExist();
   return play;
 });
 
