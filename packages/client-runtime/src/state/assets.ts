@@ -164,11 +164,17 @@ export function makeRevisionedAssetUrlFamily(
   // purpose: pruning would forget the revision and re-mint on the next mount.
   // It holds one short entry per file shown, and goes with the registry.
   const mintedUnder = new WeakMap<AtomRegistry.AtomRegistry, Map<string, string | null>>();
-  // Also per resource: a new revision builds a new node, which must keep the URL on screen.
-  const shownUnder = new WeakMap<
-    AtomRegistry.AtomRegistry,
-    Map<string, AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>
-  >();
+  // Revision nodes share the displayed URL while any reader of the resource remains mounted.
+  const shownByResource = Atom.family((_resourceKey: string) =>
+    Atom.make(() => {
+      let shown: AsyncResult.Success<AssetCreateUrlResult, unknown> | undefined;
+      return (value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>) => {
+        const next = shown === undefined ? value : keepUnchangedFile(shown, value, now());
+        shown = next._tag === "Success" ? next : undefined;
+        return next;
+      };
+    }).pipe(Atom.setIdleTTL(0)),
+  );
   const family = Atom.family((key: string) => {
     const [environmentId, resource, revision] = parseRevisionedAssetUrlKey(key);
     const resourceKey = JSON.stringify([environmentId, resource]);
@@ -189,17 +195,7 @@ export function makeRevisionedAssetUrlFamily(
           minted.set(resourceKey, revision);
           if (isSettled(current)) get.refresh(query);
         }
-        let shownByResource = shownUnder.get(get.registry);
-        if (shownByResource === undefined) {
-          shownByResource = new Map();
-          shownUnder.set(get.registry, shownByResource);
-        }
-        const show = (value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>) => {
-          const previous = shownByResource.get(resourceKey);
-          const shown = previous === undefined ? value : keepUnchangedFile(previous, value, now());
-          shownByResource.set(resourceKey, shown);
-          return shown;
-        };
+        const show = get(shownByResource(resourceKey));
         get.subscribe(query, (value) => {
           get.setSelf(show(value));
           if (!pending || !isSettled(value)) return;

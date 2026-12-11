@@ -307,6 +307,7 @@ const minted = (n: number, fileRevision?: string): MintResult =>
 // waiting) and `settle` completes the latest one.
 function setup(initial: MintResult) {
   let mints = 0;
+  let now = 0;
   // Node removal runs on the registry's scheduler; `unmount` flushes it so the
   // next mount of the same revision builds a fresh node.
   const scheduled: Array<() => void> = [];
@@ -326,7 +327,7 @@ function setup(initial: MintResult) {
   ).pipe(Atom.keepAlive);
   const revisioned = makeRevisionedAssetUrlFamily(
     () => query,
-    () => 0,
+    () => now,
   );
   const atom = (revision: string | null) =>
     revisioned({
@@ -346,7 +347,15 @@ function setup(initial: MintResult) {
     const result = registry.get(atom(revision));
     return result._tag === "Success" ? result.value.relativeUrl : null;
   };
-  return { mount, settle, url, mints: () => mints };
+  return {
+    mount,
+    settle,
+    url,
+    mints: () => mints,
+    setNow: (value: number) => {
+      now = value;
+    },
+  };
 }
 
 describe("makeRevisionedAssetUrlFamily", () => {
@@ -365,28 +374,40 @@ describe("makeRevisionedAssetUrlFamily", () => {
   });
 
   it("keeps the URL while the file is unchanged and swaps it once the file changes", () => {
-    const { mount, settle, url } = setup(minted(0, "file-a"));
+    const { mount, settle, url, mints, setNow } = setup(minted(0, "file-a"));
 
     const first = mount("mutation-1");
     settle("file-a");
-    first();
 
     const unchanged = mount("mutation-2");
     settle("file-a");
     expect(url("mutation-2")).toBe("/a/0");
-    unchanged();
+    first();
 
     // The query now holds /a/3; a later revision must still keep the URL on screen.
     const stillUnchanged = mount("mutation-3");
     expect(url("mutation-3")).toBe("/a/0");
     settle("file-a");
     expect(url("mutation-3")).toBe("/a/0");
+    unchanged();
     stillUnchanged();
+
+    // After the last reader closes, a remount uses the query's latest URL.
+    const reopened = mount("mutation-3");
+    expect(url("mutation-3")).toBe("/a/4");
+    expect(mints()).toBe(3);
+    reopened();
 
     const edited = mount("mutation-4");
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
+
+    setNow(55 * 60_000);
+    const nearExpiry = mount("mutation-5");
+    settle("file-b");
+    expect(url("mutation-5")).toBe("/a/6");
     edited();
+    nearExpiry();
   });
 
   it("hands a path the contract would reject to the server instead of throwing", () => {
