@@ -166,6 +166,7 @@ export const OrchestrationV2ThreadLeftOut = Schema.Struct({
   paths: Schema.Array(TrimmedNonEmptyString),
   total: NonNegativeInt,
 });
+export type OrchestrationV2ThreadLeftOut = typeof OrchestrationV2ThreadLeftOut.Type;
 
 /** The thread this one was handed off from: a fresh thread started from a handoff file written there. */
 export const OrchestrationV2HandedOffFrom = Schema.Struct({
