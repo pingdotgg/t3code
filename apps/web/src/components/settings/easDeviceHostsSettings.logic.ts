@@ -41,6 +41,14 @@ export function updateEasDeviceHosts(
     : [...hosts, next];
 }
 
+/** True once no loaded environment lists the host, so saving it would add it back. */
+export function easDeviceHostRemoved(
+  lists: ReadonlyArray<ReadonlyArray<EasDeviceHostConfigType>>,
+  id: string,
+) {
+  return lists.length > 0 && !lists.some((hosts) => hosts.some((host) => host.id === id));
+}
+
 export function easSessionLimits(host: EasDeviceHostConfigType, resolve: MessageResolver = m) {
   return resolve(
     msg`Up to ${plural(

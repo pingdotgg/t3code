@@ -452,7 +452,6 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Environment identification"),
     to: "/settings/appearance",
     searchTerms: [msg("dev nightly latest channel artwork pill label hide none")],
-    targetId: "appearance-interface",
   },
   {
     id: "interface-font",
@@ -613,13 +612,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {
-    id: "linked-environments-beta",
-    title: msg("Linked environments"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
-  },
-  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",
@@ -634,13 +626,6 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "workflows-beta",
     scope: "environment-defaults",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
-  },
-  {
-    id: "prompt-suggestions-beta",
-    title: msg("Suggest next prompt"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
     id: "mcp-gateway-beta",
@@ -1045,6 +1030,17 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("generated thread titles source control content default provider")],
+  },
+  {
+    id: "prompt-suggestions",
+    title: msg("Suggest next prompt"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+      ),
+    ],
   },
   {
     id: "thread-title-instructions",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the lookup worker process is an external runtime boundary.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- the lookup worker process is an external runtime boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeDns from "node:dns";
 import type * as NodeNet from "node:net";
@@ -34,38 +34,79 @@ export const Resolver = Context.Reference<PeerNameResolver | undefined>(
   { defaultValue: () => undefined },
 );
 
-// libuv runs name lookups on half of its threads.
-const WORKER_THREADS = 256;
-export const WORKER_CONCURRENT = WORKER_THREADS / 2;
+// libuv runs name lookups on half of its threads. On Windows, libuv eagerly creates every
+// threadpool thread with an 8 MiB committed stack on the first lookup (~2 GiB for 256
+// threads), so keep the Windows pool smaller while preserving headroom for slow peers.
+const DEFAULT_WORKER_THREADS = 256;
+const WINDOWS_WORKER_THREADS = 32;
+/** How long an idle lookup worker stays alive after its last lookup settles. */
+const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60_000;
 
-/**
- * Resolves peer names in a process of its own. Node runs system lookups on a small pool that
- * every outbound request of a process shares, and a lookup cannot be cancelled, so names the
- * resolver does not answer would otherwise hold up requests to GitHub and everything else.
- * The worker starts with the first name and is started again if it ends.
- */
-export const makeWorkerResolver = (host: {
-  readonly executable: string;
-  readonly isExecutable: boolean;
-  readonly environment: NodeJS.ProcessEnv;
-}) => {
-  // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
-  const entry = NodeURL.fileURLToPath(
-    new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
-  );
-  const asked = new Map<
+const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
+  platform === "win32" ? WINDOWS_WORKER_THREADS : DEFAULT_WORKER_THREADS;
+
+export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
+
+interface RunningWorker {
+  readonly process: NodeChildProcess.ChildProcess;
+  readonly asked: Map<
     number,
     {
       readonly resolve: (addresses: ReadonlyArray<NodeDns.LookupAddress>) => void;
       readonly reject: (error: Error) => void;
     }
-  >();
-  let worker: NodeChildProcess.ChildProcess | undefined;
+  >;
+}
+
+/**
+ * Resolves peer names in an isolated worker process so stalled system lookups cannot block
+ * other outbound requests. Starts on first lookup, exits after an idle period, and restarts
+ * when needed or if it ends.
+ */
+export const makeWorkerResolver = (host: {
+  readonly executable: string;
+  readonly isExecutable: boolean;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+  readonly idleTimeoutMs?: number;
+  readonly onWorkerExit?: (pid: number | undefined) => void;
+}) => {
+  const workerThreads = workerThreadsForPlatform(host.platform);
+  const concurrent = workerThreads / 2;
+  const idleTimeoutMs = host.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS;
+  // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
+  const entry = NodeURL.fileURLToPath(
+    new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
+  );
+  let worker: RunningWorker | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Without a worker, names resolve in this process, as they did before there was one.
   let cannotStart = false;
   let nextId = 0;
 
-  const start = () => {
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+
+  // The worker ends once its input closes and it holds no lookups, which is the case here.
+  const stopIdleWorker = () => {
+    idleTimer = undefined;
+    const idle = worker;
+    if (idle === undefined || idle.asked.size > 0) return;
+    worker = undefined;
+    idle.process.stdin?.end();
+  };
+
+  const scheduleIdleShutdown = () => {
+    clearIdleTimer();
+    idleTimer = setTimeout(stopIdleWorker, idleTimeoutMs);
+    idleTimer.unref();
+  };
+
+  const start = (): RunningWorker => {
     const started = NodeChildProcess.spawn(
       host.executable,
       [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
@@ -75,12 +116,17 @@ export const makeWorkerResolver = (host: {
         env: {
           ...host.environment,
           ELECTRON_RUN_AS_NODE: "1",
-          UV_THREADPOOL_SIZE: String(WORKER_THREADS),
+          UV_THREADPOOL_SIZE: String(workerThreads),
         },
       },
     );
+    const asked: RunningWorker["asked"] = new Map();
+    const running: RunningWorker = { process: started, asked };
     const ended = () => {
-      if (worker === started) worker = undefined;
+      if (worker === running) {
+        worker = undefined;
+        clearIdleTimer();
+      }
       const error = Object.assign(new Error("The peer name lookup worker ended."), {
         code: "EAI_AGAIN",
       });
@@ -91,7 +137,10 @@ export const makeWorkerResolver = (host: {
       cannotStart = started.pid === undefined;
       ended();
     });
-    started.on("exit", ended);
+    started.on("exit", () => {
+      ended();
+      host.onWorkerExit?.(started.pid);
+    });
     // A write to a worker that just ended fails here; `exit` already settled its lookups.
     started.stdin?.on("error", () => {});
     if (started.stdout !== null) {
@@ -101,22 +150,31 @@ export const makeWorkerResolver = (host: {
         asked.delete(reply.id);
         if ("addresses" in reply) waiting?.resolve(reply.addresses);
         else waiting?.reject(Object.assign(new Error(reply.message), { code: reply.code }));
+        if (worker === running && asked.size === 0) scheduleIdleShutdown();
       });
     }
-    return started;
+    return running;
   };
 
   const lookup: PeerNameResolver["lookup"] = (name, options) =>
     cannotStart
       ? NodeDns.promises.lookup(name, options)
       : new Promise((resolve, reject) => {
-          worker ??= start();
+          clearIdleTimer();
+          const current = (worker ??= start());
           const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
-          asked.set(request.id, { resolve, reject });
-          worker.stdin?.write(`${JSON.stringify(request)}\n`);
+          current.asked.set(request.id, { resolve, reject });
+          current.process.stdin?.write(`${JSON.stringify(request)}\n`);
         });
 
-  return { lookup, concurrent: WORKER_CONCURRENT, close: () => void worker?.kill() };
+  const close = () => {
+    clearIdleTimer();
+    const current = worker;
+    worker = undefined;
+    current?.process.kill();
+  };
+
+  return { lookup, concurrent, close, pid: () => worker?.process.pid };
 };
 
 type Waiter = (

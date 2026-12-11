@@ -652,10 +652,12 @@ function EventRow(props: Rows["event"]) {
       }}
     >
       <Avatar actor={event.actor} size={18} />
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
         {`${event.actor?.login ?? m(msg({ context: "an unknown person" })`Someone`)} ${props.sentence}`}
       </Text>
-      {source === undefined ? null : <Icon name="arrow.up.right" size={10} color={theme.primary} />}
+      {source === undefined ? null : (
+        <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
+      )}
       <Text fontSize={11} color={theme.tertiary}>
         {relativeTime(event.createdAt, props.nowMs)}
       </Text>
