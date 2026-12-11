@@ -32,6 +32,9 @@ export const VoiceOwner = Schema.Struct({
 });
 export type VoiceOwner = typeof VoiceOwner.Type;
 
+/** A dictation's work apart from its composer: turning speech into text, or tidying that text. */
+export type VoiceJobStage = "transcription" | "cleanup";
+
 /** What the off-screen indicator asks of the composer that owns the dictation. */
 export type VoiceOwnerRequest = "stop" | "cancel" | "retry" | "skip";
 
@@ -52,9 +55,11 @@ const make = () => {
   // The newest claim, kept after it ends, so a draft composer leaving knows what it last did.
   let recent: Claim | null = null;
   let detached: Omit<Claim, "token"> | null = null;
-  // The one transcription or cleanup under way, which outlives the composer that started it.
+  // The one transcription or cleanup under way, which outlives the composer that started it. A
+  // finished one stays until its composer settles it, so one that leaves first still hands it on.
   let job: {
     readonly key: string;
+    readonly stage: VoiceJobStage;
     readonly fiber: Fiber.Fiber<string, TranscriptionError>;
   } | null = null;
   const watchers = new Set<(owner: VoiceOwner | null) => void>();
@@ -151,21 +156,28 @@ const make = () => {
      */
     transcribe: Effect.fn("VoiceOwners.transcribe")(function* (
       key: string,
+      stage: VoiceJobStage,
       work: Effect.Effect<string, TranscriptionError>,
     ) {
       const fiber = yield* Effect.forkDetach(work);
       if (job !== null) yield* Fiber.interrupt(job.fiber);
-      const started = { key, fiber };
+      const started = { key, stage, fiber };
       job = started;
-      // A composer that leaves is interrupted here and keeps the job for the indicator.
+      // A composer that leaves is interrupted here and keeps the job for the indicator. A text it
+      // has yet to take in stays too, until `settle`.
       return yield* Fiber.join(fiber).pipe(
         Effect.onExit((exit) =>
           Effect.sync(() => {
-            if (!Exit.hasInterrupts(exit) && job === started) job = null;
+            if (Exit.isFailure(exit) && !Exit.hasInterrupts(exit) && job === started) job = null;
           }),
         ),
       );
     }),
+    /** Its composer took in the finished work of `key`, so leaving no longer hands it on. */
+    settle: (key: string) =>
+      Effect.sync(() => {
+        if (job?.key === key && job.fiber.pollUnsafe() !== undefined) job = null;
+      }),
     /** Abandons the work of `key`, as Cancel or Skip in its composer does. */
     dropJob: (key: string) =>
       Effect.suspend(() => {
@@ -174,13 +186,13 @@ const make = () => {
         job = null;
         return Fiber.interrupt(current.fiber);
       }),
-    /** The work of `key` its composer left behind, once; its transcript when it ends. */
+    /** The work of `key` its composer left behind, once: which it is, and its text when it ends. */
     takeJob: (key: string) =>
       Effect.sync(() => {
         const current = job;
         if (current?.key !== key) return null;
         job = null;
-        return Fiber.join(current.fiber);
+        return { stage: current.stage, text: Fiber.join(current.fiber) };
       }),
     /** Moves the detached dictation of `key` on; ignored once it ended or was taken back. */
     updateDetached: (

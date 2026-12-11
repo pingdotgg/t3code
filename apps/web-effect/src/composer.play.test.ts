@@ -20,6 +20,7 @@ import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -49,6 +50,7 @@ import { AppRoute } from "./routes.ts";
 import type { PendingQuestion } from "./model.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
 import { VoiceOwnerIndicator } from "./components/composer/VoiceOwnerIndicator.ts";
+import { type VoiceOwner, VoiceOwners } from "./components/composer/voiceOwners.ts";
 import { PendingQuestionDrafts, withQuestionDraft } from "./components/composer/questionDrafts.ts";
 import {
   MountPromptEditor,
@@ -801,6 +803,44 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect(
+  "a transcript that lands as its composer leaves, before cleanup starts, goes on to the indicator",
+  () =>
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const key = "draft:left-between";
+      const owner: VoiceOwner = {
+        key,
+        thread: null,
+        label: null,
+        voice: "transcribing",
+        error: null,
+        target: { _tag: "Prompt" },
+        transcript: null,
+        presented: true,
+        detached: false,
+      };
+      const claim = yield* Effect.forkDetach(Stream.runDrain(owners.claim(owner, Stream.empty)));
+      const draft = yield* Effect.forkDetach(
+        Stream.runDrain(owners.draft(key, Effect.succeed(false))),
+      );
+      yield* Effect.yieldNow;
+      assert.strictEqual(
+        yield* owners.transcribe(key, "transcription", Effect.succeed("hello world")),
+        "hello world",
+      );
+      // The composer leaves before it takes the transcript in.
+      yield* Fiber.interrupt(claim);
+      yield* Fiber.interrupt(draft);
+      const left = yield* Stream.runHead(owners.owner);
+      assert.isTrue(Option.getOrNull(left)?.detached);
+      const job = yield* owners.takeJob(key);
+      assert.strictEqual(job?.stage, "transcription");
+      assert.strictEqual(job === null ? null : yield* job.text, "hello world");
+      yield* owners.endDetached(key);
+    }),
 );
 
 it.effect(

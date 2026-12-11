@@ -262,9 +262,17 @@ class AdoptDetachedJob extends Command.Service<AdoptDetachedJob>()(
         Effect.gen(function* () {
           const job = yield* owners.takeJob(key);
           if (job === null) return Component.noop;
-          return transcript === null
-            ? yield* afterTranscription(owners, api, core, key, target, job)
-            : yield* afterCleanUp(owners, api, toaster, { key, target, transcript }, locale, job);
+          // A composer that left between its transcription and its cleanup hands over the text.
+          return job.stage === "transcription"
+            ? yield* afterTranscription(owners, api, core, key, target, job.text)
+            : yield* afterCleanUp(
+                owners,
+                api,
+                toaster,
+                { key, target, transcript: transcript ?? "" },
+                locale,
+                job.text,
+              );
         }).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
     }),
   );

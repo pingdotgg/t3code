@@ -2187,6 +2187,7 @@ it("a dictation that heard nothing shows a quiet note that clears itself, as app
   s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
   settle();
   s.send(ComposerMessage.SucceededStopVoice({ text: "  ", cleanUp: false }));
+  settle();
   assert.strictEqual(s.current.model.voiceError?.code, "no-speech");
   s.send(ComposerMessage.ElapsedQuietNoSpeech());
   assert.strictEqual(s.current.model.voice, "idle");
@@ -2213,6 +2214,7 @@ it("a dictation that heard nothing offers Record again, and a failure after Canc
   s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
   settle();
   s.send(ComposerMessage.SucceededStopVoice({ text: "  ", cleanUp: false }));
+  settle();
   assert.strictEqual(s.current.model.voice, "failed");
   assert.deepStrictEqual(s.current.model.voiceError, {
     message: "No speech was detected.",
