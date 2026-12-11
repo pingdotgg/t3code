@@ -49,6 +49,9 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Budget is $20k tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
+    expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
+      [],
+    );
   });
 
   it("does not convert incomplete trailing tokens", () => {
