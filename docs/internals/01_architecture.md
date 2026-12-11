@@ -94,4 +94,4 @@ tools are an agent, and background work and anonymous form submissions record no
 point that skips the MCP invoke wrapper would be recorded as the user. The mention index behind backlinks is kept by SQLite triggers on
 `spaces_blocks`, so every payload writer updates it. A version can be rebuilt or restored only while
 every later revision preimage is retained, so code that skips `RevisionStore.capture` or evicts a
-middle revision breaks history. Public page links that show databases follow [their own boundary rules](./spaces-public-databases.md).
+middle revision breaks history. Reviewing an agent's edits keeps its Keep state on each device and the server knows only revisions, so rejecting is a restore limited to the chosen blocks and the run's revisions, and blocks edited after the run are skipped, never overwritten. A database row run is a user action, so only the session's later page edits carry the agent actor. Public page links that show databases follow [their own boundary rules](./spaces-public-databases.md).

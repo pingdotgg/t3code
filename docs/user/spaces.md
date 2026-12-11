@@ -6,7 +6,7 @@ Open Spaces from the app rail, the sidebar's navigation controls when the rail i
 
 The sidebar starts with **Create**, **Search**, **All pages** and **Media**. Below them are **Favorites** and **Recents**, then your spaces. Pick a space to see its page tree directly under its row; only one space's tree is open at a time. Expand a page to see its sub-pages, and use the arrow keys to move between rows. Hover a row and choose **…** to duplicate, move or trash that page. **Next pages** and **Next spaces** appear when a list has more to show. An empty batch does not always mean there is nothing after it.
 
-**Favorites** holds the pages you starred; it stays visible with a hint when empty. **Recents** lists up to five recently opened pages and can be collapsed; the collapsed state is remembered on this device.
+**Favorites** holds the pages you starred; it stays visible with a hint when empty. **Recents** lists recently opened pages and can be collapsed; the collapsed state is remembered on this device. Both show five pages first; **Show more** lists more, and **Next** and **First** move through them.
 
 Choose **Create** to add an untitled page with its title selected. Its menu also has **From template…** to start from a template (see [Duplicate pages and templates](#duplicate-pages-and-templates)) and **Draft with agent…** to have an agent write the page (see [Work with agents](#work-with-agents)). Use the **+** beside **Spaces** to create a space. A space's **…** menu renames it or makes it the default space.
 
@@ -17,7 +17,7 @@ Choose **Create** to add an untitled page with its title selected. Its menu also
 - Search as you type: results appear while you type, and the last word matches as a prefix once it has two characters.
 - More pages load as you scroll to the end of the list.
 
-**Media** lists the images, PDFs and videos used by pages. Open an item to visit its page.
+**Media** lists the images, PDFs and videos used by pages, with **Next** and **First** for more. Open an item to visit its page.
 
 To jump to a page by name from anywhere, press the command palette shortcut or choose **Search** in the sidebar. With nothing typed it lists recent pages; after two characters it searches pages. **Search** in the sidebar limits the palette to pages. Servers that predate sorting and prefix search keep an unsorted list and exact-word search.
 
@@ -33,8 +33,8 @@ An open page updates when it is changed on another device or by an agent. If you
 - **Synced block** keeps the same content on several pages; see [Synced blocks](#synced-blocks).
 - Select text for a toolbar with bold, italic, strikethrough, inline code, links and **Turn into**. Press Cmd/Ctrl+Z to undo and Cmd/Ctrl+Shift+Z to redo.
 - Change a heading's level from **Turn into**. Click a callout's icon to pick another emoji. Code blocks have a language menu, **Copy code** and a line-wrap button; code is not run.
-- Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Turn into**, duplicate, delete, move, **Split block**, **Join with previous**, **Copy as Markdown** and **Ask agent…**. With several blocks selected, the handle also offers **Move selected blocks…**. On a media block it offers **Replace media…**.
-- Paste Markdown, for example a chat answer, to turn it into blocks: headings, lists, to-dos, quotes, code blocks and dividers keep their structure, and bold, italic, strikethrough, inline code and links keep their formatting. A paste converts when it has more than one line and clear Markdown syntax, such as a heading, a list or a fenced code block; anything else pastes as plain text. Pasting inside a code block always stays plain. One paste adds up to 100 blocks, and a toast tells you when the rest was left out. Markdown tables arrive as table blocks. Undo reverts the whole paste in one step.
+- Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Comment**, **Ask agent…**, **Turn into**, duplicate, **Copy as Markdown**, move, **Split block**, **Join with previous** and delete. With several blocks selected, the handle also offers **Move selected blocks…**. On a media block it offers **Replace media…**.
+- Paste Markdown, for example a chat answer, to turn it into blocks: headings, lists, to-dos, quotes, code blocks and dividers keep their structure, and bold, italic, strikethrough, inline code and links keep their formatting. A paste converts when it has more than one line and clear Markdown syntax, such as a heading, a list or a fenced code block; anything else pastes as plain text. Pasting inside a code block always stays plain. A paste adds as many blocks as the loaded part of the page has room for, up to 100 in all, and a toast tells you when the rest was left out; on a long page with no room it pastes as plain text. Markdown tables arrive as table blocks. Undo reverts the whole paste in one step.
 - Copy blocks to the clipboard and paste them elsewhere as Markdown text; pasting them back into a page keeps them as blocks. **Copy as Markdown** in a block's handle menu copies that block or the blocks you selected, and the page's **…** menu has **Copy as Markdown** and **Export as Markdown** for the whole page. Export downloads a `.md` file named after the page. Tables are exported as Markdown tables, and bookmarks as links. Images, PDFs, videos, databases and sub-pages appear as short labeled placeholders, since only text is exported. Copying or exporting the whole page uses its saved content.
 - Type **@** to mention a page, a block or a session. The picker searches as you type and shows recent pages when empty. A page or block mention links to it. A session mention is a chip that opens that session; it needs a server that supports session mentions, and older apps show it as plain text.
 
@@ -52,7 +52,7 @@ Paste a Markdown table to get a table block, and copy or export a table to get a
 
 ### Columns
 
-**/2 columns** and **/3 columns** place blocks side by side, up to five columns of equal width. Columns cannot be nested. In the columns block's handle menu, **Add column** and **Remove last column** change the count (blocks from a removed column move to the one before it), and **Unwrap columns** turns them back into ordinary blocks in column order. Columns stack on narrow screens and on mobile.
+**/2 columns** and **/3 columns** place blocks side by side, columns of equal width; **Add column** stops at five. Columns cannot be nested. In the columns block's handle menu, **Add column** and **Remove last column** change the count (blocks from a removed column move to the one before it), and **Unwrap columns** turns them back into ordinary blocks in column order. **Remove last column** and **Unwrap columns** are unavailable while a column holds an image, PDF, video or database. Columns stack on narrow screens and on mobile.
 
 ### Bookmarks
 
@@ -89,7 +89,7 @@ Shared page links never show comments.
 
 ## Work with agents
 
-Agents change pages through the same Spaces access you have. These features show you what they did and make it quick to ask for more. They appear only on servers that support them, so on an older server some of them are missing until it is updated. The same holds for tables, columns, bookmarks, Linked from and Version history. An older app opens pages that use new blocks, but shows those blocks as read-only placeholders.
+Agents change pages through the same Spaces access you have. These features show you what they did and make it quick to ask for more. They appear only on servers that support them, so on an older server some of them are missing until it is updated: Ask agent, Edited by, Review changes, Run agent buttons, Linked from, Version history, and the tables, columns and bookmarks blocks. An older app opens pages that use new blocks, but shows those blocks as read-only placeholders and a Run agent property as unsupported.
 
 ### Ask agent
 
@@ -107,9 +107,17 @@ Asking does not create a comment. Turn on **Keep as comment** to also leave the 
 
 ### Edited by and agent changes
 
-The page header says who saved the latest change, for example "Edited by you" or "Edited by Claude", with the time. For an agent, choose its name to open the session that edited. Edits made by an outside client show that client's name; edits with no known author just show the time. Authors are kept only for recent saved changes (about the last week and the last 20 saves of a page), so older changes show just the time.
+The page header says who saved the latest change, for example "Edited by you" or "Edited by Claude", with the time; on narrow windows it is hidden. For an agent, choose its name to open the session that edited. Edits made by an outside client show that client's name; edits with no known author just show the time. Authors are kept only for recent saved changes (about the last week and the last 20 saves of a page), so older changes show just the time.
 
-Blocks an agent changed since you last looked at the page get a soft highlight, and the header shows how many blocks changed. What "last looked" means is kept on this device, so a page you open for the first time is never highlighted. Choose **Clear** to remove the highlights; later agent edits highlight again. Highlights are not shown on shared page links. If you do not like a change, **Undo saved change** in the page menu reverts it; the revert is recorded as your edit. To go back further, use [Version history](#version-history).
+Blocks an agent changed since you last looked at the page get a soft highlight, and the header shows how many blocks changed. What "last looked" means is kept on this device, so a page you open for the first time is never highlighted. Choose **Clear** to remove the highlights; later agent edits highlight again. Highlights are not shown on shared page links. If you do not like a change, use [Review changes](#review-changes) to undo it block by block, or **Undo saved change** in the page menu to revert the last save as your edit. For older states, use [Version history](#version-history).
+
+### Review changes
+
+Agent edits apply as they happen; **Review changes** lets you go through the latest agent run afterwards and keep or undo it block by block. The last agent run is the newest saves by one session in a row; your own edits after it do not end it. A run that only changed the page's title or icon has no blocks to review, so nothing is offered. Open it from **Review changes** in the page header (shown while there is something to review), **Review agent changes…** in the page's **…** menu, or **Review agent changes** in the command palette. The menu and palette entries also reopen a finished review. Row pages have them too.
+
+Each changed block is listed as added, changed, removed or moved to another page, with its earlier and new content. **Keep** accepts a block and **Reject** brings back its earlier content; **Keep all** and **Reject all** do the same for every block still waiting. A reject is saved as your edit, so **Undo** on a rejected block puts the agent's version back, and **Undo** on a kept block asks again. A removed block you reject comes back as a new block. Blocks you changed after the agent are marked as edited since and left alone: a reject never overwrites them, and the confirmation says how many were left. Keep is remembered on this device only, so another device asks again; when the agent edits again, the review starts over.
+
+A review works only while version history still keeps the run's saves (7 days, 20 saves per page, and your later saves count toward the 20). When earlier edits are gone it says so, and anything older is a job for [Version history](#version-history). **Reject all** on a run of more than 100 blocks works only before you have kept or rejected any block one by one. Shared page links never show it.
 
 ### Linked from
 
@@ -119,11 +127,11 @@ A page that other pages mention shows **Linked from N pages** at the end of the 
 
 Choose **Version history…** in the page's **…** menu or **Show version history** in the command palette, or choose the time in the **Edited by** line. Each retained version lists who saved it and when. Versions are kept for 7 days, up to 20 per page. Pick one to preview how many blocks differ from the page now and what the page held in that version.
 
-**Restore** brings that version's blocks back as a new version, so you can undo a restore by restoring the version before it. Restoring changes blocks only; the title, icon and location stay as they are. Blocks deleted since come back as new blocks, so old links to them still show as deleted. Sub-pages, databases, and blocks that were moved to another page are not brought back, and the confirmation says how many were skipped. A version that can no longer be rebuilt is shown but cannot be restored.
+**Restore** brings that version's blocks back as a new version, so you can undo a restore by restoring the version before it. Restoring changes blocks only; the title, icon and location stay as they are. Blocks deleted since come back as new blocks, so old links to them still show as deleted and their comment threads stay on the old block. Sub-pages, databases, and blocks that were moved to another page are not brought back, and the confirmation says how many were skipped. A version that can no longer be rebuilt is shown but cannot be restored.
 
 ### Sessions on this page
 
-The sessions button in the page header lists the sessions that used the page: sessions where you referenced it in chat, asked about it, sent one of its comments, or where an agent edited it. Each row shows the session's title, its status (queued, running, needs input, done, failed or stopped), why it is listed and when. The button shows how many are still working. Choose a row to open the session. The list holds the most recent 50 sessions and is empty until a session has used the page.
+The sessions button in the page header lists the sessions that used the page: sessions where you referenced it in chat, asked about it, sent one of its comments, or where an agent edited it. Each row shows the session's title, its status (queued, working, needs input, done, failed or stopped), why it is listed and when. The button shows how many are still working. Choose a row to open the session. The list holds the most recent 50 sessions and is empty until a session has used the page.
 
 In chat, a page reference whose page the session edited says **Edited in this session**.
 
@@ -165,11 +173,13 @@ Views can filter, sort, group and sub-group, and show a calculation (count, sum,
 
 ### Properties
 
-Properties are text, number, select, multi-select, status, date, checkbox, URL, email, phone, files, relation, rollup, formula, created time, last edited time and unique ID. Deleted properties can be restored. In a select, multi-select or status cell, type to find an option or create one; open **…** beside an option to rename it, change its color or delete it, and drag options to reorder them.
+Properties are text, number, select, multi-select, status, date, checkbox, URL, email, phone, files, relation, rollup, formula, created time, last edited time, unique ID and Run agent. Deleted properties can be restored. In a select, multi-select or status cell, type to find an option or create one; open **…** beside an option to rename it, change its color or delete it, and drag options to reorder them.
 
 - **Relation** links rows to rows of another database. Choose the database, whether a row links to one page or has no limit, and whether to show the link on the other database too. The target database cannot be changed afterwards.
 - **Rollup** summarizes a property of the related rows, for example the sum of their estimates or the earliest date. A rollup cannot read another rollup.
 - **Formula** calculates a value from the row's other properties. `prop("Price") * prop("Quantity")` multiplies two numbers, and `dateBetween(prop("Due"), today(), "days")` counts the days from today to the due date. Formulas can chain calls with a dot, name values with `let`, branch with `if` and `ifs`, and work on lists with `current` and `index`. A formula can read properties one relation away; to reach further, add a formula or rollup on the related database. While you type, the editor explains errors and offers completions. Regular expressions in formulas have no lookahead, backreferences or group modifiers.
+
+- **Run agent** is a button with no value. Set its label (up to 40 characters) and a prompt (up to 2,000) in the property's settings. Clicking it on a row asks you which session or project to use (remembered on this device) and starts an agent with the prompt, the row's properties and its body. A status chip next to the button shows its progress and opens the session, for runs from the last 30 days. Nothing runs automatically, a template row cannot run it, and shared links show neither the button nor its prompt. Review what the agent changed with [Review changes](#review-changes) on the row page. Removing the property removes the button, and restoring the property brings it back.
 
 ### Linked views, sub-items and templates
 
@@ -190,7 +200,7 @@ Templates pre-fill new rows. Use **New template** in the new-row menu, edit it l
 - Nested sub-items hide children that do not match the filter, and are off while grouping or searching.
 - After a large change, calculated values fill in over a few seconds.
 
-Agents can read and edit databases through the same Spaces access as pages. Refer to properties by their names when you ask. An open database shows edits made by other people, other devices and agents as they happen, without a refresh.
+Agents can read and edit databases, and add Run agent buttons, through the same Spaces access as pages. Refer to properties by their names when you ask. An open database shows edits made by other people, other devices and agents as they happen, without a refresh.
 
 ## Duplicate pages and templates
 
@@ -207,7 +217,7 @@ Start a new page from a template with **Create → From template…**. **Starter
 
 ## Pages: move, trash and restore
 
-The page header shows the breadcrumb, who last edited (see [Work with agents](#work-with-agents)), the sessions button, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Ask agent…**, **Copy as Markdown**, **Export as Markdown**, **Full width**, **Version history…**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
+The page header shows the breadcrumb, who last edited and **Review changes** (see [Work with agents](#work-with-agents)), the sessions button, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Ask agent…**, **Copy as Markdown**, **Export as Markdown**, **Full width**, **Version history…**, **Review agent changes…**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
 
 Star a page to add it to **Favorites** in the sidebar. Favorites and recents are shared by devices connected to the same environment. **Full width** removes the page's side margins, which helps with wide code or tables; it applies to that page on this device only.
 
@@ -215,7 +225,7 @@ Star a page to add it to **Favorites** in the sidebar. Favorites and recents are
 - **Move to trash** takes you to the parent page, and a toast offers **Undo**. **View trash** lists trashed pages with **Restore** and **Delete permanently**. Permanent deletion asks you to confirm and cannot be undone.
 - If a page change didn't finish, a note under the header offers **Finish it** or **Dismiss**.
 
-After opening a saved chat, visit a page and choose **Open beside chat** to keep the page in a panel. Both views share the same draft. Threads returns to your previous chat. Page links can include a block target in the URL query. An already loaded target is selected without replacing the shared draft. An unloaded target stays explicit: resolve the current source if it moved, then save or resolve any draft before using First/Next windows. The app does not scan the page to find it. The page location shows its current space and parent pages.
+After opening a saved chat, visit a page and choose **Open beside chat** to keep the page in a panel. Both views share the same draft. Threads returns to your previous chat. Page links can include a block target in the URL query. An already loaded target is selected without replacing the shared draft. For a block further down a long page, choose **Load more**; the app does not scan the page to find it. The page location shows its current space and parent pages.
 
 Turning Spaces off keeps its data. Reading pages requires the destination environment's read permission; changing the setting requires permission to change its settings.
 
@@ -291,13 +301,13 @@ attachment and retry limits, and [outside agents](./outside-agents.md#spaces) fo
 
 On mobile, open **Spaces** from the thread list, Settings, or the command palette, then choose an environment. Enable it from that environment’s Settings page. Use **First** and **Next** to browse windows, including an empty window that offers a continuation. Open child pages from the page or library.
 
-Tabs show as a switcher at the top of each tab group, and synced blocks show their original content. Both are read-only on mobile. Tables, columns, bookmarks and tables of contents are shown on mobile too: columns stack, tapping a heading in the table of contents scrolls to it, and tapping a bookmark opens its link. **Linked from** shows on an open page, and **Version history** lists a page's versions with a preview. Restoring a version is not available on mobile. Open pages update when they change elsewhere.
+Tabs show as a switcher at the top of each tab group, and synced blocks show their original content. Both are read-only on mobile. Tables, columns, bookmarks and tables of contents are shown on mobile too: columns stack, tapping a heading in the table of contents scrolls to it, and tapping a bookmark opens its link. **Linked from** shows on an open page, and **Version history** lists a page's versions with a preview. Restoring a whole version is not available on mobile, but **Review changes** can reject an agent's edits block by block. Open pages update when they change elsewhere.
 
-Databases open on mobile in every view type, drawn as lists and cards suited to a phone. Calendars and timelines show as a month agenda, and **Open database** on a page's database shows the full list. Charts and feeds are read-only on mobile. Forms can be filled in and submitted. Views apply as saved on desktop; change filters, sorting, layout, properties, formulas, relations and templates there. Open a row to read it and edit its title, text, number, checkbox, select, multi-select, status, date, URL, email and phone values, add options to a select, multi-select or status there, and use **New row** to add one. A database title you hid on desktop stays hidden. Cell changes save right away and are not kept as a draft; if one cannot be sent, retry or discard it. Dates are entered as YYYY-MM-DD; dates with a time and formatted text are edited on desktop. Long views stop at 500 rows, or 200 per group, and point you to desktop for the rest.
+Databases open on mobile in every view type, drawn as lists and cards suited to a phone. Calendars and timelines show as a month agenda, and **Open database** on a page's database shows the full list. Charts and feeds are read-only on mobile. Forms can be filled in and submitted. Views apply as saved on desktop; change filters, sorting, layout, properties, formulas, relations and templates there. Open a row to read it, press its **Run agent** button (buttons are set up on desktop), and edit its title, text, number, checkbox, select, multi-select, status, date, URL, email and phone values, add options to a select, multi-select or status there, and use **New row** to add one. A database title you hid on desktop stays hidden. Cell changes save right away and are not kept as a draft; if one cannot be sent, retry or discard it. Dates are entered as YYYY-MM-DD; dates with a time and formatted text are edited on desktop. Long views stop at 500 rows, or 200 per group, and point you to desktop for the rest.
 
 Choose **Duplicate page** on an open page to copy it with or without its sub-pages, and **From template** when creating a page to start from a starter or one of your templates. Session mentions in text show as chips that open the session.
 
-Work with agents from a mobile page too. **Ask agent** asks about the block you are editing, or the whole page, with the same quick actions and remembered session as on desktop; it has no **Keep as comment**, because comments cannot be started on mobile. The page shows who last edited and how many blocks agents changed, tinted in the page with **Clear** to dismiss, and a sessions button lists the sessions that used the page. **Copy as Markdown** and **Share as Markdown** send the page's text out, and **Paste as blocks** adds the Markdown on your clipboard to the end of a page. Choose **Save to page** on an assistant message to keep an answer in a page or a new page, and **Draft with agent** next to the template entry to have an agent write a new page. These need a server that supports them and, for changes, permission to operate.
+Work with agents from a mobile page too. **Ask agent** asks about the block you are editing, or the whole page, with the same quick actions and remembered session as on desktop; it has no **Keep as comment**, because comments cannot be started on mobile. The page shows who last edited (tap an agent's name to open its session) and how many blocks agents changed, tinted in the page with **Clear** to dismiss. **Review changes** opens the latest agent run with **Keep** and **Reject** per block and for all, as on desktop, and reads **Review again** once you have finished it so a reject can still be undone; **Reject** waits until your unsaved edits are saved. A sessions button lists the sessions that used the page. **Copy as Markdown** and **Share as Markdown** send the page's text out, and **Paste as blocks** adds the Markdown on your clipboard to the end of a page. Choose **Save to page** on an assistant message to keep an answer in a page or a new page, and **Draft with agent** next to the template entry to have an agent write a new page. These need a server that supports them and, for changes, permission to operate.
 
 Read comments, reply, resolve or reopen them, and send a comment to a session. Highlights for commented text are not shown on mobile; the quoted text appears in the comment.
 
