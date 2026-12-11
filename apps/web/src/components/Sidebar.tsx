@@ -421,10 +421,10 @@ type SidebarOptimisticDrop = {
   readonly order: readonly string[] | null;
   readonly keysAtDrop: ReadonlyMap<string, string | null>;
   /**
-   * For a carried selection: the threads seen in the destination. Its commands run one by one, so
-   * Undo can return a thread that already landed while later ones are pending.
+   * The threads seen in the destination. A drop's commands run one by one, so Undo can return a
+   * thread that already landed while later ones are pending.
    */
-  readonly landed?: Set<string>;
+  readonly landed: Set<string>;
   readonly assignedKeys: ReadonlyMap<string, string>;
 };
 
@@ -842,12 +842,12 @@ function isOptimisticDropReleased(input: {
         thread === undefined ||
         thread.archivedAt !== null ||
         (section !== expected.sourceSection && section !== optimisticDrop.section) ||
-        (landed?.has(key) === true && section !== optimisticDrop.section),
+        (landed.has(key) && section !== optimisticDrop.section),
     )
   ) {
     return true;
   }
-  for (const { key, section } of dropped) if (section === optimisticDrop.section) landed?.add(key);
+  for (const { key, section } of dropped) if (section === optimisticDrop.section) landed.add(key);
   for (const { thread, section, expected } of dropped) {
     if (thread === undefined) continue;
     // The group write goes last, so the drop holds its place until that write lands.
@@ -2856,6 +2856,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
+      landed: new Set(),
     };
     setOptimisticDrop(drop);
     void (async () => {
