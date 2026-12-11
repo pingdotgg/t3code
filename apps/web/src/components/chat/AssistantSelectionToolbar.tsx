@@ -224,7 +224,7 @@ export function AssistantSelectionToolbar({
       element: viewport,
       getActionElement: () => toolbarRef.current,
       restoreAfterScroll: true,
-      immediateMultiClick: true,
+      immediateTripleClick: true,
       onSelection: update,
       onDismiss: clear,
     });

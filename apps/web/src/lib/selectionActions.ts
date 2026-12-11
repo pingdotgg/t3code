@@ -62,7 +62,7 @@ export function observeSelectionActions({
   element,
   getActionElement,
   restoreAfterScroll = false,
-  immediateMultiClick = false,
+  immediateTripleClick = false,
   onSelection,
   onDismiss,
 }: {
@@ -70,10 +70,10 @@ export function observeSelectionActions({
   getActionElement?: () => HTMLElement | null;
   restoreAfterScroll?: boolean;
   /**
-   * Show double- and triple-click selections at once instead of waiting out the multi-click
+   * Show a completed triple-click selection at once instead of waiting out the multi-click
    * interval. The action must then sit clear of the spot where a following click lands.
    */
-  immediateMultiClick?: boolean;
+  immediateTripleClick?: boolean;
   onSelection: (release?: SelectionReleasePoint) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
@@ -150,10 +150,15 @@ export function observeSelectionActions({
     pointerDown = false;
     if (!gestureActive) return;
     gestureActive = false;
-    schedule(event.detail >= 2 && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0, {
-      x: event.clientX,
-      y: event.clientY,
-    });
+    schedule(
+      event.detail >= 2 && !(immediateTripleClick && event.detail >= 3)
+        ? SELECTION_MULTI_CLICK_INTERVAL_MS
+        : 0,
+      {
+        x: event.clientX,
+        y: event.clientY,
+      },
+    );
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.currentTarget === document && event.composedPath().includes(element)) return;
