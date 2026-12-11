@@ -173,14 +173,16 @@ export function resolveAddressBarInput(
       protocol !== undefined &&
       (KNOWN_NON_WEB_SCHEMES.has(protocol) || !BARE_HOST_PORT_PATTERN.test(trimmed))
     ) {
-      if (protocol !== "http:" && protocol !== "https:") {
+      if (protocol === "http:" || protocol === "https:") return normalizePreviewUrl(trimmed);
+      if (KNOWN_NON_WEB_SCHEMES.has(protocol)) {
         throw new PreviewUrlNormalizationError({
           inputLength: rawInput.length,
           reason: "unsupported-protocol",
           protocol,
         });
       }
-      return normalizePreviewUrl(trimmed);
+      // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
