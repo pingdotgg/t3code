@@ -1517,21 +1517,21 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
   }
-  const containedTargetCommand =
-    linuxCgroupLease === undefined || NodePath.isAbsolute(spawnCommand.command)
-      ? spawnCommand.command
-      : yield* Effect.gen(function* () {
-          const resolved = resolveLinuxCgroupTargetCommand(
-            spawnCommand.command,
-            options.spawn.cwd ?? options.cwd,
-            commandLookupEnv,
-          );
-          if (resolved !== undefined) return resolved;
-          return yield* new EffectAcpErrors.AcpSpawnError({
-            command: options.spawn.command,
-            cause: new Error("Contained ACP command was not found on PATH"),
-          });
-        });
+  let containedTargetCommand = spawnCommand.command;
+  if (linuxCgroupLease !== undefined && !NodePath.isAbsolute(spawnCommand.command)) {
+    const resolved = resolveLinuxCgroupTargetCommand(
+      spawnCommand.command,
+      options.spawn.cwd ?? options.cwd,
+      commandLookupEnv,
+    );
+    if (resolved === undefined) {
+      return yield* new EffectAcpErrors.AcpSpawnError({
+        command: options.spawn.command,
+        cause: new Error("Contained ACP command was not found on PATH"),
+      });
+    }
+    containedTargetCommand = resolved;
+  }
   const agentScope = yield* AgentScope;
   const scopedLaunch =
     linuxCgroupLease !== undefined
