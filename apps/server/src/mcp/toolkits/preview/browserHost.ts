@@ -1,0 +1,183 @@
+import {
+  BUILTIN_BROWSER_HOST_ID,
+  OrchestratorMcpFailure,
+  isExternalBrowserTabId,
+  isRuntimeModeAbove,
+  type BrowserNavigationTarget,
+  type PreviewTabId,
+} from "@t3tools/contracts";
+import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
+import * as Effect from "effect/Effect";
+
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import type * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { runPromptOrigin } from "../../runOrigin.ts";
+
+type ExternalHost = Effect.Success<
+  ReturnType<PreviewAutomationBroker.PreviewAutomationBroker["Service"]["listExternalHosts"]>
+>[number];
+
+/** Where a preview call runs: T3's own preview, or a browser of the user's. */
+export type PreviewHost =
+  | { readonly kind: "builtin" }
+  | {
+      readonly kind: "external";
+      readonly clientId: string;
+      readonly autoAllowOrigins: boolean;
+    };
+
+const BUILTIN: PreviewHost = { kind: "builtin" };
+
+interface NavigationInput {
+  readonly url?: string | undefined;
+  readonly target?: BrowserNavigationTarget | undefined;
+}
+
+const isLoopbackUrl = (url: string) => {
+  try {
+    const { hostname } = new URL(normalizePreviewUrl(url));
+    return isLoopbackHost(hostname) || hostname.endsWith(".localhost");
+  } catch {
+    return false;
+  }
+};
+
+/** Whether the page is on the environment's own machine, which only a browser there can load. */
+export const isLoopbackNavigation = ({ url, target }: NavigationInput) =>
+  target?.kind === "environment-port" || isLoopbackUrl(target?.url ?? url ?? "");
+
+/**
+ * The user's browser cannot resolve "a port in this environment". One that shares the
+ * environment's loopback reaches the same server at `localhost`, so it gets that URL instead.
+ */
+export const forExternalBrowser = <Input extends NavigationInput>(input: Input): Input => {
+  const { target } = input;
+  if (target?.kind !== "environment-port") return input;
+  const path = target.path ?? "/";
+  return {
+    ...input,
+    target: undefined,
+    url: `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") ? path : `/${path}`}`,
+  };
+};
+
+const describeHosts = (hosts: ReadonlyArray<ExternalHost>) =>
+  hosts.map((host) => `${host.label} (browserHostId="${host.clientId}")`).join("; ");
+
+const useBuiltin = `pass browserHostId="${BUILTIN_BROWSER_HOST_ID}" to preview_open for T3's built-in preview`;
+
+/**
+ * Whether this call may reach the user's own browser, with their signed-in sessions. Only a turn
+ * a person started in a thread of this environment may: not an outside client, a thread a linked
+ * environment started, a workflow, a scheduled run, or a turn another agent's message started.
+ * Anything unreadable counts as not allowed.
+ */
+const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAccess")(
+  function* (scope: McpInvocationContext.McpThreadInvocationScope) {
+    if (scope.client !== undefined) return undefined;
+    const { threadId } = scope.thread;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const shell = yield* threads.getThreadShell(threadId);
+    if (
+      shell === null ||
+      shell.activeRunId === null ||
+      shell.workflowRun !== undefined ||
+      (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true) ||
+      (yield* runPromptOrigin(threadId, shell.activeRunId)) !== "person"
+    ) {
+      return undefined;
+    }
+    return {
+      autoAllowOrigins:
+        shell.runtimeMode === "full-access" &&
+        !isRuntimeModeAbove(shell.runtimeMode, scope.runtimeModeCeiling),
+    };
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+/** The user's connected browsers, for a caller that may use them. */
+export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsFor")(function* (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+) {
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const hosts = yield* broker.listExternalHosts(scope.environmentId);
+  return hosts.length > 0 && (yield* externalBrowserAccess(scope)) !== undefined ? hosts : [];
+});
+
+/**
+ * Picks the host for one preview call. `browserHostId` is the agent's explicit choice, an
+ * external `tabId` or no `tabId` follows the thread's binding, and `prefer` lets an unbound
+ * thread start in the user's browser when exactly one can show the page. A browser that was
+ * chosen and cannot serve fails the call: it never falls back to another host on its own.
+ */
+export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")(function* (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+  input: {
+    readonly tabId?: PreviewTabId | undefined;
+    readonly browserHostId?: string | undefined;
+    readonly loopback?: boolean;
+    readonly prefer?: boolean;
+  },
+): Effect.fn.Return<
+  PreviewHost,
+  OrchestratorMcpFailure,
+  PreviewAutomationBroker.PreviewAutomationBroker | ThreadManagementService.ThreadManagementService
+> {
+  if (input.browserHostId === BUILTIN_BROWSER_HOST_ID) return BUILTIN;
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const followsBinding = input.tabId === undefined || isExternalBrowserTabId(input.tabId);
+  const chosen =
+    input.browserHostId ??
+    (followsBinding ? yield* broker.getThreadBinding(scope.thread.threadId) : null);
+  const mayPrefer = chosen === null && input.prefer === true && input.tabId === undefined;
+  if (chosen === null && !mayPrefer) return BUILTIN;
+
+  const hosts = yield* broker.listExternalHosts(scope.environmentId);
+  if (chosen === null && hosts.length === 0) return BUILTIN;
+  const access = yield* externalBrowserAccess(scope);
+  if (access === undefined) {
+    // A binding the user made for their own turns does not carry over to this one.
+    if (input.browserHostId === undefined) return BUILTIN;
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "The user's own browser serves only a turn the user started in a thread of this environment. Linked, workflow, scheduled and agent-started turns use T3's built-in preview: call preview_open without browserHostId.",
+    });
+  }
+
+  if (chosen === null) {
+    const able = hosts.filter(
+      (host) => !host.paused && (input.loopback !== true || host.loopbackShared),
+    );
+    if (able.length > 1) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Several of the user's browsers are connected: ${describeHosts(able)}. Ask the user which one to use, then call preview_open with its browserHostId, or ${useBuiltin}.`,
+      });
+    }
+    return able[0] === undefined
+      ? BUILTIN
+      : { kind: "external", clientId: able[0].clientId, ...access };
+  }
+
+  const host = hosts.find((candidate) => candidate.clientId === chosen);
+  if (host === undefined) {
+    const others = hosts.length === 0 ? "" : ` Connected: ${describeHosts(hosts)}.`;
+    return yield* new OrchestratorMcpFailure({
+      code: "provider_unavailable",
+      message:
+        input.browserHostId === undefined
+          ? `This thread uses the user's browser "${chosen}", which is not connected. Ask the user to reopen it, or ${useBuiltin}.${others}`
+          : `Browser "${chosen}" is not connected.${others}`,
+    });
+  }
+  if (input.loopback === true && !host.loopbackShared) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `${host.label} runs on another machine and cannot load this environment's localhost. For a dev server here, ${useBuiltin}.`,
+    });
+  }
+  return { kind: "external", clientId: host.clientId, ...access };
+});
