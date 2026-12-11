@@ -158,6 +158,7 @@ export type ThreadApiCall =
       readonly threadId: ThreadId;
       readonly action: "cancel" | "adopt";
       readonly turnItemId?: TurnItemId;
+      readonly handoffId?: string;
     }
   | { readonly _tag: "startHandoff"; readonly input: ThreadHandoffStartInput };
 
@@ -592,11 +593,13 @@ export class ThreadApi extends Context.Service<
     }) => Effect.Effect<string | null, RequestError>;
     /**
      * "Keep it here": cancels a move waiting on the thread's turn. With `turnItemId` it declines
-     * that agent request instead.
+     * that agent request instead. With `handoffId` it clears that failed move, so its notice
+     * closes on every client.
      */
     readonly cancelThreadHandoff: (
       threadId: ThreadId,
       turnItemId?: TurnItemId,
+      handoffId?: string,
     ) => Effect.Effect<void, RequestError>;
     /** The linked machines the thread could move to, each with why it can't when it can't. */
     readonly threadHandoffOptions: (
@@ -1570,12 +1573,13 @@ const make = Effect.gen(function* () {
         (client) => client[WS_METHODS.vcsSwitchRef]({ cwd, refName }),
         (cause) => new ThreadApiRequestError({ operation: "switchRef", cause }),
       ).pipe(Effect.map((result) => result.refName)),
-    cancelThreadHandoff: (threadId, turnItemId) =>
+    cancelThreadHandoff: (threadId, turnItemId, handoffId) =>
       rpcCall(
         (client) =>
           client[WS_METHODS.threadHandoffCancel]({
             threadId,
             ...(turnItemId === undefined ? {} : { turnItemId }),
+            ...(handoffId === undefined ? {} : { handoffId }),
           }),
         request("cancelHandoff", threadId),
       ).pipe(Effect.asVoid),

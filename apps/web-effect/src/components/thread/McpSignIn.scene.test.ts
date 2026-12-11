@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProviderThreadId,
   ThreadId,
@@ -9,8 +10,15 @@ import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import { serverConfig } from "../../services/ServerConfig.test-fixtures.ts";
 import * as Toast from "../../ui/Toast.ts";
-import { CompleteSignIn, McpSignIn, McpSignInMessage, StartSignIn } from "./McpSignIn.ts";
+import {
+  CompleteSignIn,
+  DismissSignInNotices,
+  McpSignIn,
+  McpSignInMessage,
+  StartSignIn,
+} from "./McpSignIn.ts";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -123,5 +131,46 @@ describe("McpSignIn", () => {
           .expect(Locator.text("Signed in to linear"))
           .toExist();
       }),
+  );
+
+  it.effect(
+    "Don't ask again turns the notice off for new threads on the environment (#51141)",
+    () =>
+      Effect.gen(function* () {
+        const dontAsk = HtmlLocator.role("button", {
+          name: "Don't ask to sign in to linear again",
+        });
+        const s = yield* HtmlScene.make(McpSignIn, { ...props, requested: false });
+        s.loaded("grants", {
+          ...grants,
+          scopes: [AuthProvidersManageScope, AuthSettingsWriteScope],
+        })
+          .loaded("signedInAt", null)
+          .loaded("config", serverConfig({ settings: { dismissedMcpSignIns: ["github"] } }))
+          .click(dontAsk)
+          .expectExact(DismissSignInNotices.make({ environmentId, servers: ["github", "linear"] }))
+          .resolve(DismissSignInNotices, McpSignInMessage.SavedDontAskAgain())
+          .loaded(
+            "config",
+            serverConfig({ settings: { dismissedMcpSignIns: ["github", "linear"] } }),
+          )
+          .expect(dontAsk)
+          .toHaveCount(0)
+          .expect(HtmlLocator.role("button", { name: "Sign in to linear" }))
+          .toExist();
+      }),
+  );
+
+  it.effect("Don't ask again needs the permission to change the environment's settings", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(McpSignIn, { ...props, requested: false });
+      s.loaded("grants", grants)
+        .loaded("signedInAt", null)
+        .loaded("config", serverConfig())
+        .expect(HtmlLocator.role("button", { name: "Sign in to linear" }))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Don't ask to sign in to linear again" }))
+        .toHaveCount(0);
+    }),
   );
 });

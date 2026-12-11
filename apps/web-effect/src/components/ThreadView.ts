@@ -1424,6 +1424,21 @@ export class RestoreThreadBranch extends Command.Service<RestoreThreadBranch>()(
   );
 }
 
+/** A failed move's Dismiss clears it on the environment, closing its notice on every client. */
+export class ClearFailedHandoff extends Command.Service<ClearFailedHandoff>()(
+  "t3/thread/ClearFailedHandoff",
+  { args: { threadId: ThreadId, handoffId: Schema.String } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      // apps/web: hidden here at once, so a refusal (an older client's server) says nothing.
+      return ({ threadId, handoffId }) =>
+        api.cancelThreadHandoff(threadId, undefined, handoffId).pipe(Effect.ignore);
+    }),
+  );
+}
+
 /** apps/web useThreadHandoffBannerItem's Keep it here and Make it a normal thread. */
 export class RunHandoffAction extends Command.Service<RunHandoffAction>()(
   "t3/thread/RunHandoffAction",
@@ -2139,7 +2154,10 @@ const ThreadViewBase = Html.component({
       DismissedHandoff: ($, { handoffId }) =>
         $.reads.dismissedThreadHandoffs.includes(handoffId)
           ? $
-          : $.run(DismissedThreadHandoffs.set([...$.reads.dismissedThreadHandoffs, handoffId])),
+          : $.run(
+              DismissedThreadHandoffs.set([...$.reads.dismissedThreadHandoffs, handoffId]),
+              ClearFailedHandoff.make({ threadId: $.props.threadId, handoffId }),
+            ),
       ReceivedSnapshot: ($) => {
         const snapshot = snapshotOf($.queries.thread);
         if (snapshot === null) return $;
@@ -4437,6 +4455,7 @@ const ThreadViewBase = Html.component({
       SearchThreadFind.layer,
       RestoreThreadBranch.layer,
       RunHandoffAction.layer,
+      ClearFailedHandoff.layer,
       LoadFoldWork.layer,
       RefreshCheckoutStatus.layer,
       RunThreadAction.layer,

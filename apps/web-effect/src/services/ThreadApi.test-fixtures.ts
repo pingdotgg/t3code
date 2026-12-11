@@ -194,12 +194,13 @@ export const makeMemory = (options?: {
                   ),
             ),
           ),
-        cancelThreadHandoff: (threadId, turnItemId) =>
+        cancelThreadHandoff: (threadId, turnItemId, handoffId) =>
           record({
             _tag: "handoff",
             threadId,
             action: "cancel",
             ...(turnItemId === undefined ? {} : { turnItemId }),
+            ...(handoffId === undefined ? {} : { handoffId }),
           }),
         threadHandoffOptions: () => Effect.succeed(options?.handoffOptions ?? []),
         startThreadHandoff: (input) =>

@@ -40,6 +40,8 @@ import {
   RestoreThreadBranch,
   ResumeThread,
   RetryThreadStream,
+  ClearFailedHandoff,
+  DismissedThreadHandoffs,
   RunHandoffAction,
   RunThreadAction,
   SearchThreadFind,
@@ -1249,6 +1251,25 @@ describe("ThreadView handoff", () => {
             description: "Too late",
           }),
         );
+    }),
+  );
+
+  it.effect("dismissing a failed move clears it on the environment for every client (#51141)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.shared(DismissedThreadHandoffs, [])
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.DismissedHandoff({ handoffId: "handoff-1" }))
+        .expectExact(
+          DismissedThreadHandoffs.set(["handoff-1"]),
+          ClearFailedHandoff.make({ threadId, handoffId: "handoff-1" }),
+        )
+        .resolve(ClearFailedHandoff, Component.noop)
+        .resolve(DismissedThreadHandoffs.set(["handoff-1"]), Component.noop);
     }),
   );
 

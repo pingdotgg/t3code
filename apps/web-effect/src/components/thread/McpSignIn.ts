@@ -2,6 +2,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProviderThreadId,
   ThreadId,
@@ -15,10 +16,13 @@ import { Check, Copy, ExternalLink, Globe } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { environmentRouter } from "../../queries/environment.ts";
 import { LiveMcpGatewayServers, LiveMcpSignedInAt } from "../../queries/LiveMcpServers.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { McpToolsTag } from "../../queries/settings/GetMcpTools.ts";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import * as DesktopHost from "../../services/DesktopHost.ts";
+import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, Dialog, InlineButton, Input, LucideIcon, Toast } from "../../ui/index.ts";
 
@@ -36,6 +40,9 @@ export const McpSignInMessage = UiSchema.TaggedEnum({
   CopiedLink: {},
   ElapsedCopyFeedback: { copy: Schema.Number },
   Closed: {},
+  PressedDontAskAgain: {},
+  SavedDontAskAgain: {},
+  FailedDontAskAgain: { message: Schema.String },
 });
 type McpSignInMessage = typeof McpSignInMessage.Type;
 
@@ -122,6 +129,41 @@ export const CopyLink = Command.make(
       Effect.as(Component.noop),
     ),
 );
+
+/** apps/web's "Don't ask again": new threads on the environment stop showing the notice. */
+export class DismissSignInNotices extends Command.Service<DismissSignInNotices>()(
+  "t3/thread/McpSignInDismissNotices",
+  {
+    args: { environmentId: EnvironmentId, servers: Schema.Array(Schema.String) },
+    success: McpSignInMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<ServerSettingsApi.ServerSettingsApi>();
+      return ({ environmentId, servers }) =>
+        route
+          .effect(
+            environmentId,
+            Effect.flatMap(Effect.service(ServerSettingsApi.ServerSettingsApi), (api) =>
+              api.updateServerSettings({ dismissedMcpSignIns: [...servers] }),
+            ),
+          )
+          .pipe(
+            Effect.match({
+              onSuccess: () => McpSignInMessage.SavedDontAskAgain(),
+              onFailure: (error) =>
+                McpSignInMessage.FailedDontAskAgain({
+                  message:
+                    error._tag === "ServerSettingsUpdateError"
+                      ? ServerSettingsApi.serverSettingsErrorText(error)
+                      : error.message,
+                }),
+            }),
+          );
+    }),
+  );
+}
 
 /** apps/web's shell.openExternal: the desktop opens the system browser, a page a new tab. */
 class OpenSignInPage extends Command.Service<OpenSignInPage>()("t3/thread/McpSignInOpenExternal", {
@@ -317,6 +359,15 @@ export const McpSignIn = Html.component({
           : { environmentId: props.environmentId },
       restore: false,
     },
+    // The servers whose notice is turned off, for "Don't ask again" on the notice's row.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.readOnly || props.requested || props.environmentId === undefined
+          ? undefined
+          : { environmentId: props.environmentId },
+      restore: false,
+    },
     signedInAt: {
       query: LiveMcpSignedInAt,
       args: ({ props }) =>
@@ -394,6 +445,31 @@ export const McpSignIn = Html.component({
       ElapsedCopyFeedback: ($, { copy }) =>
         $.model.copied === copy ? $.evolve({ copied: () => 0 }) : $,
       Closed: ($) => $.evolve({ ...closed, attempt: $.model.attempt + 1 }),
+      PressedDontAskAgain: ($) => {
+        const dismissed = Option.getOrNull(AsyncResult.value($.queries.config))?.settings
+          .dismissedMcpSignIns;
+        const environmentId = $.props.environmentId;
+        return environmentId === undefined ||
+          dismissed === undefined ||
+          dismissed.includes($.props.server)
+          ? $
+          : $.run(
+              DismissSignInNotices.make({
+                environmentId,
+                servers: [...dismissed, $.props.server],
+              }),
+            );
+      },
+      SavedDontAskAgain: ($) => $,
+      FailedDontAskAgain: ($, { message }) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: `mcp-sign-in-dismiss:${$.props.server}`,
+            variant: "error",
+            title: message,
+          }),
+        ),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -413,6 +489,15 @@ export const McpSignIn = Html.component({
 
       if (!h.props.requested) {
         if (!allowed) return h.span.class("contents");
+        const grants = Option.getOrNull(AsyncResult.value(h.queries.grants));
+        const dismissed = Option.getOrNull(AsyncResult.value(h.queries.config))?.settings
+          .dismissedMcpSignIns;
+        // "Don't ask again" stops the notice in new threads on this environment, until the
+        // server is signed in.
+        const canDismiss =
+          grantsScope(grants, AuthSettingsWriteScope) &&
+          dismissed !== undefined &&
+          !dismissed.includes(server);
         return h.span.class("contents").children(
           signedInHere
             ? h.span.class("shrink-0 text-sm text-success-foreground").children(m(msg("Signed in")))
@@ -420,6 +505,12 @@ export const McpSignIn = Html.component({
                 .attr("aria-label", m(msg`Sign in to ${{ server }}`))
                 .class("shrink-0")
                 .children(m(msg("Sign in"))),
+          !signedInHere &&
+            canDismiss &&
+            InlineButton(h, { onPress: McpSignInMessage.PressedDontAskAgain() })
+              .attr("aria-label", m(msg`Don't ask to sign in to ${{ server }} again`))
+              .class("shrink-0")
+              .children(m(msg("Don't ask again"))),
           dialog,
         );
       }
@@ -522,6 +613,8 @@ export const McpSignIn = Html.component({
       StartSignIn.layer,
       CompleteSignIn.layer,
       OpenSignInPage.layer,
+      DismissSignInNotices.layer,
+      LiveServerConfig.layer,
       GetSessionGrants.layer,
       LiveMcpSignedInAt.layer,
       LiveMcpGatewayServers.layer,
