@@ -39,6 +39,8 @@ describe("splitMarkdownBlocks", () => {
     "Note: <details><summary>More</summary>\n\nBody</details>",
     "See <DIV\nclass=x>\n\ninside",
     "Hi <center>x\n\nb</center> c",
+    "See \\\\`a` <details>x `b`\n\nbody</details>",
+    "See \\``a` <details>x `b`\n\nbody</details>",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
