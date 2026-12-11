@@ -65,6 +65,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
   ToggleDiff: { show: Schema.Boolean },
   /** apps/web's preview.find: Find on page in the preview tab in front. */
   FindInPreview: {},
+  /** apps/web's palette "Copy …" row for the tab in front: what Cmd+Shift+C copies there. */
+  CopyReference: {},
   /**
    * The user opened the panel: focus its tab in front, or the launcher. A panel restored on load
    * or by a thread switch is not asked, so focus stays put, as apps/web's userActionRevision.

@@ -166,6 +166,7 @@ import {
   permissionNoticeActions,
 } from "./app/PermissionUpdateNotices.ts";
 import * as PromptsSent from "../services/PromptsSent.ts";
+import { CopyReference } from "../lib/copyReference.ts";
 import * as ProjectCloneToastsService from "../services/ProjectCloneToasts.ts";
 import {
   ChooseProjectCloneAction,
@@ -1241,6 +1242,21 @@ export const AppNoDeps = Html.component({
           commandPaletteQuery: null,
           commandPaletteAddProjectGroup: group ?? null,
         }),
+      RequestedCopyReference: ($, { target }) => $.run(CopyReference.make({ target })),
+      RequestedCopyPanelReference: ($) => {
+        const key = rightPanelKey($.model);
+        return key === null
+          ? $
+          : $.evolve(
+              ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: key,
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.CopyReference() }),
+                }),
+              ),
+            );
+      },
       RequestedShowLinkedItems: ($, { thread }) => {
         const key = scopedThreadKey(thread);
         return $.evolve({
@@ -2240,7 +2256,7 @@ export const AppNoDeps = Html.component({
     Component.provide(RestoredPullRequestList.layer),
     Component.provide(ListIssues.layer),
     Component.provide(RunAccessAction.layer),
-    Component.provide(PasteAsText.layer),
+    Component.provide([PasteAsText.layer, CopyReference.layer]),
     Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Forward.layer),
     Component.provide([OpenToastLink.layer, Router.Back.layer]),

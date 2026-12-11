@@ -16,6 +16,7 @@ import { EnvironmentEntry } from "../../services/Environments.ts";
 import { StarPromptChoice } from "../../services/GitHubStarPrompt.ts";
 import { PermissionNoticeChoice } from "../../services/PermissionUpdateNotices.ts";
 import { ProjectCloneChoice } from "../../services/ProjectCloneToasts.ts";
+import { CopyReferenceTarget } from "../../lib/copyReference.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
@@ -295,6 +296,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedWorkspaceFocusKey: { backward: Schema.Boolean },
   /** Opens the thread with its right panel showing; the palette's "Show linked items". */
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  /** The palette's copy row: copies, then names what it copied. */
+  RequestedCopyReference: { target: CopyReferenceTarget },
+  /** The palette's copy row for the open thread's right-panel tab in front. */
+  RequestedCopyPanelReference: {},
   RequestedShowSubagents: { thread: ScopedThreadRef },
   /** A sidebar row's running-terminal badge: the thread opens with that terminal showing. */
   RequestedRevealThreadTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },

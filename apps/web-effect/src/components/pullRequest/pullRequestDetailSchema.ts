@@ -43,6 +43,8 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   initialTab: Schema.optional(DetailTab),
   /** apps/web's composerDraftTarget: a composer sits beside the panel, and asks go into it. */
   besideComposer: Schema.optional(Schema.Boolean),
+  /** Counts the right panel's Cmd+Shift+C presses for this tab, which copy its link. */
+  copyRequest: Schema.optional(Schema.Number),
 });
 export type PullRequestDetailPanelProps = typeof PullRequestDetailPanelProps.Type;
 
@@ -270,6 +272,9 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   FailedLinkThread: { message: Schema.String },
   ClosedThreadPicker: {},
   PressedCopyNumberShortcut: {},
+  RequestedCopyReference: {},
+  /** A held Cmd+Shift+C repeating, which copies once. */
+  HeldCopyReference: {},
   PressedFixReviewThread: { threadId: ReviewThreadId },
 });
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type;

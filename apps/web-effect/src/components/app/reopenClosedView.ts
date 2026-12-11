@@ -280,6 +280,7 @@ const PREVIEW_FORWARDED_COMMANDS: ReadonlyArray<KeybindingCommand> = [
   "rightPanel.toggleMaximized",
   "rightPanel.new",
   "rightPanel.close",
+  "thread.copyReference",
   "preview.focusUrl",
   "preview.zoomIn",
   "preview.zoomOut",

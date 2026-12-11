@@ -49,6 +49,8 @@ import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
 import { ProjectCloneToasts } from "./ProjectCloneToasts.ts";
 import { draftSessionProject } from "../sidebar/draftSessions.ts";
+import { issueCopyTarget, pullRequestCopyTarget } from "../../lib/copyReference.ts";
+import { panelSurfaceCopy, rightPanelFrontSurface } from "../panel/panelCopy.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
@@ -73,6 +75,43 @@ import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
 /** A linked-thread route's environment, `LINK_HERE` being the primary until App resolves it. */
+/**
+ * apps/web's palette copy row for the open thread's right-panel tab in front, from the panel
+ * DiffView saved. A preview's page is the panel's own, so a preview tab leaves the thread's row.
+ */
+const panelCopyOf = (
+  model: AppState & { readonly panels: PanelStores },
+  thread: ScopedThreadRef | null,
+  m: ReturnType<typeof messagesFor>,
+) => {
+  if (thread === null || !rightPanelOpenIn(model.panels, scopedThreadKey(thread))) return null;
+  const surface = rightPanelFrontSurface(thread.threadId);
+  if (surface === null) return null;
+  const context = threadContextOf(model, thread);
+  const copy = panelSurfaceCopy(
+    surface,
+    {
+      previewUrl: null,
+      sideChatTitle:
+        surface.kind === "thread"
+          ? (model.threads.find((candidate) => candidate.id === surface.path)?.title ?? "")
+          : "",
+      environmentId: thread.environmentId,
+      threadId: thread.threadId,
+      cwd: context.item?.worktreePath ?? context.project?.workspaceRoot ?? "",
+    },
+    m,
+  );
+  if (copy === null) return null;
+  const target =
+    copy !== "wait"
+      ? copy
+      : surface.kind === "issue"
+        ? issueCopyTarget("", m)
+        : pullRequestCopyTarget("", m);
+  return { title: target.paletteTitle, description: target.description, keywords: target.keywords };
+};
+
 /** The project whose new-thread draft is open, as apps/web's isViewingProjectDraft. */
 const draftProjectOf = (route: AppRoute) =>
   route._tag === "Draft" ? draftSessionProject(route.params.draftId) : null;
@@ -861,6 +900,7 @@ export function AppView(
           CommandPalette(h, {
             props: {
               open: model.commandPaletteOpen,
+              panelCopy: model.commandPaletteOpen ? panelCopyOf(model, activeThread, m) : null,
               mode: model.commandPaletteMode,
               ...(model.commandPaletteMode === "workspace-folder"
                 ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
@@ -960,6 +1000,10 @@ export function AppView(
                   return AppMessage.RequestedNavigateWorkspace({ target: event.target });
                 case "RequestedShowLinkedItems":
                   return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+                case "RequestedCopyReference":
+                  return AppMessage.RequestedCopyReference({ target: event.target });
+                case "RequestedCopyPanelReference":
+                  return AppMessage.RequestedCopyPanelReference();
                 case "RequestedShowSubagents":
                   return AppMessage.RequestedShowSubagents({ thread: event.thread });
                 case "RequestedMoveThreadWorkspace":

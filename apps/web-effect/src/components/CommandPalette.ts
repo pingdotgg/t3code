@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { CopyReferenceTarget } from "../lib/copyReference.ts";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationForPickedFolder,
@@ -249,6 +250,16 @@ const NO_SEARCH_OPTIONS = { caseSensitive: false, wholeWord: false, useRegex: fa
 
 export const CommandPaletteProps = Schema.Struct({
   open: Schema.Boolean,
+  /** What the open thread's right-panel tab in front copies, when it has its own (App reads it). */
+  panelCopy: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        title: Schema.String,
+        description: Schema.String,
+        keywords: Schema.Array(Schema.String),
+      }),
+    ),
+  ),
   activeThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
   /** The page under the palette is a draft, for shortcuts conditioned on `draftThreadRoute`. */
   draftThreadRoute: Schema.optional(Schema.Boolean),
@@ -545,6 +556,10 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedNavigate: { target: NavigateTarget },
   /** Opens the thread's right panel on its linked pull requests and issues. */
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  /** apps/web's copyActiveReference from the palette: copies, then names what it copied. */
+  RequestedCopyReference: { target: CopyReferenceTarget },
+  /** The right panel's tab in front copies what it shows. */
+  RequestedCopyPanelReference: {},
   /** Opens the thread's right panel on its Subagents tab. */
   RequestedShowSubagents: { thread: ScopedThreadRef },
   /** "Move to project…" on the open thread. */
@@ -1588,6 +1603,7 @@ function buildGroups(
       capabilities: capabilitiesOf(props, results.configs),
       settingsAvailability: settingsAvailabilityOf(results.configs),
       promptLinks: promptLinksFor(props, results),
+      panelCopy: props.panelCopy ?? null,
       now: model.now,
       ...featuresOnScreen(props, model),
       activeThreadHasSubagents: Option.match(AsyncResult.value(results.subagents), {
@@ -1851,6 +1867,10 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "guest-share", thread: action.thread };
     case "CopyPromptLink":
       return { kind: "operations", operations: [SidebarOperation.CopyText({ text: action.link })] };
+    case "CopyReference":
+      return events(CommandPaletteEvents.RequestedCopyReference({ target: action.target }));
+    case "CopyPanelReference":
+      return events(CommandPaletteEvents.RequestedCopyPanelReference());
     case "StartTriage":
       return { kind: "triage" };
     case "SwitchFrontend":
@@ -2718,7 +2738,11 @@ const pressedShortcut = (command: string) =>
       const m = messagesFor($.reads.i18n.locale);
       return $.combine(
         choose(
-          copyReferenceItem(thread, { m, keyed: (key) => ({ command: key, shortcut: undefined }) }),
+          copyReferenceItem(thread, {
+            m,
+            keyed: (key) => ({ command: key, shortcut: undefined }),
+            panelCopy: $.props.panelCopy ?? null,
+          }),
         ),
       );
     }

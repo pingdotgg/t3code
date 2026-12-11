@@ -835,6 +835,28 @@ export function ListPanel<M, C extends View.Children<M>>(
       input.children,
     );
 }
+/** apps/web's list pages' `thread.copyReference`: the right panel's item link, while it shows. */
+export const listCopyShortcut = <Pressed>(input: {
+  readonly keybindings: ResolvedKeybindingsConfig | undefined;
+  readonly panelShows: boolean;
+  readonly pressed: Pressed;
+}) =>
+  input.panelShows &&
+  HtmlSubscription.onDocument(
+    "keydown",
+    (press) => {
+      if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+      return resolveHandledCommand(press, COPY_REFERENCE_COMMAND, {
+        keybindings: input.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+        context: { ...PAGE_SHORTCUT_CONTEXT, rightPanelOpen: true },
+      }) === null
+        ? undefined
+        : input.pressed;
+    },
+    { preventDefault: true },
+  );
+const COPY_REFERENCE_COMMAND: ReadonlySet<string> = new Set(["thread.copyReference"]);
+
 /**
  * apps/web's list-page right-panel keys: `rightPanel.toggle` hides or shows the picked row's
  * panel, and `rightPanel.close` closes it only while it shows, so the key keeps its browser default

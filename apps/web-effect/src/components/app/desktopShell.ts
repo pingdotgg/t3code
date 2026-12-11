@@ -22,7 +22,10 @@ export const desktopMenuMessage = (action: string): AppMessage =>
     ? AppMessage.PressedShortcut({ command: action })
     : action === "workspace.focusNext" || action === "workspace.focusPrevious"
       ? AppMessage.PressedWorkspaceFocusKey({ backward: action === "workspace.focusPrevious" })
-      : AppMessage.ReceivedMenuAction({ action });
+      : // A focused browser tab forwards Cmd+Shift+C; the tab in front copies its page.
+        action === "thread.copyReference"
+        ? AppMessage.RequestedCopyPanelReference()
+        : AppMessage.ReceivedMenuAction({ action });
 
 /**
  * The OS languages for the "system" UI language. The packaged desktop ships one Chromium

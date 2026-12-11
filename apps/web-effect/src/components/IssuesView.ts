@@ -101,6 +101,7 @@ import {
   savedViewSelection,
   ViewEditor,
   type FilterGroup,
+  listCopyShortcut,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
 import {
@@ -155,6 +156,8 @@ export const IssuesModel = Schema.Struct({
   optionSearch: Schema.Struct({ group: Schema.String, typed: Schema.String }),
   /** apps/web's right panel: hiding it keeps the picked issue for the toggle to reopen. */
   panelOpen: Schema.Boolean,
+  /** The latest Cmd+Shift+C for the issue in the right panel, which copies its link. */
+  copyRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, issueKey: Schema.String })),
   panelMaximized: Schema.Boolean,
   /** The dragged panel width; null is half the window. */
   panelWidth: Schema.NullOr(Schema.Number),
@@ -207,6 +210,7 @@ export const IssuesMessage = UiSchema.TaggedEnum({
   ClosedIssueTab: { key: Schema.String },
   MovedIssueTab: { key: Schema.String, toIndex: Schema.Number },
   ToggledRightPanel: {},
+  PressedCopyReference: {},
   RequestedOpenCommandPaletteFromDetail: {
     query: Schema.String,
     linkedThreads: PaletteLinkedThreads,
@@ -463,6 +467,7 @@ export const IssuesView = Html.component({
       tabs: [],
       optionSearch: { group: "", typed: "" },
       panelOpen: true,
+      copyRequest: null,
       panelMaximized: false,
       panelWidth: panelWidthStore.readOr(null),
       scrollRequest: 0,
@@ -707,6 +712,17 @@ export const IssuesView = Html.component({
           ...commands,
         );
       },
+      PressedCopyReference: ($) => {
+        const selected = selectedOf(routeOf($).search);
+        return selected === null
+          ? $
+          : $.evolve({
+              copyRequest: {
+                seq: ($.model.copyRequest?.seq ?? 0) + 1,
+                issueKey: issueRefKey(selected),
+              },
+            });
+      },
       ToggledRightPanel: ($) =>
         selectedOf(routeOf($).search) === null ? $ : $.evolve({ panelOpen: (open) => !open }),
       RequestedOpenCommandPaletteFromDetail: ($, { query, linkedThreads }) =>
@@ -719,6 +735,11 @@ export const IssuesView = Html.component({
         $.emit(IssuesEvents.RequestedOpenThread({ thread })),
     },
     subscriptions: ({ props, model }) => [
+      listCopyShortcut({
+        keybindings: props.keybindings,
+        panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+        pressed: IssuesMessage.PressedCopyReference(),
+      }),
       listPanelShortcuts({
         keybindings: props.keybindings,
         picked: selectedOf(routeOf({ props, model }).search) !== null,
@@ -1481,6 +1502,9 @@ export const IssuesView = Html.component({
                         reference: selected,
                         theme: h.props.theme,
                         seed: selectedEntry ?? null,
+                        ...(model.copyRequest?.issueKey === issueRefKey(selected)
+                          ? { copyRequest: model.copyRequest.seq }
+                          : {}),
                       },
                       onEmit: (event) => {
                         const reference = selected;

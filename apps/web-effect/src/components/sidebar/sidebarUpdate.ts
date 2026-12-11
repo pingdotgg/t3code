@@ -49,10 +49,11 @@ import {
 } from "./sidebarDerive.ts";
 import { lockedMessageOrder } from "./messageOrder.ts";
 import { SidebarDef } from "./sidebarDef.ts";
+import { copyReferenceItem } from "./paletteLogic.ts";
+import { CopyReference } from "../../lib/copyReference.ts";
 import {
   activeSortKeyOf,
   canSnoozeNow,
-  currentPullRequestUrl,
   includesProject,
   includesThread,
   inferProjectTitleFromPath,
@@ -1743,17 +1744,18 @@ export const pressedShortcut = (command: string) =>
       }
       case "thread.undo":
         return $.combine(runUndo);
+      // apps/web's thread fallback, which names what it copied (a right-panel tab with its own
+      // copy takes the key before this listener).
       case "thread.copyReference": {
         const thread = selected === null ? undefined : threadOf(ctx.derived, selected);
         if (!thread) return $.model;
-        const url = currentPullRequestUrl(thread);
-        return $.run(
-          ...operationsRun([
-            url === null
-              ? SidebarOperation.CopyThreadChip({ thread: thread.ref, title: thread.title })
-              : SidebarOperation.CopyText({ text: url }),
-          ]),
-        );
+        const item = copyReferenceItem(thread, {
+          m: messagesFor($.reads.i18n.locale),
+          keyed: (command) => ({ command, shortcut: undefined }),
+        });
+        return item.action._tag === "CopyReference"
+          ? $.run(CopyReference.make({ target: item.action.target }))
+          : $.model;
       }
       default:
         return $.model;

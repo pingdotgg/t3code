@@ -249,6 +249,7 @@ import {
 import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-search";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 import { comboboxContains } from "../lib/comboboxFilter.ts";
+import { CopyReference } from "../lib/copyReference.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
 
@@ -2485,5 +2486,6 @@ export const Sidebar = SidebarNoDeps.pipe(
     LoadOlderSettled.layer,
     AttachDroppedFiles.layer,
     OpenDroppedFolders.layer,
+    CopyReference.layer,
   ]),
 );

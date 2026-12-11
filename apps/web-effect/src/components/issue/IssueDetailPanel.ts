@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { CopyReference, issueCopyTarget } from "../../lib/copyReference.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import type { View } from "effect/ui";
@@ -130,6 +131,8 @@ export const IssueDetailPanelProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** The list row, which the panel shows while its detail loads. */
   seed: Schema.optional(Schema.NullOr(IssueListEntry)),
+  /** Counts the right panel's Cmd+Shift+C presses for this tab, which copy the issue's link. */
+  copyRequest: Schema.optional(Schema.Number),
 });
 export type IssueDetailPanelProps = typeof IssueDetailPanelProps.Type;
 
@@ -216,6 +219,7 @@ export type IssueDetailPanelModel = typeof IssueDetailPanelModel.Type;
 
 export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   ReceivedIssue: { detail: IssueDetail },
+  RequestedCopyReference: {},
   SucceededLoadOlderComments: {
     comments: Schema.Array(IssueComment),
     nextCursor: Schema.NullOr(Schema.String),
@@ -641,6 +645,17 @@ export const IssueDetailPanel = Html.component({
         ),
       ),
     update: {
+      // apps/web's thread.copyReference on an issue tab: its link, once it is known.
+      RequestedCopyReference: ($) => {
+        const url = issueOf($.queries.issue)?.url ?? $.props.seed?.url ?? "";
+        return url.length === 0
+          ? $
+          : $.run(
+              CopyReference.make({
+                target: issueCopyTarget(url, messagesFor($.reads.i18n.locale)),
+              }),
+            );
+      },
       ToggledReactionPicker: ($, { subject }) =>
         $.evolve({ reactionPickerFor: (open) => (open === subject ? null : subject) }),
       PressedToggleReaction: ($, { subject, content, reacted }) =>
@@ -916,6 +931,13 @@ export const IssueDetailPanel = Html.component({
         );
       },
     },
+    subscriptions: ({ props }) => [
+      props.copyRequest !== undefined &&
+        Subscription.make(
+          `copy-reference:${props.copyRequest}`,
+          Stream.make(IssueDetailPanelMessage.RequestedCopyReference()),
+        ),
+    ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const result = h.queries.issue;
@@ -1721,4 +1743,5 @@ export const IssueDetailPanel = Html.component({
     Component.provide(LoadIssueCandidates.layer),
     Component.provide(LinkIssueToThread.layer),
     Component.provide(CopyToClipboard.layer),
+    Component.provide(CopyReference.layer),
   );

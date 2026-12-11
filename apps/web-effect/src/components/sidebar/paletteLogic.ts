@@ -1,4 +1,5 @@
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { ThreadGroup } from "@t3tools/contracts";
 import {
   foldSearchQuery,
@@ -66,6 +67,12 @@ import type {
 } from "@t3tools/contracts";
 import { SettingsSectionId } from "../../routes.ts";
 import type { PromptLinks } from "../palette/palettePromptLinks.ts";
+import {
+  type CopyReferenceTarget,
+  HOSTED_APP_URL,
+  pullRequestCopyTarget,
+  threadCopyTarget,
+} from "../../lib/copyReference.ts";
 import {
   availableSettingsSearchItems,
   NO_ENVIRONMENT_AVAILABILITY,
@@ -149,6 +156,10 @@ export type PaletteAction =
   | { readonly _tag: "OpenProjectSettings"; readonly project: ScopedProjectRef }
   | { readonly _tag: "ShareWithGuest"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "CopyPromptLink"; readonly link: string }
+  /** Copies with a toast naming what it copied, as apps/web's copyActiveReference. */
+  | { readonly _tag: "CopyReference"; readonly target: CopyReferenceTarget }
+  /** The right panel's tab in front copies what it shows (its link may still be loading). */
+  | { readonly _tag: "CopyPanelReference" }
   | { readonly _tag: "StartTriage" }
   /** apps/web's Custom frontend rows: choose one, or go back to the bundled frontend. */
   | { readonly _tag: "SwitchFrontend"; readonly restore: boolean }
@@ -482,6 +493,8 @@ export interface PaletteInput {
   readonly settingsAvailability?: SettingsAvailability | undefined;
   /** Links to the open thread's saved draft, when it has one that fits in a link. */
   readonly promptLinks?: PromptLinks | null | undefined;
+  /** What the open thread's right-panel tab in front copies, when it has something of its own. */
+  readonly panelCopy?: PanelCopyRow | null | undefined;
   readonly now: string;
   /** The machine on screen can run in-app triage. */
   readonly triageAvailable?: boolean | undefined;
@@ -885,33 +898,46 @@ function currentThreadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   return currentThreadMenu(input).map((item) => menuItemToPalette(input, thread, item, false));
 }
 
-/** The open thread's copy-reference row: its PR link when it has one, else the thread. */
+/** A right-panel tab's copy row as App resolves it from the saved panel. */
+export interface PanelCopyRow {
+  readonly title: string;
+  readonly description: string;
+  readonly keywords: ReadonlyArray<string>;
+}
+
+/**
+ * apps/web's copy-reference row: the right panel's tab in front when it has its own link, path,
+ * commit or thread; else the open thread's PR link when it has one, else the thread.
+ */
 export function copyReferenceItem(
   thread: SidebarThread,
-  input: Pick<PaletteContext, "m" | "keyed">,
+  input: Pick<PaletteContext, "m" | "keyed" | "panelCopy">,
 ): PaletteItem {
   const { m } = input;
+  const panel = input.panelCopy ?? null;
+  if (panel !== null) {
+    return {
+      id: "action:copy-thread-reference",
+      label: panel.title,
+      description: panel.description,
+      ...input.keyed("thread.copyReference"),
+      keywords: [...panel.keywords],
+      action: { _tag: "CopyPanelReference" },
+    };
+  }
   const url = currentPullRequestUrl(thread);
-  return url
-    ? {
-        id: "action:copy-thread-reference",
-        label: m(msg("Copy PR link")),
-        description: url,
-        ...input.keyed("thread.copyReference"),
-        keywords: ["copy", "pull request", "link", "reference"],
-        action: { _tag: "Operation", operation: SidebarOperation.CopyText({ text: url }) },
-      }
-    : {
-        id: "action:copy-thread-reference",
-        label: m(msg("Copy thread")),
-        description: thread.title,
-        ...input.keyed("thread.copyReference"),
-        keywords: ["copy", "thread", "thread id", "reference"],
-        action: {
-          _tag: "Operation",
-          operation: SidebarOperation.CopyThreadChip({ thread: thread.ref, title: thread.title }),
-        },
-      };
+  const target =
+    url === null
+      ? threadCopyTarget(threadChipCopyTarget(thread.ref, thread.title, HOSTED_APP_URL, m), m)
+      : pullRequestCopyTarget(url, m);
+  return {
+    id: "action:copy-thread-reference",
+    label: target.paletteTitle,
+    description: url === null ? thread.title : target.description,
+    ...input.keyed("thread.copyReference"),
+    keywords: [...target.keywords],
+    action: { _tag: "CopyReference", target },
+  };
 }
 
 /** apps/web's rows about the open thread that come before its context-menu actions. */

@@ -31,8 +31,10 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { msg } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { CopyReference, type PanelCopy } from "../lib/copyReference.ts";
+import { panelSurfaceCopy } from "./panel/panelCopy.ts";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -331,6 +333,8 @@ export const DiffViewModel = Schema.Struct({
   launcherHighlight: Schema.Number,
   browserProfiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   profileMenuOpen: Schema.Boolean,
+  /** The latest Cmd+Shift+C a pull request or issue tab copies its own link for, and that tab. */
+  copyRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, surfaceId: Schema.String })),
   browserSubmenuOpen: Schema.Boolean,
   tooltip: OpenTooltip,
   /** Whether the server can fork side chats. */
@@ -464,6 +468,10 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   },
   DeletedSideChat: { id: Schema.String },
   RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
+  /** `thread.copyReference` with a tab in front that has something of its own to copy. */
+  PressedCopyReference: {},
+  /** A held Cmd+Shift+C repeating, which the panel keeps from the sidebar without copying again. */
+  HeldCopyReference: {},
   PressedShortcut: { command: Schema.String },
   RequestedOpenSideChat: { threadId: ThreadId },
   RequestedOpenLinkedThread: { target: LinkedThreadTarget },
@@ -601,6 +609,27 @@ const pullRequestOf = (
     };
   }
   return relations.current;
+};
+
+const surfaceCopyTarget = (
+  surface: Surface,
+  model: Pick<DiffViewModel, "sessions" | "sideChatTabs">,
+  props: DiffViewProps,
+  m: M,
+): PanelCopy => {
+  // apps/web previewNavStatus: an idle tab has no page to copy.
+  const status = surface.kind === "preview" ? model.sessions[surface.path]?.navStatus : undefined;
+  return panelSurfaceCopy(
+    surface,
+    {
+      previewUrl: status === undefined || status._tag === "Idle" ? null : status.url,
+      sideChatTitle: model.sideChatTabs[surface.id]?.title ?? "",
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      cwd: props.cwd,
+    },
+    m,
+  );
 };
 
 const issuePath = (issue: IssueTarget) =>
@@ -899,6 +928,7 @@ const tabMenuItems = (
 };
 // `rightPanel.toggle` and `view.reopenClosed` also work while the panel is closed, so App owns
 // them; a `ReopenClosed` request brings the latter here.
+const COPY_REFERENCE_SHORTCUT: ReadonlySet<string> = new Set(["thread.copyReference"]);
 const PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
   "rightPanel.new",
   "rightPanel.close",
@@ -1386,6 +1416,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
     ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
     FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
+    CopyReference: () => DiffViewMessage.PressedCopyReference(),
     Focus: () => DiffViewMessage.RequestedFocus(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
     OpenPullRequest: ({ host, repository, number, projectId, detailTab }) =>
@@ -1462,6 +1493,7 @@ export const DiffViewNoDeps = Html.component({
       launcherHighlight: -1,
       browserProfiles: [],
       profileMenuOpen: false,
+      copyRequest: null,
       browserSubmenuOpen: false,
       tooltip: null,
       sideChatsSupported: false,
@@ -1838,6 +1870,20 @@ export const DiffViewNoDeps = Html.component({
           )
         : closed;
     },
+    HeldCopyReference: ($) => $,
+    PressedCopyReference: ($) => {
+      const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
+      if (active?.kind === "pull-request" || active?.kind === "issue") {
+        return $.evolve({
+          copyRequest: { seq: ($.model.copyRequest?.seq ?? 0) + 1, surfaceId: active.id },
+        });
+      }
+      const target =
+        active === undefined
+          ? null
+          : surfaceCopyTarget(active, $.model, $.props, messagesFor($.reads.i18n.locale));
+      return target === null || target === "wait" ? $ : $.run(CopyReference.make({ target }));
+    },
     RequestedAddSideChatToChat: ($, { threadId, title }) =>
       $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
     PressedShortcut: ($, { command }) => {
@@ -2211,6 +2257,29 @@ export const DiffViewNoDeps = Html.component({
             Stream.map((supported) => DiffViewMessage.ChangedSideChatsSupported({ supported })),
             Stream.catch(() => Stream.empty),
           ),
+        ),
+      // apps/web's thread.copyReference: the tab in front copies what it shows. Before the
+      // sidebar's listener, so a tab with nothing of its own leaves the thread to it.
+      props.onScreen !== false &&
+        props.open !== false &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (press.defaultPrevented || press.composing) return undefined;
+            const command = resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
+              keybindings: keybindingsOf(queries.config),
+              context: chatShortcutContext(model.shortcutContext, null, { rightPanelOpen: true }),
+            });
+            if (command === null) return undefined;
+            const active = model.surfaces.find((surface) => surface.id === model.activeId);
+            if (active === undefined) return undefined;
+            // Its own key: the copy target only says whether the press is the panel's.
+            if (surfaceCopyTarget(active, model, props, mFallback) === null) return undefined;
+            return press.repeat
+              ? DiffViewMessage.HeldCopyReference()
+              : DiffViewMessage.PressedCopyReference();
+          },
+          { capture: true, preventDefault: true },
         ),
       props.onScreen !== false &&
         HtmlSubscription.onDocument(
@@ -3130,6 +3199,9 @@ export const DiffViewNoDeps = Html.component({
             props: {
               reference: { environmentId: props.environmentId, ...issue },
               theme: props.theme,
+              ...(model.copyRequest?.surfaceId === surface.id
+                ? { copyRequest: model.copyRequest.seq }
+                : {}),
             },
             onEmit: (event) =>
               event._tag === "RequestedOpenThread"
@@ -3185,6 +3257,9 @@ export const DiffViewNoDeps = Html.component({
                   ? { initialTab: surface.detailTab }
                   : {}),
                 ...(props.besideComposer === true ? { besideComposer: true } : {}),
+                ...(model.copyRequest?.surfaceId === surface.id
+                  ? { copyRequest: model.copyRequest.seq }
+                  : {}),
               },
               onEmit: (event) => {
                 switch (event._tag) {
@@ -3450,4 +3525,5 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),
+  Component.provide(CopyReference.layer),
 );

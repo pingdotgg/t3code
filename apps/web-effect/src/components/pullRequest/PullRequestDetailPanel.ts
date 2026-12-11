@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { CopyReference, pullRequestCopyTarget } from "../../lib/copyReference.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
 
@@ -165,6 +166,7 @@ const addedToComposerToast = (
   });
 };
 const COPY_NUMBER_SHORTCUT: ReadonlySet<string> = new Set(["pullRequest.copyNumber"]);
+const COPY_REFERENCE_SHORTCUT: ReadonlySet<string> = new Set(["thread.copyReference"]);
 
 const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: Marked }> = [
   { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
@@ -370,6 +372,11 @@ export const PullRequestDetailPanel = Html.component({
         ),
       ),
     subscriptions: ({ props, queries, model }) => [
+      props.copyRequest !== undefined &&
+        Subscription.make(
+          `copy-reference:${props.copyRequest}`,
+          Stream.make(Msg.RequestedCopyReference()),
+        ),
       props.shortcutScope !== undefined &&
         Subscription.make("shortcut-context", props.shortcutScope, (threadId) =>
           watchShortcutContext(threadId, (values) => Msg.ChangedShortcutContext({ values })),
@@ -389,6 +396,24 @@ export const PullRequestDetailPanel = Html.component({
           Stream.fromEffect(Effect.sleep("3 seconds").pipe(Effect.as(Msg.PressedCancelConfirm()))),
         ),
       // apps/web's copy-number shortcut works anywhere the pull request shows.
+      // On the pull requests page the panel is the page's right panel, so Cmd+Shift+C copies its
+      // link, as apps/web's PullRequestsPage; in a thread's panel the panel asks through
+      // `copyRequest`.
+      props.onScreen !== false &&
+        props.shortcutScope === undefined &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (press.defaultPrevented || press.composing) return undefined;
+            const command = resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
+              keybindings: keybindingsOf(queries.config),
+              context: PAGE_SHORTCUT_CONTEXT,
+            });
+            if (command === null) return undefined;
+            return press.repeat ? Msg.HeldCopyReference() : Msg.RequestedCopyReference();
+          },
+          { preventDefault: true },
+        ),
       props.onScreen !== false &&
         HtmlSubscription.onDocument(
           "keydown",
@@ -878,6 +903,18 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedRetryStack: ($) => $.run(reload($.props.reference, true)),
+      // apps/web's thread.copyReference on a pull request tab: its link, once it is known.
+      HeldCopyReference: ($) => $,
+      RequestedCopyReference: ($) => {
+        const url = readOf($.queries)?.detail.url ?? $.props.seed?.url ?? "";
+        return url.length === 0
+          ? $
+          : $.run(
+              CopyReference.make({
+                target: pullRequestCopyTarget(url, messagesFor($.reads.i18n.locale)),
+              }),
+            );
+      },
       PressedCopyNumberShortcut: ($) =>
         $.run(
           CopyToClipboard.make({
@@ -1570,5 +1607,6 @@ export const PullRequestDetailPanel = Html.component({
     Component.provide(LoadThreadReplies.layer),
     Component.provide(CheckOutPullRequest.layer),
     Component.provide(CopyToClipboard.layer),
+    Component.provide(CopyReference.layer),
     Component.provide(LinkPullRequestThread.layer),
   );
