@@ -153,9 +153,9 @@ describe("SlackFixture", () => {
   it.effect.each([
     [
       { query: "*", channel_types: ["im", "mpim"] },
-      [adaDm, groupDm, botDm, benDm, groupDm, groupDm, adaDm],
+      [adaDm, groupDm, botDm, benDm, groupDm, groupDm, adaDm, ...Array(5).fill(groupDm)],
     ],
-    [{ query: "*", channel_types: ["mpim"] }, [groupDm, groupDm, groupDm]],
+    [{ query: "*", channel_types: ["mpim"] }, Array(8).fill(groupDm)],
     [{ query: "*", channel_types: ["im"] }, [adaDm, botDm, benDm, adaDm]],
     [{ query: "*", channel_types: ["public_channel"] }, []],
     [{ query: "*" }, []],
@@ -242,6 +242,11 @@ describe("SlackFixture", () => {
           expect.objectContaining({ user: ben, ts: "1799998920.123000" }),
           expect.objectContaining({ user: ada, ts: "1799996400.123000" }),
           expect.objectContaining({ user: me, ts: "1799996100.123000" }),
+          expect.objectContaining({ user: ada, ts: "1799902800.123000" }),
+          expect.objectContaining({ user: me, ts: "1799902200.123000" }),
+          expect.objectContaining({ user: ben, ts: "1799815200.123000" }),
+          expect.objectContaining({ user: ada, ts: "1799814600.123000" }),
+          expect.objectContaining({ user: me, ts: "1799726400.123000" }),
         ]);
         const unread = yield* gateway.call("slack_get_channel_info", { channel_id: adaDm });
         expect(unread.channel).toMatchObject({
@@ -386,7 +391,7 @@ describe("SlackFixture", () => {
       yield* Effect.gen(function* () {
         const gateway = yield* SlackGateway;
         const history = yield* gateway.call("slack_get_channel_history", { channel_id: adaDm });
-        expect(history.messages?.map(({ ts }) => ts)).toEqual(["6480.000000", "0.000000"]);
+        expect(history.messages?.map(({ ts }) => ts)).toEqual(["344880.000000", "338400.000000"]);
       }).pipe(Effect.provide(SlackFixture.layer("connected")));
     }),
   );
@@ -437,6 +442,114 @@ describe("SlackFixture", () => {
           .connect({ ...connection, lastEventId: "fx-6" })
           .pipe(Stream.take(8), Stream.runCollect);
         expect(repeated).toEqual(frames);
+      }),
+    ),
+  );
+
+  it.effect("serves photo URLs for most people and none for Chen Wu", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const { members = [] } = yield* gateway.call("slack_get_users", {});
+        const photos = Object.fromEntries(members.map((m) => [m.id, m.profile?.image_72]));
+        for (const id of [me, ada, ben, bot]) {
+          expect(photos[id]).toMatch(/^data:image\/svg\+xml,/);
+        }
+        expect(Object.keys(photos)).toContain("U0000000004");
+        expect(photos["U0000000004"]).toBeUndefined();
+        expect(members.find((m) => m.id === "U0000000004")?.profile).not.toHaveProperty("image_72");
+        expect(new Set(Object.values(photos).filter(Boolean)).size).toBe(4);
+      }),
+    ),
+  );
+
+  it.effect("pages the directory by limit and cursor without repeating or dropping people", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const ids: Array<string> = [];
+        const pageSizes: Array<number> = [];
+        let cursor: string | undefined;
+        do {
+          const page = yield* gateway.call(
+            "slack_get_users",
+            cursor === undefined ? { limit: 2 } : { limit: 2, cursor },
+          );
+          pageSizes.push(page.members?.length ?? 0);
+          ids.push(...(page.members ?? []).map((member) => member.id));
+          cursor = page.response_metadata?.next_cursor;
+        } while (cursor !== undefined);
+        expect(pageSizes).toEqual([2, 2, 1]);
+        expect(ids).toEqual([me, ada, ben, "U0000000004", bot]);
+        const bad = yield* gateway
+          .call("slack_get_users", { cursor: "not-a-cursor" })
+          .pipe(Effect.flip);
+        expect(bad).toMatchObject({ _tag: "SlackError", reason: "failed" });
+      }),
+    ),
+  );
+
+  it.effect("serves reactions with counts and the people who reacted", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const history = yield* gateway.call("slack_get_channel_history", { channel_id: adaDm });
+        expect(history.messages?.[0]?.reactions).toEqual([
+          { name: "eyes", count: 1, users: [me] },
+          { name: "tada", count: 1, users: [ada] },
+        ]);
+        expect(history.messages?.[1]).not.toHaveProperty("reactions");
+        const group = yield* gateway.call("slack_get_channel_history", { channel_id: groupDm });
+        expect(group.messages?.[0]?.reactions).toEqual([
+          { name: "tada", count: 3, users: [me, ada, "U0000000004"] },
+        ]);
+        const thread = yield* gateway.call(
+          "slack_get_thread_replies",
+          calls.slack_get_thread_replies,
+        );
+        expect(thread.messages?.[0]?.reactions).toEqual([
+          { name: "white_check_mark", count: 1, users: ["U0000000004"] },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("lists reply users on a thread parent and on no other message", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const parent = yield* gateway.call("slack_get_channel_history", { channel_id: design });
+        expect(parent.messages).toEqual([
+          expect.objectContaining({ reply_count: 1, reply_users: ["U0000000004"] }),
+        ]);
+        const thread = yield* gateway.call(
+          "slack_get_thread_replies",
+          calls.slack_get_thread_replies,
+        );
+        expect(thread.messages?.[1]).not.toHaveProperty("reply_users");
+        const dm = yield* gateway.call("slack_get_channel_history", { channel_id: adaDm });
+        for (const message of dm.messages ?? []) expect(message).not.toHaveProperty("reply_users");
+      }),
+    ),
+  );
+
+  it.effect("spreads the group DM over at least three calendar days", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const group = yield* gateway.call("slack_get_channel_history", { channel_id: groupDm });
+        const days = new Set(
+          (group.messages ?? []).map(({ ts }) =>
+            new Date(Number(ts.split(".")[0]) * 1_000).toISOString().slice(0, 10),
+          ),
+        );
+        expect(days.size).toBeGreaterThanOrEqual(3);
+        expect(decodeResponse.slack_get_channel_history(group)).toEqual(group);
       }),
     ),
   );

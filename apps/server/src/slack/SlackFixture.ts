@@ -38,14 +38,24 @@ export type SlackFixtureState = typeof SlackFixtureState.Type;
 
 const workspaceUrl = "https://example.slack.com";
 const teamId = SlackTeamId.make("T0000000001");
+// Inline images keep tests and the dev fixture off the network.
+const photo = (fill: string, letter: string) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><rect width="72" height="72" fill="${fill}"/><text x="36" y="48" font-size="32" text-anchor="middle" fill="#fff">${letter}</text></svg>`,
+  )}`;
 const people = {
-  me: { id: SlackUserId.make("U0000000001"), name: "Morgan Vale" },
-  ada: { id: SlackUserId.make("U0000000002"), name: "Ada Park" },
-  ben: { id: SlackUserId.make("U0000000003"), name: "Ben Ortiz" },
+  me: { id: SlackUserId.make("U0000000001"), name: "Morgan Vale", photo: photo("#6b5bd2", "M") },
+  ada: { id: SlackUserId.make("U0000000002"), name: "Ada Park", photo: photo("#2b8a6e", "A") },
+  ben: { id: SlackUserId.make("U0000000003"), name: "Ben Ortiz", photo: photo("#c2571a", "B") },
   chen: { id: SlackUserId.make("U0000000004"), name: "Chen Wu" },
-  bot: { id: SlackUserId.make("USLACKBOT"), name: "Slackbot", botId: "BFIXTUREBOT" },
+  bot: {
+    id: SlackUserId.make("USLACKBOT"),
+    name: "Slackbot",
+    botId: "BFIXTUREBOT",
+    photo: photo("#4a4a4a", "S"),
+  },
 };
-type FixturePerson = { id: SlackUserId; name: string; botId?: string };
+type FixturePerson = { id: SlackUserId; name: string; botId?: string; photo?: string };
 
 type FixtureChannel = {
   id: SlackChannelId;
@@ -86,12 +96,16 @@ type FixtureMessage = {
   threadTs?: SlackTs;
   replyCount?: number;
   latestReplyTs?: SlackTs;
+  replyUsers?: ReadonlyArray<FixturePerson>;
+  reactions?: ReadonlyArray<{ name: string; users: ReadonlyArray<FixturePerson> }>;
 };
 
 function makeMessages(now: number): ReadonlyArray<FixtureMessage> {
   const minuteMs = 60_000;
-  // Slack timestamps are unsigned, including when a test clock starts at the Unix epoch.
-  const base = Math.max(now, 120 * minuteMs);
+  const dayMinutes = 24 * 60;
+  // Slack timestamps are unsigned, including when a test clock starts at the Unix epoch; the floor
+  // keeps the oldest message (three days and four hours back) at or after it.
+  const base = Math.max(now, 4 * dayMinutes * minuteMs);
   const at = (minutesAgo: number) => {
     const millis = base - minutesAgo * minuteMs;
     const seconds = Math.floor(millis / 1_000);
@@ -108,6 +122,7 @@ function makeMessages(now: number): ReadonlyArray<FixtureMessage> {
       ts: at(4),
       text: `${mention} Can you check the kite preview?`,
       reason: "mention",
+      reactions: [{ name: "+1", users: [people.me, people.chen] }],
     },
     {
       channel: channels.incidents,
@@ -122,6 +137,10 @@ function makeMessages(now: number): ReadonlyArray<FixtureMessage> {
       ts: at(12),
       text: "The pebble sketches are ready to look over.",
       reason: "dm",
+      reactions: [
+        { name: "eyes", users: [people.me] },
+        { name: "tada", users: [people.ada] },
+      ],
     },
     {
       channel: channels.groupDm,
@@ -129,6 +148,7 @@ function makeMessages(now: number): ReadonlyArray<FixtureMessage> {
       ts: at(18),
       text: "I saved a seat by the window for each of us.",
       reason: "dm",
+      reactions: [{ name: "tada", users: [people.me, people.ada, people.chen] }],
     },
     {
       channel: channels.design,
@@ -170,12 +190,45 @@ function makeMessages(now: number): ReadonlyArray<FixtureMessage> {
       text: "Which border works better with these icons?",
       replyCount: 1,
       latestReplyTs: replyTs,
+      replyUsers: [people.chen],
+      reactions: [{ name: "white_check_mark", users: [people.chen] }],
     },
     {
       channel: channels.adaDm,
       author: people.me,
       ts: at(120),
       text: "Can you send over the first round of sketches?",
+    },
+    {
+      channel: channels.groupDm,
+      author: people.ada,
+      ts: at(dayMinutes + 180),
+      text: "Booked the window table for Thursday.",
+    },
+    {
+      channel: channels.groupDm,
+      author: people.me,
+      ts: at(dayMinutes + 190),
+      text: "Thursday works. Bringing the kite sketches.",
+      reactions: [{ name: "+1", users: [people.ada, people.ben] }],
+    },
+    {
+      channel: channels.groupDm,
+      author: people.ben,
+      ts: at(2 * dayMinutes + 200),
+      text: "Who has the spare notebook?",
+    },
+    {
+      channel: channels.groupDm,
+      author: people.ada,
+      ts: at(2 * dayMinutes + 210),
+      text: "I left it on the top shelf.",
+    },
+    {
+      channel: channels.groupDm,
+      author: people.me,
+      ts: at(3 * dayMinutes + 240),
+      text: "Starting a sketch swap thread for the week.",
     },
   ];
 }
@@ -207,7 +260,16 @@ function searchMessage({ channel, author, ts, text, threadTs }: FixtureMessage) 
   };
 }
 
-function historyMessage({ author, ts, text, threadTs, replyCount, latestReplyTs }: FixtureMessage) {
+function historyMessage({
+  author,
+  ts,
+  text,
+  threadTs,
+  replyCount,
+  latestReplyTs,
+  replyUsers,
+  reactions,
+}: FixtureMessage) {
   return {
     ts,
     user: author.id,
@@ -216,6 +278,16 @@ function historyMessage({ author, ts, text, threadTs, replyCount, latestReplyTs 
     ...(author.botId === undefined ? {} : { bot_id: author.botId }),
     ...(threadTs === undefined ? {} : { thread_ts: threadTs }),
     ...(replyCount === undefined ? {} : { reply_count: replyCount, latest_reply: latestReplyTs }),
+    ...(replyUsers === undefined ? {} : { reply_users: replyUsers.map(({ id }) => id) }),
+    ...(reactions === undefined
+      ? {}
+      : {
+          reactions: reactions.map(({ name, users }) => ({
+            name,
+            count: users.length,
+            users: users.map(({ id }) => id),
+          })),
+        }),
   };
 }
 
@@ -405,16 +477,25 @@ function makeResponses(
         },
       };
     },
-    slack_get_users: ({ limit }) => ({
-      members: Object.values<FixturePerson>(people)
-        .slice(0, limit)
-        .map(({ id, name, botId }) => ({
+    slack_get_users: (args) => {
+      const page = paginate(Object.values<FixturePerson>(people), args);
+      if (isSlackError(page)) return page;
+      return {
+        members: page.items.map(({ id, name, botId, photo }) => ({
           id,
           real_name: name,
           is_bot: botId !== undefined,
-          profile: { display_name: name },
+          profile: {
+            display_name: name,
+            real_name: name,
+            ...(photo === undefined ? {} : { image_72: photo }),
+          },
         })),
-    }),
+        ...(page.nextCursor === undefined
+          ? {}
+          : { response_metadata: { next_cursor: page.nextCursor } }),
+      };
+    },
     slack_stream_ticket: () => ({
       ticket: "fixture-session-ticket",
       stream_url: "https://fixture.invalid/stream",

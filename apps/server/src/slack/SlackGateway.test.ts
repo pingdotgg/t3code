@@ -264,6 +264,77 @@ describe("SlackToolResponses", () => {
     expect(() => decode({ messages: [{ text: "Missing timestamp" }] })).toThrow();
     expect(() => decode({ messages: [{ ts: "10.000001", reply_count: "two" }] })).toThrow();
   });
+
+  it("decodes every profile photo size and the profile names from slack_get_users", () => {
+    const profile = {
+      display_name: "Ada",
+      real_name: "Ada Park",
+      email: "ada@example.com",
+      image_24: "https://avatars.slack-edge.com/ada_24.png",
+      image_32: "https://avatars.slack-edge.com/ada_32.png",
+      image_48: "https://avatars.slack-edge.com/ada_48.png",
+      image_72: "https://avatars.slack-edge.com/ada_72.png",
+      image_192: "https://avatars.slack-edge.com/ada_192.png",
+      image_512: "https://avatars.slack-edge.com/ada_512.png",
+    };
+    const decoded = decoders.slack_get_users({
+      members: [{ id: "U0000000001", deleted: true, profile }],
+    });
+    expect(decoded.members).toStrictEqual([{ id: "U0000000001", deleted: true, profile }]);
+  });
+
+  it("rejects a profile photo that is not a string", () => {
+    expect(() =>
+      decoders.slack_get_users({ members: [{ id: "U0000000001", profile: { image_72: 72 } }] }),
+    ).toThrow();
+  });
+
+  it.each(["slack_get_channel_history", "slack_get_thread_replies"] as const)(
+    "decodes reactions, reply people and the edit marker on a %s message",
+    (tool) => {
+      const withExtras = {
+        ts: "10.000001",
+        reply_count: 2,
+        reply_users: ["U0000000002", "U0000000003"],
+        edited: { ts: "10.000009" },
+        reactions: [
+          { name: "tada", count: 3, users: ["U0000000001", "U0000000002", "U0000000003"] },
+          { name: "eyes", count: 0 },
+        ],
+      };
+      expect(decoders[tool]({ messages: [withExtras] }).messages).toStrictEqual([withExtras]);
+    },
+  );
+
+  it("drops unknown reaction and edit keys", () => {
+    const decoded = decoders.slack_get_channel_history({
+      messages: [
+        {
+          ts: "10.000001",
+          edited: { ts: "10.000009", user: "U0000000001" },
+          reactions: [{ name: "tada", count: 1, users: [], future_field: true }],
+        },
+      ],
+    });
+    expect(decoded.messages).toStrictEqual([
+      {
+        ts: "10.000001",
+        edited: { ts: "10.000009" },
+        reactions: [{ name: "tada", count: 1, users: [] }],
+      },
+    ]);
+  });
+
+  it.each([
+    ["a negative reaction count", { reactions: [{ name: "tada", count: -1 }] }],
+    ["a fractional reaction count", { reactions: [{ name: "tada", count: 1.5 }] }],
+    ["a reaction without a name", { reactions: [{ count: 1 }] }],
+    ["reply users that are not strings", { reply_users: [1] }],
+  ])("rejects a message with %s", (_name, fields) => {
+    expect(() =>
+      decoders.slack_get_channel_history({ messages: [{ ts: "10.000001", ...fields }] }),
+    ).toThrow();
+  });
 });
 
 describe("Slack event payloads", () => {

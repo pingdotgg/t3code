@@ -8,10 +8,17 @@ import {
   maxSlackTs,
   SlackChannelId,
   type SlackConnectionStatus,
+  type SlackConversationRef,
   type SlackRow,
   type SlackStreamEvent,
   SlackTeamId,
   SlackTs,
+  SLACK_LOCAL_HISTORY_DAYS,
+  SlackMessage,
+  SlackReaction,
+  SlackSendMessageInput,
+  SlackSendMessageResult,
+  SlackSendUnconfirmed,
   slackConversationKey,
   slackMessageKey,
   slackPreviewText,
@@ -21,6 +28,9 @@ import {
 } from "./slack.ts";
 
 const decodeTs = Schema.decodeSync(SlackTs);
+const decodeMessage = Schema.decodeUnknownSync(SlackMessage);
+const decodeSendResult = Schema.decodeUnknownSync(SlackSendMessageResult);
+const decodeReaction = Schema.decodeUnknownSync(SlackReaction);
 
 describe("Slack timestamp helpers", () => {
   it("compares seconds before microseconds, even across digit widths", () => {
@@ -188,6 +198,7 @@ describe("applySlackStreamEvent", () => {
     { _tag: "activity-upsert", row: olderRow },
     { _tag: "activity-remove", key: olderRow.key },
     { _tag: "lists-invalidated", tabs: ["dms"] },
+    { _tag: "conversation-changed", ref: { channelId }, latestTs: threadTs },
   ] satisfies SlackStreamEvent[])("ignores $_tag before the snapshot", (event) => {
     expect(applySlackStreamEvent(undefined, event)).toBeUndefined();
   });
@@ -249,6 +260,146 @@ describe("applySlackStreamEvent", () => {
       listsVersion: { dms: 2, threads: 0, channels: 1 },
     });
   });
+});
+
+describe("conversation-changed", () => {
+  const initial = applySlackStreamEvent(undefined, snapshot);
+  const other = { channelId: SlackChannelId.make("D0000000001") };
+  const changed = (ref: SlackConversationRef, latestTs: string) =>
+    ({
+      _tag: "conversation-changed",
+      ref,
+      latestTs: decodeTs(latestTs),
+    }) satisfies SlackStreamEvent;
+
+  it("leaves conversationVersions absent until a conversation changes", () => {
+    expect(initial).not.toHaveProperty("conversationVersions");
+  });
+
+  it("records the latest timestamp under the channel key and leaves everything else alone", () => {
+    const next = applySlackStreamEvent(initial, changed({ channelId }, "11.000002"));
+    expect(next?.conversationVersions).toEqual({ C0000000001: "11.000002" });
+    expect(next?.rows).toEqual(initial?.rows);
+    expect(next?.status).toEqual(initial?.status);
+    expect(next?.listsVersion).toEqual(initial?.listsVersion);
+  });
+
+  it("keys a thread apart from its channel and keeps the other entries", () => {
+    let state = applySlackStreamEvent(initial, changed({ channelId }, "11.000002"));
+    state = applySlackStreamEvent(state, changed({ channelId, threadTs }, "12.000003"));
+    state = applySlackStreamEvent(state, changed(other, "13.000004"));
+    expect(state?.conversationVersions).toEqual({
+      C0000000001: "11.000002",
+      "C0000000001/9.000001": "12.000003",
+      D0000000001: "13.000004",
+    });
+  });
+
+  it("replaces the entry for a conversation that changes again, and replays idempotently", () => {
+    const first = applySlackStreamEvent(initial, changed({ channelId }, "11.000002"));
+    const again = changed({ channelId }, "14.000005");
+    const second = applySlackStreamEvent(first, again);
+    expect(second?.conversationVersions).toEqual({ C0000000001: "14.000005" });
+    expect(applySlackStreamEvent(second, again)?.conversationVersions).toEqual({
+      C0000000001: "14.000005",
+    });
+    expect(first?.conversationVersions).toEqual({ C0000000001: "11.000002" });
+  });
+
+  it("keeps every entry across a later snapshot", () => {
+    let state = applySlackStreamEvent(initial, changed({ channelId }, "11.000002"));
+    state = applySlackStreamEvent(state, changed(other, "13.000004"));
+    expect(
+      applySlackStreamEvent(state, { ...snapshot, status: disconnected, activity: [] }),
+    ).toEqual({
+      status: disconnected,
+      rows: [],
+      listsVersion: { dms: 0, threads: 0, channels: 0 },
+      conversationVersions: { C0000000001: "11.000002", D0000000001: "13.000004" },
+    });
+  });
+
+  it("keeps the entries when other events arrive", () => {
+    const state = applySlackStreamEvent(initial, changed({ channelId }, "11.000002"));
+    const after = applySlackStreamEvent(
+      applySlackStreamEvent(state, { _tag: "lists-invalidated", tabs: ["dms"] }),
+      { _tag: "activity-remove", key: olderRow.key },
+    );
+    expect(after?.conversationVersions).toEqual({ C0000000001: "11.000002" });
+  });
+});
+
+describe("SlackSendMessageInput", () => {
+  const decode = Schema.decodeUnknownSync(SlackSendMessageInput);
+  const base = { channelId: "C0000000001" };
+
+  it("trims the text and accepts an optional thread", () => {
+    expect(decode({ ...base, text: "  hello\n" })).toEqual({ ...base, text: "hello" });
+    expect(decode({ ...base, threadTs: "9.000001", text: "hi" })).toEqual({
+      ...base,
+      threadTs: "9.000001",
+      text: "hi",
+    });
+  });
+
+  it.each(["", " ", " \n\t "])("rejects text that is empty after trimming (%j)", (text) => {
+    expect(() => decode({ ...base, text })).toThrow();
+  });
+
+  it("accepts exactly 40000 characters and rejects one more", () => {
+    expect(decode({ ...base, text: "a".repeat(40_000) }).text).toHaveLength(40_000);
+    expect(() => decode({ ...base, text: "a".repeat(40_001) })).toThrow();
+  });
+
+  it("measures the limit after trimming", () => {
+    expect(decode({ ...base, text: ` ${"a".repeat(40_000)} ` }).text).toHaveLength(40_000);
+    expect(() => decode({ ...base, text: ` ${"a".repeat(40_001)} ` })).toThrow();
+  });
+
+  it("rejects a malformed channel, thread timestamp, or missing text", () => {
+    expect(() => decode({ channelId: "nope", text: "hi" })).toThrow();
+    expect(() => decode({ ...base, threadTs: "nope", text: "hi" })).toThrow();
+    expect(() => decode(base)).toThrow();
+  });
+});
+
+describe("Slack message extras", () => {
+  const person = {
+    id: "U0000000002",
+    name: "Ada Park",
+    isBot: false,
+    avatarUrl: "https://x/a.png",
+  };
+  const message = {
+    ts: "10.000001",
+    author: person,
+    text: "hi",
+    files: [],
+    reactions: [{ name: "tada", count: 2, mine: true }],
+    replyPeople: [person, { name: null, isBot: true }],
+  };
+
+  it("round-trips avatars, reactions and reply people", () => {
+    const decoded = decodeMessage(message);
+    expect(decoded).toEqual(message);
+    expect(decodeSendResult({ message })).toEqual({ message });
+  });
+
+  it("keeps working for a message without the extras", () => {
+    const bare = { ts: "10.000001", author: null, text: "hi", files: [] };
+    expect(decodeMessage(bare)).toEqual(bare);
+  });
+
+  it("rejects a negative reaction count and a reaction without the mine flag", () => {
+    expect(() => decodeReaction({ name: "tada", count: -1, mine: false })).toThrow();
+    expect(() => decodeReaction({ name: "tada", count: 1 })).toThrow();
+  });
+});
+
+it("carries a message and the 30-day local window", () => {
+  expect(SLACK_LOCAL_HISTORY_DAYS).toBe(30);
+  const error = new SlackSendUnconfirmed({ message: "Not confirmed" });
+  expect([error._tag, error.message]).toEqual(["SlackSendUnconfirmed", "Not confirmed"]);
 });
 
 it("counts only unread activity rows and returns zero before an activity snapshot", () => {
