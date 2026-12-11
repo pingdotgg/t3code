@@ -21,6 +21,16 @@ it("finds a phrase across a CRLF and highlights the node's own text (#49190)", (
   element.remove();
 });
 
+it("skips text only screen readers get, such as the footnotes label, as apps/web (#52381)", () => {
+  const element = scope(
+    '<p>Release notes</p><section class="footnotes"><h2 class="sr-only">Footnotes</h2><ol><li><p>More notes</p></li></ol></section>',
+  );
+  expect(
+    findRangesIn(element, "notes").map((range) => range.startContainer.parentElement?.tagName),
+  ).toEqual(["P", "P"]);
+  element.remove();
+});
+
 it("finds a search snippet's phrase across a message's repeated spaces, as apps/web (#51477)", () => {
   const element = scope('<span style="white-space: pre-wrap">Please deploy  Café today</span>');
   expect(findRangesIn(element, "deploy Café").map(String)).toEqual(["deploy  Café"]);

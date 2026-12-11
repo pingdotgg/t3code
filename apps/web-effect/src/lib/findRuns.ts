@@ -64,7 +64,7 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): Array<F
   const visit = (node: Node, inPre: boolean) => {
     const element = node instanceof Element ? node : null;
     if (element?.matches("svg")) return;
-    if (element?.matches('[data-thread-find-ignore], [role="toolbar"]')) {
+    if (element?.matches('[data-thread-find-ignore], [role="toolbar"], .sr-only')) {
       flush();
       return;
     }
