@@ -653,6 +653,15 @@ const isScratch = (input: PaletteContext, project: SidebarProject) =>
       scratch.environmentId === project.environmentId && isScratchProject(project, scratch.root),
   );
 
+/** apps/web's project group label: a scratch project's default name shows translated. */
+const projectTitleOf = (input: PaletteContext, project: SidebarProject) =>
+  project.hasCustomTitle !== true && isScratch(input, project)
+    ? input.m(msg("No project"))
+    : project.title;
+
+const projectTitleOrUndefined = (input: PaletteContext, project: SidebarProject | undefined) =>
+  project === undefined ? undefined : projectTitleOf(input, project);
+
 function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyArray<PaletteItem> {
   return pickerProjects(input)
     .filter((project) => !isScratch(input, project))
@@ -944,8 +953,8 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     hasProjects &&
       project !== undefined && {
         id: "action:new-thread",
-        label: m(msg`New thread in ${{ project: project.title }}`),
-        strong: project.title,
+        label: m(msg`New thread in ${{ project: projectTitleOf(input, project) }}`),
+        strong: projectTitleOf(input, project),
         ...input.keyed("chat.newLocal"),
         keywords: ["new thread", "chat", "create", "draft"],
         action: { _tag: "CreateThread", project: project.ref },
@@ -1142,7 +1151,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       pinnable && {
         id: "action:project-pin",
         label: current.pinned === true ? m(msg("Unpin project")) : m(msg("Pin project")),
-        description: current.title,
+        description: projectTitleOf(input, current),
         keywords: ["pin", "unpin", "project", "favorite"],
         action: {
           _tag: "Operation",
@@ -1156,7 +1165,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     project !== undefined && {
       id: "action:project-settings",
       label: m(msg("Project settings")),
-      description: project.title,
+      description: projectTitleOf(input, project),
       keywords: [
         "project",
         "settings",
@@ -1187,7 +1196,7 @@ function threadRowContext(
       ? (input.environments?.find((entry) => entry.id === thread.ref.environmentId)?.label ??
         thread.environmentLabel)
       : undefined;
-  const context = [findProject(input, thread.groupProject)?.title, machine]
+  const context = [projectTitleOrUndefined(input, findProject(input, thread.groupProject)), machine]
     .filter((part): part is string => !!part && part !== hintText)
     .join(" · ");
   return context.length > 0 ? context : undefined;
@@ -1204,7 +1213,7 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
         ? input.m(msg({ context: "thread status" })`Settled`)
         : null;
   // apps/web's ThreadCommandSubtitle: project · machine · branch, then the PR and the age.
-  const lead = [project?.title, thread.environmentLabel].filter(
+  const lead = [projectTitleOrUndefined(input, project), thread.environmentLabel].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0,
   );
   const branch = thread.branch?.trim() || null;
@@ -1226,7 +1235,7 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
     description: meta.join(" · "),
     subtitle: {
       project,
-      projectTitle: project?.title.trim() || null,
+      projectTitle: projectTitleOrUndefined(input, project)?.trim() || null,
       environment: environmentLocation(input, thread),
       branch,
       worktree: (thread.worktreePath?.trim() ?? "").length > 0,
@@ -1238,7 +1247,7 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
     ...(sameThreadRef(thread.ref, input.activeThread) ? { secondary: true } : {}),
     keywords: [],
     thread,
-    ...(project ? { projectTitle: project.title } : {}),
+    ...(project ? { projectTitle: projectTitleOf(input, project) } : {}),
     ...(project && !isScratch(input, project) ? { searchProjectTitle: project.title } : {}),
     ...(searchEnvironment === undefined ? {} : { searchEnvironmentLabel: searchEnvironment }),
     action: { _tag: "SelectThread", thread: thread.ref },

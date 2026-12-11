@@ -386,6 +386,30 @@ describe("command palette rows", () => {
     assert.notInclude(labels("scratch"), "Quick question");
   });
 
+  it("name a scratch thread's project in the app language unless renamed, as apps/web (#51697)", () => {
+    const inScratch = {
+      ...thread("Quick question"),
+      groupProject: project("scratch", "Scratch", "/scratch").ref,
+    };
+    const subtitle = (scratch: SidebarProject) =>
+      buildPaletteGroups(
+        input({
+          threads: [inScratch],
+          projects: [scratch],
+          capabilities: capabilities({
+            scratchRoots: [{ environmentId: memoryEnvironmentId, root: "/scratch" }],
+          }),
+        }),
+      )
+        .flatMap((group) => group.items)
+        .find((item) => item.label === "Quick question")?.subtitle?.projectTitle;
+    assert.strictEqual(subtitle(project("scratch", "Scratch", "/scratch")), "No project");
+    assert.strictEqual(
+      subtitle({ ...project("scratch", "Sketches", "/scratch"), hasCustomTitle: true }),
+      "Sketches",
+    );
+  });
+
   it("describe a thread row as apps/web's subtitle and status pill do", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({
