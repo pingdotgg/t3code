@@ -27,8 +27,9 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
+import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
-const LEVEL_COUNT = 24;
+const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -131,6 +132,8 @@ export type VoiceInputSnapshot = {
   readonly elapsedSeconds: number;
   readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
+  /** A send tapped during dictation; `committed` once the transcript is in that owner's draft. */
+  readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
 };
 
 const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
@@ -140,6 +143,7 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   elapsedSeconds: 0,
   levels: SILENT_LEVELS,
   focusedOwners: new Set(),
+  pendingSend: null,
 };
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
@@ -182,13 +186,19 @@ class GlobalVoiceSession {
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
-    this.publish({ ...this.snapshot, focusedOwners });
+    // A send never fires into a draft the user has left.
+    const pendingSend =
+      !focused && this.snapshot.pendingSend?.ownerKey === ownerKey
+        ? null
+        : this.snapshot.pendingSend;
+    this.publish({ ...this.snapshot, focusedOwners, pendingSend });
   }
 
   start(target: VoiceInputTarget): Promise<void> {
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
+    this.setPendingSend(null);
     this.startText = target.readDraft()?.text ?? null;
     return controller.start();
   }
@@ -197,9 +207,43 @@ class GlobalVoiceSession {
     void this.controller?.stop();
   }
 
+  /** Finishes the owner's recording and holds a send until its transcript reaches the draft. */
+  queueSend(ownerKey: string): boolean {
+    const phase = this.controller?.currentState.phase;
+    if (
+      this.target?.ownerKey !== ownerKey ||
+      this.snapshot.pendingSend !== null ||
+      (phase !== "recording" && phase !== "transcribing" && phase !== "post-processing")
+    ) {
+      return false;
+    }
+    this.setPendingSend({ ownerKey, committed: false });
+    if (phase === "recording") void this.controller?.stop();
+    return true;
+  }
+
+  /** Claims the owner's queued send once it may fire; the caller then sends the draft. */
+  takePendingSend(ownerKey: string): boolean {
+    const pending = this.snapshot.pendingSend;
+    if (
+      pending?.ownerKey !== ownerKey ||
+      resolvePendingVoiceSend(this.snapshot.state.phase, pending.committed) !== "fire"
+    ) {
+      return false;
+    }
+    this.setPendingSend(null);
+    return true;
+  }
+
   cancel(ownerKey?: string | null): void {
     if (ownerKey !== undefined && ownerKey !== null && this.target?.ownerKey !== ownerKey) return;
+    this.setPendingSend(null);
     this.controller?.cancel();
+  }
+
+  private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
+    if (pendingSend === this.snapshot.pendingSend) return;
+    this.publish({ ...this.snapshot, pendingSend });
   }
 
   retry(): Promise<void> {
@@ -252,6 +296,11 @@ class GlobalVoiceSession {
       },
       commitDraft: (text, selection) => {
         this.target?.commitDraft(text, selection);
+        const pending = this.snapshot.pendingSend;
+        // Set before the controller goes idle, so the queued send sees the transcript.
+        if (pending !== null && pending.ownerKey === this.target?.ownerKey) {
+          this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
+        }
       },
       onStateChange: (state) => this.handleStateChange(state),
     });
@@ -269,9 +318,15 @@ class GlobalVoiceSession {
         elapsedSeconds = 0;
       }
     }
+    const pendingSend =
+      this.snapshot.pendingSend !== null &&
+      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
+        ? null
+        : this.snapshot.pendingSend;
     this.publish({
       ...this.snapshot,
       state,
+      pendingSend,
       ownerKey: this.target?.ownerKey ?? null,
       label: this.target?.label ?? null,
       elapsedSeconds,
