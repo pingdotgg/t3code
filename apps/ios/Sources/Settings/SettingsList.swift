@@ -120,7 +120,7 @@ class SettingsList: UITableViewController {
             }, for: .valueChanged)
             cell.accessoryView = control
         case let .menu(value, menu):
-            let button = UIButton(type: .system)
+            let button = TrailingMenuButton(type: .system)
             var configuration = UIButton.Configuration.plain()
             configuration.title = value
             configuration.image = menu == nil ? nil : UIImage(systemName: "chevron.up.chevron.down")

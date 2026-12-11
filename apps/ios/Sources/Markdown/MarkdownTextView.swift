@@ -13,15 +13,6 @@ final class MarkdownLayout {
     }
 }
 
-// Code actions sit at the right edge of the conversation, next to the other pane on Duo.
-private final class CodeMenuButton: UIButton {
-    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
-        var point = super.menuAttachmentPoint(for: configuration)
-        point.x = bounds.maxX
-        return point
-    }
-}
-
 final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private struct Controls {
         let button: UIButton
@@ -105,7 +96,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 controls[accessory] = Controls(button: button, task: task)
             } else {
                 guard accessory.image == nil else { continue }
-                let button = CodeMenuButton(type: .system)
+                let button = TrailingMenuButton(type: .system)
                 button.tintColor = .secondaryLabel
                 button.setPreferredSymbolConfiguration(.init(pointSize: 15, weight: .regular), forImageIn: .normal)
                 button.accessibilityLabel = String(localized: "Copy code")
@@ -198,7 +189,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             if let existing = control.insert {
                 insert = existing
             } else {
-                insert = CodeMenuButton(type: .system)
+                insert = TrailingMenuButton(type: .system)
                 insert.setTitle(String(localized: "Insert"), for: .normal)
                 insert.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
                 insert.titleLabel?.adjustsFontForContentSizeCategory = true

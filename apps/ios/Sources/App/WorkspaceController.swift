@@ -1,5 +1,14 @@
 import UIKit
 
+// A centered menu on a trailing button can cover both sides of Duo.
+final class TrailingMenuButton: UIButton {
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        var point = super.menuAttachmentPoint(for: configuration)
+        point.x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? bounds.minX : bounds.maxX
+        return point
+    }
+}
+
 extension UIViewController {
     var enclosingWorkspace: WorkspaceController? {
         var current: UIViewController? = self
