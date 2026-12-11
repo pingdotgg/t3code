@@ -4,7 +4,8 @@ import { expect } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { MarkdownMentionElement } from "../../components/thread/MarkdownMention.ts";
-import { renderWordsHtml, tableToMarkdown } from "../wordsMarkdown.ts";
+import { serializeTableElementToMarkdown } from "@t3tools/shared/markdownClipboard";
+import { renderWordsHtml } from "../wordsMarkdown.ts";
 import { drawMentionChips, type MarkdownMentions, mentionsInMarkdown } from "./mentions.ts";
 
 const catalog: MarkdownMentions = {
@@ -80,7 +81,7 @@ it.live("chips model and skill mentions in paragraphs, lists and table cells, ne
         );
         // apps/web's table copy writes a chip cell as the mention it was written as.
         const table = container.querySelector("table");
-        expect(table === null ? "" : tableToMarkdown(table)).toBe(
+        expect(table === null ? "" : serializeTableElementToMarkdown(table)).toBe(
           "| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",
         );
       }),

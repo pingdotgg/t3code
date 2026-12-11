@@ -124,7 +124,8 @@ function serializeTableCell(cell: Element): string {
 function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
     const align =
-      (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
+      (cell as HTMLElement | undefined)?.style?.textAlign || cell?.getAttribute("align") || "";
+    if (align === "left") return ":---";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
     return "---";

@@ -500,6 +500,23 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps each column's left, centre and right alignment in copied Markdown", () => {
+    // The chat renders a GFM column alignment as the cell's text-align style.
+    const th = (value: string, textAlign: string) =>
+      Object.assign(new FakeElement("TH").append(new FakeText(value)), { style: { textAlign } });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(th("الاسم", "left"), th("الوسط", "center"), th("المجموع", "right"), th("ملاحظة", "")),
+      ),
+      new FakeElement("TBODY").append(row(td(new FakeText("أحمد")), td(new FakeText("نعم")))),
+    );
+
+    // An RTL table moves an unmarked column to the right, so an explicit left must survive.
+    expect(serializeTableElementToMarkdown(table as unknown as Element).split("\n")[1]).toBe(
+      "| :--- | :---: | ---: | --- |",
+    );
+  });
+
   it("keeps Markdown values under their headers when cells are merged", () => {
     const text = (value: string) => td(new FakeText(value));
     const table = new FakeElement("TABLE").append(

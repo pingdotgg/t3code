@@ -13,6 +13,9 @@ import {
   chatMarkdownClipboardPayload,
   serializeCodeBlockToMarkdown,
   serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementToMarkdown,
 } from "@t3tools/shared/markdownClipboard";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
@@ -847,157 +850,6 @@ function mermaidView(
   draw();
 }
 
-const TABLE_ROWS = ":scope > thead > tr, :scope > tbody > tr, :scope > tr";
-
-function tableCells(row: Element): ReadonlyArray<Element> {
-  return [...row.children].filter((cell) => cell.tagName === "TH" || cell.tagName === "TD");
-}
-
-/** A cell's inline Markdown: code, emphasis and links kept, link favicons left out. */
-function inlineMarkdown(node: Node): string {
-  let out = "";
-  for (const child of node.childNodes) {
-    if (child.nodeType === Node.TEXT_NODE) {
-      out += (child.textContent ?? "").replace(/([\\`*_[\]])/g, "\\$1");
-      continue;
-    }
-    if (!(child instanceof Element) || child.getAttribute("aria-hidden") === "true") continue;
-    // apps/web serializeNode: a chip, such as a mention, copies as the Markdown it was written as.
-    const copy = child.getAttribute("data-markdown-copy");
-    if (copy !== null) {
-      out += copy;
-      continue;
-    }
-    const inner = inlineMarkdown(child);
-    switch (child.tagName) {
-      case "CODE":
-        out += `\`${child.textContent ?? ""}\``;
-        break;
-      case "STRONG":
-      case "B":
-        out += `**${inner}**`;
-        break;
-      case "EM":
-      case "I":
-        out += `*${inner}*`;
-        break;
-      case "DEL":
-      case "S":
-        out += `~~${inner}~~`;
-        break;
-      case "A":
-        out += `[${inner}](${child.getAttribute("href") ?? ""})`;
-        break;
-      case "BR":
-        out += " ";
-        break;
-      default:
-        out += inner;
-    }
-  }
-  return out;
-}
-
-/** apps/web serializeTableElementToMarkdown, for the cells chat tables hold. */
-export function tableToMarkdown(table: Element): string {
-  const lines: Array<string> = [];
-  for (const row of table.querySelectorAll(TABLE_ROWS)) {
-    const cells = tableCells(row);
-    if (cells.length === 0) continue;
-    const text = cells.map((cell) =>
-      inlineMarkdown(cell).replace(/\s+/g, " ").trim().replaceAll("|", "\\|"),
-    );
-    lines.push(`| ${text.join(" | ")} |`);
-    if (lines.length === 1) {
-      const markers = cells.map((cell) => {
-        const align = (cell as HTMLElement).style.textAlign || cell.getAttribute("align") || "";
-        return align === "center" ? ":---:" : align === "right" ? "---:" : "---";
-      });
-      lines.push(`| ${markers.join(" | ")} |`);
-    }
-  }
-  return lines.join("\n");
-}
-
-const visibleText = (cell: Element): string => {
-  const copy = cell.cloneNode(true) as Element;
-  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
-  return copy.textContent ?? "";
-};
-
-/** apps/web serializeTableElementToCsv. */
-export function tableToCsv(table: Element): string {
-  const csvCell = (value: string) => {
-    const normalized = value.replace(/\s+/g, " ").trim();
-    return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
-  };
-  return [...table.querySelectorAll(TABLE_ROWS)]
-    .map((row) => tableCells(row).map((cell) => csvCell(visibleText(cell))))
-    .filter((cells) => cells.length > 0)
-    .map((cells) => cells.join(","))
-    .join("\n");
-}
-
-// apps/web serializeTableElementToHtml: inline, theme-independent styles a paste target keeps.
-const HTML_CELL_STYLE = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top";
-const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;color:#1f2328;font-weight:600`;
-
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-
-/** apps/web serializeTableElementToHtml, with cell text only, as it copies. */
-export function tableToHtml(table: Element): string {
-  const rtl = getComputedStyle(table).direction === "rtl";
-  const section = (tag: string, rows: ReadonlyArray<Element>) => {
-    const lines = rows.flatMap((row) => {
-      const cells = tableCells(row);
-      if (cells.length === 0) return [];
-      const html = cells
-        .map((cell) => {
-          const name = cell.tagName === "TH" ? "th" : "td";
-          const align =
-            (cell as HTMLElement).style.textAlign ||
-            cell.getAttribute("align") ||
-            (name === "th" ? "start" : "");
-          const physical =
-            align === "start"
-              ? rtl
-                ? "right"
-                : "left"
-              : align === "end"
-                ? rtl
-                  ? "left"
-                  : "right"
-                : align;
-          const style = `${name === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${physical ? `;text-align:${physical}` : ""}`;
-          const text = escapeHtml(
-            visibleText(cell)
-              .replace(/[ \t\n\r\f]+/g, " ")
-              .trim(),
-          );
-          return `<${name} style="${style}">${text}</${name}>`;
-        })
-        .join("");
-      return [`    <tr>${html}</tr>`];
-    });
-    return lines.length > 0 ? [`  <${tag}>`, ...lines, `  </${tag}>`] : [];
-  };
-  const head = [...table.querySelectorAll(":scope > thead > tr")];
-  const body = [...table.querySelectorAll(":scope > tbody > tr, :scope > tr")];
-  const lines = [...section("thead", head), ...section("tbody", body)];
-  return lines.length > 0
-    ? [
-        `<table dir="${rtl ? "rtl" : "ltr"}" style="border-collapse:collapse">`,
-        ...lines,
-        "</table>",
-      ].join("\n")
-    : "";
-}
-
 export const TableCopy = Schema.Struct({
   /** The copy button's id, which the format menu anchors to. */
   anchorId: Schema.String,
@@ -1016,7 +868,7 @@ let tableButtonCount = 0;
  * apps/web MarkdownTable: the table in a container with a copy button under it. The button asks
  * the host for the Markdown/CSV/HTML menu; without a host it copies the Markdown.
  */
-function tableFrame(
+export function tableFrame(
   table: HTMLTableElement,
   resolve: M,
   onCopy: ((copy: TableCopy) => void) | null,
@@ -1036,14 +888,14 @@ function tableFrame(
   button.setAttribute("data-table-copy", "");
   button.setAttribute("aria-haspopup", onCopy === null ? "false" : "menu");
   button.addEventListener("click", () => {
-    const markdown = tableToMarkdown(table);
+    const markdown = serializeTableElementToMarkdown(table);
     if (onCopy !== null) {
       const chat = serializeTableElementForChat(table);
       onCopy({
         anchorId: button.id,
         markdown,
-        csv: tableToCsv(table),
-        html: tableToHtml(table),
+        csv: serializeTableElementToCsv(table),
+        html: serializeTableElementToHtml(table),
         chatText: chat.text,
         chatHtml: chat.html,
       });
