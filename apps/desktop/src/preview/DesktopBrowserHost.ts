@@ -1032,7 +1032,9 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
+      // The server's own Playwright evaluates on every load; only a turn's commands are the agent's.
+      if (agentTurns.has(tab.key.threadId) && AGENT_INPUT_COMMAND.test(command.value.message))
+        tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 

@@ -4287,6 +4287,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         ),
       );
       if (!copied) continue;
+      app.dock?.downloadFinished(target);
       shell.showItemInFolder(target);
       return;
     }

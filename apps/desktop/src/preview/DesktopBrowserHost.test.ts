@@ -1007,12 +1007,25 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      const evaluate = (id: number) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method: "Runtime.evaluate", params: { expression: "0" } }),
+          }),
+        );
+      yield* evaluate(2);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      yield* host.handleCommandLine(
+        encodeJson({ type: "turn", threadId: key.threadId, active: true }),
+      );
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",
           ...key,
           message: encodeJson({
-            id: 2,
+            id: 3,
             method: "Input.dispatchMouseEvent",
             params: { type: "mousePressed", x: 1, y: 1 },
           }),
