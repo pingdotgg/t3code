@@ -23,8 +23,8 @@ extension UIViewController {
     }
 
     func paneAlert(title: String, message: String) -> UIAlertController {
-        // A regular alert centers on the full display, even when the presenting sheet is on one side.
-        guard let workspace = enclosingWorkspace, workspace.hasHinge, workspace.canShowInspector,
+        // Anchor on the cover too. A centered alert stays across the hinge after unfolding.
+        guard enclosingWorkspace?.hasHinge == true,
               let bar = navigationController?.navigationBar, bar.window != nil else {
             return UIAlertController(title: title, message: message, preferredStyle: .alert)
         }
