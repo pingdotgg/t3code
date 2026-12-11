@@ -303,6 +303,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-control-surface: var(--sidebar-control-surface);
   --color-sidebar-row-hover: var(--contrast-sidebar-row-hover);
   --color-sidebar-row-active: var(--contrast-sidebar-row-active);
+  --color-sidebar-current-light: var(--color-blue-100);
+  --color-sidebar-current-dark: var(--color-blue-950);
+  --color-sidebar-current-border-light: var(--color-blue-600);
+  --color-sidebar-current-border-dark: var(--color-blue-400);
   --color-sidebar-row-selected: var(--contrast-sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
   --radius-sm: calc(var(--radius) - 4px);
