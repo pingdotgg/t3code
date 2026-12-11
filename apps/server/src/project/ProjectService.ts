@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -156,6 +157,15 @@ export class ProjectService extends Context.Service<
       ProjectServiceError
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
+    /**
+     * Settles a freshly cloned project on its folder: `subdirectory` when the checkout has it,
+     * the checkout itself otherwise.
+     */
+    readonly finishClone: (input: {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly subdirectory: string | null;
+    }) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -188,6 +198,8 @@ export class ProjectService extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
+    /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
+    readonly topologyRevision: Effect.Effect<number>;
   }
 >()("t3/project/ProjectService") {}
 
@@ -212,6 +224,7 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  let topologyRevision = 0;
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -239,6 +252,8 @@ export const make = Effect.gen(function* () {
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
   const scanningRoots = new Set<string>();
+  // Listing forks one sync per project: unbounded, a large catalog starves every other request.
+  const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
   ) {
@@ -251,6 +266,7 @@ export const make = Effect.gen(function* () {
     const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      folderScans.withPermits(1),
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
     if (sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders))
@@ -299,7 +315,8 @@ export const make = Effect.gen(function* () {
     readonly createIfMissing?: boolean;
   }) =>
     workspacePaths
-      .normalizeWorkspaceRoot(input.workspaceRoot, {
+      // Project roots are stored trimmed (TrimmedNonEmptyString), so lookups and creates must match.
+      .normalizeWorkspaceRoot(input.workspaceRoot.trim(), {
         createIfMissing: input.createIfMissing ?? false,
       })
       .pipe(
@@ -440,14 +457,28 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt } = yield* eventSink.commitProjectCommand({
-          commandId: command.commandId,
-          projectId,
-          commandType: command.type,
-          acceptedAt: now,
-          event: planned.success,
-          ...(beforeCommit === undefined ? {} : { beforeCommit }),
-        });
+        const { receipt } = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const committedCommand = yield* eventSink.commitProjectCommand({
+              commandId: command.commandId,
+              projectId,
+              commandType: command.type,
+              acceptedAt: now,
+              event: planned.success,
+              ...(beforeCommit === undefined ? {} : { beforeCommit }),
+            });
+            if (
+              committedCommand.committed &&
+              (planned.success.type === "project.created" ||
+                planned.success.type === "project.deleted" ||
+                planned.success.payload.workspaceRoot !== undefined ||
+                planned.success.payload.trackedFolders !== undefined)
+            ) {
+              topologyRevision += 1;
+            }
+            return committedCommand;
+          }),
+        );
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({
@@ -753,6 +784,32 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
+    "ProjectService.finishClone",
+  )(function* (input) {
+    const nested =
+      input.subdirectory === null ? null : path.join(input.workspaceRoot, input.subdirectory);
+    const inside =
+      nested !== null &&
+      isWithinRoot(path, nested, input.workspaceRoot) &&
+      (yield* fileSystem.stat(nested).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ));
+    const workspaceRoot = inside ? nested : input.workspaceRoot;
+    yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
+    const project = yield* update({
+      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
+      projectId: input.projectId,
+      workspaceRoot,
+    });
+    // The folder was empty when the project was created, so the cached
+    // enrichment says "no repository" and clients cannot group it yet.
+    yield* projectEnrichment.invalidate([workspaceRoot]);
+    yield* projectEnrichment.request(workspaceRoot);
+    return project;
+  });
+
   const bootstrap: ProjectService["Service"]["bootstrap"] = Effect.fn("ProjectService.bootstrap")(
     function* (input) {
       const existing = yield* getByWorkspaceRoot(input.workspaceRoot);
@@ -766,14 +823,12 @@ export const make = Effect.gen(function* () {
     threadId: ThreadId,
   ) {
     yield* legacyImporter.ensureTranscript(threadId);
-    const projection = yield* threadProjections.getThreadRecords(threadId, [
-      "runs",
-      "attempts",
-      "nodes",
-      "runtimeRequests",
-      "subagents",
-      "providerSessions",
-    ]);
+    const projection = yield* threadProjections.getThreadRecords(
+      threadId,
+      ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+      // The plan cancels only active runs' work, so finished runs' history stays unread.
+      { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
+    );
     if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
       return;
     }
@@ -960,6 +1015,7 @@ export const make = Effect.gen(function* () {
     create,
     bootstrap,
     update,
+    finishClone,
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,
@@ -968,6 +1024,7 @@ export const make = Effect.gen(function* () {
     listPage,
     getShell,
     listShells,
+    topologyRevision: Effect.sync(() => topologyRevision),
   });
 });
 

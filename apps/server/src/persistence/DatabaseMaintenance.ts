@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -426,7 +426,11 @@ export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpace
   function* (databasePath: string, liveBytes: number) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const databaseDirectory = path.dirname(databasePath);
+    // SQLite keeps the VACUUM copy and WAL beside the resolved file, not beside a symlink to it.
+    const resolvedPath = yield* fs
+      .realPath(databasePath)
+      .pipe(Effect.orElseSucceed(() => databasePath));
+    const databaseDirectory = path.dirname(resolvedPath);
     const tempDirectory = yield* sqliteTempDirectory;
     const copyBytes = Math.ceil(liveBytes * 1.1);
     const [databaseFree, tempFree, databaseDevice, tempDevice] = yield* Effect.all([

@@ -1,5 +1,6 @@
 import ChatMarkdown from "./ChatMarkdown";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   ChatAttachment,
@@ -20,7 +21,6 @@ import { ComposerContextActionsContext } from "./composerContextActions";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
-import { useTheme } from "~/hooks/useTheme";
 import {
   attachmentUploadFailureText,
   type AttachmentUploadState,
@@ -261,7 +261,6 @@ function ImageContextChip(props: {
       render={
         <ImageChipButton
           name={props.record.name}
-          previewUrl={props.record.previewUrl}
           size={formatAttachmentSize(props.record.sizeBytes, messages, locale)}
           suffix={suffix}
           onClick={() => actions.expandImage(props.record.id)}
@@ -281,40 +280,35 @@ function FileContextChip(props: {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const actions = use(ComposerContextActionsContext);
-  const { resolvedTheme } = useTheme();
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
   const suffix = needsReattach ? gt`attach again` : uploadSuffix;
   const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;
+  // A failed file has no row in the composer, so its name carries the retry.
+  const retry =
+    !needsReattach && props.upload?.status === "failed" ? actions.retryFileUpload : undefined;
   return (
     <FileChip
       name={props.record.name}
-      svgPreview={
-        isSvgAttachment(props.record)
-          ? {
-              file: props.record.file,
-              environmentId: props.record.uploadEnvironmentId,
-              attachmentId: props.record.uploadedAttachmentId,
-            }
-          : undefined
-      }
-      size={size}
       isVideo={isVideo}
-      theme={resolvedTheme}
       error={props.upload?.status === "failed"}
       unresolved={needsReattach}
       suffix={suffix}
       accessibleLabel={
-        isVideo && !needsReattach
-          ? gt`Preview video attachment, ${{ name: props.record.name }}, ${{ size }}`
-          : gt`File attachment, ${{ name: props.record.name }}, ${{ size }}`
+        retry
+          ? gt`Retry upload for ${{ name: props.record.name }}`
+          : isVideo && !needsReattach
+            ? gt`Preview video attachment, ${{ name: props.record.name }}, ${{ size }}`
+            : gt`File attachment, ${{ name: props.record.name }}, ${{ size }}`
       }
       onOpen={
-        !needsReattach
-          ? () =>
-              isVideo ? actions.expandVideo(props.record.id) : actions.openFile(props.record.id)
-          : undefined
+        retry
+          ? () => retry(props.record.id)
+          : !needsReattach
+            ? () =>
+                isVideo ? actions.expandVideo(props.record.id) : actions.openFile(props.record.id)
+            : undefined
       }
       tooltip={
         needsReattach
@@ -334,6 +328,7 @@ function PullRequestContextChip(props: { record: ReviewCommentContext; kind: Con
     <PullRequestChip
       metadata={metadata}
       environmentId={actions.environmentId}
+      projectId={actions.projectId}
       label={reviewCommentContextLabel(props.record, messages)}
       kindLabel={pullRequestContextKindLabel(props.record, messages)}
       kind={props.kind}
@@ -429,6 +424,8 @@ function previewAnnotationTooltip(
   return lines.join("\n");
 }
 
+const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
   const messages = useMessages();
   return (
@@ -441,11 +438,20 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
         </div>
       </div>
       {comment.text.trim() ? (
-        <ChatMarkdown text={comment.text.trim()} cwd={undefined} parseRawHtml={false} lineBreaks />
+        <ChatMarkdown
+          text={comment.text.trim()}
+          cwd={undefined}
+          parseRawHtml={false}
+          lineBreaks
+          extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
+        />
       ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
-          <ReadOnlySourcePreview name="review.diff" text={comment.diff} />
+          <ReadOnlySourcePreview
+            name={`review.${comment.fenceLanguage ?? "diff"}`}
+            text={comment.diff}
+          />
         </div>
       ) : null}
     </div>
