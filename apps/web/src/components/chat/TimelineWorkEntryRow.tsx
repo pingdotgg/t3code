@@ -450,12 +450,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
   const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
   const syncLayout = useSyncLayout();
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [labelCutOff, setLabelCutOff] = useState(false);
   const toggleExpanded = () => {
     const next = !expanded;
     if (groupView) groupView.onToggleEntry();
     else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
     if (next) expandedEntries.add(workEntry.id);
     else expandedEntries.delete(workEntry.id);
+    if (!next && workEntry.projectedItem?.item.type === "file_change") setLabelCutOff(false);
     setExpanded(next);
     syncLayout();
   };
@@ -486,17 +489,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
   const alwaysWrapLabel = hasMcpSignIn || showWarningIndicator;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
-  const labelRef = useRef<HTMLSpanElement>(null);
-  const [labelCutOff, setLabelCutOff] = useState(false);
-  const wrapLabel = (expanded && labelOnly) || alwaysWrapLabel;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the collapsed label fits
+  // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
+  const opensFileName = expanded && item?.type === "file_change";
+  const wrapLabel = (expanded && (labelOnly || (opensFileName && labelCutOff))) || alwaysWrapLabel;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
   useLayoutEffect(() => {
     const label = labelRef.current;
-    if (!label || !labelOnly || wrapLabel || !previewText) return;
+    if (!label || !(labelOnly || opensFileName) || wrapLabel || !previewText) return;
     const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
     measure();
     return observeResize(label, measure);
-  }, [labelOnly, wrapLabel, previewText]);
+  }, [labelOnly, opensFileName, wrapLabel, previewText]);
   if (item?.type === "approval_request") {
     return <ApprovalWorkEntryRow item={item} />;
   }
@@ -776,7 +779,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onClick={
                 wrapLabel
                   ? (event) => {
-                      const selection = window.getSelection();
+                      const selection =
+                        event.currentTarget.ownerDocument.defaultView?.getSelection();
                       if (
                         selection &&
                         !selection.isCollapsed &&
@@ -918,6 +922,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onOpenToolDiff={ctx.onOpenToolDiff}
               onImageExpand={expandImage}
               source={ctx.turnItemSource}
+              rowLabel={previewText}
             />
           ) : showsPlainToolOutput && workEntry.projectedItem ? (
             <FetchedToolOutput

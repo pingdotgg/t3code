@@ -167,12 +167,17 @@ export function QueuedRunsControl({
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+  const queuedMessageIds = new Set(queued.map(({ run }) => run.userMessageId));
   const optimisticQueued = props.optimisticMessages.filter(
-    (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
+    (message) =>
+      message.inputIntent === "queued_turn" &&
+      !acknowledgedMessageIds.has(message.id) &&
+      !queuedMessageIds.has(message.id),
   );
   const items = [
+    // Keyed by message id so a row keeps its state, such as Show more, when the server acknowledges it.
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
+      key: run.userMessageId,
       message,
       runId: run.id,
       messageId: run.userMessageId,
@@ -336,7 +341,7 @@ export function QueuedRunsControl({
       data-thread-queue="true"
       data-composer-stack-section
       // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
-      className="surface-composer-banner flex w-full min-w-0 flex-col px-2 py-1 text-meta"
+      className="surface-composer-banner flex min-h-0 w-full min-w-0 flex-col px-2 py-1 text-meta"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           setDrag(null);
@@ -628,11 +633,22 @@ type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
 function QueuedMessageText({
   text,
+  expanded,
   className,
 }: {
   readonly text: string;
+  readonly expanded: boolean;
   readonly className: string;
 }) {
+  // Folded, a chip past the clip would still take focus; its link opens once the row is.
+  if (!expanded) {
+    const plain = assistantCitationsToPlainText(text);
+    return (
+      <p className={className} dir={markdownProseDirection(plain)}>
+        {plain}
+      </p>
+    );
+  }
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const { citation, start, end } of collectAssistantCitations(text)) {
@@ -703,22 +719,19 @@ function QueuedMessage(props: {
   const thumbnail = props.thumbnails.find((image) => image.previewUrl) ?? props.thumbnails[0];
   const thumbnailPreview = thumbnail ? (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={gt`Preview ${{ name: thumbnail.name }}`}
-            disabled={!thumbnail.previewUrl}
-            className="flex shrink-0 enabled:cursor-zoom-in"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
-              const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
-              if (preview) props.onImageExpand(preview);
-            }}
-          />
-        }
-      >
-        <span className="flex items-center gap-1">
+      {/* The span keeps the names' tooltip when no image has loaded and the button is disabled. */}
+      <TooltipTrigger render={<span className="flex shrink-0" />}>
+        <button
+          type="button"
+          aria-label={gt`Preview ${{ name: thumbnail.name }}`}
+          disabled={!thumbnail.previewUrl}
+          className="flex shrink-0 items-center enabled:cursor-zoom-in"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
+            if (preview) props.onImageExpand(preview);
+          }}
+        >
           <span className="size-[1lh] shrink-0 overflow-hidden rounded-md border border-border/70 bg-background">
             {thumbnail.previewUrl ? (
               <AttachmentImage
@@ -731,8 +744,10 @@ function QueuedMessage(props: {
               <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
             )}
           </span>
-          {props.thumbnails.length > 1 ? <span>+{props.thumbnails.length - 1}</span> : null}
-        </span>
+          {props.thumbnails.length > 1 ? (
+            <span className="ms-1">+{props.thumbnails.length - 1}</span>
+          ) : null}
+        </button>
       </TooltipTrigger>
       <TooltipPopup>
         <span className="whitespace-pre-wrap">
@@ -762,7 +777,12 @@ function QueuedMessage(props: {
           </span>
         ) : null}
         {presentation?.guestName === undefined ? null : (
-          <span className="max-w-1/2 shrink-0 truncate text-guest-foreground">
+          <span
+            className={cn(
+              "max-w-1/2 shrink-0 text-guest-foreground",
+              expanded ? "wrap-anywhere" : "truncate",
+            )}
+          >
             {presentation.guestName}
             <span className="sr-only">
               {" "}
@@ -816,6 +836,7 @@ function QueuedMessage(props: {
             {props.previewText ? (
               <QueuedMessageText
                 text={props.previewText}
+                expanded={expanded}
                 className={
                   expanded
                     ? "min-w-0 whitespace-pre-wrap wrap-anywhere"
@@ -911,6 +932,7 @@ function QueuedMessage(props: {
           {/* In full, like a sent turn: a queued message is read before it is sent. */}
           <QueuedMessageText
             text={props.previewText}
+            expanded
             className="min-w-0 whitespace-pre-wrap wrap-anywhere"
           />
         </div>

@@ -4420,7 +4420,7 @@ export default function ChatView(props: ChatViewProps) {
               className={
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col justify-end pt-1.5 [container:draft-hero/size] sm:pt-2"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col pt-1.5 sm:pt-2"
               }
             >
               {isDraftHeroState ? null : (
@@ -4451,23 +4451,31 @@ export default function ChatView(props: ChatViewProps) {
               ) : null}
               <div
                 ref={draftHeroTransitionGroupRef}
-                className="chat-composer-lane relative z-10 w-full"
+                // Bounded to the pane down to the queue list, so the list shrinks and scrolls
+                // before a question card is pushed out the top.
+                className={cn(
+                  "chat-composer-lane relative z-10 w-full",
+                  !isDraftHeroState && "flex min-h-0 flex-col",
+                )}
               >
                 <div
                   data-chat-composer-stack="true"
                   data-sidebar-slide-track="center"
-                  className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
+                  className="group/composer-stack pointer-events-auto relative z-10 mx-auto flex min-h-0 w-full max-w-(--chat-content-max-width) flex-col"
                 >
                   <div
                     ref={draftHeroComposerAnchorRef}
-                    className="relative z-10"
+                    className="relative z-10 flex min-h-0 flex-col"
                     style={
                       forceExpandedMobileComposer
                         ? { viewTransitionName: MOBILE_COMPOSER_VIEW_TRANSITION_NAME }
                         : undefined
                     }
                   >
-                    <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                    <ComposerSurface.Shell
+                      contextRow={showComposerContextStrip}
+                      className="min-h-0"
+                    >
                       <div
                         ref={setComposerBannerHost}
                         data-composer-stack-role="notices"
@@ -4504,7 +4512,10 @@ export default function ChatView(props: ChatViewProps) {
                         </div>
                       ) : null}
                       {hasQueuedTurns ? (
-                        <div data-composer-stack-role="queue" className="empty:hidden">
+                        <div
+                          data-composer-stack-role="queue"
+                          className="flex min-h-0 flex-col empty:hidden"
+                        >
                           {queuedRunsControl}
                         </div>
                       ) : null}
@@ -4708,7 +4719,7 @@ export default function ChatView(props: ChatViewProps) {
                           )}
                         </div>
                       </ComposerSurface.Host>
-                      <div className="min-h-0">
+                      <div className="min-h-0 shrink-0">
                         <div
                           data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                           className="relative z-0"
@@ -4776,7 +4787,7 @@ export default function ChatView(props: ChatViewProps) {
                     </ComposerSurface.Shell>
                     <div
                       aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.125rem)]"
+                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] shrink-0 sm:h-[calc(env(safe-area-inset-bottom)+1.125rem)]"
                     />
                   </div>
                 </div>
