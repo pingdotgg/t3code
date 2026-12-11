@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A unique DOM marker binds each action to the resolved node.
+// oxlint-disable effecttsgo/node-builtin-import -- A unique DOM marker binds each action to the resolved node.
 import * as NodeCrypto from "node:crypto";
 import type { Page as StagehandPage, SnapshotResult } from "@browserbasehq/stagehand";
 import type { CDPSession, Frame, Page } from "playwright-core";

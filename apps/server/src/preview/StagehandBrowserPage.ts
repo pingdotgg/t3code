@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off -- Browser control deadlines also revoke the Chrome lease.
 import type { StagehandBrowserRunInput } from "@t3tools/contracts";
 import type { BrowserContext, CDPSession, Page } from "playwright-core";
 import {

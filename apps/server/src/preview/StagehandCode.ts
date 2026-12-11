@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs guest JavaScript in a bounded WASM interpreter on a worker thread.
 import * as NodeModule from "node:module";
 import * as NodeWorkerThreads from "node:worker_threads";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
