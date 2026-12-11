@@ -144,9 +144,12 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CommandPolicyV2,
+  continuesSnoozedWork,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
+  hasPendingHumanRequest,
   isActiveRun,
+  isAutomaticWakeMessage,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
@@ -8192,11 +8195,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Background wakes, delegated completions and scheduled-task runs continue work the user
     // already snoozed, so only a message someone actually sent ends the snooze.
-    const automaticWake =
-      command.notification !== undefined ||
-      command.delegatedCompletion !== undefined ||
-      command.scheduledTaskId !== undefined;
-    if (projection.thread.snoozedUntil != null && !automaticWake) {
+    if (projection.thread.snoozedUntil != null && !continuesSnoozedWork(command)) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -8289,6 +8288,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    // Steering or restarting a turn that waits on a person can cancel their open question or approval.
+    if (
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
+      isAutomaticWakeMessage(command) &&
+      (yield* runHasPendingHumanRequest(
+        command,
+        command.threadId,
+        projection,
+        dispatchMode.targetRunId,
+      ))
+    ) {
+      dispatchMode = { type: "queue_after_active" };
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -8578,7 +8590,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Option.isSome(session) &&
           session.value.providerSession.capabilities.turns.supportsActiveSteering &&
           session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
-          !(yield* stopReachedRun(command, command.threadId, active.id))
+          !(yield* stopReachedRun(command, command.threadId, active.id)) &&
+          !(yield* runHasPendingHumanRequest(command, command.threadId, projection, active.id))
         ) {
           dispatchMode = { type: "steer_active", targetRunId: active.id };
         }
@@ -13278,6 +13291,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Automatic completion deliveries cannot be promoted to Steer.",
       });
     }
+    // Also stops a steer parked while the turn was starting from landing on its open prompt.
+    if (
+      isAutomaticWakeMessage(queuedMessage) &&
+      (yield* runHasPendingHumanRequest(command, command.threadId, projection, command.targetRunId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The turn is waiting for an answer; this message will run when the turn ends.",
+      });
+    }
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -14715,6 +14739,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     runId: RunId,
   ) => projectionStore.hasRunInterruptRequest(threadId, runId).pipe(mapDispatchError(command));
+
+  // readCommandProjection omits secret_request turn items, so check waiting secret cards on demand.
+  const runHasPendingHumanRequest = (
+    command: OrchestrationV2ServerCommand,
+    threadId: ThreadId,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "runs" | "nodes" | "providerTurns" | "runtimeRequests" | "turnItems"
+    >,
+    runId: RunId,
+  ) =>
+    hasPendingHumanRequest(projection, runId)
+      ? Effect.succeed(true)
+      : projectionStore
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["secret_request"],
+            turnItemStatuses: ["waiting"],
+            turnItemRunIds: [runId],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) =>
+              hasPendingHumanRequest({ ...projection, turnItems }, runId),
+            ),
+            mapDispatchError(command),
+          );
 
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<

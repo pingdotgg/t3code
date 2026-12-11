@@ -2,12 +2,14 @@ import {
   type ChatAttachment,
   CommandId,
   type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -100,6 +102,68 @@ export function goalCommandStopsActiveRun(
     case "show":
       return false;
   }
+}
+
+/** Background wakes, delegated completions and scheduled-task runs continue snoozed work. */
+export function continuesSnoozedWork(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "notification" | "delegatedCompletion" | "scheduledTaskId"
+  >,
+): boolean {
+  return (
+    message.notification !== undefined ||
+    message.delegatedCompletion !== undefined ||
+    message.scheduledTaskId !== undefined
+  );
+}
+
+/** Messages no person typed: agent and system sends, and every automatic wake. */
+export function isAutomaticWakeMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "notification" | "delegatedCompletion" | "scheduledTaskId"
+  >,
+): boolean {
+  return message.createdBy !== "user" || continuesSnoozedWork(message);
+}
+
+/** Whether `runId` is blocked waiting on a human approval, question, or secret. */
+export function hasPendingHumanRequest(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "nodes" | "providerTurns" | "runtimeRequests" | "turnItems"
+  >,
+  runId: RunId,
+): boolean {
+  const target = projection.runs.find((run) => run.id === runId);
+  const onTargetRun = (request: OrchestrationV2ThreadProjection["runtimeRequests"][number]) => {
+    const node = projection.nodes.find((candidate) => candidate.id === request.nodeId);
+    if (node === undefined || node.runId === null || node.runId === runId) return true;
+    // A steered run's request can sit on a node of another run but on the target's turn.
+    return (
+      request.providerTurnId !== null &&
+      target?.activeAttemptId != null &&
+      projection.providerTurns.some(
+        (turn) =>
+          turn.id === request.providerTurnId && turn.runAttemptId === target.activeAttemptId,
+      )
+    );
+  };
+  return (
+    projection.runtimeRequests.some(
+      (request) =>
+        request.status === "pending" &&
+        request.kind !== "dynamic_tool_call" &&
+        request.kind !== "auth_refresh" &&
+        request.responseCapability.type !== "message" &&
+        onTargetRun(request),
+    ) ||
+    projection.turnItems.some(
+      (item) =>
+        item.type === "secret_request" && item.runId === runId && item.secretStatus === "pending",
+    )
+  );
 }
 
 export function resolveMessageDispatch(

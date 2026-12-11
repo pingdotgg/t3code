@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
+  NodeId,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
@@ -9,7 +10,9 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -260,6 +263,64 @@ it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
     ),
     { type: "restart_active", targetRunId: activeRunId },
   );
+});
+
+const humanRequest = (
+  overrides: Partial<OrchestrationV2ThreadProjection["runtimeRequests"][number]> = {},
+) =>
+  ({
+    id: RuntimeRequestId.make("req"),
+    nodeId: NodeId.make("node:active"),
+    providerTurnId: null,
+    kind: "user_input",
+    status: "pending",
+    responseCapability: {
+      type: "live",
+      providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+    },
+    ...overrides,
+  }) as OrchestrationV2ThreadProjection["runtimeRequests"][number];
+const pendingSecret = (runId: RunId) =>
+  ({
+    id: TurnItemId.make("item:secret"),
+    runId,
+    type: "secret_request",
+    secretStatus: "pending",
+  }) as unknown as OrchestrationV2ThreadProjection["turnItems"][number];
+
+// regression: #26841 an automatic wake steered into a run awaiting a person cancels its prompt
+it.each([
+  ["a live question", [humanRequest()], [], true],
+  ["a command approval", [humanRequest({ kind: "command" })], [], true],
+  ["a pending secret", [], [pendingSecret(activeRunId)], true],
+  ["a dynamic tool call", [humanRequest({ kind: "dynamic_tool_call" })], [], false],
+  ["an auth refresh", [humanRequest({ kind: "auth_refresh" })], [], false],
+  [
+    "a question answered by message",
+    [humanRequest({ responseCapability: { type: "message" } })],
+    [],
+    false,
+  ],
+  ["a resolved question", [humanRequest({ status: "resolved" })], [], false],
+  ["another run's question", [humanRequest({ nodeId: NodeId.make("node:other") })], [], false],
+  ["another run's secret", [], [pendingSecret(RunId.make("other-run"))], false],
+] as const)("hasPendingHumanRequest with %s is %s", (_, runtimeRequests, turnItems, expected) => {
+  const projection = {
+    ...dispatchProjection(baseCapabilities),
+    nodes: [{ id: NodeId.make("node:other"), runId: RunId.make("other-run") }],
+    runtimeRequests,
+    turnItems,
+  } as unknown as OrchestrationV2ThreadProjection;
+  assert.equal(CommandPolicy.hasPendingHumanRequest(projection, activeRunId), expected);
+});
+
+// regression: #26841 an agent's t3_thread_send is not a person typing, so it must not interrupt one
+it.each([
+  ["an agent send", "agent", true],
+  ["a system send", "system", true],
+  ["a user message", "user", false],
+] as const)("isAutomaticWakeMessage for %s", (_, createdBy, expected) => {
+  assert.equal(CommandPolicy.isAutomaticWakeMessage({ createdBy }), expected);
 });
 
 const layer = it.layer(CommandPolicy.layer);
