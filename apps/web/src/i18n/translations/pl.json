@@ -13767,7 +13767,6 @@
   "6a66deb361123960": "Publikowanie komentarza",
   "75a44bdd14d5f8f2": "Komentarz",
   "ccb1bd8c7385aa66": "Wczytywanie zgłoszenia",
-  "30eb15110eddb5cc": ["Otwórz w ", ["provider"]],
   "97881b6cf193fcf7": [
     "otwarto ",
     {
@@ -13783,9 +13782,6 @@
     }
   ],
   "166e4903e8ae7b37": "Etykiety",
-  "cdac45c7efe1cfcc": "brak",
-  "115e0df4e8da2704": "Przypisani",
-  "7dd58ad67a6de5ba": "brak",
   "e82721605094f507": "Nie udało się zmienić etykiet",
   "4fcbe53002c54c39": "Nie udało się zmienić przypisanych",
   "320bac1830ec4217": "Nie udało się odczytać starszych komentarzy",
@@ -24925,5 +24921,8 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "0e7fe1e4a54ed827": "Wczytywanie recenzentów",
+  "9fee73fef652b246": "Komentarze"
 }

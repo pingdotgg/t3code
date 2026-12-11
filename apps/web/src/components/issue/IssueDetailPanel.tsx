@@ -29,15 +29,8 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ExternalLinkIcon,
-  TagIcon,
-  UserPlusIcon,
-  UsersIcon,
-} from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { CheckIcon, ChevronDownIcon, TagIcon, UserPlusIcon } from "lucide-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -59,12 +52,11 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
 import { LRUCache } from "~/lib/lruCache";
-import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
+import { PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
-import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
@@ -75,17 +67,17 @@ import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 import {
   PullRequestActorLabel,
-  PullRequestLabelChip,
   PullRequestMetaLine,
   PullRequestStateGlyph,
 } from "../pullRequest/pullRequestPresentation";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
+import { IssueDetailHeader, IssueDetailTitle } from "./IssueDetailLayout";
 import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import { issueStatePresentation } from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -529,7 +521,6 @@ export function IssueDetailPanel({
   const canAssign = access.assignees;
   const canReact = access.react;
   const otherStates = access.states;
-  const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
 
   const host = reference.host === undefined ? {} : { host: reference.host };
@@ -684,200 +675,139 @@ export function IssueDetailPanel({
         )}
         data-pull-request-summary-scroll
       >
-        <div className="px-4 pb-1">
-          <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
-            <span className="min-w-0 truncate font-medium text-muted-foreground">
-              {detail.scope}
-            </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
-            <span className="flex-1" />
-            {stateControl}
-            <IssueThreadLinks
-              key={`${environmentId}:${detail.url}`}
-              environmentId={environmentId}
-              reference={{ ...reference, host: reference.host ?? detail.host }}
-              issue={detail}
-              threadRef={threadRef}
-            />
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Refresh issue`}
-              disabled={detailQuery.isPending}
-              onClick={() =>
-                void pager.refresh(registry, () => {
-                  issueEnvironment.oweDetailRefresh(registry, detailAtom);
-                  return executeAtomQuery(registry, detailAtom, {
-                    refresh: true,
-                    reportFailure: false,
-                  });
-                })
-              }
-            >
-              <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
-            </Button>
-          </PullRequestDetailTitleRow>
-
-          {detailQuery.error !== null && !detailQuery.isPending ? (
-            <div className="mt-2">
-              <Alert variant="error">
-                <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>
-                <AlertDescription>{detailQuery.error}</AlertDescription>
-              </Alert>
-            </div>
-          ) : null}
-
-          {editing === "title" ? (
-            <form
-              ref={titleFormRef}
-              className="mt-1 flex items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const next = titleDraft.trim();
-                if (next.length > 0 && next !== detail.title) void save({ title: next });
-                else cancelEditing("title");
-              }}
-            >
-              <Input
-                autoFocus
-                aria-label={gt`Issue title`}
-                value={titleDraft}
-                disabled={saving}
-                onChange={(event) => setTitleDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  cancelEditing("title");
-                }}
+        <IssueDetailHeader
+          issue={detail}
+          onOpenLink={(event) => {
+            event.preventDefault();
+            void openLink(detail.url, { event }).catch(console.error);
+          }}
+          actions={
+            <>
+              {stateControl}
+              <IssueThreadLinks
+                key={`${environmentId}:${detail.url}`}
+                environmentId={environmentId}
+                reference={{ ...reference, host: reference.host ?? detail.host }}
+                issue={detail}
+                threadRef={threadRef}
               />
-              <Button type="submit" size="sm" disabled={saving}>
-                <T>Save</T>
-              </Button>
               <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={saving}
-                onClick={() => cancelEditing("title")}
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Refresh issue`}
+                disabled={detailQuery.isPending}
+                onClick={() =>
+                  void pager.refresh(registry, () => {
+                    issueEnvironment.oweDetailRefresh(registry, detailAtom);
+                    return executeAtomQuery(registry, detailAtom, {
+                      refresh: true,
+                      reportFailure: false,
+                    });
+                  })
+                }
               >
-                <T>Cancel</T>
+                <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
               </Button>
-            </form>
-          ) : (
-            <PullRequestDetailTitleRow className="group mt-1 gap-1">
-              <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug">
-                {detail.title}
-              </h2>
-              {canEdit ? (
-                <PullRequestEditButton
-                  ref={editTitleButtonRef}
-                  aria-label={gt`Edit title`}
-                  onClick={() => {
-                    setTitleDraft(detail.title);
-                    setEditing("title");
+            </>
+          }
+          notice={
+            detailQuery.error !== null && !detailQuery.isPending ? (
+              <div className="mt-2">
+                <Alert variant="error">
+                  <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>
+                  <AlertDescription>{detailQuery.error}</AlertDescription>
+                </Alert>
+              </div>
+            ) : null
+          }
+          title={
+            editing === "title" ? (
+              <form
+                ref={titleFormRef}
+                className="mt-1 flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const next = titleDraft.trim();
+                  if (next.length > 0 && next !== detail.title) void save({ title: next });
+                  else cancelEditing("title");
+                }}
+              >
+                <Input
+                  autoFocus
+                  aria-label={gt`Issue title`}
+                  value={titleDraft}
+                  disabled={saving}
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancelEditing("title");
                   }}
                 />
-              ) : null}
-            </PullRequestDetailTitleRow>
-          )}
-
-          <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={detail.author} />
-            <span>
-              <T>
-                opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
-              </T>
-            </span>
-            {detail.closedAt ? (
-              <span>
-                <T>
-                  closed <Var>{formatRelativeTimeLabel(detail.closedAt, undefined, messages)}</Var>
-                </T>
-              </span>
-            ) : null}
-            {detail.writable ? null : (
-              <span>
-                <T>Read-only</T>
-              </span>
-            )}
-          </PullRequestMetaLine>
-
-          <WorkflowRunsAbout
-            environmentId={environmentId}
-            item={{
-              subject: detail.url,
-              issue: { ...reference, host: reference.host ?? detail.host },
-            }}
-          />
-
-          <div className="mt-4 space-y-2">
-            <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1">
-                {detail.labels.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <T context="no labels">None</T>
-                  </span>
-                ) : (
-                  detail.labels.map((label) => (
-                    <PullRequestLabelChip
-                      key={label.name}
-                      label={label}
-                      size="default"
-                      className="max-w-48"
-                    />
-                  ))
-                )}
-                {detail.capabilities.labels ? (
-                  <IssueLabelPicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    detail={detail}
-                    allowed={canLabel}
-                    disabledReason={
-                      blocked ?? gt`Changing labels needs triage access on this tracker.`
-                    }
+                <Button type="submit" size="sm" disabled={saving}>
+                  <T>Save</T>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={saving}
+                  onClick={() => cancelEditing("title")}
+                >
+                  <T>Cancel</T>
+                </Button>
+              </form>
+            ) : (
+              <IssueDetailTitle title={detail.title}>
+                {canEdit ? (
+                  <PullRequestEditButton
+                    ref={editTitleButtonRef}
+                    aria-label={gt`Edit title`}
+                    onClick={() => {
+                      setTitleDraft(detail.title);
+                      setEditing("title");
+                    }}
                   />
                 ) : null}
-              </span>
-            </PullRequestMetaRow>
-            <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Assignees`}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {detail.assignees.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <T context="no assignees">None</T>
-                  </span>
-                ) : (
-                  detail.assignees.map((actor) => (
-                    <PullRequestActorLabel key={actor.login} actor={actor} />
-                  ))
-                )}
-                {detail.capabilities.assignees ? (
-                  <IssueAssigneePicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    detail={detail}
-                    allowed={canAssign}
-                    disabledReason={
-                      blocked ?? gt`Changing assignees needs triage access on this tracker.`
-                    }
-                  />
-                ) : null}
-              </span>
-            </PullRequestMetaRow>
-          </div>
-        </div>
+              </IssueDetailTitle>
+            )
+          }
+          readOnly={!detail.writable}
+          about={
+            <WorkflowRunsAbout
+              environmentId={environmentId}
+              item={{
+                subject: detail.url,
+                issue: { ...reference, host: reference.host ?? detail.host },
+              }}
+            />
+          }
+          labelPicker={
+            detail.capabilities.labels ? (
+              <IssueLabelPicker
+                environmentId={environmentId}
+                reference={reference}
+                detail={detail}
+                allowed={canLabel}
+                disabledReason={blocked ?? gt`Changing labels needs triage access on this tracker.`}
+              />
+            ) : null
+          }
+          assigneePicker={
+            detail.capabilities.assignees ? (
+              <IssueAssigneePicker
+                environmentId={environmentId}
+                reference={reference}
+                detail={detail}
+                allowed={canAssign}
+                disabledReason={
+                  blocked ?? gt`Changing assignees needs triage access on this tracker.`
+                }
+              />
+            ) : null
+          }
+        />
 
         <PullRequestSection
           key={`description:${detail.url}`}

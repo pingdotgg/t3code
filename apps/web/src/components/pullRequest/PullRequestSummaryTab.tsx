@@ -108,7 +108,7 @@ import {
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
-import { PullRequestConversationGhost } from "./PullRequestGhosts";
+import { GhostBar, PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -992,7 +992,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         <div className="space-y-2">
           <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Reviewers`}>
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {reviewerEntries.length === 0 ? (
+              {reviewerEntries.length === 0 && activityPending ? (
+                <span role="status" aria-label={gt`Loading reviewers`} className="flex">
+                  <GhostBar className="size-4 rounded-full" />
+                </span>
+              ) : reviewerEntries.length === 0 ? (
                 <span className="text-muted-foreground">
                   <T context="no reviewers">None</T>
                 </span>
@@ -1238,7 +1242,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       <PullRequestSection
         key={`comments:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={gt`Comments (${{ count: detail.commentCount }})`}
+        title={activityPending ? gt`Comments` : gt`Comments (${{ count: detail.commentCount }})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>

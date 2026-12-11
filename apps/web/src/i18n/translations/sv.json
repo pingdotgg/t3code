@@ -12637,7 +12637,6 @@
   "6a66deb361123960": "Publicerar kommentar",
   "75a44bdd14d5f8f2": "Kommentera",
   "ccb1bd8c7385aa66": "Läser in ärende",
-  "30eb15110eddb5cc": ["Öppna på ", ["provider"]],
   "97881b6cf193fcf7": [
     "öppnade ",
     {
@@ -12653,9 +12652,6 @@
     }
   ],
   "166e4903e8ae7b37": "Etiketter",
-  "cdac45c7efe1cfcc": "inga",
-  "115e0df4e8da2704": "Tilldelade",
-  "7dd58ad67a6de5ba": "ingen",
   "e82721605094f507": "Kunde inte ändra etiketter",
   "4fcbe53002c54c39": "Kunde inte ändra tilldelade",
   "320bac1830ec4217": "Äldre kommentarer kunde inte läsas",
@@ -23132,5 +23128,8 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "8077d6efcae6cf94": "Läser in ärenden",
+  "0e7fe1e4a54ed827": "Läser in granskare",
+  "9fee73fef652b246": "Kommentarer"
 }

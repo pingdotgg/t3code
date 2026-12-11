@@ -12683,7 +12683,6 @@
   "6a66deb361123960": "Publicando comentario",
   "75a44bdd14d5f8f2": "Comentar",
   "ccb1bd8c7385aa66": "Cargando issue",
-  "30eb15110eddb5cc": ["Abrir en ", ["provider"]],
   "97881b6cf193fcf7": [
     "abierta ",
     {
@@ -12699,9 +12698,6 @@
     }
   ],
   "166e4903e8ae7b37": "Etiquetas",
-  "cdac45c7efe1cfcc": "ninguna",
-  "115e0df4e8da2704": "Asignados",
-  "7dd58ad67a6de5ba": "nadie",
   "e82721605094f507": "No se pudieron cambiar las etiquetas",
   "4fcbe53002c54c39": "No se pudieron cambiar los asignados",
   "320bac1830ec4217": "No se pudieron leer los comentarios anteriores",
@@ -23291,5 +23287,8 @@
     },
     " no puede crear códigos de emparejamiento."
   ],
-  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
+  "8077d6efcae6cf94": "Cargando issues",
+  "0e7fe1e4a54ed827": "Cargando revisores",
+  "9fee73fef652b246": "Comentarios"
 }

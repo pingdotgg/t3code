@@ -52,10 +52,22 @@ const DEFAULT_DETAIL_TABS = [
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
 ] as const;
 
-export function PullRequestListGhost({ rows = 7, caption }: { rows?: number; caption?: string }) {
+export function PullRequestListGhost({
+  rows = 7,
+  caption,
+  ariaLabel,
+}: {
+  rows?: number;
+  caption?: string;
+  ariaLabel?: string;
+}) {
   const gt = useGT();
   return (
-    <div role="status" aria-label={caption ?? gt`Loading pull requests`} className="space-y-0.5">
+    <div
+      role="status"
+      aria-label={ariaLabel ?? caption ?? gt`Loading pull requests`}
+      className="space-y-0.5"
+    >
       {/* Outside the pulse so the explanation stays readable. */}
       {caption ? (
         <p className="px-3 pb-1 text-xs font-medium text-muted-foreground">{caption}</p>

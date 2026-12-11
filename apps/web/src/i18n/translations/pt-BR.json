@@ -12725,7 +12725,6 @@
   "6a66deb361123960": "Publicando comentário",
   "75a44bdd14d5f8f2": "Comentar",
   "ccb1bd8c7385aa66": "Carregando issue",
-  "30eb15110eddb5cc": ["Abrir no ", ["provider"]],
   "97881b6cf193fcf7": [
     "aberta ",
     {
@@ -12741,9 +12740,6 @@
     }
   ],
   "166e4903e8ae7b37": "Rótulos",
-  "cdac45c7efe1cfcc": "nenhum",
-  "115e0df4e8da2704": "Responsáveis",
-  "7dd58ad67a6de5ba": "ninguém",
   "e82721605094f507": "Não foi possível alterar os rótulos",
   "4fcbe53002c54c39": "Não foi possível alterar os responsáveis",
   "320bac1830ec4217": "Não foi possível ler os comentários mais antigos",
@@ -23299,5 +23295,8 @@
     },
     " não pode criar códigos de pareamento."
   ],
-  "906ff163a619191c": "Usar um código de pareamento em vez disso"
+  "906ff163a619191c": "Usar um código de pareamento em vez disso",
+  "8077d6efcae6cf94": "Carregando issues",
+  "0e7fe1e4a54ed827": "Carregando revisores",
+  "9fee73fef652b246": "Comentários"
 }

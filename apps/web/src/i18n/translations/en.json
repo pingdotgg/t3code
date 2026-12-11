@@ -12490,7 +12490,6 @@
   "6a66deb361123960": "Posting comment",
   "75a44bdd14d5f8f2": "Comment",
   "ccb1bd8c7385aa66": "Loading issue",
-  "30eb15110eddb5cc": ["Open on ", ["provider"]],
   "97881b6cf193fcf7": [
     "opened ",
     {
@@ -12506,9 +12505,6 @@
     }
   ],
   "166e4903e8ae7b37": "Labels",
-  "cdac45c7efe1cfcc": "none",
-  "115e0df4e8da2704": "Assignees",
-  "7dd58ad67a6de5ba": "none",
   "e82721605094f507": "Could not change labels",
   "4fcbe53002c54c39": "Could not change assignees",
   "320bac1830ec4217": "Older comments could not be read",
@@ -22991,5 +22987,8 @@
     },
     " cannot create pairing codes."
   ],
-  "906ff163a619191c": "Use a pairing code instead"
+  "906ff163a619191c": "Use a pairing code instead",
+  "8077d6efcae6cf94": "Loading issues",
+  "0e7fe1e4a54ed827": "Loading reviewers",
+  "9fee73fef652b246": "Comments"
 }
