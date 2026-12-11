@@ -54,6 +54,9 @@ describe("resolveAddressBarInput", () => {
       "http://127.0.0.1:44605/health",
     );
     expect(resolveAddressBarInput("//example.com/docs")).toBe("https://example.com/docs");
+    expect(resolveAddressBarInput("//user:pass@2130706433:8080/private")).toBe(
+      "http://user:pass@127.0.0.1:8080/private",
+    );
     expect(resolveAddressBarInput("localhost:5173")).toBe("http://localhost:5173/");
     expect(resolveAddressBarInput("127.0.0.1:3000/path")).toBe("http://127.0.0.1:3000/path");
     expect(resolveAddressBarInput("my-box.tailnet.ts.net")).toBe("https://my-box.tailnet.ts.net/");
