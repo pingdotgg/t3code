@@ -3,8 +3,8 @@ internal import UIKit
 
 /// apps/mobile's swipe-dismissed toast (components/ui/Toast.tsx on iOS): a 28 pt glass capsule
 /// with a checkmark, a semibold footnote message and a compact action button, 8 pt above the
-/// host screen's bottom safe area (which already clears the tab bar) and its bottom toolbar. With a
-/// sidebar showing it stays inside the sidebar column.
+/// host screen's bottom safe area, which already clears the tab bar. A sidebar toast stays inside
+/// the sidebar column, above its bottom search.
 @MainActor
 final class ToastView: UIVisualEffectView {
   private static weak var current: ToastView?
@@ -13,8 +13,8 @@ final class ToastView: UIVisualEffectView {
   private let onDismiss: any Callback<(), Void>
 
   static func show(
-    in host: UIView, message: String, actionTitle: String, onAction: any Callback<(), Void>,
-    onDismiss: any Callback<(), Void>
+    in host: UIView, clearingBottomSearch: Bool, message: String, actionTitle: String,
+    onAction: any Callback<(), Void>, onDismiss: any Callback<(), Void>
   ) {
     current?.removeFromSuperview()
     let toast = ToastView(
@@ -37,7 +37,7 @@ final class ToastView: UIVisualEffectView {
     // iOS 26's glass toolbar (the Duo sidebar's search) floats over the safe area instead of
     // shrinking it; apps/mobile sits the notice 8 pt above that toolbar. The toolbar can live
     // outside the host's hierarchy, so measure it rather than constrain to it.
-    if let toolbarTop = bottomToolbarTop(in: host) {
+    if clearingBottomSearch, let toolbarTop = bottomToolbarTop(in: host) {
       constraints.append(
         toast.bottomAnchor.constraint(
           lessThanOrEqualTo: host.topAnchor, constant: toolbarTop - 8))
@@ -77,11 +77,9 @@ final class ToastView: UIVisualEffectView {
     return top
   }
 
-  /// The visible sidebar screen when the window shows a split view's sidebar, like apps/mobile's
-  /// notice over its thread list; otherwise the top screen.
-  static func host(over top: UIViewController) -> UIView? {
-    guard top.presentingViewController == nil else { return top.view }
-    return sidebarScreenView(in: top) ?? top.view
+  /// The visible sidebar screen when the window shows a split view's sidebar and no sheet.
+  static func sidebarScreenView(over top: UIViewController) -> UIView? {
+    top.presentingViewController == nil ? sidebarScreenView(in: top) : nil
   }
 
   private static func sidebarScreenView(in controller: UIViewController) -> UIView? {
