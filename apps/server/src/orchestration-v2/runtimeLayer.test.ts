@@ -2336,47 +2336,46 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     return { requestId, nodeId, itemId };
   });
 
-  it.effect.each([
-    { createdBy: "agent", creationSource: "mcp" },
-    undefined,
-  ] as const)("answers an async question with its actual responder: %o", (responseProvenance) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make("runtime-async-question");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("runtime-async-question-create"),
-        createdBy: "user",
-        creationSource: "web",
-        threadId,
-        projectId: ProjectId.make("runtime-async-question-project"),
-        title: "Async question",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
-      });
-      const { requestId, nodeId, itemId } = yield* seedPendingQuestion(threadId, null, {
-        type: "message",
-      });
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const now = yield* DateTime.now;
-      const beforeSnooze = yield* orchestrator.getThreadProjection(threadId);
-      const snooze = {
-        type: "thread.snooze" as const,
-        commandId: CommandId.make("runtime-async-question-snooze"),
-        threadId,
-        snoozedUntil: "2099-07-25T09:00:00.000Z",
-      };
-      yield* orchestrator.dispatch(snooze);
-      const snoozed = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNotNull(snoozed.thread.snoozedUntil);
-      assert.deepEqual(snoozed.runtimeRequests, beforeSnooze.runtimeRequests);
-      assert.deepEqual(snoozed.turnItems, beforeSnooze.turnItems);
-      assert.deepEqual(snoozed.nodes, beforeSnooze.nodes);
-      assert.deepEqual(snoozed.runs, beforeSnooze.runs);
+  it.effect.each([{ createdBy: "agent", creationSource: "mcp" }, undefined] as const)(
+    "answers an async question with its actual responder: %o",
+    (responseProvenance) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("runtime-async-question");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("runtime-async-question-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("runtime-async-question-project"),
+          title: "Async question",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const { requestId, nodeId, itemId } = yield* seedPendingQuestion(threadId, null, {
+          type: "message",
+        });
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        const beforeSnooze = yield* orchestrator.getThreadProjection(threadId);
+        const snooze = {
+          type: "thread.snooze" as const,
+          commandId: CommandId.make("runtime-async-question-snooze"),
+          threadId,
+          snoozedUntil: "2099-07-25T09:00:00.000Z",
+        };
+        yield* orchestrator.dispatch(snooze);
+        const snoozed = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNotNull(snoozed.thread.snoozedUntil);
+        assert.deepEqual(snoozed.runtimeRequests, beforeSnooze.runtimeRequests);
+        assert.deepEqual(snoozed.turnItems, beforeSnooze.turnItems);
+        assert.deepEqual(snoozed.nodes, beforeSnooze.nodes);
+        assert.deepEqual(snoozed.runs, beforeSnooze.runs);
 
         // A question arriving after an earlier snooze must be acknowledged even
         // when the user picks the same wake time again.
