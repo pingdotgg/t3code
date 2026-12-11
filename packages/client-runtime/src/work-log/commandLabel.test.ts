@@ -181,6 +181,16 @@ describe("commandDisplayText with shell option terminators", () => {
   });
 });
 
+describe("ANSI-C byte escapes", () => {
+  it.each([
+    ["bash -c $'caf\\xc3\\xa9 --version'", "café", "café --version"],
+    ["bash -c $'caf\\303\\251 --version'", "café", "café --version"],
+    ["bash -c $'echo \\xef\\xbb\\xbfhi'", "echo", "echo \uFEFFhi"],
+  ])("decodes %j as UTF-8", (input, program, display) => {
+    expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
+  });
+});
+
 describe("fish command payloads", () => {
   it.each<[input: string, program: string | null, display?: string]>([
     ["fish -c'git status'", "git", "git status"],
