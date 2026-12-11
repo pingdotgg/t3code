@@ -53,6 +53,16 @@ function availableMethods(clerk: object): SignInMethod[] {
   return methods;
 }
 
+/**
+ * What a loading page shows as disabled rows. Every available method is in this list, so rows
+ * can only go away when Clerk loads and Skip never moves down onto a sign-in row.
+ */
+function likelyMethods(): SignInMethod[] {
+  return passkeys.isSupported()
+    ? ["github", "google", "email", "passkey"]
+    : ["github", "google", "email"];
+}
+
 function isCancelled(error: unknown) {
   return (
     typeof error === "object" &&
@@ -106,7 +116,7 @@ function SignedOutGate({
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   // A failed Clerk load leaves nothing to sign in with; local setup goes on.
   if (clerk.status === "error" || (isLoaded && isSignedIn)) return children;
-  // Undefined while Clerk loads, so no method shows before it is known to work.
+  // Undefined while Clerk loads, so no method is clickable before it is known to work.
   const methods = isLoaded ? availableMethods(clerk) : undefined;
   if (methods?.length === 0) return children;
   return <SignInPage methods={methods} onSkip={onSkip} />;
@@ -121,7 +131,8 @@ function SignInPage({
 }) {
   const clerk = useClerk();
   const gt = useGT();
-  // Only the latest attempt may report a failure. Skip retires all of them.
+  // Skip and each new attempt retire older attempts, so those show no error or fallback modal.
+  // This cannot cancel an OAuth grant that the browser already finished.
   const attemptRef = useRef(0);
 
   // Electron routes through the hash, so this keeps the Welcome page.
@@ -228,7 +239,7 @@ function SignInPage({
               className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-4 [@media(max-height:30rem)]:gap-1.5"
               aria-busy={methods === undefined}
             >
-              {methods?.map((method) => {
+              {(methods ?? likelyMethods()).map((method) => {
                 const { label, icon: Icon } = buttons[method];
                 return (
                   <Button
@@ -236,6 +247,7 @@ function SignInPage({
                     variant="outline"
                     size="lg"
                     className="w-full justify-start sm:h-10 [@media(max-height:30rem)]:h-9"
+                    disabled={methods === undefined}
                     onClick={() => signInWith(method)}
                   >
                     <Icon aria-hidden className="mr-1" />
