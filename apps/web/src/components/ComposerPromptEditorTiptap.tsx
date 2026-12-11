@@ -983,7 +983,9 @@ const ComposerTypedSkillChipsExtension = Extension.create<{
                 !isHistoryTransaction(transaction) &&
                 // The flush that commits a composition runs after `composing` clears.
                 transaction.getMeta("composition") == null &&
-                transaction.getMeta("addToHistory") !== false,
+                transaction.getMeta("addToHistory") !== false &&
+                // A controlled rewrite is not reported back, so converting it would desync the draft.
+                !transaction.getMeta("preventUpdate"),
             )
           ) {
             return null;
@@ -1501,7 +1503,8 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0
+      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0 &&
+      slashSkillMatches(pastedText, (name) => skillLabelFor(name) !== null).length === 0
     ) {
       view.dispatch(
         markAsClipboardEdit(
@@ -1512,14 +1515,24 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    const { $from } = view.state.selection;
+    const lineBefore = onNewLine
+      ? ""
+      : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
+    // Text continuing a file path query stays literal, so it gets no chip padding either.
+    const literalLength = literalText
+      ? 0
+      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+    const tokens = (literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`)).filter(
+      (token) => token.start >= literalLength,
+    );
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
-    const slashSkills = literalText
-      ? []
-      : slashSkillMatches(text, (name) => skillLabelFor(name) !== null);
+    const slashSkills = (
+      literalText ? [] : slashSkillMatches(text, (name) => skillLabelFor(name) !== null)
+    ).filter((match) => match.start >= literalLength);
     const lastToken = tokens.at(-1);
     if (
       (isChip(lastToken) && lastToken?.end === text.length) ||
@@ -1535,13 +1548,6 @@ function ComposerPromptEditorTiptapInner(
       const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
       if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
     }
-    const { $from } = view.state.selection;
-    const lineBefore = onNewLine
-      ? ""
-      : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
-    const literalLength = literalText
-      ? 0
-      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;

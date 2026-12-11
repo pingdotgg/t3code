@@ -1025,8 +1025,12 @@ export function buildTiptapContent(
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
         if (index > 0) {
-          const atom = atoms[atomIndex++]!;
-          inline.push({ ...atom, marks: textJsonForSpan("", span.marks).marks });
+          const atom = atoms[atomIndex]!;
+          const source = atomSources[atomIndex++]!;
+          // A `/name` inside a code span is code, not a skill.
+          if (source.startsWith("/") && span.marks.includes("code")) {
+            inline.push(textJsonForSpan(source, span.marks));
+          } else inline.push({ ...atom, marks: textJsonForSpan("", span.marks).marks });
         }
         if (piece) inline.push(textJsonForSpan(piece, span.marks));
       });
@@ -1950,14 +1954,17 @@ export function typedSkillChipReplacements(
   const chips = { skill: skillLabelFor, model: NO_MODELS };
   const slash = slashSkillMatches(map.value, (name) => skillLabelFor(name) !== null).flatMap(
     ({ start, end, name }) => {
-      const from = end < map.value.length ? textPosAt(map, start, end) : null;
+      // A trailing `:` may still grow into a namespaced name, as the `$name` rule allows.
+      const rest = map.value.slice(end);
+      const from = rest !== "" && rest !== ":" ? textPosAt(map, start, end) : null;
       const atom = atomJsonForSegment({ type: "skill", name, source: `/${name}` }, chips);
-      if (from === null || !atom) return [];
-      const node = doc.type.schema.nodes[atom.type]!.create(
-        atom.attrs,
-        null,
-        doc.nodeAt(from)?.marks,
+      const marks = from === null ? [] : doc.nodeAt(from)!.marks;
+      // A `/name` in code is code, and shown Markdown source may be code once the caret leaves it.
+      const literal = marks.some(
+        ({ type }) => type.name === "code" || type.name === MARKDOWN_SOURCE_MARK,
       );
+      if (from === null || !atom || literal) return [];
+      const node = doc.type.schema.nodes[atom.type]!.create(atom.attrs, null, marks);
       return [{ from, to: from + end - start, node }];
     },
   );
