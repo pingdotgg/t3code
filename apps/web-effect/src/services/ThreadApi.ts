@@ -102,6 +102,8 @@ import {
   deriveSubagentsSummary,
   descendantSubagentShells,
   type FamilyRead,
+  hiddenThreadIds,
+  hiddenThreadTags,
   sameSubagentsSummary,
   type SubagentPane,
   type SubagentsPanelData,
@@ -118,6 +120,7 @@ import type {
 import { nextId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import * as Environments from "./Environments.ts";
 import { lazyCachedProjectFavicon } from "./ProjectFavicons.ts";
+import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
 export type ThreadApiCall =
@@ -711,6 +714,7 @@ const make = Effect.gen(function* () {
   const statuses = yield* VcsStatuses.VcsStatuses;
   const faviconUrls = yield* ProjectFaviconUrls.ProjectFaviconUrls;
   const minter = yield* AssetUrlMinter.AssetUrlMinter;
+  const serverConfig = yield* ServerConfig.ServerConfig;
   const environmentId = yield* Effect.cached(rpc.environmentId);
   const refOf = (threadId: ThreadId) =>
     Effect.map(environmentId, (environment) => ({ environmentId: environment, threadId }));
@@ -1160,6 +1164,21 @@ const make = Effect.gen(function* () {
         )
       : Stream.succeed({ read: "settled" as const, threads: [], sequence: 0 });
 
+  // apps/web's hiddenThreadTagsAtom: an equal list is no change, so streaming ticks redo nothing.
+  // Until the config arrives nothing is hidden, so the panel never waits on it.
+  const hiddenTags = Stream.concat(
+    Stream.succeed(null),
+    serverConfig.config.pipe(
+      ServerConfig.selectConfig(["settings"], (config) => hiddenThreadTags(config.settings)),
+    ),
+  ).pipe(
+    Stream.changesWith(
+      (a, b) =>
+        a === b ||
+        (a !== null && b !== null && a.length === b.length && a.every((tag, i) => tag === b[i])),
+    ),
+  );
+
   const subagentsPanel = (input: {
     readonly threadId: ThreadId;
     readonly family: boolean;
@@ -1173,8 +1192,9 @@ const make = Effect.gen(function* () {
               shells.changes(ref.environmentId),
               familyRows(ref.environmentId, input.threadId, input.family),
               remoteShellsOf(projection),
+              hiddenTags,
             ).pipe(
-              Stream.map(([state, family, remote]) => {
+              Stream.map(([state, family, remote, tags]) => {
                 const list = Option.match(state.snapshot, {
                   onNone: () => [],
                   onSome: (snapshot) => snapshot.threads,
@@ -1196,6 +1216,7 @@ const make = Effect.gen(function* () {
                   descendants: descendantSubagentShells(merged, input.threadId),
                   reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
                   read: family.read,
+                  hidden: hiddenThreadIds(ref.environmentId, merged, tags),
                   m: input.m,
                 });
               }),

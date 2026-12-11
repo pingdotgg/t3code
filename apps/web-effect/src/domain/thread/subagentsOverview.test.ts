@@ -1,4 +1,4 @@
-import { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -8,6 +8,8 @@ import {
   deriveSubagentsPanel,
   deriveSubagentsSummary,
   descendantSubagentShells,
+  hiddenThreadIds,
+  hiddenThreadTags,
 } from "./subagentsOverview.ts";
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
@@ -106,5 +108,28 @@ describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
       ],
     );
     assert.strictEqual(panel.totalCount, 2);
+  });
+
+  it("leaves out subagents the tag filter hides with their parent, as apps/web isThreadHidden", () => {
+    const tagged = [shell("parent", { tags: ["private"] }), child, grandchild];
+    const environmentId = EnvironmentId.make("env-1");
+    const panel = (tags: ReadonlyArray<string> | null) =>
+      deriveSubagentsPanel({
+        projection,
+        shell: parent,
+        descendants: descendantSubagentShells(tagged, ThreadId.make("parent")),
+        reopenedRemoteTaskIds: new Set(),
+        read: "settled",
+        hidden: hiddenThreadIds(environmentId, tagged, tags),
+        m: mFallback,
+      });
+    assert.strictEqual(
+      hiddenThreadTags({ hideTaggedThreads: true, hiddenThreadTags: [" private", " "] })?.join(),
+      "private",
+    );
+    assert.isNull(hiddenThreadTags({ hideTaggedThreads: false, hiddenThreadTags: ["private"] }));
+    assert.strictEqual(panel(null).rows.length, 2);
+    assert.strictEqual(panel(["private"]).rows.length, 0);
+    assert.strictEqual(panel(["work"]).rows.length, 2);
   });
 });

@@ -22,6 +22,8 @@ import {
   type OverviewSubagentStopTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { hiddenThreadKeys } from "@t3tools/client-runtime/state/thread-tag-filter";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import {
   EnvironmentId,
@@ -519,6 +521,37 @@ function panelRow(
   };
 }
 
+/**
+ * client-runtime's hiddenThreadTagsAtom: the tags the server's settings hide, or null while the
+ * filter is off. Entries are trimmed, so a hand-edited " private" still matches.
+ */
+export function hiddenThreadTags(settings: {
+  readonly hideTaggedThreads: boolean;
+  readonly hiddenThreadTags: ReadonlyArray<string>;
+}): ReadonlyArray<string> | null {
+  if (!settings.hideTaggedThreads) return null;
+  const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
+  return tags.length > 0 ? tags : null;
+}
+
+/**
+ * apps/web useHiddenThreadKeys for one environment: the threads its tag filter hides, a subagent
+ * or side chat following its parent. Null while the filter is off, so nothing is computed then.
+ */
+export function hiddenThreadIds(
+  environmentId: EnvironmentId,
+  threads: ReadonlyArray<Shell>,
+  hiddenTags: ReadonlyArray<string> | null,
+): ReadonlySet<string> | null {
+  if (hiddenTags === null) return null;
+  const keys = hiddenThreadKeys([{ environmentId, threads, hiddenTags }]);
+  return new Set(
+    threads
+      .filter((thread) => keys.has(threadKey({ environmentId, threadId: thread.id })))
+      .map((thread) => thread.id),
+  );
+}
+
 /** apps/web ThreadSubagentsPanel's rows, from the projection and the family's shells. */
 export function deriveSubagentsPanel(input: {
   readonly projection: Parent;
@@ -526,13 +559,17 @@ export function deriveSubagentsPanel(input: {
   readonly descendants: ReadonlyArray<Shell>;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId>;
   readonly read: FamilyRead;
+  /** Threads the tag filter hides (`hiddenThreadIds`); their rows are left out. */
+  readonly hidden?: ReadonlySet<string> | null;
   readonly m: M;
 }): SubagentsPanelData {
+  const hidden = input.hidden ?? null;
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: input.projection.thread.id,
     projection: input.projection,
     shells: input.descendants,
     reopenedRemoteTaskIds: input.reopenedRemoteTaskIds,
+    isThreadHidden: hidden === null ? undefined : (threadId) => hidden.has(threadId),
     resolve: input.m,
   });
   const parent = input.projection.thread;
