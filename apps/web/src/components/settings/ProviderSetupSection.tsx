@@ -88,8 +88,8 @@ function InstallProgress({
       : null;
   return (
     <div className="my-2 grid gap-2 rounded-lg border border-border/50 p-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <span role="status" className="flex min-w-0 items-center gap-2 text-foreground">
+      <div role="status" aria-atomic="false" className="flex items-baseline justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2 text-foreground">
           <Spinner size="xs" tone="muted" />
           <span className="truncate">{phaseTitle}</span>
         </span>
@@ -218,10 +218,11 @@ function ProviderSetupActions({
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
+  const runtimeVersion = provider.installed ? provider.version : null;
+  const versionLabel = getProviderVersionLabel(runtimeVersion || installation?.installedVersion);
   // A compatible agy on PATH takes precedence over the managed runtime.
-  const versionLabel = getProviderVersionLabel(
-    provider.installed && provider.version ? provider.version : installation?.installedVersion,
-  );
+  const managedFallback =
+    !runtimeVersion && (installation?.source === "managed" || provider.driver === "antigravity");
   const withEnvironment = (detail: string) =>
     enabled ? `${environmentLabel} · ${detail}` : detail;
   const runtimeDescription = installActive
@@ -229,9 +230,11 @@ function ProviderSetupActions({
     : installed
       ? usesCustomBinary
         ? withEnvironment(gt`Uses the custom binary path below. Installation keeps that path.`)
-        : versionLabel
-          ? gt`Installed on ${{ environment: environmentLabel }} (${{ version: versionLabel }}).`
-          : gt`Installed on ${{ environment: environmentLabel }}.`
+        : !versionLabel
+          ? gt`Installed on ${{ environment: environmentLabel }}.`
+          : managedFallback
+            ? withEnvironment(`${versionLabel} · ${gt`Managed by T3 Code.`}`)
+            : gt`Installed on ${{ environment: environmentLabel }} (${{ version: versionLabel }}).`
       : usesCustomBinary
         ? enabled
           ? withEnvironment(gt`The configured ${{ name }} binary is unavailable.`)
