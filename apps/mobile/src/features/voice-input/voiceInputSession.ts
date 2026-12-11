@@ -18,6 +18,8 @@ const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE
 export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label?: string;
+  /** Brings the draft being dictated into back on screen. */
+  readonly open?: () => void;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
 };
@@ -116,6 +118,10 @@ export class VoiceInputSession {
 
   get label(): string | null {
     return this.target?.label ?? null;
+  }
+
+  openDraft(): void {
+    this.target?.open?.();
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {

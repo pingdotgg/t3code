@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
-import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
+import { resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
 
 /**
@@ -16,7 +16,7 @@ export function GlobalVoiceInputControl() {
   const voice = useGlobalVoiceInput();
   const m = useMessages();
   const shownRef = useRef(false);
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m);
+  const presentation = resolveVoiceComposerPresentation(voice.state, 0, m);
   const visible =
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
@@ -25,7 +25,6 @@ export function GlobalVoiceInputControl() {
   const openSettings = phase === "error" && voice.state.errorAction === "settings";
   const label = voice.label ?? m(msg({ context: "noun, the draft being dictated into" })`Draft`);
   const statusLabel = presentation.statusLabel ?? "";
-  const elapsedText = formatVoiceElapsed(voice.elapsedSeconds);
   const retryable = phase === "error" && (openSettings || voice.isAvailable);
 
   useEffect(() => {
@@ -41,7 +40,8 @@ export function GlobalVoiceInputControl() {
       phase,
       label,
       statusLabel,
-      elapsedText,
+      // The recording pill shows no timer; an empty text also spares a native update every second.
+      elapsedText: "",
       retryable,
       onCancel: () => voice.cancel(),
       onStop: () => voice.stop(),
@@ -54,7 +54,7 @@ export function GlobalVoiceInputControl() {
         voice.retry();
       },
     });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, voice]);
+  }, [visible, phase, label, statusLabel, retryable, openSettings, voice]);
 
   useEffect(
     () => () => {

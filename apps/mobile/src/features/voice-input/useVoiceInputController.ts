@@ -1,4 +1,10 @@
-import { useFocusEffect } from "@react-navigation/native";
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type NavigationProp,
+  type ParamListBase,
+} from "@react-navigation/native";
 import { useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
@@ -23,6 +29,8 @@ export function useVoiceInputController(input: {
 }) {
   const global = useGlobalVoiceInput();
   const { session } = global;
+  const navigation = useNavigation<NavigationProp<ParamListBase>>();
+  const route = useRoute();
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
@@ -60,8 +68,10 @@ export function useVoiceInputController(input: {
         captured.selection,
       ),
       label: captured.label,
+      // Pops back to this screen when it is still in the stack, else opens it again.
+      open: () => navigation.navigate(route.name, route.params, { pop: true }),
     });
-  }, [session]);
+  }, [navigation, route.name, route.params, session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   return {
