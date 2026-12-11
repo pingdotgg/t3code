@@ -48,6 +48,7 @@ export interface SidebarDerived {
     readonly snippet: string;
     readonly source: "user" | "assistant" | undefined;
     readonly messageId?: string | undefined;
+    readonly quality?: number | undefined;
   }>;
   /** Rows in on-screen order, for keyboard traversal, jumps and settle-and-advance. */
   readonly visibleThreads: ReadonlyArray<ScopedThreadRef>;
@@ -323,7 +324,13 @@ export function deriveSidebar(
         if (!match || !thread || listed.has(key)) return [];
         listed.add(key);
         return [
-          { thread, snippet: match.snippet, source: match.source, messageId: match.messageId },
+          {
+            thread,
+            snippet: match.snippet,
+            source: match.source,
+            messageId: match.messageId,
+            quality: match.quality,
+          },
         ];
       })
     : [];
