@@ -3900,6 +3900,9 @@ const listboxLabelOf = (kind: string | undefined) =>
         : msg("Commands");
 
 // The composer's subscriptions run on every update; these streams take nothing from it.
+const otherTabStashMessages = ComposerApi.otherTabStash.pipe(
+  Stream.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })),
+);
 /**
  * apps/web reads the device's voice choice, and its environment's connection, capabilities and
  * scopes, reactively: the mics follow each change. The readiness is shared, so a kept-alive
@@ -9780,6 +9783,7 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
       ),
+      Subscription.make("other-tab-stash", otherTabStashMessages),
       // apps/web's SnapShotCoordinator: desktop window captures land in the active main draft.
       onScreen && props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
       props.threadId !== undefined &&

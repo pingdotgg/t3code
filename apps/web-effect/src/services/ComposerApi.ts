@@ -570,6 +570,40 @@ const previousWorktreeOf = (
 const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
 
 const stashStore = storedJson(PROMPT_STASH_STORAGE_KEY, Schema.Array(StashEntry));
+const decodeStash = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(StashEntry)));
+
+/**
+ * apps/web promptStashStore's storage listener: the stash as another tab leaves it. Cleared site
+ * data empties it; storage this tab can't read or decode leaves it as it is.
+ */
+export const otherTabStash: Stream.Stream<ReadonlyArray<StashEntry>> = Stream.callback((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (typeof window === "undefined") return null;
+      const listener = (event: StorageEvent) => {
+        if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
+        let raw: string | null;
+        try {
+          raw = window.localStorage.getItem(PROMPT_STASH_STORAGE_KEY);
+        } catch {
+          return;
+        }
+        if (raw === null) {
+          Queue.offerUnsafe(queue, []);
+          return;
+        }
+        const entries = decodeStash(raw);
+        if (Option.isSome(entries)) Queue.offerUnsafe(queue, entries.value);
+      };
+      window.addEventListener("storage", listener);
+      return listener;
+    }),
+    (listener) =>
+      Effect.sync(() => {
+        if (listener !== null) window.removeEventListener("storage", listener);
+      }),
+  ).pipe(Effect.asVoid),
+);
 // One codec for every draft key, so each read and write reuses its compiled parser.
 const DraftJson = Schema.fromJsonString(StoredDraft);
 const draftStore = (key: string) => storedString(draftStorageKey(key), DraftJson);

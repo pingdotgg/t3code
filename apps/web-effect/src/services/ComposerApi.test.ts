@@ -542,6 +542,49 @@ it.effect("the stash lists apps/web's stashed prompts after this app's own, once
   }),
 );
 
+it.effect(
+  "the stash follows another tab, emptying when site data is cleared but kept when storage can't be read, as apps/web (#51947)",
+  () =>
+    Effect.gen(function* () {
+      const key = "t3code.effect.prompt-stash.v1";
+      const entry = {
+        id: "other-1",
+        createdAt: "2026-12-02T00:00:00.000Z",
+        text: "x",
+        attachments: [],
+      };
+      const { storage, values } = memoryStorage({ [key]: JSON.stringify([entry]) });
+      const target = new EventTarget();
+      let readable = true;
+      const guarded: Storage = {
+        ...storage,
+        getItem: (name) => {
+          if (!readable) throw new DOMException("denied", "SecurityError");
+          return storage.getItem(name);
+        },
+      };
+      vi.stubGlobal("window", Object.assign(target, { localStorage: guarded }));
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const storageEvent = (name: string | null) =>
+        Effect.sync(() => target.dispatchEvent(Object.assign(new Event("storage"), { key: name })));
+      const seen: Array<ReadonlyArray<string>> = [];
+      yield* ComposerApi.otherTabStash.pipe(
+        Stream.runForEach((entries) => Effect.sync(() => seen.push(entries.map((e) => e.id)))),
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      yield* storageEvent(key);
+      readable = false;
+      yield* storageEvent(key);
+      readable = true;
+      yield* storageEvent("unrelated");
+      values.delete(key);
+      yield* storageEvent(null);
+      yield* Effect.yieldNow;
+      assert.deepStrictEqual(seen, [["other-1"], []]);
+    }),
+);
+
 it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap elsewhere, as apps/web", () => {
   const at = (httpBaseUrl: string) => ({
     target: new PrimaryConnectionTarget({
