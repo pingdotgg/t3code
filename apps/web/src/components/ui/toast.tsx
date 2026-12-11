@@ -35,6 +35,7 @@ import {
 } from "./toast.logic";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
+import { PortalContainerContext } from "./portal-container";
 import { SharedTooltipTrigger } from "./shared-tooltip";
 
 export type ThreadToastData = {
@@ -591,6 +592,17 @@ function ToastProvider({ children, position = "top-right", ...props }: ToastProv
   );
 }
 
+function ToastWindowPortal({
+  container,
+  ...props
+}: Omit<Toast.Portal.Props, "container"> & { container: HTMLElement | undefined }) {
+  return (
+    <PortalContainerContext value={container}>
+      <Toast.Portal container={container} {...props} />
+    </PortalContainerContext>
+  );
+}
+
 function Toasts({ position }: { position: ToastPosition }) {
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   // Toasts show in the window the user is working in, for the thread that window shows.
@@ -615,7 +627,7 @@ function Toasts({ position }: { position: ToastPosition }) {
   }, [toasts]);
 
   return (
-    <Toast.Portal data-slot="toast-portal" container={workingPopout?.popups}>
+    <ToastWindowPortal data-slot="toast-portal" container={workingPopout?.popups}>
       <Toast.Viewport
         aria-label={gt({ context: "screen reader name of the toast area" })`Notifications`}
         className={cn(
@@ -742,7 +754,7 @@ function Toasts({ position }: { position: ToastPosition }) {
           );
         })}
       </Toast.Viewport>
-    </Toast.Portal>
+    </ToastWindowPortal>
   );
 }
 
@@ -763,7 +775,7 @@ function AnchoredToasts() {
   const gt = useGT();
 
   return (
-    <Toast.Portal data-slot="toast-portal-anchored" container={workingPopout?.popups}>
+    <ToastWindowPortal data-slot="toast-portal-anchored" container={workingPopout?.popups}>
       <Toast.Viewport
         aria-label={undefined}
         className="outline-none"
@@ -778,7 +790,10 @@ function AnchoredToasts() {
             const bodyDescriptor = deriveToastBodyDescriptor(toast);
             const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
 
-            if (!positionerProps?.anchor) {
+            if (
+              positionerProps?.anchor?.ownerDocument !==
+              (workingPopout?.window.document ?? document)
+            ) {
               return null;
             }
 
@@ -849,7 +864,7 @@ function AnchoredToasts() {
             );
           })}
       </Toast.Viewport>
-    </Toast.Portal>
+    </ToastWindowPortal>
   );
 }
 

@@ -16,7 +16,7 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { threadPopoutWindow } from "~/threadPopoutStore";
-import { registerThreadOverlay } from "../chat/threadOverlayRetention";
+import { registerChatOverlay } from "../chat/threadOverlayRetention";
 import { Atom } from "effect/reactivity";
 import { Button } from "../ui/button";
 import {
@@ -36,7 +36,7 @@ const linkPullRequestDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).
   Atom.withLabel("pull-requests:link-dialog-thread"),
 );
 
-registerThreadOverlay((shown) => {
+registerChatOverlay((shown) => {
   const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
   if (current !== null && !shown(scopedThreadKey(current))) {
     appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);

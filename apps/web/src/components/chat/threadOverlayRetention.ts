@@ -8,10 +8,23 @@ import { isThreadPoppedOut } from "../../threadPopoutStore";
  * listener can drop them without importing the overlays themselves. A retainer
  * drops its overlay when `shown` says no window shows the overlay's thread.
  */
-const retainers: Array<(shown: (threadKey: string) => boolean) => void> = [];
+type Retainer = (shown: (threadKey: string) => boolean) => void;
+const retainers: Retainer[] = [];
+const chatRetainers: Retainer[] = [];
 
-export function registerThreadOverlay(retain: (shown: (threadKey: string) => boolean) => void) {
+export function registerThreadOverlay(retain: Retainer) {
   retainers.push(retain);
+}
+
+/** Overlays hosted by ChatView close with it even if the main route still names the thread.
+ * Root dialogs have their own window and cancel through DialogWindow. */
+export function registerChatOverlay(retain: Retainer) {
+  registerThreadOverlay(retain);
+  chatRetainers.push(retain);
+}
+
+export function dismissChatOverlays(threadKey: string) {
+  for (const retain of chatRetainers) retain((key) => key !== threadKey);
 }
 
 /**

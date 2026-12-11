@@ -52,12 +52,8 @@ export function GuestShareDialogHost() {
   if (threadRef === null) return null;
   const close = () => appAtomRegistry.set(guestShareDialogThreadAtom, null);
   return (
-    <DialogWindow onWindowClosed={close}>
-      <GuestShareDialog
-        key={`${threadRef.environmentId}:${threadRef.threadId}`}
-        threadRef={threadRef}
-        onClose={close}
-      />
+    <DialogWindow key={`${threadRef.environmentId}:${threadRef.threadId}`} onWindowClosed={close}>
+      <GuestShareDialog threadRef={threadRef} onClose={close} />
     </DialogWindow>
   );
 }

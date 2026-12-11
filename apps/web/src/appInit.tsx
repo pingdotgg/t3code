@@ -15,7 +15,10 @@ import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
-import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
+import {
+  dismissChatOverlays,
+  retainThreadOverlaysForThread,
+} from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
@@ -262,7 +265,11 @@ function startThreadOverlayRetention(router: AppRouter): void {
   };
   router.subscribe("onResolved", retain);
   useThreadPopoutStore.subscribe((next, previous) => {
-    if (next.popouts.length < previous.popouts.length) retain();
+    if (next.popouts.length >= previous.popouts.length) return;
+    for (const popout of previous.popouts) {
+      if (!next.popouts.includes(popout)) dismissChatOverlays(popout.key);
+    }
+    retain();
   });
 }
 

@@ -36,12 +36,8 @@ export function ThreadHandoffDialogHost() {
   if (threadRef === null) return null;
   const close = () => appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
   return (
-    <DialogWindow onWindowClosed={close}>
-      <ThreadHandoffDialog
-        key={`${threadRef.environmentId}:${threadRef.threadId}`}
-        threadRef={threadRef}
-        onClose={close}
-      />
+    <DialogWindow key={`${threadRef.environmentId}:${threadRef.threadId}`} onWindowClosed={close}>
+      <ThreadHandoffDialog threadRef={threadRef} onClose={close} />
     </DialogWindow>
   );
 }

@@ -106,10 +106,11 @@ The code runs in one window and the nodes live in another, so:
 - Every portal mounts in `usePortalContainer()`. The `components/ui` popups already do. A bare
   `createPortal(…, document.body)` opens in the main window.
 - Toasts and the thread dialog hosts in the root route are mounted once. Toasts draw in the
-  window the user last worked in. A dialog host wraps its dialog in `DialogWindow`, which keeps
+  window the user last worked in, provided any anchor is in that window. A dialog host wraps
+  its dialog in `DialogWindow`, which keeps
   it in the window it opened in and cancels it when that window closes.
 - `openThreadPopout` loads `ChatView` before it lists the window, and the host mounts it without
-  `Suspense`. React holds a tree that suspended back for up to 300 ms before it shows it, and
+  `Suspense`. React can delay committing a suspended tree, and
   Tiptap destroys an editor that is not committed right after its first render. A lazy chat
   crashed the composer on the first pop-out of each launch.
 - A desktop-hosted browser page is a webview in the main document, and Electron destroys a
