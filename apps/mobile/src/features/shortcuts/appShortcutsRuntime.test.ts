@@ -209,24 +209,27 @@ describe("installAppShortcuts", () => {
       return true;
     });
 
-    const disposeBeforeReady = installAppShortcuts(navigate);
+    const disposeOnReady = installAppShortcuts(navigate);
+    expect(quickActionsState.listeners).toHaveLength(0);
+    for (const callback of quickActionsState.readyQueue.splice(0)) callback();
     emitShortcut({
-      id: "thread:/threads/env/newer-before-ready",
-      title: "Newer before ready",
-      params: { href: "/threads/env/newer-before-ready" },
+      id: "thread:/threads/env/newer-on-ready",
+      title: "Newer on ready",
+      params: { href: "/threads/env/newer-on-ready" },
     });
     await flushReady();
     expect(quickActionsState.consumeLaunchIntent).toHaveBeenCalledTimes(1);
     expect(intentPending).toBe(false);
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-before-ready");
-    disposeBeforeReady();
+    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-on-ready");
+    disposeOnReady();
+    expect(quickActionsState.listeners).toHaveLength(0);
 
     const disposeReload = installAppShortcuts(navigate);
     await flushReady();
     expect(quickActionsState.consumeLaunchIntent).toHaveBeenCalledTimes(2);
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-before-ready");
+    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-on-ready");
     disposeReload();
 
     // Newer shortcut while consumeAndroidLaunchIntent is in flight supersedes both resolve and reject paths.

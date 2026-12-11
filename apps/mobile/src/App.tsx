@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
   createPathConfigForStaticNavigation,
@@ -142,6 +142,23 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+// React Navigation mounts the navigator in its first render only when this returns synchronously,
+// so an Android launch without a link must not wait on a promise.
+function getAppInitialURL(): string | null | Promise<string | null> {
+  if (Platform.OS !== "android") {
+    return Linking.getInitialURL().then((url) => url ?? launchWorkspaceURL());
+  }
+  const url = Linking.getLinkingURL();
+  if (!url || !shouldHandleAppLink(url, hasCloudPublicConfig())) return null;
+  return consumeInitialAppURL({
+    getInitialURL: async () => url,
+    clearInitialURL: () => Linking.clearInitialURL(),
+    consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+    cloudConfigured: hasCloudPublicConfig(),
+    isAndroid: true,
+  });
+}
+
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
@@ -152,14 +169,7 @@ const appLinking = {
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+  getInitialURL: getAppInitialURL,
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -225,9 +235,18 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+// Expo also caches a warm Android link as its "initial" URL, which getAppInitialURL reads after an
+// in-process reload; drop it once delivered so the reload does not reopen that link.
+function installAndroidWarmLinkClearing(): () => void {
+  if (Platform.OS !== "android") return () => {};
+  const subscription = Linking.addEventListener("url", () => Linking.clearInitialURL());
+  return () => subscription.remove();
+}
+
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
+  installAndroidWarmLinkClearing(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.threadShellAtom,
@@ -367,7 +386,7 @@ function AppContent() {
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
         <KeyboardProvider statusBarTranslucent>
-          <SafeAreaProvider>
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
