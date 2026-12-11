@@ -75,5 +75,10 @@ export function useVoiceInputController(input: {
     start,
     stop: global.stop,
     cancel: global.cancel,
+    sendPending:
+      global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey,
+    /** Finishes dictation and calls `send` once the transcript is in the draft. */
+    queueSend: (send: () => void) =>
+      input.ownerKey !== null && session.queueSend(input.ownerKey, send),
   };
 }
