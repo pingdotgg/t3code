@@ -56,15 +56,47 @@ function run() {
   }
 }`;
 
-export function settingsHelperBounds(settings: NonNullable<SettingsWindow>): Electron.Rectangle {
-  const sidebarWidth = 216;
-  const inset = 16;
-  const width = Math.min(560, settings.width - sidebarWidth - inset * 2);
+export function settingsHelperPlacement(
+  settings: NonNullable<SettingsWindow>,
+  area: Electron.Rectangle,
+) {
+  const gap = 8;
+  const right = area.x + area.width;
+  const bottom = area.y + area.height;
+  const leftSpace = settings.x - gap - area.x;
+  const rightSpace = right - (settings.x + settings.width + gap);
+  const sideSpace = Math.max(leftSpace, rightSpace);
+  const beside = sideSpace >= 280;
+  const width = Math.min(360, area.width, beside ? sideSpace : area.width);
+  const height = Math.min(140, area.height);
+  let x = settings.x + (settings.width - width) / 2;
+  let y = settings.y + (settings.height - height) / 2;
+  let arrow = "";
+  if (beside && rightSpace >= leftSpace) {
+    x = settings.x + settings.width + gap;
+    arrow = "←";
+  } else if (beside) {
+    x = settings.x - gap - width;
+    arrow = "→";
+  } else if (settings.y + settings.height + gap + height <= bottom) {
+    y = settings.y + settings.height + gap;
+    arrow = "↑";
+  } else if (settings.y - gap - height >= area.y) {
+    y = settings.y - gap - height;
+    arrow = "↓";
+  } else {
+    // Cover the lower sidebar first, keeping the permission list available for the drop.
+    x = settings.x;
+    y = settings.y + settings.height - height;
+  }
   return {
-    x: Math.round(settings.x + sidebarWidth + (settings.width - sidebarWidth - width) / 2),
-    y: Math.round(settings.y + settings.height - 140 - inset),
-    width: Math.round(width),
-    height: 140,
+    arrow,
+    bounds: {
+      x: Math.round(Math.max(area.x, Math.min(x, right - width))),
+      y: Math.round(Math.max(area.y, Math.min(y, bottom - height))),
+      width: Math.floor(width),
+      height,
+    },
   };
 }
 

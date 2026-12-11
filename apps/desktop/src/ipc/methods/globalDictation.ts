@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { shell } from "electron";
 import { MacPermissions } from "../../permissions/MacPermissions.ts";
-import { requestDictationPermission } from "./requestDictationPermission.ts";
+import { showDictationPermissionGuide } from "./showDictationPermissionGuide.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../../permissions/MacPermission.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -92,9 +92,9 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
         const pane = permission === "accessibility" ? permission : "input-monitoring";
         yield* Effect.tryPromise({
           try: () =>
-            requestDictationPermission(
+            showDictationPermissionGuide(
               permission,
-              async (args) => (await execFile(helper, args)).stdout,
+              async () => (await execFile(helper, ["--check-permissions"])).stdout,
               async (isGranted) => {
                 await shell.openExternal(MAC_PERMISSION_SETTINGS_URLS[pane]);
                 await runPromise(permissions.showHelper(pane, owner, isGranted));

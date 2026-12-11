@@ -1,10 +1,10 @@
-export async function requestDictationPermission(
+export async function showDictationPermissionGuide(
   permission: "accessibility" | "inputMonitoring",
-  runHelper: (args: string[]) => Promise<string>,
+  readPermissions: () => Promise<string>,
   openGuide: (isGranted: () => Promise<boolean>) => Promise<void>,
 ) {
   const isGranted = async () => {
-    const status = JSON.parse(await runHelper(["--check-permissions"]));
+    const status = JSON.parse(await readPermissions());
     if (
       status?.type !== "permissions" ||
       typeof status.accessibility !== "boolean" ||
@@ -14,10 +14,5 @@ export async function requestDictationPermission(
     }
     return status[permission] as boolean;
   };
-  await Promise.all([
-    runHelper(["--request-permission", permission]),
-    (async () => {
-      if (!(await isGranted())) await openGuide(isGranted);
-    })(),
-  ]);
+  if (!(await isGranted())) await openGuide(isGranted);
 }

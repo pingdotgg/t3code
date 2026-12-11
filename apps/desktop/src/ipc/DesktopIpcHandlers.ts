@@ -58,6 +58,7 @@ import {
   writeClipboardPng,
   restartAudioService,
   openSystemSettings,
+  getRunningAppBundleName,
   checkSystemPermission,
   pasteAsText,
   probeRemoteEditors,
@@ -181,6 +182,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);
+  yield* ipc.handle(getRunningAppBundleName);
   yield* ipc.handle(checkSystemPermission);
   yield* installGlobalDictation();
   yield* ipc.handle(appleSpeechAvailable);

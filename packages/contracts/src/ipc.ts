@@ -1132,6 +1132,7 @@ export type DesktopGlobalDictationEvent =
 
 export interface DesktopBridge {
   setGlobalDictationEnabled?: (enabled: boolean) => Promise<void>;
+  getRunningAppBundleName?: () => Promise<string | null>;
   openGlobalDictationPermission?: (permission: GlobalDictationPermission) => Promise<void>;
   finishGlobalDictation?: (id: string, text: string | null) => Promise<void>;
   onGlobalDictationEvent?: (listener: (event: DesktopGlobalDictationEvent) => void) => () => void;

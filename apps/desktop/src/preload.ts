@@ -290,6 +290,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
   setGlobalDictationEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.GLOBAL_DICTATION_ENABLE, enabled),
+  getRunningAppBundleName: () => ipcRenderer.invoke(IpcChannels.RUNNING_APP_BUNDLE_NAME),
   openGlobalDictationPermission: (permission) =>
     ipcRenderer.invoke(IpcChannels.GLOBAL_DICTATION_OPEN_PERMISSION, permission),
   finishGlobalDictation: (id, text) =>

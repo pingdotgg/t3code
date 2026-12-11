@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { T, useGT } from "gt-react";
 import {
   retryGlobalDictationPermissions,
@@ -9,6 +10,22 @@ import { toastManager } from "../ui/toast";
 export function GlobalDictationPermissionSetup() {
   const gt = useGT();
   const permissions = useGlobalDictationPermissions();
+  const [bundleName, setBundleName] = useState<string | null>(null);
+  const needsSetup = !!permissions && !(permissions.accessibility && permissions.inputMonitoring);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the native app bundle identity while the permission guide is visible
+  useEffect(() => {
+    if (!needsSetup) return;
+    let active = true;
+    void window.desktopBridge
+      ?.getRunningAppBundleName?.()
+      .then((name) => {
+        if (active) setBundleName(name);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [needsSetup]);
   if (!permissions || (permissions.accessibility && permissions.inputMonitoring)) return null;
 
   const openPane = (permission: "accessibility" | "inputMonitoring") => {
@@ -29,12 +46,21 @@ export function GlobalDictationPermissionSetup() {
       </p>
       <p className="text-sm text-muted-foreground">
         <T>
-          Open each missing permission below. In System Settings, turn on T3 Code. If it is missing,
-          drag the T3 Code icon from the guide into the list, or use the + button to add your
-          running copy from Applications. If macOS asks you to quit and reopen T3, follow its
-          prompt.
+          Open each missing permission and drag the app from the guide into the list in System
+          Settings. Turn it on, then choose Check again. If macOS asks you to quit and reopen the
+          app, follow its prompt.
         </T>
       </p>
+      {bundleName && <p className="text-sm">{gt`Running app: ${bundleName}`}</p>}
+      {!permissions.accessibility && (
+        <p className="text-sm text-muted-foreground">
+          <T>
+            If Accessibility already shows an enabled app with the same name, it may be a copy with
+            a different signature. Click the app in the guide to reveal this copy in Finder, drag it
+            into the Accessibility list, then turn it on and choose Check again.
+          </T>
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {!permissions.accessibility && (
           <Button size="sm" variant="outline" onClick={() => openPane("accessibility")}>

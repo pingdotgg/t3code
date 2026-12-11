@@ -85,13 +85,8 @@ private final class Helper {
         switch arguments {
         case [], ["--start"], ["--check-permissions"]:
             break
-        case ["--request-permission", "accessibility"]:
-            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
-        case ["--request-permission", "inputMonitoring"]:
-            _ = CGRequestListenEventAccess()
         default:
-            emit(["type": "error", "message": "Expected --start, --check-permissions or --request-permission accessibility|inputMonitoring."])
+            emit(["type": "error", "message": "Expected --start or --check-permissions."])
             exit(64)
         }
         let accessibility = AXIsProcessTrusted()

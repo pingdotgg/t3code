@@ -29,7 +29,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 ### Dictate in other Mac apps
 
-Choose your transcription destination in **Settings → Voice**, then open **Advanced** and enable **Dictate in other Mac apps**. Use the buttons below the switch to open each missing permission in **System Settings → Privacy & Security**. Enable T3 in the list. If it is missing, drag the app icon from the T3 guide into the list. Clicking the icon reveals your running copy in Finder. T3 checks the dictation helper’s access again when you return. You can also select **Check again**. If macOS asks you to quit and reopen T3, follow its prompt.
+Choose your transcription destination in **Settings → Voice**, then open **Advanced** and enable **Dictate in other Mac apps**. Use the buttons below the switch to open each missing permission in **System Settings → Privacy & Security**. Enable T3 in the list. If it is missing, drag the app icon from the T3 guide into the list. Clicking the icon reveals your running copy in Finder. If Accessibility already shows an enabled T3 entry, check that the grant belongs to the running copy. Official and locally built apps can share a bundle identifier but have different signatures. T3 checks the dictation helper’s access again when you return. You can also select **Check again**. If macOS asks you to quit and reopen T3, follow its prompt.
 
 Keep T3 open, click a text field in another app, hold **Right Option** and speak. Release it and keep the field focused while T3 transcribes. T3 inserts the result through macOS Accessibility. This works in fields that expose writable selected text, such as a TextEdit document. Password fields are excluded.
 
