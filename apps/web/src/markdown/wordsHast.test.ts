@@ -103,6 +103,19 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it.each([
+    [
+      "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
+      '<dl dir="ltr"><dt>T1</dt><dd>D1</dd><dt>T2</dt><dd>D2</dd></dl>',
+    ],
+    [
+      "<dl><dt>Outer<dd><dl><dt>Inner<dd>InnerDef</dl><dt>Next<dd>NextDef</dl>",
+      '<dl dir="ltr"><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>',
+    ],
+  ])("closes list items at the next item in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
