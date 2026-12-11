@@ -453,6 +453,11 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+const interruptRequestedRunId = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  events.find(
+    (event) => event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request",
+  )?.runId;
+
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand;
@@ -5096,18 +5101,80 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const automaticQueuedRuns = projection.runs.filter(
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
-      const runningRunExists = projection.runs.some((run) =>
+      let runningRunExists = projection.runs.some((run) =>
         ["preparing", "starting", "running", "waiting"].includes(run.status),
       );
       const queuedMessageExists = projection.runs.some(
         (run) => run.status === "queued" && !automaticQueuedRuns.includes(run),
       );
-      const pendingRequests = projection.runtimeRequests.filter(
+      let pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
-      const blockingRequestExists = pendingRequests.some(
-        (request) => request.kind !== "user_input" || request.responseCapability.type !== "message",
-      );
+      const blocksSettle = (request: (typeof pendingRequests)[number]) =>
+        request.kind !== "user_input" || request.responseCapability.type !== "message";
+      // Settling says the user is done with the thread. A question or approval still open ends
+      // with it, the way Stop ends it, instead of holding the thread open until it is answered.
+      // A settle guarded on the latest run is the agent's own and never interrupts a turn, and
+      // a queued message refuses settlement, so the turn is not stopped for a settle that fails.
+      if (
+        command.expectedLatestRunId === undefined &&
+        !queuedMessageExists &&
+        runningRunExists &&
+        pendingRequests.some(blocksSettle)
+      ) {
+        const stopEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+        const stopEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+        // The turn is live while it asks, so there is no unstarted provider turn whose effects
+        // Stop would cancel. Delegated tasks run in their own thread and survive settlement.
+        const stopped = yield* Effect.exit(
+          dispatchThreadStop(
+            {
+              type: "thread.stop",
+              commandId: command.commandId,
+              threadId: command.threadId,
+              reason: "Thread settled.",
+              stopDelegatedTasks: false,
+            },
+            stopEvents,
+            stopEffects,
+          ),
+        );
+        if (Exit.isSuccess(stopped)) {
+          const written = yield* Ref.get(stopEvents);
+          yield* Ref.update(events, (existing) => [...existing, ...written]);
+          const writtenEffects = yield* Ref.get(stopEffects);
+          yield* Ref.update(effects, (existing) => [...existing, ...writtenEffects]);
+          const endedRunIds = new Set(
+            written.flatMap((event) =>
+              event.type === "run.updated" && !isActiveRun(event.payload) ? [event.payload.id] : [],
+            ),
+          );
+          const closedRequestIds = new Set(
+            written.flatMap((event) =>
+              event.type === "runtime-request.updated" && event.payload.status !== "pending"
+                ? [event.payload.id]
+                : [],
+            ),
+          );
+          const stopping = projection.runs.some(
+            (run) => isActiveRun(run) && !endedRunIds.has(run.id),
+          );
+          // A live turn ends when its provider confirms the interrupt. This commits the Stop, and
+          // settleAfterStop settles the thread once the turn has ended.
+          if (stopping && interruptRequestedRunId(written) !== undefined) return;
+          if (!stopping) {
+            runningRunExists = false;
+            pendingRequests = pendingRequests.filter(
+              (request) => !closedRequestIds.has(request.id),
+            );
+          }
+        } else {
+          yield* Effect.logWarning("thread.settle could not stop the turn waiting on the user", {
+            threadId: command.threadId,
+            cause: stopped.cause,
+          });
+        }
+      }
       // Settling detaches the provider session, which ends the work running inside it. Hold for
       // the work auto-settle waits on. Delegated tasks run in their own thread and survive.
       const awaitedSessionWorkExists =
@@ -5123,15 +5190,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runs: projection.runs,
           }),
         );
-      const blocker = blockingRequestExists
-        ? "is waiting on an approval or question. Answer it before settling."
-        : runningRunExists
-          ? "is still running. Stop it before settling."
-          : queuedMessageExists
-            ? "has a queued message. Send it or remove it from the queue before settling."
-            : awaitedSessionWorkExists
-              ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
-              : null;
+      const blocker = runningRunExists
+        ? "is still running. Stop it before settling."
+        : queuedMessageExists
+          ? "has a queued message. Send it or remove it from the queue before settling."
+          : awaitedSessionWorkExists
+            ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+            : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -5140,7 +5205,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      const settledAt = yield* DateTime.now;
       for (const request of pendingRequests) {
+        // No turn is running, so a request only a live turn could take is closed as it stands.
+        if (blocksSettle(request)) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "runtime-request.updated",
+            threadId: command.threadId,
+            nodeId: request.nodeId,
+            occurredAt: settledAt,
+            payload: { ...request, status: "cancelled", resolvedAt: settledAt },
+          });
+          continue;
+        }
         yield* dispatchRuntimeRequestRespond(
           {
             type: "runtime-request.respond",
@@ -18628,8 +18708,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const settlesAfterStop = yield* FiberSet.make();
+  // A settle that stopped a live turn committed only the Stop; it settles once that turn ends.
+  // The stream replays from the commit, so a run that ended before it opened still counts.
+  const settleAfterStop = Effect.fn("Orchestrator.settleAfterStop")(function* (
+    command: Extract<DispatchCommand, { readonly type: "thread.settle" }>,
+    result: OrchestratorV2DispatchResult,
+  ) {
+    const committed = result.storedEvents.map((stored) => stored.event);
+    const stoppingRunId = interruptRequestedRunId(committed);
+    if (stoppingRunId === undefined || committed.some((event) => event.type === "thread.settled")) {
+      return;
+    }
+    yield* eventSink
+      .stream({
+        threadId: command.threadId,
+        afterSequence: result.sequence,
+        eventType: "run.updated",
+      })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === stoppingRunId &&
+            !isActiveRun(stored.event.payload),
+        ),
+        Stream.runHead,
+        Effect.andThen(
+          dispatchWithReceipt({
+            type: "thread.settle",
+            commandId: CommandId.make(`${command.commandId}:after-stop`),
+            threadId: command.threadId,
+            expectedLatestRunId: stoppingRunId,
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("thread.settle could not settle after stopping the turn", {
+            threadId: command.threadId,
+            cause,
+          }),
+        ),
+        FiberSet.run(settlesAfterStop),
+      );
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  // Annotated because settleAfterStop dispatches through it, which would make its type recursive.
+  const dispatchWithReceipt = Effect.fnUntraced(function* (
+    command: DispatchCommand,
+  ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -18708,6 +18835,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+    if (command.type === "thread.settle") {
+      const result = yield* dispatch;
+      if (result.replayed !== true) yield* settleAfterStop(command, result);
+      return result;
+    }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)

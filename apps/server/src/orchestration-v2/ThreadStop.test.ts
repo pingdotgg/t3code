@@ -2490,3 +2490,222 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
     }).pipe(Effect.provide(layerLive));
   }),
 );
+
+it.effect.each([false, true])(
+  "settling a live turn waiting on an approval (queued message: %s) stops it, then settles once it ends",
+  (queued) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("thread-settle-live-question");
+      const driver = adapter.driver;
+      const liveAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+        ...adapter,
+        openSession: (input) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const providerTurn = (
+              turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+              status: "running" | "interrupted",
+            ) => ({
+              id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: {
+                driver,
+                nativeId: `native:${turn.attemptId}`,
+                strength: "strong" as const,
+              },
+              ordinal: turn.providerTurnOrdinal,
+              status,
+              startedAt: now,
+              completedAt: status === "running" ? null : now,
+            });
+            let started: ProviderAdapter.ProviderAdapterV2TurnInput | undefined;
+            return {
+              instanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId: instanceId,
+                status: "ready",
+                cwd,
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+              events: Stream.fromQueue(events),
+              ensureThread: ({ threadId }) =>
+                Effect.succeed({
+                  id: ProviderThreadId.make(
+                    `provider-thread:${input.providerSessionId}:${threadId}`,
+                  ),
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId: input.providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+              startTurn: (turn) => {
+                started = turn;
+                return Queue.offer(events, {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: providerTurn(turn, "running"),
+                }).pipe(Effect.asVoid);
+              },
+              steerTurn: () => Effect.die("unused"),
+              // The provider confirms the interrupt later, as its own event.
+              interruptTurn: () =>
+                Queue.offerAll(events, [
+                  {
+                    type: "provider_turn.updated",
+                    driver,
+                    providerTurn: providerTurn(started!, "interrupted"),
+                  },
+                  {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId: started!.providerThread.id,
+                    providerTurnId: ProviderTurnId.make(`provider-turn:${started!.attemptId}`),
+                    runOrdinal: started!.runOrdinal,
+                    status: "interrupted",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  },
+                ]).pipe(Effect.asVoid),
+              respondToRuntimeRequest: () => Effect.die("unused"),
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      };
+      const layerLive = ThreadManagementService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerDatabase,
+            ProjectionStore.layer.pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provide(layerDatabase),
+            ),
+            EventStore.layer.pipe(Layer.provide(layerDatabase)),
+            EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "thread-settle-live-question" },
+              ProviderAdapterRegistry.layerFromAdapters([liveAdapter]),
+              { databaseLayer: layerDatabase, runEffectWorker: false },
+            ),
+          ),
+        ),
+        Layer.provideMerge(ServerSettings.layerTest()),
+        Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:settle-live-question");
+        const awaitEvent = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(matches),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        const runningTurn = yield* awaitEvent(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:settle-live-question"),
+          threadId,
+          projectId: ProjectId.make("project:thread-stop"),
+          title: "Settle live question",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* send(threadId, "work", "start_immediately");
+        yield* worker.drain();
+        yield* Fiber.join(runningTurn);
+        const started = yield* orchestrator.getThreadProjection(threadId);
+        const run = started.runs[0]!;
+        const now = yield* DateTime.now;
+        const requestId = RuntimeRequestId.make("request:settle-live-question");
+        yield* projections.apply({
+          id: EventId.make("event:settle-live-question:request"),
+          type: "runtime-request.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId: run.rootNodeId!,
+            providerTurnId: started.providerTurns[0]!.id,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            responseCapability: {
+              type: "live",
+              providerSessionId: started.providerThreads[0]!.providerSessionId!,
+            },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+        const settled = yield* awaitEvent((event) => event.type === "thread.settled");
+        const settle = orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("settle-live-question"),
+          threadId,
+        });
+
+        // Settlement would be refused once the turn ends, so the turn is left running.
+        if (queued) {
+          yield* send(threadId, "later", "queue_after_active");
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(settle)));
+          const refused = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(refused.turnItems.some((item) => item.type === "run_interrupt_request"));
+          assert.equal(refused.runs[0]!.status, "running");
+          return;
+        }
+        yield* settle;
+        const stopping = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNull(stopping.thread.settledAt);
+        assert.isTrue(stopping.turnItems.some((item) => item.type === "run_interrupt_request"));
+
+        yield* worker.drain();
+        yield* Fiber.join(settled);
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.notInclude(
+          ["preparing", "starting", "running", "waiting"],
+          projection.runs[0]!.status,
+        );
+        assert.equal(
+          projection.runtimeRequests.find((request) => request.id === requestId)?.status,
+          "cancelled",
+        );
+        assert.isNotNull(projection.thread.settledAt);
+      }).pipe(Effect.provide(layerLive));
+    }),
+);
