@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { ChevronDown, ChevronUp } from "lucide";
 
 import { msg } from "gt-i18n";
@@ -20,6 +20,8 @@ import { LucideIcon, PlainButton } from "../../ui/index.ts";
 import { ForwardMinimapWheel } from "./mounts.ts";
 
 type H = Html.H<ThreadViewMessage>;
+
+export const MinimapStripRef = Html.ref("TimelineMinimapStrip", "button");
 
 const MINIMAP_MIN_TURNS = 2;
 const MINIMAP_SPACING_PX = 8;
@@ -96,6 +98,33 @@ const fisheye = (distance: number | null) =>
         : "scale-x-[0.333] bg-muted-foreground/25";
 
 /**
+ * apps/web TimelineMinimap's keys: arrows step the previewed turn, Home and End jump to the ends.
+ * With no preview (after Escape) the step starts from the turn on screen.
+ */
+export function minimapKeyTarget(
+  count: number,
+  hover: number,
+  current: number,
+  key: string,
+): number | null {
+  if (count === 0) return null;
+  const base = hover >= 0 ? hover : current >= 0 ? current : 0;
+  const clamp = (index: number) => Math.max(0, Math.min(count - 1, index));
+  switch (key) {
+    case "ArrowDown":
+      return clamp(base + 1);
+    case "ArrowUp":
+      return clamp(base - 1);
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+/**
  * apps/web TimelineMinimap: a rail of strips, one per user turn, centred beside the timeline. A
  * strip jumps to its turn, hovering one previews it, the turn on screen is marked, and the
  * chevrons step between turns. Wheel over the rail scrolls the timeline. Hidden on touch.
@@ -137,6 +166,24 @@ export function renderMinimap(
           userText: minimapPreview(hovered.userText, true),
           assistantText: minimapPreview(hovered.assistantText, false),
         };
+  const keydown = (press: {
+    readonly key: string;
+    readonly shift: boolean;
+    readonly ctrl: boolean;
+    readonly alt: boolean;
+    readonly meta: boolean;
+  }) => {
+    if (press.shift || press.ctrl || press.alt || press.meta) return undefined;
+    if (press.key === "Escape")
+      return hovered === undefined
+        ? undefined
+        : ThreadViewMessage.HoveredMinimapTurn({ rowId: null });
+    const target = minimapKeyTarget(turns.length, hover, current, press.key);
+    const turn = target === null ? undefined : turns[target];
+    return turn === undefined
+      ? undefined
+      : ThreadViewMessage.SteppedMinimapTurn({ rowId: turn.id });
+  };
   const labelOf = (turn: MinimapTurn) =>
     turn === hovered ? (preview?.userText ?? "") : turn.userText.trim();
   return h.nav
@@ -163,8 +210,13 @@ export function renderMinimap(
                 ),
               )
               .attr("aria-current", index === current ? "true" : undefined)
+              .attr("tabindex", index === (hover >= 0 ? hover : Math.max(current, 0)) ? "0" : "-1")
               .attr("style", `top:${topOf(index)}%`)
+              .ref(MinimapStripRef.at(turn.id))
               .on("pointerenter", ThreadViewMessage.HoveredMinimapTurn({ rowId: turn.id }))
+              .on("focus", ThreadViewMessage.HoveredMinimapTurn({ rowId: turn.id }))
+              .on("blur", ThreadViewMessage.HoveredMinimapTurn({ rowId: null }))
+              .on("keydown", keydown, { preventDefault: true })
               .class(
                 "group/strip pointer-events-auto absolute left-0 h-2 w-6 -translate-y-1/2 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
               )

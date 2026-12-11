@@ -167,6 +167,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   OpenedDeferredFold: { anchorIds: Schema.Array(TurnItemId) },
   SelectedMinimapTurn: { rowId: Schema.String },
   HoveredMinimapTurn: { rowId: Schema.NullOr(Schema.String) },
+  /** An arrow, Home or End on a focused minimap strip: preview that turn and focus its strip. */
+  SteppedMinimapTurn: { rowId: Schema.String },
   RequestedComposerInsert: { text: Schema.String },
   /** A response's Reply: the composer's next message replies to it (apps/web replyToResponse). */
   RequestedComposerReply: {

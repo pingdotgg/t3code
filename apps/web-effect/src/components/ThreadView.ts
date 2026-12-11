@@ -224,7 +224,7 @@ import {
   stepFindPlan,
   threadFindResults,
 } from "./thread/threadFind.ts";
-import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
+import { MinimapStripRef, minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "./thread/queuedMessages.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
@@ -2850,6 +2850,10 @@ const ThreadViewBase = Html.component({
         $.run(LoadFoldWork.make({ threadId: $.props.threadId, anchorIds })),
       HoveredMinimapTurn: ($, { rowId }) =>
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
+      SteppedMinimapTurn: ($, { rowId }) =>
+        $.evolve({ minimapHover: rowId }).run(
+          HtmlCommand.focus(MinimapStripRef.at(rowId), () => Component.noop),
+        ),
       SelectedMinimapTurn: ($, { rowId }) =>
         $.evolve({ scrollRequest: ({ nonce }) => ({ rowId, nonce: nonce + 1 }) }),
       SucceededRewind: ($, { text, restore, context }) =>
