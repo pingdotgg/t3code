@@ -283,7 +283,8 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
       return yield* workspacePaths.normalizeWorkspaceRoot(path.resolve(workspaceRoot.trimEnd()));
     }
   }
-  return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot);
+  // Project roots are stored trimmed, so the argument must resolve to the same root.
+  return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot.trim());
 });
 
 // An exact match wins; otherwise Windows paths match in any letter case, as the server does.

@@ -187,8 +187,8 @@ export function defaultWorkspaceMode(
 
 /**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
- * delivers a new task. Resolves why it could not be saved or the server refused it, else whether
- * it waits for its environment (`queued`) rather than being on the server already.
+ * delivers a new task. Resolves once it is saved: why it could not be, else whether it waits for
+ * its environment (`queued`) rather than starting now.
  */
 export async function startNewChat(input: {
   readonly draft: NewChatDraft;
@@ -272,10 +272,6 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
-  if (outcome._tag === "Failed") {
-    chips.restore();
-    return { failure: outcome.message };
-  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,
@@ -287,9 +283,12 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
-  appAtomRegistry.set(
-    newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
-  );
-  return { failure: null, queued: outcome._tag === "Queued" };
+  // A draft opened since is the user's next thread; only the one sent is replaced.
+  if (appAtomRegistry.get(newChatDraftAtom)?.threadId === draft.threadId) {
+    appAtomRegistry.set(
+      newChatDraftAtom,
+      readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
+    );
+  }
+  return { failure: null, queued: outcome.queued };
 }
