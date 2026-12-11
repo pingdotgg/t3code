@@ -937,20 +937,29 @@ function makeBrowserAccessProject(projectId: ProjectId): Project {
   };
 }
 
-// Every settings read fails, as when the secret store can't be read.
-const unreadableSettings = (layer: ReturnType<typeof ServerSettings.layerTest>) =>
-  Layer.effect(
-    ServerSettings.ServerSettingsService,
-    Effect.gen(function* () {
-      const service = yield* ServerSettings.ServerSettingsService;
-      return ServerSettings.ServerSettingsService.of({
-        ...service,
-        getSettings: Effect.fail(
-          new ServerSettingsError({ settingsPath: "settings.json", operation: "read-secret" }),
-        ),
-      });
-    }),
-  ).pipe(Layer.provide(layer));
+// Settings reads fail after the first `readsBeforeFailure`, as when the secret store can't be read.
+const unreadableSettings =
+  (readsBeforeFailure: number) => (layer: ReturnType<typeof ServerSettings.layerTest>) =>
+    Layer.effect(
+      ServerSettings.ServerSettingsService,
+      Effect.gen(function* () {
+        const service = yield* ServerSettings.ServerSettingsService;
+        let reads = 0;
+        return ServerSettings.ServerSettingsService.of({
+          ...service,
+          getSettings: Effect.suspend(() =>
+            reads++ < readsBeforeFailure
+              ? service.getSettings
+              : Effect.fail(
+                  new ServerSettingsError({
+                    settingsPath: "settings.json",
+                    operation: "read-secret",
+                  }),
+                ),
+          ),
+        });
+      }),
+    ).pipe(Layer.provide(layer));
 
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
@@ -963,6 +972,7 @@ function runBrowserAccessScenario(input: {
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
   readonly settingsUnreadable?: boolean;
+  readonly settingsReadsBeforeFailure?: number;
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
   readonly disabledAgentMcpServers?: ReadonlyArray<string>;
@@ -1016,8 +1026,9 @@ function runBrowserAccessScenario(input: {
           idleTimeoutMs: 1_000,
           mcpConfigs,
           projectServiceLayer: layerProjectService,
-          serverSettingsLayer: (input.settingsUnreadable === true
-            ? unreadableSettings
+          serverSettingsLayer: (input.settingsUnreadable === true ||
+            input.settingsReadsBeforeFailure !== undefined
+            ? unreadableSettings(input.settingsReadsBeforeFailure ?? 0)
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
@@ -2588,6 +2599,8 @@ it.effect(
         projectOverride: true,
         createThread: false,
         disabledAgentMcpServers: ["figma"],
+        // A settings reload can fail after the first read; the list it already had must stay.
+        settingsReadsBeforeFailure: 1,
       });
       assert.equal(captured?.browserToolsAvailable, false);
       assert.deepEqual(captured?.tools?.disabledAgentMcpServers, ["figma"]);
