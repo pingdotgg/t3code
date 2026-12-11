@@ -15,25 +15,26 @@ describe("resolveTimelineMinimapPreview", () => {
       environmentId: EnvironmentId.make("env-1"),
       threadId: ThreadId.make("thread-1"),
       messageId: MessageId.make("assistant-1"),
-      text: "The cache misses on a cold start.",
+      text: "Array[int](0) misses on a cold start.",
       start: 0,
-      end: 33,
+      end: 37,
       prefix: "",
       suffix: "",
+      comment: "why *twice*?",
     });
     const file = formatComposerContextReference({
       kind: "file",
-      contextId: toComposerContextId("readme"),
-      label: "README.md",
+      contextId: toComposerContextId("init"),
+      label: "__init__.py",
     });
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
-      userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this?`,
+      userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this **now**?`,
       assistantText: null,
     });
     expect(preview?.userText).toBe(
-      "The cache misses on a cold start. Where do README.md and math.ts cover this?",
+      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
     );
   });
   it("keeps single tildes as the user message bubble shows them", () => {

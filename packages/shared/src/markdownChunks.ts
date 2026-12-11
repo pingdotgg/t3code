@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { markdownLinkDestinationScanner } from "./markdownLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
@@ -25,6 +26,7 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
@@ -39,9 +41,12 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [/^ {0,3}<![A-Za-z]/, />/],
   [DISPLAY_MATH_OPEN, /\$\$/],
+  [BRACKET_MATH_OPEN, /\\\][ \t]*\r?$/],
 ];
-// With math off, `$$` is plain text.
-const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(([open]) => open !== DISPLAY_MATH_OPEN);
+// With math off, `$$` and `\[` are plain text.
+const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(
+  ([open]) => open !== DISPLAY_MATH_OPEN && open !== BRACKET_MATH_OPEN,
+);
 const spanningBlocks = (math: boolean) => (math ? SPANNING_BLOCKS : TEXT_SPANNING_BLOCKS);
 
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
@@ -121,7 +126,8 @@ function classifyFlowLines(source: string) {
         kinds.set(line, "inline-code");
       }
     } else if (node.type === "code" && position && i < topLevelCount) {
-      const first = source[(position.start.offset ?? 0) + bomOffset];
+      // From the line start, so a fence indented one to three spaces counts too.
+      const first = source[(position.start.offset ?? 0) - position.start.column + 1 + bomOffset];
       if (first !== " " && first !== "\t") continue;
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "indented-code");
@@ -362,7 +368,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
 
 function isSpanningBlockOpen(line: string, math: boolean): boolean {
   const firstChar = line.trimStart()[0];
-  if (firstChar !== "<" && firstChar !== "$") return false;
+  if (firstChar !== "<" && firstChar !== "$" && firstChar !== "\\") return false;
   return spanningBlocks(math).some(([open]) => open.test(line));
 }
 
@@ -396,27 +402,6 @@ function interruptsFootnoteDefinition(
 function opensFootnoteParagraph(content: string, math: boolean): boolean {
   const block = content.trimStart();
   return block !== "" && !interruptsFootnoteDefinition(block, math, true);
-}
-
-/** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
-function linkDestinationEnd(text: string, start: number): number {
-  // Every scan stops at the next `(`, so the scans of one paragraph do not overlap.
-  let j = start;
-  if (text[j] === "<") {
-    for (j++; j < text.length && text[j] !== ">"; j++) {
-      if (text[j] === "<" || text[j] === "\n") return -1;
-      if (text[j] === "\\") j++;
-    }
-    return text[j + 1] === ")" ? j + 1 : -1;
-  }
-  for (; j < text.length; j++) {
-    const c = text[j]!;
-    if (c === ")") return j;
-    // Parsing turns NUL into U+FFFD, which a destination may contain.
-    if (c === "(" || /[\x01-\x20\x7f]/.test(c)) return -1;
-    if (c === "\\") j++;
-  }
-  return -1;
 }
 
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
@@ -866,6 +851,7 @@ function extractFootnoteRefs(
   let lastCloseAngle: number | undefined;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
+  let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
@@ -948,9 +934,9 @@ function extractFootnoteRefs(
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
     if (ch === "]" && openBrackets > 0) {
       openBrackets--;
-      const end = text[i + 1] === "(" ? linkDestinationEnd(text, i + 2) : -1;
-      if (end !== -1) {
-        i = end;
+      const dst = text[i + 1] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(i + 1);
+      if (dst && (text[dst.hrefStart] !== "<" || text.slice(dst.hrefStart, dst.hrefEnd) === "<>")) {
+        i = dst.end - 1;
         continue;
       }
     }
@@ -1006,9 +992,13 @@ export function splitMarkdown(
   text: string,
   targetChars = CHUNK_TARGET_CHARS,
   // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
-  { math = true }: { readonly math?: boolean } = {},
+  // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
+  {
+    math = true,
+    mathHtmlBlocks = false,
+  }: { readonly math?: boolean; readonly mathHtmlBlocks?: boolean } = {},
 ): SplitMarkdown {
-  return splitMarkdownBlocks(text, targetChars, undefined, math);
+  return splitMarkdownBlocks(text, targetChars, undefined, math, mathHtmlBlocks);
 }
 
 function splitMarkdownBlocks(
@@ -1016,6 +1006,7 @@ function splitMarkdownBlocks(
   targetChars: number,
   knownLines?: Map<number, FlowLineKind>,
   math = true,
+  mathHtmlBlocks = false,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -1649,7 +1640,11 @@ function splitMarkdownBlocks(
               if (lineIndex < end) {
                 const flowText = sourceLines.slice(flowStart, end).join("\n");
                 parseBudget -= flowText.length;
-                const flow = flowParser.parse(flowText);
+                // Quoted display math can end before a raw HTML line that plain Remark reads as lazy text.
+                const flow =
+                  mathHtmlBlocks && math
+                    ? parseMarkdownWithMath(flowText)
+                    : flowParser.parse(flowText);
                 for (const node of flow.children) {
                   if (node.type === "html" && node.position) {
                     htmlStarts.add(flowStart + node.position.start.line - 1);

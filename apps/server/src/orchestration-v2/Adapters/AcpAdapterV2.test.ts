@@ -1,4 +1,8 @@
 import {
+  antigravityApprovalPresentation,
+  normalizeAntigravityToolCall,
+} from "../../provider/acp/AntigravityProtocol.ts";
+import {
   extractCopilotSubagentUpdate,
   makeCopilotSubagentRouting,
   normalizeDevinSessionUpdate,
@@ -6009,6 +6013,8 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           interruptPromptOnCancel: true,
+          approvalPresentation: antigravityApprovalPresentation,
+          normalizeToolCall: (toolCall) => ({ ...toolCall, kind: "execute" }),
           makeRuntime: (input) =>
             Effect.sync(() => {
               runtimeInput = input;
@@ -6056,6 +6062,7 @@ describe("AcpAdapterV2", () => {
           toolCall: {
             toolCallId: "unknown-permission-tool",
             title: "Unknown permission kind",
+            rawInput: { CommandLine: "git status" },
           },
           options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
         },
@@ -6228,6 +6235,36 @@ describe("AcpAdapterV2", () => {
 
   it.effect.each([
     {
+      label: "preserves Antigravity CommandLine in ID-only approval",
+      kind: "execute",
+      granted: true,
+      commandField: "CommandLine",
+      fullRequest: false,
+    },
+    {
+      label: "preserves Antigravity CommandLine in full approval",
+      kind: "execute",
+      granted: true,
+      commandField: "CommandLine",
+      fullRequest: true,
+    },
+    {
+      label: "preserves long Antigravity command_line in full approval",
+      kind: "execute",
+      granted: true,
+      commandField: "command_line",
+      fullRequest: true,
+      longCommand: true,
+    },
+    {
+      label: "preserves long Antigravity CommandLine in ID-only approval",
+      kind: "execute",
+      granted: true,
+      commandField: "CommandLine",
+      fullRequest: false,
+      longCommand: true,
+    },
+    {
       label: "grants an ID-only execute approval its tracked command",
       kind: "execute",
       granted: true,
@@ -6251,6 +6288,13 @@ describe("AcpAdapterV2", () => {
     },
   ] as const)("$label", ({ kind, granted, ...testCase }) =>
     Effect.gen(function* () {
+      const commandField = "commandField" in testCase ? testCase.commandField : "command";
+      const command =
+        "longCommand" in testCase
+          ? `echo start\n${"# padding\n".repeat(1_000)}echo end`
+          : "commandField" in testCase
+            ? "git status --short\nprintf '%s\\n' approval-probe"
+            : "git status";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* bundledMockAgentPath;
@@ -6261,7 +6305,11 @@ describe("AcpAdapterV2", () => {
       const makeRuntime = makeMockRuntime({
         childProcessSpawner,
         mockAgentPath,
-        environment: { T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind },
+        environment: {
+          T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind,
+          T3_ACP_TRACKED_COMMAND_FIELD: commandField,
+          T3_ACP_TRACKED_COMMAND: command,
+        },
         wrapRuntime: (runtime) => ({
           ...runtime,
           handleRequestPermission: (handler) =>
@@ -6281,6 +6329,12 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           interruptPromptOnCancel: true,
+          ...("commandField" in testCase
+            ? {
+                approvalPresentation: antigravityApprovalPresentation,
+                normalizeToolCall: normalizeAntigravityToolCall,
+              }
+            : {}),
           makeRuntime: (input) =>
             Effect.sync(() => {
               runtimeInput = input;
@@ -6335,6 +6389,9 @@ describe("AcpAdapterV2", () => {
           sessionId: "mock-session-1",
           toolCall: {
             toolCallId: "tracked-tool-call",
+            ...("fullRequest" in testCase && testCase.fullRequest
+              ? { kind, title: "Run command", rawInput: { [commandField]: command } }
+              : {}),
             ...("requestKind" in testCase ? { kind: testCase.requestKind } : {}),
           },
           options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
@@ -6383,8 +6440,158 @@ describe("AcpAdapterV2", () => {
           requestKind: approval.requestKind,
           terminalCreated: Exit.isSuccess(terminalExit),
         },
-        { prompt: "git status", requestKind: "command", terminalCreated: granted },
+        { prompt: command, requestKind: "command", terminalCreated: granted },
       );
+
+      yield* runtime.interruptTurn({ providerThread, providerTurnId });
+      yield* Fiber.join(turnFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
+      label: "asks for a command-subject permission after a tracked edit under auto-accept-edits",
+      trackedKind: "edit",
+      runtimeMode: "auto-accept-edits",
+    },
+    {
+      label: "asks for a command-subject permission after a tracked read under auto-accept-edits",
+      trackedKind: "read",
+      runtimeMode: "auto-accept-edits",
+    },
+    {
+      label: "asks for a command-subject permission after a tracked edit under approval-required",
+      trackedKind: "edit",
+      runtimeMode: "approval-required",
+    },
+    {
+      label: "asks for a command-subject permission after a tracked read under approval-required",
+      trackedKind: "read",
+      runtimeMode: "approval-required",
+    },
+  ] as const)("$label", ({ trackedKind, runtimeMode }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        environment: {
+          T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: trackedKind,
+          T3_ACP_TRACKED_COMMAND_FIELD: "path",
+          T3_ACP_TRACKED_COMMAND: "src/app.ts",
+        },
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleRequestPermission: (handler) =>
+            Effect.sync(() => {
+              requestPermission = handler;
+            }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+        }),
+      });
+      const instanceId = ProviderInstanceId.make("acp-command-subject-policy");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          interruptPromptOnCancel: true,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              runtimeInput = input;
+            }).pipe(Effect.andThen(makeRuntime(input))),
+        },
+        selfInvocation,
+        clientTerminals: {},
+      });
+      const threadId = ThreadId.make(`thread-acp-cmd-subject-${trackedKind}-${runtimeMode}`);
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode,
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(
+          `provider-session-acp-cmd-subject-${trackedKind}-${runtimeMode}`,
+        ),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turnFiber = yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      if (requestPermission === undefined) {
+        return yield* Effect.die("ACP runtime must register permission handler");
+      }
+      yield* runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
+        ),
+        Stream.runHead,
+      );
+
+      const permissionFiber = yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          subject: { type: "command", command: "rm -rf /tmp/probe", cwd: process.cwd() },
+          toolCall: { toolCallId: "tracked-tool-call" },
+          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        },
+        { requestId: "command-subject-permission-request", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped);
+      const approvalEvent = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          ),
+          Stream.runHead,
+        ),
+      );
+      if (
+        approvalEvent.type !== "turn_item.updated" ||
+        approvalEvent.turnItem.type !== "approval_request" ||
+        approvalEvent.turnItem.providerTurnId === null
+      ) {
+        return yield* Effect.die("Expected a pending command approval request");
+      }
+      const approval = approvalEvent.turnItem;
+      const providerTurnId = approvalEvent.turnItem.providerTurnId;
+      assert.deepEqual(
+        { prompt: approval.prompt, requestKind: approval.requestKind },
+        { prompt: "rm -rf /tmp/probe", requestKind: "command" },
+      );
+
+      const responseFiber = yield* runtime
+        .respondToRuntimeRequest({ requestId: approval.requestId, decision: "decline" })
+        .pipe(Effect.forkScoped);
+      yield* Fiber.join(permissionFiber);
+      if (runtimeInput?.onOutgoingResponse === undefined) {
+        return yield* Effect.die("ACP runtime must expose native response acknowledgements");
+      }
+      yield* runtimeInput.onOutgoingResponse("command-subject-permission-request");
+      yield* Fiber.join(responseFiber);
 
       yield* runtime.interruptTurn({ providerThread, providerTurnId });
       yield* Fiber.join(turnFiber);

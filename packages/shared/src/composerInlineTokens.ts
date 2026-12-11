@@ -30,19 +30,29 @@ export interface CollectComposerInlineTokensOptions {
   readonly findMath?: FindMathRanges;
 }
 
-const SKILL_MENTION_SOURCE =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)/u
-    .source;
-const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
-export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, "gu");
+export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
+const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
+export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
+// Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
+const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+// Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
+const SKILL_TOKEN_REGEX = new RegExp(
+  `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+export const SKILL_MENTION_PATTERN = new RegExp(
+  `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
-// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`).
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`) or guillemets, single guillemets and German or Danish quotes (`«[a.md](a.md)»`, `‹[a.md](a.md)›`, `„[a.md](a.md)“`).
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
-const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
+const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
+const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
@@ -50,24 +60,35 @@ const FILE_LINK_DESTINATION_REGEX = new RegExp(
   "uy",
 );
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
-const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
+// One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
+const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
+  `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
+  "u",
+);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
+const MENTION_TRAILING_PUNCTUATION_REGEX = new RegExp(
+  `[${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source}`,
+  "u",
+);
 
 function stripTrailingMentionPunctuation(path: string): string {
   let end = path.length;
-  let extraCloseParens = 0;
+  const extraCloseParens = { ")": 0, "）": 0 };
   for (const char of path) {
-    if (char === ")") extraCloseParens += 1;
-    else if (char === "(") extraCloseParens -= 1;
+    if (char === ")" || char === "）") extraCloseParens[char] += 1;
+    else if (char === "(") extraCloseParens[")"] -= 1;
+    else if (char === "（") extraCloseParens["）"] -= 1;
   }
   while (end > 0) {
     const char = path[end - 1] ?? "";
-    if (char === ")" && extraCloseParens > 0) extraCloseParens -= 1;
-    else if (!/[.,!?;:]/.test(char)) break;
+    if (char === ")" || char === "）") {
+      if (extraCloseParens[char] <= 0) break;
+      extraCloseParens[char] -= 1;
+    } else if (char === "（" || !MENTION_TRAILING_PUNCTUATION_REGEX.test(char)) break;
     end -= 1;
   }
   return path.slice(0, end);
@@ -189,7 +210,14 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
-  return findMath(masked).map(({ start, end }) => ({
+  // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
+  const markedSkills = new Set(
+    [...text.matchAll(SKILL_TOKEN_REGEX)]
+      .filter((match) => /[*~]$/.test(match[1] ?? ""))
+      .map((match) => match.index + (match[1] ?? "").length),
+  );
+  const ranges = findMath(masked).filter(({ end }) => !markedSkills.has(end - 1));
+  return ranges.map(({ start, end }) => ({
     start,
     end,
     source: text.slice(start, end),

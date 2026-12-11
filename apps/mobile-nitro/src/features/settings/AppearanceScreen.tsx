@@ -12,7 +12,11 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   BASE_FONT_SIZE_STEP,
   CODE_FONT_SIZE_STEP,
@@ -545,6 +549,7 @@ function TerminalPreview(props: { readonly fontSize: number }) {
 
 export function AppearanceScreen() {
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const typography = useAppearanceTypography();
   const theme = useTheme();
   const m = useMessages();
@@ -740,6 +745,19 @@ export function AppearanceScreen() {
             onChange={(terminalFontSize) => void savePreferences({ terminalFontSize })}
           />
         ) : null}
+      </GroupedSection>
+
+      <GroupedSection key="usage-limits">
+        <ToggleRow
+          title={m(msg("Show usage consumed"))}
+          description={m(
+            msg(
+              "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+            ),
+          )}
+          value={preferencesLoaded ? preferences.usageLimitsShowUsed : null}
+          onChange={(usageLimitsShowUsed) => void savePreferences({ usageLimitsShowUsed })}
+        />
       </GroupedSection>
     </ScrollPage>
   );

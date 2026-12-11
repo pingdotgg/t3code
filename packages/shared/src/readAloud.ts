@@ -2,6 +2,7 @@ import type { Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
@@ -13,7 +14,7 @@ import { fileBasename } from "./path.ts";
 const parser = unified().use(remarkParse).use(remarkGfm);
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?…:;。！？：；]["'”’)\]]*$/u;
+const SENTENCE_END = /[.!?؟۔…:;。！？：；]["'”’)\]]*$/u;
 const SPACE = /\s/;
 const PAUSE = /[,.;:!?…]/;
 
@@ -410,16 +411,12 @@ export function readAloudSpeech(
   };
   const block = (node: Root | RootContent) => {
     if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
-    else if (node.type === "tableRow")
-      speak(
-        concat(
-          node.children
-            .map((cell) => trim(inline(cell)))
-            .filter((cell) => cell.text)
-            .flatMap((cell, index) => (index ? [added(", "), cell] : [cell])),
-        ),
-        node,
-      );
+    else if (node.type === "table")
+      for (const row of node.children) {
+        const cells = row.children.slice(0, node.align?.length || undefined);
+        const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
+        speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
+      }
     else if (node.type === "math" || (speakMath && node.type === "code" && node.lang === "math"))
       speak(spread(formula(node.value, node), node), node);
     else if (node.type === "code") {
@@ -429,11 +426,12 @@ export function readAloudSpeech(
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
-  block(
+  const tree =
     speakMath && mayContainMath(markdown)
       ? parseMarkdownWithMath(markdown)
-      : parser.parse(markdown),
-  );
+      : parser.parse(markdown);
+  remarkGithubAlerts()(tree);
+  block(tree);
   return { text, sources, blocks, formulas, named };
 }
 
@@ -448,7 +446,7 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   let offset = text.length - text.trimStart().length;
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
-    const sentence = [...part.matchAll(/[.!?](?:\s|$)|[。！？]["'”’）」』]?/gu)].at(-1);
+    const sentence = [...part.matchAll(/[.!?؟۔](?:\s|$)|[。！？]["'”’）」』]?/gu)].at(-1);
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
@@ -469,7 +467,7 @@ const MAX_LEAD_IN = 400;
  * voice reads the word in context, unless that sentence runs too long before it.
  */
 export function readAloudSentenceStart(text: string, at: number) {
-  const ends = [...text.slice(0, at).matchAll(/[.!?。！？]\s+|\n/gu)];
+  const ends = [...text.slice(0, at).matchAll(/[.!?؟۔。！？]\s+|\n/gu)];
   const end = ends.at(-1);
   const start = end ? end.index + end[0].length : 0;
   return at - start > MAX_LEAD_IN ? at : start;
