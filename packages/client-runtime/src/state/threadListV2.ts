@@ -199,42 +199,43 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
-// Nested keeps iOS menus short: UIKit scrolls a taller menu, and that scroll
-// cancels press-drag-release selection.
+// Keeps row menus short on both platforms; on iOS a taller menu scrolls and
+// cancels press-drag-release selection, and on Android it covers the screen.
 export function layoutThreadListV2RowMenuActions<A extends ThreadListMenuAction>(
   input: {
-    readonly nested: boolean;
     readonly direct: readonly A[];
     readonly reorder: readonly A[];
-    readonly pin: readonly A[];
     readonly secondary: readonly A[];
+    readonly destructive?: readonly A[];
   },
   resolve: M = mFallback,
 ): ThreadListMenuGroup<A>[] {
-  if (!input.nested) {
-    return [...input.direct, ...input.reorder, ...input.pin, ...input.secondary];
-  }
+  const moreSubactions: ThreadListMenuGroup<A>[] = [
+    ...(input.reorder.length > 1
+      ? [
+          {
+            id: "arrange-menu",
+            title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
+            image: "arrow.up.arrow.down",
+            subactions: [...input.reorder],
+          },
+        ]
+      : input.reorder),
+    ...input.secondary,
+  ];
   return [
     ...input.direct,
-    ...input.pin,
-    {
-      id: "more",
-      title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
-      image: "ellipsis.circle",
-      subactions: [
-        ...(input.reorder.length > 1
-          ? [
-              {
-                id: "arrange-menu",
-                title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
-                image: "arrow.up.arrow.down",
-                subactions: [...input.reorder],
-              },
-            ]
-          : input.reorder),
-        ...input.secondary,
-      ],
-    },
+    ...(moreSubactions.length > 0
+      ? [
+          {
+            id: "more",
+            title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
+            image: "ellipsis.circle",
+            subactions: moreSubactions,
+          },
+        ]
+      : []),
+    ...(input.destructive ?? []),
   ];
 }
 

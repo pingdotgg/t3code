@@ -4,11 +4,13 @@ import {
   Column,
   DropdownMenu,
   DropdownMenuItem,
+  HorizontalDivider,
   RNHostView,
   Text,
 } from "@expo/ui/jetpack-compose";
 import { defaultMinSize, padding, size, width } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
+import { Fragment, type ReactNode } from "react";
 import { Pressable } from "react-native";
 import { resolveScaledTextRole } from "../../lib/appearancePreferences";
 
@@ -66,6 +68,113 @@ export function MenuPopupItems(
   const muted = colors["--color-foreground-muted"];
   // A fixed native item height clips wrapped labels; a minimum lets each row grow.
   const itemModifiers = [width(props.menuWidth), defaultMinSize({ minHeight: menuItemHeight })];
+  const renderAction = (action: MenuAction, key: string) => (
+    <DropdownMenuItem
+      key={key}
+      enabled={!action.attributes?.disabled}
+      modifiers={itemModifiers}
+      onClick={() => props.onPress(action)}
+    >
+      {action.image && isAppSymbolName(action.image) ? (
+        <DropdownMenuItem.LeadingIcon>
+          <MenuIcon
+            name={action.image}
+            color={action.imageColor}
+            onPress={() => props.onPress(action)}
+            destructive={action.attributes?.destructive}
+            disabled={action.attributes?.disabled}
+          />
+        </DropdownMenuItem.LeadingIcon>
+      ) : null}
+      <DropdownMenuItem.Text>
+        <Column>
+          <Text
+            style={{ typography: "bodyLarge", ...body }}
+            color={
+              action.attributes?.disabled
+                ? muted
+                : action.attributes?.destructive
+                  ? colors["--color-danger-foreground"]
+                  : foreground
+            }
+          >
+            {action.title}
+          </Text>
+          {action.subtitle ? (
+            <Text color={muted} style={{ typography: "bodySmall", ...caption }}>
+              {action.subtitle}
+            </Text>
+          ) : null}
+        </Column>
+      </DropdownMenuItem.Text>
+      {(action.subactions?.length ?? 0) > 0 ? (
+        <DropdownMenuItem.TrailingIcon>
+          <MenuIcon
+            name="chevron.right"
+            onPress={() => props.onPress(action)}
+            disabled={action.attributes?.disabled}
+          />
+        </DropdownMenuItem.TrailingIcon>
+      ) : action.state === "on" ? (
+        <DropdownMenuItem.TrailingIcon>
+          <MenuIcon
+            name="checkmark"
+            onPress={() => props.onPress(action)}
+            disabled={action.attributes?.disabled}
+          />
+        </DropdownMenuItem.TrailingIcon>
+      ) : null}
+    </DropdownMenuItem>
+  );
+
+  const entries: ReactNode[] = [];
+  let hasRenderedItem = false;
+  let dividerBeforeNext = false;
+  for (const [index, action] of props.actions.entries()) {
+    const key = action.id ?? `${index}-${action.title}`;
+    if (action.displayInline && (action.subactions?.length ?? 0) > 0) {
+      const children = (action.subactions ?? []).filter(
+        (child) => !(child.attributes?.hidden ?? false),
+      );
+      if (children.length === 0) continue;
+      if (hasRenderedItem) {
+        entries.push(
+          <HorizontalDivider key={`div-before-${key}`} color={colors["--color-border"]} />,
+        );
+      }
+      if (action.title) {
+        entries.push(
+          <Text
+            key={`title-${key}`}
+            color={muted}
+            style={{ typography: "bodySmall", ...caption }}
+            modifiers={[padding(16 * scale, 8 * scale, 16 * scale, 4 * scale)]}
+          >
+            {action.title}
+          </Text>,
+        );
+      }
+      entries.push(
+        <Fragment key={key}>
+          {children.map((child, childIndex) =>
+            renderAction(child, child.id ?? `${key}-${childIndex}-${child.title}`),
+          )}
+        </Fragment>,
+      );
+      hasRenderedItem = true;
+      dividerBeforeNext = true;
+      continue;
+    }
+    if (dividerBeforeNext) {
+      entries.push(
+        <HorizontalDivider key={`div-before-${key}`} color={colors["--color-border"]} />,
+      );
+      dividerBeforeNext = false;
+    }
+    entries.push(renderAction(action, key));
+    hasRenderedItem = true;
+  }
+
   return (
     <>
       {props.parent ? (
@@ -88,64 +197,7 @@ export function MenuPopupItems(
           {props.title}
         </Text>
       ) : null}
-      {props.actions.map((action, index) => (
-        <DropdownMenuItem
-          key={action.id ?? `${index}-${action.title}`}
-          enabled={!action.attributes?.disabled}
-          modifiers={itemModifiers}
-          onClick={() => props.onPress(action)}
-        >
-          {action.image && isAppSymbolName(action.image) ? (
-            <DropdownMenuItem.LeadingIcon>
-              <MenuIcon
-                name={action.image}
-                color={action.imageColor}
-                onPress={() => props.onPress(action)}
-                destructive={action.attributes?.destructive}
-                disabled={action.attributes?.disabled}
-              />
-            </DropdownMenuItem.LeadingIcon>
-          ) : null}
-          <DropdownMenuItem.Text>
-            <Column>
-              <Text
-                style={{ typography: "bodyLarge", ...body }}
-                color={
-                  action.attributes?.disabled
-                    ? muted
-                    : action.attributes?.destructive
-                      ? colors["--color-danger-foreground"]
-                      : foreground
-                }
-              >
-                {action.title}
-              </Text>
-              {action.subtitle ? (
-                <Text color={muted} style={{ typography: "bodySmall", ...caption }}>
-                  {action.subtitle}
-                </Text>
-              ) : null}
-            </Column>
-          </DropdownMenuItem.Text>
-          {(action.subactions?.length ?? 0) > 0 ? (
-            <DropdownMenuItem.TrailingIcon>
-              <MenuIcon
-                name="chevron.right"
-                onPress={() => props.onPress(action)}
-                disabled={action.attributes?.disabled}
-              />
-            </DropdownMenuItem.TrailingIcon>
-          ) : action.state === "on" ? (
-            <DropdownMenuItem.TrailingIcon>
-              <MenuIcon
-                name="checkmark"
-                onPress={() => props.onPress(action)}
-                disabled={action.attributes?.disabled}
-              />
-            </DropdownMenuItem.TrailingIcon>
-          ) : null}
-        </DropdownMenuItem>
-      ))}
+      {entries}
     </>
   );
 }
