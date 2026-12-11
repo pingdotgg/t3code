@@ -177,14 +177,13 @@ describe("serializeRenderedMarkdownFragment", () => {
     "Wrap formulas in $...$ to render them",
     "Expand $HOME/$USER first",
     "Café 🙂 costs $a$ or $b$",
+    "$x C:\\a\\b$ and $y$",
   ])("copies literal dollar signs that do not read back as math: %s", (value) => {
     const container = new FakeElement("DIV").append(new FakeText(value));
-    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)), {
-      math: true,
-    });
-    expect(paragraph.children.map(inline)).toEqual([["text", value]]);
-    const source = readBack(value.replaceAll("$", "\\$"), { math: true });
-    expect(source.children.map(inline)).toEqual([["text", value]]);
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    for (const math of [true, false]) {
+      expect(readBack(markdown, { math }).children.map(inline)).toEqual([["text", value]]);
+    }
   });
 
   it.each([

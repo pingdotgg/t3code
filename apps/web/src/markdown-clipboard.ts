@@ -307,10 +307,16 @@ function escapeProse(text: string): string {
 /** Escapes the dollar signs of literal text that would read back as math with math rendering on. */
 function escapeMathDollars(text: string): string {
   const ranges = markdownMathRanges(text);
-  for (const { start, end } of ranges.toReversed()) {
-    text = text.slice(0, start) + text.slice(start, end).replace(/\$/g, "\\$") + text.slice(end);
-  }
-  return text;
+  if (ranges.length === 0) return text;
+  const inMath = (index: number) => ranges.some(({ start, end }) => index >= start && index < end);
+  // A drive path reads its backslashes literally, so its dollars stay bare; the formula's
+  // other delimiter, outside the path, is enough to keep it from reading as math.
+  return text.replace(/\S+/g, (word, wordOffset: number) => {
+    const driveStart = driveStartOf(word);
+    return word.replace(/\$/g, (dollar, offset: number) =>
+      offset < driveStart && inMath(wordOffset + offset) ? "\\$" : dollar,
+    );
+  });
 }
 
 const sameWebUrl = (label: string, href: string) =>
