@@ -120,7 +120,10 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   hideResolved: Schema.Boolean,
   commentOrder: Schema.Literals(["newest", "oldest"]),
   timelineOrder: Schema.Literals(["newest", "oldest"]),
-  /** The Timeline's comment runs that are open, by row key; apps/web starts them closed. */
+  /**
+   * The Timeline's comment runs and the Summary's resolved or dismissed cards that are open, by
+   * key; apps/web starts them closed.
+   */
   openTimelineGroups: Schema.Array(Schema.String),
   /** The commit a Timeline commit row opens the Code tab on. */
   codeCommit: Schema.NullOr(Schema.String),

@@ -185,6 +185,29 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "pull requests: a resolved conversation collapses to one line of its text, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+      yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+      yield* play.click(HtmlLocator.role("button", { name: "Resolve" }));
+      yield* play.expect(Locator.text("Conversation resolved")).toExist();
+      yield* play.click(HtmlLocator.label("Filter comments"));
+      yield* play.click(Locator.attr("aria-label", "Resolved or dismissed"));
+
+      const preview = HtmlLocator.role("button", {
+        name: "Should this use the shared services layer?",
+      });
+      yield* play.expect(preview).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Unresolve" })).toBeAbsent();
+      yield* play.click(preview);
+      yield* play.expect(HtmlLocator.role("button", { name: "Unresolve" })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Resolved" }));
+      yield* play.expect(preview).toExist();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: the typed query filters the rows before the hosts answer", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });

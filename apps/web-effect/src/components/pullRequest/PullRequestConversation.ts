@@ -27,6 +27,7 @@ import {
   Check,
   CircleCheck,
   CircleX,
+  ChevronDown,
   ChevronRight,
   ListFilter,
   MessageSquare,
@@ -40,7 +41,12 @@ import {
 } from "lucide";
 
 import { PullRequestMarkdown } from "./PullRequestMarkdown.ts";
-import { conversationItems, filterConversationItems } from "./conversationItems.ts";
+import { pullRequestCommentPreview } from "./commentPreview.ts";
+import {
+  type ConversationItem,
+  conversationItems,
+  filterConversationItems,
+} from "./conversationItems.ts";
 import {
   Alert,
   Badge,
@@ -134,7 +140,7 @@ export function CommentCard(
   theme: "dark" | "light",
   m: M,
   /** apps/web's Timeline run: no border, and "{name} commented" over the time. */
-  options: { readonly bare?: boolean } = {},
+  options: { readonly bare?: boolean; readonly collapse?: CollapseTrigger } = {},
 ) {
   const { detail } = loaded;
   const bare = options.bare === true;
@@ -165,10 +171,13 @@ export function CommentCard(
                 ),
               )
             : h.span.class("font-medium text-foreground").children(ActorLabel(h, comment.author)),
-          state ? Badge(h, { variant: "outline", size: "sm" }).children(m(state)) : null,
+          state && options.collapse === undefined
+            ? Badge(h, { variant: "outline", size: "sm" }).children(m(state))
+            : null,
           comment.path ? h.span.class(`truncate font-mono ${MUTED}`).children(comment.path) : null,
         ),
         h.span.class("flex shrink-0 items-center gap-1").children(
+          options.collapse ? FinishedTrigger(h, options.collapse, m, identity) : null,
           h.span
             .class(`font-mono ${MUTED}`)
             .children(
@@ -257,6 +266,117 @@ export function CommentCard(
     );
 }
 
+/** A resolved or dismissed item's status, which opens and closes its card, as apps/web's. */
+interface CollapseTrigger {
+  readonly key: string;
+  readonly label: string;
+  readonly open: boolean;
+}
+
+function finishedCollapse(item: ConversationItem, m: M): CollapseTrigger | undefined {
+  const comment = item.kind === "comment" ? item.comment : item.root;
+  const resolved = item.kind === "thread" && item.thread.isResolved;
+  if (!resolved && comment.reviewState?.trim().toUpperCase() !== "DISMISSED") return undefined;
+  return {
+    key: `finished:${item.kind}:${item.id}`,
+    label: resolved
+      ? m(msg({ context: "review thread state" })`Resolved`)
+      : m(msg("Review dismissed")),
+    open: true,
+  };
+}
+
+function FinishedTrigger<Out>(
+  h: Html.H<Out>,
+  collapse: CollapseTrigger,
+  m: M,
+  wrap: (message: PullRequestDetailPanelMessage) => Out,
+) {
+  return PlainButton(h, { onPress: wrap(Msg.ToggledTimelineGroup({ key: collapse.key })) })
+    .attr("aria-expanded", collapse.open ? "true" : "false")
+    .class(
+      "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+    )
+    .children(
+      collapse.label,
+      h.span
+        .class("transition-transform", collapse.open ? "rotate-180" : "")
+        .attr("aria-hidden", "true")
+        .children(LucideIcon(h, ChevronDown, { size: 14 })),
+    );
+}
+
+/**
+ * apps/web's CollapsedComment: a resolved or dismissed item as one line of its text, which opens
+ * into the full card.
+ */
+function FinishedCard(
+  h: DetailH,
+  model: DetailState,
+  loaded: PullRequestLoaded,
+  item: ConversationItem,
+  collapse: CollapseTrigger,
+  m: M,
+) {
+  const { detail } = loaded;
+  const comment = item.kind === "comment" ? item.comment : item.root;
+  const replyCount =
+    item.kind === "thread" ? Math.max(item.replies.length, (item.thread.commentCount ?? 0) - 1) : 0;
+  const path = item.kind === "thread" ? item.thread.path : comment.path;
+  const line = item.kind === "thread" ? item.thread.line : null;
+  const body = comment.body.trim();
+  return h.article
+    .key(collapse.key)
+    .class(
+      "group rounded-lg border border-border/60 p-3 [contain-intrinsic-block-size:44px] [content-visibility:auto]",
+    )
+    .children(
+      h.div.class("flex flex-wrap items-baseline gap-2").children(
+        h.span
+          .class("flex min-w-0 items-center gap-1.5 self-center text-xs")
+          .children(
+            ActorAvatar(h, comment.author, 16),
+            h.span.class("font-medium text-foreground").children(ActorLabel(h, comment.author)),
+            h.span
+              .class(`font-mono text-[11px] ${MUTED}`)
+              .children(formatRelativeTimeLabel(comment.createdAt, Date.now(), m)),
+          ),
+        replyCount > 0
+          ? h.span
+              .class("shrink-0 py-1 text-xs text-muted-foreground")
+              .children(
+                m(
+                  msg`${plural({ count: replyCount }, { one: part`${{ count: replyCount }} reply`, other: part`${{ count: replyCount }} replies` })}`,
+                ),
+              )
+          : null,
+        FinishedTrigger(h, { ...collapse, open: false }, m, identity),
+        ReactionBar(h, {
+          reactions: comment.reactions,
+          m,
+          canReact: canReactPullRequestComment(detail, comment),
+          pickerOpen: model.reactionPickerFor === comment.id,
+          onToggle: (content, reacted) =>
+            Msg.PressedToggleReaction({ subject: comment.id, content, reacted }),
+          onTogglePicker: Msg.ToggledReactionPicker({ subject: comment.id }),
+        }),
+      ),
+      path === null
+        ? null
+        : h.p
+            .class(`mt-1 truncate font-mono text-[11px] ${MUTED}`)
+            .children(line === null ? path : `${path}:${line}`),
+      body.length > 0
+        ? PlainButton(h, { onPress: Msg.ToggledTimelineGroup({ key: collapse.key }) })
+            .attr("dir", markdownProseDirection(body))
+            .class(
+              "mt-2 block w-full cursor-pointer truncate text-start text-xs text-muted-foreground hover:text-foreground",
+            )
+            .children(pullRequestCommentPreview(body, detail.provider))
+        : null,
+    );
+}
+
 const moreReplies = (count: number, m: M) =>
   m(
     msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} more reply`, other: part`${{ formatted: count.toLocaleString() }} more replies` })}`,
@@ -298,6 +418,7 @@ export function ThreadCard<Out>(
   theme: "dark" | "light",
   m: M,
   wrap: (message: PullRequestDetailPanelMessage) => Out,
+  collapse?: CollapseTrigger,
 ) {
   const replying = model.replyThreadId === thread.id;
   const canResolve =
@@ -311,7 +432,10 @@ export function ThreadCard<Out>(
   return h.article
     .key(thread.id)
     .attr("data-slot", "review-thread")
-    .class("group rounded-lg border border-border/60 p-3", thread.isResolved ? "opacity-70" : "")
+    .class(
+      "group rounded-lg border border-border/60 p-3",
+      thread.isResolved && collapse === undefined ? "opacity-70" : "",
+    )
     .children(
       h.div.class(`mb-2 flex items-center justify-between gap-2 text-[11px] ${MUTED}`).children(
         h.span
@@ -327,11 +451,13 @@ export function ThreadCard<Out>(
                 m(msg({ context: "review thread state" })`Outdated`),
               )
             : null,
-          thread.isResolved
-            ? Badge(h, { variant: "success", size: "sm" }).children(
-                m(msg({ context: "review thread state" })`Resolved`),
-              )
-            : null,
+          collapse
+            ? FinishedTrigger(h, collapse, m, wrap)
+            : thread.isResolved
+              ? Badge(h, { variant: "success", size: "sm" }).children(
+                  m(msg({ context: "review thread state" })`Resolved`),
+                )
+              : null,
           canResolve
             ? Button(h, {
                 variant: "ghost-muted",
@@ -1074,15 +1200,25 @@ export function SummaryTab(
                         msg`${plural({ count: hiddenCount }, { one: part`All ${{ count: hiddenCount }} comments are hidden by the filter.`, other: part`All ${{ count: hiddenCount }} comments are hidden by the filter.` })}`,
                       ),
               )
-          : h.div
-              .class("space-y-3")
-              .children(
-                orderedItems.map((item) =>
-                  item.kind === "comment"
-                    ? CommentCard(h, model, loaded, item.comment, theme, m)
-                    : ThreadCard(h, model, loaded.detail, item.thread, theme, m, identity),
-                ),
-              ),
+          : h.div.class("space-y-3").children(
+              orderedItems.map((item) => {
+                const collapse = finishedCollapse(item, m);
+                if (collapse !== undefined && !model.openTimelineGroups.includes(collapse.key)) {
+                  return FinishedCard(h, model, loaded, item, collapse, m);
+                }
+                return item.kind === "comment"
+                  ? CommentCard(
+                      h,
+                      model,
+                      loaded,
+                      item.comment,
+                      theme,
+                      m,
+                      collapse ? { collapse } : {},
+                    )
+                  : ThreadCard(h, model, loaded.detail, item.thread, theme, m, identity, collapse);
+              }),
+            ),
         activity?.commentsTruncated
           ? h.p
               .class("text-xs text-muted-foreground")
