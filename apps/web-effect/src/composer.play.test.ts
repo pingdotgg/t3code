@@ -886,6 +886,52 @@ it.effect(
 );
 
 it.effect(
+  "a cleanup that fails as its composer leaves still hands the original transcript on",
+  () =>
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const key = "draft:cleanup-failed";
+      const owner: VoiceOwner = {
+        key,
+        thread: null,
+        label: null,
+        voice: "cleaning",
+        error: null,
+        target: { _tag: "Prompt" },
+        transcript: "hello world",
+        presented: true,
+        detached: false,
+      };
+      const leave = Effect.gen(function* () {
+        const claim = yield* Effect.forkDetach(Stream.runDrain(owners.claim(owner, Stream.empty)));
+        const draft = yield* Effect.forkDetach(
+          Stream.runDrain(owners.draft(key, Effect.succeed(false))),
+        );
+        yield* Effect.yieldNow;
+        return Effect.andThen(Fiber.interrupt(claim), Fiber.interrupt(draft));
+      });
+      const failing = Effect.fail(
+        new ComposerApi.VoiceCaptureError({ stage: "transcribe", cause: "offline" }),
+      );
+      // The cleanup fails, and the composer leaves before its update takes the failure in.
+      const left = yield* leave;
+      yield* Effect.exit(owners.transcribe(key, "cleanup", failing));
+      yield* left;
+      assert.strictEqual(Option.getOrNull(yield* Stream.runHead(owners.owner))?.detached, true);
+      const job = yield* owners.takeJob(key);
+      assert.strictEqual(job?.stage, "cleanup");
+      yield* owners.endDetached(key);
+      // Taken in, the failure settles the job, so leaving then hands nothing on.
+      const stays = yield* leave;
+      yield* Effect.exit(owners.transcribe(key, "cleanup", failing));
+      const message = yield* takeInVoiceText(key, ComposerMessage.FailedCleanUpVoice());
+      assert.strictEqual(message._tag, "FailedCleanUpVoice");
+      yield* stays;
+      assert.isNull(yield* owners.takeJob(key));
+    }),
+);
+
+it.effect(
   "the indicator reopens an unsaved new-thread draft on its project's new-thread page",
   () =>
     Effect.gen(function* () {

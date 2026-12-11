@@ -1136,8 +1136,8 @@ const transcribeFor = <E extends ComposerApi.VoiceCaptureError | AppleSpeechErro
     : Effect.flatMap(VoiceOwners, (owners) => owners.transcribe(key, stage, work));
 
 /**
- * The message that carries a finished job's text into the composer, settling the job of `key` in
- * the same step. The runtime hands a command's message to `update` as the command ends, so no step
+ * The message that carries a finished job's text, or a failed cleanup's original transcript, into
+ * the composer, settling the job of `key` in the same step. The runtime hands a command's message to `update` as the command ends, so no step
  * remains in which the composer could take the text in, leave, and the indicator add it again. A
  * transcript that goes on to cleanup stays the job until the cleanup replaces it.
  */
@@ -1275,7 +1275,7 @@ class CleanUpVoice extends Command.Service<CleanUpVoice>()("t3/ComposerCleanUpVo
           Effect.matchEffect({
             onSuccess: (text) =>
               takeInVoiceText(key, ComposerMessage.SucceededCleanUpVoice({ text })),
-            onFailure: () => Effect.succeed(ComposerMessage.FailedCleanUpVoice()),
+            onFailure: () => takeInVoiceText(key, ComposerMessage.FailedCleanUpVoice()),
           }),
         );
     }),

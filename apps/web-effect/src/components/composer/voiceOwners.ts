@@ -164,16 +164,23 @@ const make = () => {
       const started = { key, stage, fiber };
       job = started;
       // A composer that leaves is interrupted here and keeps the job for the indicator. A text it
-      // has yet to take in stays too, until `settle`.
+      // has yet to take in stays too, until `settle`, as does a failed cleanup, whose original
+      // transcript the indicator adds when the composer leaves before taking the failure in.
       return yield* Fiber.join(fiber).pipe(
         Effect.onExit((exit) =>
           Effect.sync(() => {
-            if (Exit.isFailure(exit) && !Exit.hasInterrupts(exit) && job === started) job = null;
+            if (
+              stage === "transcription" &&
+              Exit.isFailure(exit) &&
+              !Exit.hasInterrupts(exit) &&
+              job === started
+            )
+              job = null;
           }),
         ),
       );
     }),
-    /** Its composer took in the finished work of `key`, so leaving no longer hands it on. */
+    /** Its composer took in the ended work of `key`, so leaving no longer hands it on. */
     settle: (key: string) =>
       Effect.sync(() => {
         if (job?.key === key && job.fiber.pollUnsafe() !== undefined) job = null;
