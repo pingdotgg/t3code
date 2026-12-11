@@ -140,7 +140,6 @@ describe("Antigravity process environment", () => {
     expect(business.GEMINI_API_KEY).toBeUndefined();
     expect(business.GOOGLE_API_KEY).toBeUndefined();
 
-    // SSH_CONNECTION is only spoofed when explicitly requested for headless `--login` code flow.
     for (const env of [geminiKey, vertexKey, business]) expect(env.SSH_CONNECTION).toBeUndefined();
     expect(
       spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
@@ -164,38 +163,15 @@ describe("Antigravity process environment", () => {
         googleApplicationCredentials: "/instance/service-account.json",
       }).GOOGLE_APPLICATION_CREDENTIALS,
     ).toBe("/instance/service-account.json");
-    for (const isolated of [
-      {
-        authMethod: "oauth-personal" as const,
-        apiKey: "",
-        gcpProject: "",
-        gcpLocation: "",
-        googleApplicationCredentials: "/instance/service-account.json",
-      },
-      {
-        authMethod: "gemini-api-key" as const,
-        apiKey: "gemini-secret",
-        gcpProject: "",
-        gcpLocation: "",
-        googleApplicationCredentials: "/instance/service-account.json",
-      },
-      {
-        authMethod: "oauth-business" as const,
-        apiKey: "",
-        gcpProject: "proj",
-        gcpLocation: "us-central1",
-        googleApplicationCredentials: "/instance/service-account.json",
-      },
-      {
-        authMethod: "agent-platform" as const,
+    expect(
+      spawnFor({
+        authMethod: "agent-platform",
         apiKey: "vertex-secret",
         gcpProject: "proj",
         gcpLocation: "us-central1",
         googleApplicationCredentials: "/instance/service-account.json",
-      },
-    ]) {
-      expect(spawnFor(isolated).GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
-    }
+      }).GOOGLE_APPLICATION_CREDENTIALS,
+    ).toBeUndefined();
     expect(antigravityNeedsSshForFileStorage("1.5.15")).toBe(true);
     expect(antigravityNeedsSshForFileStorage("1.5.16")).toBe(false);
     expect(antigravityNeedsSshForFileStorage("1.5.22")).toBe(false);

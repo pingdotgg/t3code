@@ -952,7 +952,7 @@ export const make = Effect.gen(function* () {
         const cursorKeyVar =
           instance.driver === "cursor"
             ? instance.environment?.findLast(
-                (variable) => variable.name.toUpperCase() === "CURSOR_API_KEY",
+                (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
               )
             : undefined;
         const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";

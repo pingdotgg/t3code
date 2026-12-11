@@ -1,16 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:http forwards the loopback callback and validated same-loopback redirects to the local codex app-server without proxy handling.
-import * as NodeHttp from "node:http";
-
+// @effect-diagnostics globalFetch:off globalFetchInEffect:off - Delivers a pasted redirect to the Codex CLI's own loopback listener; no proxy or HttpClient layer applies.
 import {
   ProviderSetupError,
   type ProviderAuthMethod,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import {
-  oauthCallbackUrl,
-  parseLoopbackOAuthAuthorizationUrl,
-} from "@t3tools/shared/oauthCallback";
+import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -24,177 +19,66 @@ import { withCodexAppServerClient } from "./CodexProvider.ts";
 
 const METHODS: ReadonlyArray<ProviderAuthMethod> = [
   { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
-  {
-    id: "chatgpt-device-code",
-    name: "Device code",
-    description: "Sign in with a one-time code in any browser.",
-    type: "agent",
-  },
-  {
-    id: "chatgpt-browser",
-    name: "Browser sign-in",
-    description: "Sign in with ChatGPT using a local browser redirect.",
-    type: "agent",
-  },
+  // A remote client defaults to a device code, which some accounts refuse; it can pick this instead.
+  { id: "chatgpt-browser", name: "Browser sign-in", description: null, type: "agent" },
   { id: "apiKey", name: "API key", description: null, type: "credentials" },
 ];
 
 const isSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 const isRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
+const SIGN_IN_URL = /^https?:\/\//i;
 // Codex's text when the OpenAI auth server refuses device-code sign-in for this account or server.
 const DEVICE_CODE_DISABLED =
   /device code login is not enabled|device code request failed with status 40[34]/i;
 const DEVICE_CODE_DISABLED_DETAIL =
-  "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings (https://chatgpt.com/#settings/Security), or pick Browser sign-in or API key and sign in again.";
+  "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings, or use an API key.";
 
-function normalizeSignInUrl(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > 16_384 || !URL.canParse(trimmed)) return undefined;
-  const parsed = new URL(trimmed);
-  return parsed.protocol === "https:" || parsed.protocol === "http:"
-    ? parsed.toString()
-    : undefined;
-}
-
-function loopbackRedirectTarget(authUrl: string): {
-  readonly redirectUri: string;
-  readonly state: string;
-} | null {
+/** The CLI's own loopback redirect, when its browser sign-in uses one. */
+function loopbackRedirect(authUrl: string) {
   try {
-    const parsed = parseLoopbackOAuthAuthorizationUrl(authUrl);
-    return { redirectUri: parsed.redirectUri, state: parsed.state };
+    const url = new URL(authUrl);
+    const redirectUri = url.searchParams.get("redirect_uri");
+    const state = url.searchParams.get("state");
+    if (!redirectUri || !state) return null;
+    const redirect = new URL(redirectUri);
+    return redirect.protocol === "http:" &&
+      (redirect.hostname === "127.0.0.1" || redirect.hostname === "localhost")
+      ? { redirectUri, state }
+      : null;
   } catch {
     return null;
   }
 }
 
-const MAX_LOOPBACK_REDIRECTS = 3;
-
-function sameLoopbackRedirect(initial: URL, current: URL, location: string): URL | null {
-  const trimmed = location.trim();
-  if (!trimmed || trimmed.length > 16_384 || /[\r\n]/.test(trimmed)) return null;
-  try {
-    const next = new URL(trimmed, current);
-    if (
-      next.protocol !== "http:" ||
-      (next.hostname !== "127.0.0.1" && next.hostname !== "localhost") ||
-      next.port !== initial.port ||
-      next.username ||
-      next.password
-    ) {
-      return null;
-    }
-    return next;
-  } catch {
-    return null;
-  }
-}
-
-interface LoopbackResponse {
-  readonly status: number;
-  readonly location: string | undefined;
-}
-
-function requestLoopbackOnce(
-  instanceId: ProviderInstanceId,
-  target: URL,
-): Effect.Effect<LoopbackResponse, ProviderSetupError> {
-  return Effect.callback<LoopbackResponse, ProviderSetupError>((resume) => {
-    const failed = () =>
-      new ProviderSetupError({
-        instanceId,
-        operation: "complete",
-        detail: "Could not deliver the sign-in response to Codex. Start sign-in again.",
-      });
-    let settled = false;
-    const finish = (result: Effect.Effect<LoopbackResponse, ProviderSetupError>) => {
-      if (settled) return;
-      settled = true;
-      resume(result);
-    };
-    let response: NodeHttp.IncomingMessage | undefined;
-    const request = NodeHttp.request(
-      {
-        protocol: "http:",
-        hostname: "127.0.0.1",
-        port: target.port,
-        path: `${target.pathname}${target.search}`,
-        method: "GET",
-        headers: { host: target.host },
-        agent: false,
-      },
-      (incoming) => {
-        response = incoming;
-        incoming.once("error", () => finish(Effect.fail(failed())));
-        incoming.once("end", () => {
-          finish(
-            Effect.succeed({
-              status: incoming.statusCode ?? 0,
-              location:
-                typeof incoming.headers.location === "string"
-                  ? incoming.headers.location
-                  : undefined,
-            }),
-          );
-        });
-        incoming.once("close", () => {
-          if (!incoming.complete) finish(Effect.fail(failed()));
-        });
-        incoming.resume();
-      },
-    );
-    request.once("error", () => finish(Effect.fail(failed())));
-    request.end();
-    return Effect.sync(() => {
-      request.destroy();
-      response?.destroy();
-    });
-  });
-}
-
-function forwardLoopbackCallback(
-  instanceId: ProviderInstanceId,
-  callback: URL,
-): Effect.Effect<void, ProviderSetupError> {
-  const failed = () =>
-    new ProviderSetupError({
-      instanceId,
-      operation: "complete",
-      detail: "Could not deliver the sign-in response to Codex. Start sign-in again.",
-    });
-  return Effect.gen(function* () {
+/**
+ * Delivers a pasted redirect to the CLI's callback listener. Codex answers with a redirect to its
+ * own /success page, which finishes the login, so follow redirects that stay on that listener.
+ */
+const forwardLoopbackCallback = Effect.fn("CodexCliAuth.forwardLoopbackCallback")(
+  function* (callback: URL, failed: () => ProviderSetupError) {
     let current = callback;
-    for (let hop = 0; hop <= MAX_LOOPBACK_REDIRECTS; hop += 1) {
-      const { status, location } = yield* requestLoopbackOnce(instanceId, current);
-      if (status >= 200 && status < 300) return;
-      if (
-        (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) &&
-        location !== undefined &&
-        hop < MAX_LOOPBACK_REDIRECTS
-      ) {
-        const next = sameLoopbackRedirect(callback, current, location);
-        if (next !== null) {
-          current = next;
-          continue;
-        }
-      }
-      return yield* failed();
+    for (let hop = 0; hop < 4; hop++) {
+      const target = current;
+      const response = yield* Effect.tryPromise({
+        try: (signal) => fetch(target, { redirect: "manual", signal }),
+        catch: failed,
+      });
+      yield* Effect.promise(() => response.arrayBuffer().catch(() => undefined));
+      if (response.ok) return;
+      const location = response.headers.get("location");
+      if (response.status < 300 || response.status >= 400 || !location) break;
+      if (!URL.canParse(location, target.href)) break;
+      current = new URL(location, target);
+      if (current.protocol !== "http:" || current.port !== callback.port) break;
+      if (current.hostname !== "127.0.0.1" && current.hostname !== "localhost") break;
     }
     return yield* failed();
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: "10 seconds",
-      orElse: () =>
-        Effect.fail(
-          new ProviderSetupError({
-            instanceId,
-            operation: "complete",
-            detail: "The Codex sign-in response timed out. Start sign-in again.",
-          }),
-        ),
-    }),
-  );
-}
+  },
+  (effect, _callback, failed) =>
+    effect.pipe(
+      Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(failed()) }),
+    ),
+);
 
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
@@ -274,36 +158,27 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     yield* client.handleServerNotification("account/login/completed", (notification) =>
       Queue.offer(completions, notification).pipe(Effect.asVoid),
     );
-    // Only a client on this machine (server mode) can reach the CLI's localhost callback by default;
-    // explicit browser or device-code methods let remote or restricted accounts override that choice.
-    const loginType =
-      methodId === "chatgpt-device-code"
-        ? ("chatgptDeviceCode" as const)
-        : methodId === "chatgpt-browser"
-          ? ("chatgpt" as const)
-          : context.callbackMode === "server"
-            ? ("chatgpt" as const)
-            : ("chatgptDeviceCode" as const);
-    const startLogin = Effect.fn("CodexCliAuth.startLogin")((type: typeof loginType) =>
+    // Only a client on this machine (server mode) reaches the CLI's localhost callback itself;
+    // other clients use a device code unless they chose browser sign-in and paste the redirect.
+    const browser = methodId === "chatgpt-browser" || context.callbackMode === "server";
+    const startLogin = (type: "chatgpt" | "chatgptDeviceCode") =>
       client
         .request("account/login/start", { type })
         .pipe(
           Effect.mapError((cause) =>
             loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
           ),
-        ),
-    );
-    // ChatGPT refuses device codes until the account turns them on. When the person did not pick
-    // device code, continue with browser sign-in, whose redirect they paste back from any device.
-    const started = yield* startLogin(loginType).pipe(
-      Effect.catchIf(
-        (error) =>
-          methodId === "chatgpt" &&
-          loginType === "chatgptDeviceCode" &&
-          error.detail === DEVICE_CODE_DISABLED_DETAIL,
-        () => startLogin("chatgpt"),
-      ),
-    );
+        );
+    // ChatGPT refuses device codes until the account turns them on; browser sign-in with a
+    // pasted redirect works from any device.
+    const started = yield* browser
+      ? startLogin("chatgpt")
+      : startLogin("chatgptDeviceCode").pipe(
+          Effect.catchIf(
+            (error) => error.detail === DEVICE_CODE_DISABLED_DETAIL,
+            () => startLogin("chatgpt"),
+          ),
+        );
     if (started.type !== "chatgpt" && started.type !== "chatgptDeviceCode")
       return yield* failure("start", "Codex returned an unexpected sign-in response.");
     const { loginId } = started;
@@ -315,14 +190,12 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
             .pipe(Effect.timeout("5 seconds"), Effect.ignore)
         : Effect.void,
     );
-    yield* context.markCredentialsChanged;
 
-    const url = normalizeSignInUrl(
-      started.type === "chatgpt" ? started.authUrl : started.verificationUrl,
-    );
-    if (!url) return yield* failure("start", "Codex returned an invalid sign-in link.");
+    const url = started.type === "chatgpt" ? started.authUrl : started.verificationUrl;
+    if (!SIGN_IN_URL.test(url))
+      return yield* failure("start", "Codex returned an invalid sign-in link.");
     if (started.type === "chatgpt") {
-      const loopback = loopbackRedirectTarget(url);
+      const loopback = loopbackRedirect(url);
       yield* context.setInteraction(
         {
           type: "browser",
@@ -344,10 +217,9 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
                       "This redirect URL does not belong to the active Codex sign-in.",
                     ),
                 });
-                yield* forwardLoopbackCallback(options.instanceId, validated);
-                if (!validated.searchParams.has("error")) {
-                  yield* context.verifying;
-                }
+                yield* forwardLoopbackCallback(validated, () =>
+                  failure("complete", "Could not deliver the sign-in to Codex. Start again."),
+                );
               }),
       );
     } else {
@@ -390,7 +262,6 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     );
     const apiKey = yield* Effect.raceFirst(Deferred.await(submitted), stopped(client));
     // The key is in the request payload, so no Codex error or cause is kept on this failure.
-    yield* context.markCredentialsChanged;
     yield* client
       .request("account/login/start", { type: "apiKey", apiKey })
       .pipe(Effect.mapError(() => failure("start", "Codex did not accept the API key.")));

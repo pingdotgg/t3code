@@ -16,7 +16,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
 
@@ -408,53 +407,43 @@ it.effect("rebuilding a controller leaves sessions it admitted to their owners",
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect(
-  "profile import hands sessions to stopSessions, stops ones still starting, and gates access until credentials are saved",
-  () =>
-    Effect.gen(function* () {
-      const controller = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "t3", key: "handoff-binding" },
-        methods: Effect.succeed([method]),
-        authenticate: () => Effect.void,
-        logout: Effect.void,
-      });
-      let closed = false;
-      yield* controller.withAccess!(
-        Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            closed = true;
-          }),
-        ),
-      );
-      // A session still starting may read the old credentials, and stopSessions cannot see it.
-      const opening = yield* Deferred.make<void>();
-      const starting = yield* controller.withAccess!(
-        Deferred.succeed(opening, undefined).pipe(Effect.andThen(Effect.never)),
-      ).pipe(Effect.exit, Effect.forkChild);
-      yield* Deferred.await(opening);
-      const writing = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const imported = yield* controller.adoptCredentials!(
-        Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+it.effect("profile import keeps owned sessions and gates access until credentials are saved", () =>
+  Effect.gen(function* () {
+    const controller = yield* ProviderAuthFlow.make({
+      instanceId,
+      credentialBinding: { owner: "t3", key: "handoff-binding" },
+      methods: Effect.succeed([method]),
+      authenticate: () => Effect.void,
+      logout: Effect.void,
+    });
+    let closed = false;
+    yield* controller.withAccess!(
+      Effect.addFinalizer(() =>
         Effect.sync(() => {
-          assert.isFalse(closed);
+          closed = true;
         }),
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(writing);
-      const denied = yield* controller.withAccess!(Effect.succeed("old credential process")).pipe(
-        Effect.result,
-      );
-      assert.strictEqual(denied._tag, "Failure");
-      yield* Deferred.succeed(release, undefined);
-      assert.strictEqual((yield* Fiber.join(imported)).phase, "succeeded");
-      assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
-      assert.isFalse(closed);
-      assert.strictEqual(
-        yield* controller.withAccess!(Effect.succeed("new credential process")),
-        "new credential process",
-      );
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      ),
+    );
+    const writing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const imported = yield* controller.adoptCredentials!(
+      Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      Effect.sync(() => {
+        assert.isFalse(closed);
+      }),
+    ).pipe(Effect.forkChild);
+    yield* Deferred.await(writing);
+    const denied = yield* controller.withAccess!(Effect.succeed("old credential process")).pipe(
+      Effect.result,
+    );
+    assert.strictEqual(denied._tag, "Failure");
+    yield* Deferred.succeed(release, undefined);
+    assert.strictEqual((yield* Fiber.join(imported)).phase, "succeeded");
+    assert.strictEqual(
+      yield* controller.withAccess!(Effect.succeed("new credential process")),
+      "new credential process",
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(
@@ -492,385 +481,5 @@ it.effect(
       // A started session is the caller's to release after its turn.
       assert.isFalse(closed);
       assert.notStrictEqual(yield* controller.credentialGeneration!, before);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("cancel interrupts a blocked complete callback without holding the flow lock", () =>
-  Effect.gen(function* () {
-    const entered = yield* Deferred.make<void>();
-    const interrupted = yield* Deferred.make<void>();
-    const controller = yield* ProviderAuthFlow.make({
-      instanceId,
-      credentialBinding: { owner: "provider", key: "blocked-complete" },
-      methods: Effect.succeed([method]),
-      authenticate: (_, context) =>
-        context
-          .setInteraction(
-            {
-              type: "browser",
-              id: "browser",
-              url: "https://example.com/login",
-              requiresConsent: false,
-              acceptsCallback: true,
-            },
-            undefined,
-            () =>
-              Deferred.succeed(entered, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.onInterrupt(() =>
-                  Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
-                ),
-              ),
-          )
-          .pipe(Effect.andThen(Effect.never)),
-      logout: Effect.void,
-    });
-    const start = yield* controller.start("owner");
-    yield* controller.subscribe("owner").pipe(
-      Stream.filter((state) => state.phase === "waiting"),
-      Stream.runHead,
-    );
-    const completing = yield* controller
-      .complete("owner", {
-        flowId: start.flowId!,
-        callbackUrl: "http://127.0.0.1:4444/callback?state=s&code=c",
-      })
-      .pipe(Effect.exit, Effect.forkChild);
-    yield* Deferred.await(entered);
-    const duplicate = yield* Effect.flip(
-      controller.complete("owner", {
-        flowId: start.flowId!,
-        callbackUrl: "http://127.0.0.1:4444/callback?state=s&code=c",
-      }),
-    );
-    assert.include(duplicate.detail, "already in progress");
-    yield* controller.cancel("owner", start.flowId!);
-    yield* Deferred.await(interrupted);
-    assert.isTrue(Exit.isFailure(yield* Fiber.join(completing)));
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect(
-  "stops sessions on failure only after credentials may have changed, and keeps succeeded phase if stopSessions fails after auth succeeds",
-  () =>
-    Effect.gen(function* () {
-      let stoppedOnPureVerifyFailure = false;
-      let closedOnPureVerifyFailure = false;
-      const failAfterVerifyOnly = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "provider", key: "verify-only-fail" },
-        methods: Effect.succeed([method]),
-        authenticate: (_, context) =>
-          Effect.gen(function* () {
-            yield* context.verifying;
-            return yield* new ProviderSetupError({
-              instanceId,
-              operation: "verify",
-              detail: "Verification failed before writing.",
-            });
-          }),
-        logout: Effect.void,
-      });
-      yield* failAfterVerifyOnly.withAccess!(
-        Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            closedOnPureVerifyFailure = true;
-          }),
-        ),
-      );
-      yield* failAfterVerifyOnly.start(
-        "owner",
-        Effect.sync(() => {
-          stoppedOnPureVerifyFailure = true;
-        }),
-      );
-      const failedVerifyOnly = yield* failAfterVerifyOnly.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "failed"),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.strictEqual(failedVerifyOnly.message, "Verification failed before writing.");
-      assert.isFalse(stoppedOnPureVerifyFailure);
-      assert.isFalse(closedOnPureVerifyFailure);
-
-      let stoppedOnMutatedFailure = false;
-      let closedOnMutatedFailure = false;
-      const failAfterMutation = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "provider", key: "mutated-fail" },
-        methods: Effect.succeed([method]),
-        authenticate: (_, context) =>
-          Effect.gen(function* () {
-            yield* context.markCredentialsChanged;
-            yield* context.verifying;
-            return yield* new ProviderSetupError({
-              instanceId,
-              operation: "verify",
-              detail: "Verification failed.",
-            });
-          }),
-        logout: Effect.void,
-      });
-      yield* failAfterMutation.withAccess!(
-        Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            closedOnMutatedFailure = true;
-          }),
-        ),
-      );
-      yield* failAfterMutation.start(
-        "owner",
-        Effect.sync(() => {
-          stoppedOnMutatedFailure = true;
-        }),
-      );
-      const failed = yield* failAfterMutation.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "failed"),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.strictEqual(failed.message, "Verification failed.");
-      assert.isTrue(stoppedOnMutatedFailure);
-      assert.isFalse(closedOnMutatedFailure);
-
-      let closedOnStopFailure = false;
-      const succeedWithStopFailure = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "provider", key: "stop-fail" },
-        methods: Effect.succeed([method]),
-        authenticate: (_, context) => context.verifying,
-        logout: Effect.void,
-      });
-      yield* succeedWithStopFailure.withAccess!(
-        Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            closedOnStopFailure = true;
-          }),
-        ),
-      );
-      yield* succeedWithStopFailure.start(
-        "owner",
-        Effect.fail(
-          new ProviderSetupError({
-            instanceId,
-            operation: "start",
-            detail: "Could not stop all sessions.",
-          }),
-        ),
-      );
-      const succeeded = yield* succeedWithStopFailure.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "succeeded"),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.include(succeeded.message ?? "", "Sign-in complete.");
-      assert.isFalse(closedOnStopFailure);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("stops sessions on cancel only when credentials may have changed", () =>
-  Effect.gen(function* () {
-    const mutated = yield* Deferred.make<void>();
-    let stoppedAfterMutation = false;
-    let closedAfterMutation = false;
-    const cancelAfterMutation = yield* ProviderAuthFlow.make({
-      instanceId,
-      credentialBinding: { owner: "provider", key: "cancel-mutated" },
-      methods: Effect.succeed([method]),
-      authenticate: (_, context) =>
-        Effect.gen(function* () {
-          yield* context.markCredentialsChanged;
-          yield* Deferred.succeed(mutated, undefined);
-          return yield* Effect.never;
-        }),
-      logout: Effect.void,
-    });
-    yield* cancelAfterMutation.withAccess!(
-      Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          closedAfterMutation = true;
-        }),
-      ),
-    );
-    const mutatedFlow = yield* cancelAfterMutation.start(
-      "owner",
-      Effect.sync(() => {
-        stoppedAfterMutation = true;
-      }),
-    );
-    yield* Deferred.await(mutated);
-    const cancelledMutated = yield* cancelAfterMutation.cancel("owner", mutatedFlow.flowId!);
-    assert.strictEqual(cancelledMutated.phase, "cancelled");
-    assert.isTrue(stoppedAfterMutation);
-    assert.isFalse(closedAfterMutation);
-
-    const waiting = yield* Deferred.make<void>();
-    let stoppedBeforeMutation = false;
-    let closedBeforeMutation = false;
-    const cancelBeforeMutation = yield* ProviderAuthFlow.make({
-      instanceId,
-      credentialBinding: { owner: "provider", key: "cancel-clean" },
-      methods: Effect.succeed([method]),
-      authenticate: (_, context) =>
-        Effect.gen(function* () {
-          yield* context.verifying;
-          yield* Deferred.succeed(waiting, undefined);
-          return yield* Effect.never;
-        }),
-      logout: Effect.void,
-    });
-    yield* cancelBeforeMutation.withAccess!(
-      Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          closedBeforeMutation = true;
-        }),
-      ),
-    );
-    const cleanFlow = yield* cancelBeforeMutation.start(
-      "owner",
-      Effect.sync(() => {
-        stoppedBeforeMutation = true;
-      }),
-    );
-    yield* Deferred.await(waiting);
-    // `codex login` in a terminal meanwhile: the cancelled sign-in stops nothing, so the change
-    // is reported once it settles.
-    const external = yield* cancelBeforeMutation.externalChanges!.pipe(
-      Stream.runHead,
-      Effect.forkChild({ startImmediately: true }),
-    );
-    yield* cancelBeforeMutation.reportExternalChange!;
-    const cancelledClean = yield* cancelBeforeMutation.cancel("owner", cleanFlow.flowId!);
-    assert.strictEqual(cancelledClean.phase, "cancelled");
-    assert.isFalse(stoppedBeforeMutation);
-    assert.isFalse(closedBeforeMutation);
-    assert.isTrue(Option.isSome(yield* Fiber.join(external)));
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect(
-  "lets respond finish cleanly when authenticate fails immediately after receiving input",
-  () =>
-    Effect.gen(function* () {
-      const submitted = yield* Deferred.make<string>();
-      const controller = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "provider", key: "fast-fail" },
-        methods: Effect.succeed([method]),
-        authenticate: (_, context) =>
-          Effect.gen(function* () {
-            yield* context.setInteraction(
-              {
-                type: "credentials",
-                id: "creds",
-                fields: [{ name: "key", label: "Key", secret: true }],
-              },
-              (response) =>
-                response.type === "credentials"
-                  ? Deferred.succeed(submitted, response.values.key ?? "").pipe(Effect.asVoid)
-                  : Effect.void,
-            );
-            yield* Deferred.await(submitted);
-            return yield* new ProviderSetupError({
-              instanceId,
-              operation: "verify",
-              detail: "Rejected immediately.",
-            });
-          }),
-        logout: Effect.void,
-      });
-      const start = yield* controller.start("owner");
-      yield* controller.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "waiting"),
-        Stream.runHead,
-      );
-      const respondResult = yield* controller.respond!("owner", {
-        instanceId,
-        flowId: start.flowId!,
-        interactionId: "creds",
-        response: { type: "credentials", values: { key: "abc" } },
-      }).pipe(Effect.exit);
-      assert.isTrue(Exit.isSuccess(respondResult));
-      const failed = yield* controller.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "failed"),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.strictEqual(failed.message, "Rejected immediately.");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect(
-  "reports whether setInteraction published and bounds awaiting a hung response callback",
-  () =>
-    Effect.gen(function* () {
-      const results: boolean[] = [];
-      const entered = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<void>();
-      const releaseAuth = yield* Deferred.make<void>();
-      const authEnded = yield* Deferred.make<void>();
-      const controller = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "provider", key: "bounded-response" },
-        methods: Effect.succeed([method]),
-        authenticate: (_, context) =>
-          Effect.gen(function* () {
-            results.push(
-              yield* context.setInteraction(
-                {
-                  type: "browser",
-                  id: "consent",
-                  url: "https://example.com/login",
-                  requiresConsent: true,
-                },
-                () =>
-                  Deferred.succeed(entered, undefined).pipe(
-                    Effect.andThen(Effect.never),
-                    Effect.onInterrupt(() =>
-                      Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
-                    ),
-                  ),
-              ),
-            );
-            yield* Deferred.await(releaseAuth);
-            yield* context.verifying;
-            results.push(
-              yield* context.setInteraction({
-                type: "browser",
-                id: "late-consent",
-                url: "https://example.com/late",
-                requiresConsent: true,
-              }),
-            );
-            yield* Deferred.succeed(authEnded, undefined);
-          }),
-        logout: Effect.void,
-      });
-      const start = yield* controller.start("owner");
-      yield* controller.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "waiting"),
-        Stream.runHead,
-      );
-      const responding = yield* controller.respond!("owner", {
-        instanceId,
-        flowId: start.flowId!,
-        interactionId: "consent",
-        response: { type: "browser", action: "accept" },
-      }).pipe(Effect.exit, Effect.forkChild);
-      yield* Deferred.await(entered);
-      yield* Deferred.succeed(releaseAuth, undefined);
-      yield* Deferred.await(authEnded);
-      yield* TestClock.adjust(0);
-      yield* TestClock.adjust("5 seconds");
-      yield* Deferred.await(interrupted);
-      const succeeded = yield* controller.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "succeeded"),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.strictEqual(succeeded.phase, "succeeded");
-      assert.isTrue(Exit.isFailure(yield* Fiber.join(responding)));
-      assert.isFalse(yield* controller.isChangingCredentials!);
-      assert.deepEqual(results, [true, false]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

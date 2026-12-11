@@ -91,6 +91,8 @@ export function timingSafeEqualBase64Url(left: string, right: string): boolean {
   return (
     Result.isSuccess(leftBytes) &&
     Result.isSuccess(rightBytes) &&
+    Base64Url.encode(leftBytes.success) === left &&
+    Base64Url.encode(rightBytes.success) === right &&
     Mac.timingSafeEqual(leftBytes.success, rightBytes.success)
   );
 }

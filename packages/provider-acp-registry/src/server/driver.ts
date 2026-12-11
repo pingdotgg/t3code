@@ -1,8 +1,8 @@
 import {
-  AcpRegistryOperationError,
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
   resolveOfficialAcpRegistryIconUrl,
+  type AcpRegistryOperationError,
   type AcpRegistryProbeModel,
   type CustomModelSetting,
   type ServerProvider,
@@ -27,7 +27,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeAcpRegistryDriverAdapterV2, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -66,10 +66,6 @@ import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
-import {
-  makeAcpRegistryEnvCredentialStore,
-  mergeAcpRegistryEnvVars,
-} from "./envCredentialStore.ts";
 import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
@@ -653,29 +649,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
-    const homeDirectory = yield* HostProcess.HomeDirectory;
-    const platform = yield* HostProcess.Platform;
     const host = yield* ProviderHost.ProviderHost;
-    const envCredentials = yield* makeAcpRegistryEnvCredentialStore(instanceId);
-    const readEffectiveEnvironmentWith = (extraVars?: Readonly<Record<string, string>>) =>
-      envCredentials.readState.pipe(
-        Effect.flatMap((saved) => {
-          const windows = platform === "win32";
-          const withSaved = mergeAcpRegistryEnvVars(
-            hostEnvironment,
-            saved.vars,
-            windows,
-            saved.cleared,
-          );
-          return mergeProviderInstanceEnvironment(
-            environment,
-            extraVars ? mergeAcpRegistryEnvVars(withSaved, extraVars, windows) : withSaved,
-          );
-        }),
-        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
-        Effect.provideService(HostProcess.Platform, platform),
-      );
-    const readEffectiveEnvironment = readEffectiveEnvironmentWith();
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -687,20 +661,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       continuationKey: continuationIdentity.continuationKey,
     };
     const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
-    const processEnvironment = yield* readEffectiveEnvironment.pipe(
-      Effect.catch(() =>
-        mergeProviderInstanceEnvironment(environment, hostEnvironment).pipe(
-          Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
-          Effect.provideService(HostProcess.Platform, platform),
-        ),
-      ),
+    const processEnvironment = yield* mergeProviderInstanceEnvironment(
+      environment,
+      hostEnvironment,
     );
-    const orchestrationAdapter = yield* makeAcpRegistryDriverAdapterV2({
+    const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
+      displayName,
+      accentColor,
+      environment,
       enabled,
       config,
-      environment: processEnvironment,
-      getEnvironment: readEffectiveEnvironment,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -764,21 +735,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         yield* Ref.set(lastAcceptedCatalog, null);
       }
       if (input.installed) yield* learnedModelOptions.setVersion(input.version);
-      const hasSavedEnvVars =
-        input.enabled && input.installed
-          ? yield* envCredentials.hasStored.pipe(Effect.orElseSucceed(() => false))
-          : false;
-      const canLogout = (input.auth.canLogout ?? false) || hasSavedEnvVars;
-      const nextStatus =
+      const provider =
         input.enabled &&
         input.installed &&
         input.auth.status === "unknown" &&
         (yield* confirmedAuthentication.get)
-          ? ("authenticated" as const)
-          : input.auth.status;
-      const provider =
-        nextStatus !== input.auth.status || canLogout !== input.auth.canLogout
-          ? { ...input, auth: { ...input.auth, status: nextStatus, canLogout } }
+          ? { ...input, auth: { ...input.auth, status: "authenticated" as const } }
           : input;
       const withAcceptedFallback = Effect.fnUntraced(function* (candidate: ServerProvider) {
         const learned = yield* learnedModelOptions.get;
@@ -819,43 +781,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     // A local executable's version comes only from probing it, so readiness checks reuse the last report.
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
-    const failedCredentialSnapshot = (detail: string) =>
-      DateTime.now.pipe(
-        Effect.map((now) =>
-          buildCheckedAcpRegistrySnapshot({
-            ...readinessInput,
-            checkedAt: DateTime.formatIso(now),
-            inspection: {
-              status: "failed",
-              message: detail,
-            },
-          }),
-        ),
-      );
-    const checkProvider = readEffectiveEnvironment.pipe(
-      Effect.matchEffect({
-        onFailure: (error) =>
-          effectiveConfig.enabled
-            ? failedCredentialSnapshot(error.detail)
-            : buildInitialAcpRegistrySnapshot(readinessInput),
-        onSuccess: (currentEnvironment) =>
-          checkAcpRegistryProviderReadiness({
-            ...readinessInput,
-            environment: currentEnvironment,
-          }).pipe(
-            Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
-            Effect.flatMap((provider) =>
-              Ref.get(reportedLocalVersion).pipe(
-                Effect.map((version) =>
-                  provider.installed && provider.version === null && version !== null
-                    ? { ...provider, version }
-                    : provider,
-                ),
-              ),
-            ),
-            Effect.flatMap(withLiveRuntimeState),
+    const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+      Effect.flatMap((provider) =>
+        Ref.get(reportedLocalVersion).pipe(
+          Effect.map((version) =>
+            provider.installed && provider.version === null && version !== null
+              ? { ...provider, version }
+              : provider,
           ),
-      }),
+        ),
+      ),
+      Effect.flatMap(withLiveRuntimeState),
     );
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
@@ -877,17 +814,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ) => Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
-      const currentEnvironment = yield* readEffectiveEnvironment.pipe(Effect.result);
-      if (Result.isFailure(currentEnvironment)) {
-        return {
-          provider: yield* failedCredentialSnapshot(currentEnvironment.failure.detail),
-          modelsFromModelSelect: false,
-        };
-      }
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          environment: currentEnvironment.success,
           cwd: host.paths.cwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
@@ -963,22 +892,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           })
           .pipe(Effect.ignore);
       }
-      const currentEnvironmentResult = yield* readEffectiveEnvironment.pipe(Effect.result);
-      if (Result.isFailure(currentEnvironmentResult)) {
-        const cacheState = yield* Ref.get(enrichmentCache);
-        return {
-          provider: yield* failedCredentialSnapshot(currentEnvironmentResult.failure.detail),
-          generation: cacheState.generation,
-          fresh: false,
-          probeStartLiveRevision: 0,
-          modelsFromModelSelect: false,
-          runtimeChanged: false,
-        };
-      }
       const currentInspection = hasRegistryAgent
-        ? yield* catalog
-            .inspect(effectiveConfig, currentEnvironmentResult.success)
-            .pipe(Effect.option)
+        ? yield* catalog.inspect(effectiveConfig, processEnvironment).pipe(Effect.option)
         : Option.none();
       const inspectedVersion =
         Option.isSome(currentInspection) && currentInspection.value.status === "ready"
@@ -1148,9 +1063,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   }
                 }
               }
-              yield* publishSnapshot(
-                provider.installed ? yield* withLiveRuntimeState(provider) : provider,
-              );
+              yield* publishSnapshot(yield* withLiveRuntimeState(provider));
             }),
           );
         const enrichment = enrichProviderCached(targetSnapshot, publishEnriched);
@@ -1263,17 +1176,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
-    const readManagementEnvironment = (reason: AcpRegistryOperationError["reason"]) =>
-      readEffectiveEnvironment.pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason,
-              message: cause.detail,
-              cause,
-            }),
-        ),
-      );
     const provideAcpManagementServices = <A, E>(
       effect: Effect.Effect<
         A,
@@ -1303,12 +1205,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       settings: effectiveConfig,
       cwd: host.paths.cwd,
       environment: processEnvironment,
-      getEnvironment: readEffectiveEnvironment,
-      getEnvironmentWithVars: readEffectiveEnvironmentWith,
-      instanceEnvironment: environment,
-      saveEnvVars: envCredentials.mergeAndSave,
-      clearEnvVars: envCredentials.clear,
-      hasSavedEnvVars: envCredentials.hasStored,
       onChanged: (authenticated) =>
         confirmedAuthentication
           .set(authenticated)
@@ -1322,7 +1218,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),
-      Effect.provideService(HostProcess.Platform, platform),
     );
     const auth = {
       ...controller,
@@ -1364,68 +1259,51 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         instanceId,
         settings: effectiveConfig,
         environment: processEnvironment,
-        getEnvironment: readEffectiveEnvironment,
       }),
       acpSessionManagement: {
         listSessions: (input) =>
           provideAcpManagementServices(
             sessionPages.list(input, (cursor) =>
-              readManagementEnvironment("probe_failed").pipe(
-                Effect.flatMap((currentEnvironment) =>
-                  listAcpRegistrySessions({
-                    instanceId,
-                    settings: effectiveConfig,
-                    cwd: input.cwd,
-                    environment: currentEnvironment,
-                    ...(cursor === undefined ? {} : { cursor }),
-                  }),
-                ),
-              ),
+              listAcpRegistrySessions({
+                instanceId,
+                settings: effectiveConfig,
+                cwd: input.cwd,
+                environment: processEnvironment,
+                ...(cursor === undefined ? {} : { cursor }),
+              }),
             ),
           ),
         deleteSession: ({ cwd, sessionId }) =>
           provideAcpManagementServices(
-            readManagementEnvironment("session_delete_failed").pipe(
-              Effect.flatMap((currentEnvironment) =>
-                deleteAcpRegistrySession({
-                  instanceId,
-                  settings: effectiveConfig,
-                  cwd,
-                  environment: currentEnvironment,
-                  sessionId,
-                }),
-              ),
-            ),
+            deleteAcpRegistrySession({
+              instanceId,
+              settings: effectiveConfig,
+              cwd,
+              environment: processEnvironment,
+              sessionId,
+            }),
           ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
         listProviders: (cwd) =>
           provideAcpManagementServices(
-            readManagementEnvironment("providers_list_failed").pipe(
-              Effect.flatMap((currentEnvironment) =>
-                listAcpRegistryProviders({
-                  instanceId,
-                  settings: effectiveConfig,
-                  cwd,
-                  environment: currentEnvironment,
-                }),
-              ),
-            ),
+            listAcpRegistryProviders({
+              instanceId,
+              settings: effectiveConfig,
+              cwd,
+              environment: processEnvironment,
+            }),
           ),
         setProvider: ({ cwd, providerId, apiType, baseUrl, headers }) =>
           provideAcpManagementServices(
-            readManagementEnvironment("provider_configuration_failed").pipe(
-              Effect.flatMap((currentEnvironment) =>
-                setAcpRegistryProvider({
-                  instanceId,
-                  settings: effectiveConfig,
-                  cwd,
-                  environment: currentEnvironment,
-                  providerId,
-                  apiType,
-                  baseUrl,
-                  ...(headers === undefined ? {} : { headers }),
-                }),
-              ),
-            ),
+            setAcpRegistryProvider({
+              instanceId,
+              settings: effectiveConfig,
+              cwd,
+              environment: processEnvironment,
+              providerId,
+              apiType,
+              baseUrl,
+              ...(headers === undefined ? {} : { headers }),
+            }),
           ).pipe(
             Effect.tap(() =>
               liveSnapshotSemaphore.withPermit(
@@ -1441,17 +1319,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         disableProvider: ({ cwd, providerId }) =>
           provideAcpManagementServices(
-            readManagementEnvironment("provider_configuration_failed").pipe(
-              Effect.flatMap((currentEnvironment) =>
-                disableAcpRegistryProvider({
-                  instanceId,
-                  settings: effectiveConfig,
-                  cwd,
-                  environment: currentEnvironment,
-                  providerId,
-                }),
-              ),
-            ),
+            disableAcpRegistryProvider({
+              instanceId,
+              settings: effectiveConfig,
+              cwd,
+              environment: processEnvironment,
+              providerId,
+            }),
           ).pipe(
             Effect.tap(() =>
               liveSnapshotSemaphore.withPermit(
@@ -1466,42 +1340,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ),
           ),
         logout: (cwd) => {
-          const clearCredentials = envCredentials.clear.pipe(
-            Effect.mapError(
-              (cause) =>
-                new AcpRegistryOperationError({
-                  reason: "logout_failed",
-                  message: cause.detail,
-                  cause,
-                }),
-            ),
-          );
-          const logout = Effect.gen(function* () {
-            const hadSavedEnvVarsResult = yield* Effect.result(envCredentials.hasStored);
-            if (Result.isFailure(hadSavedEnvVarsResult)) {
-              yield* clearCredentials;
-              return;
-            }
-            const currentEnvironmentResult = yield* Effect.result(
-              readManagementEnvironment("logout_failed"),
-            );
-            if (Result.isFailure(currentEnvironmentResult)) {
-              yield* clearCredentials;
-              return;
-            }
-            const hadSavedEnvVars = hadSavedEnvVarsResult.success;
-            yield* logoutAcpRegistry({
-              instanceId,
-              settings: effectiveConfig,
-              cwd,
-              environment: currentEnvironmentResult.success,
-            }).pipe(
-              Effect.catchIf(
-                (error) => hadSavedEnvVars && error.reason === "logout_unsupported",
-                () => Effect.void,
-              ),
-            );
-            yield* clearCredentials;
+          const logout = logoutAcpRegistry({
+            instanceId,
+            settings: effectiveConfig,
+            cwd,
+            environment: processEnvironment,
           }).pipe(
             Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

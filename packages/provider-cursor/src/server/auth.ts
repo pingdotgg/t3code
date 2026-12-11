@@ -492,7 +492,6 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                     id: current.state.flowId,
                     url: current.state.authorizationUrl,
                     requiresConsent: false,
-                    acceptsCallback: false,
                   }
                 : null,
           };

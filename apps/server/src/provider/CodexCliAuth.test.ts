@@ -146,16 +146,6 @@ it.live.each([
     }).pipe(Effect.scoped, provide),
 );
 
-it.live("explains how to enable device code sign-in when ChatGPT refuses it", () =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness("deviceCodeDisabled");
-    yield* h.controller.start("owner", undefined, "chatgpt-device-code", undefined, "client");
-    const failed = yield* h.phase("failed");
-    assert.include(failed.message, "Turn on device code sign-in for Codex in ChatGPT security");
-    assert.include(failed.message, "https://chatgpt.com/#settings/Security");
-  }).pipe(Effect.scoped, provide),
-);
-
 it.live("continues with browser sign-in when ChatGPT refuses the default device code", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness("deviceCodeDisabled");
@@ -284,17 +274,6 @@ it.live("rejects a non-loopback redirect returned by the Codex callback listener
       .pipe(Effect.result);
     assert.strictEqual(result._tag, "Failure");
     assert.strictEqual(h.changed(), 0);
-    // A failed callback forward must not wedge the flow into an "already sent" state.
-    const retryResult = yield* h.controller
-      .complete("owner", {
-        flowId: started.flowId!,
-        callbackUrl: callbackUrl.toString(),
-      })
-      .pipe(Effect.result);
-    assert.strictEqual(retryResult._tag, "Failure");
-    if (retryResult._tag === "Failure") {
-      assert.notInclude(retryResult.failure.detail, "already sent");
-    }
     yield* h.controller.cancel("owner", started.flowId!);
   }).pipe(Effect.scoped, provide),
 );
