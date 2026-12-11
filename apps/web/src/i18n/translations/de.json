@@ -23387,5 +23387,7 @@
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
-  "3523f13cff5c5356": "Deployments"
+  "3523f13cff5c5356": "Deployments",
+  "53ae11ac35051433": ["+", ["count"], " weitere"],
+  "db7dcd5a98ce89ea": "Weitere Deployments"
 }

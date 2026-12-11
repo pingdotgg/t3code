@@ -23325,5 +23325,7 @@
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
-  "3523f13cff5c5356": "Implantações"
+  "3523f13cff5c5356": "Implantações",
+  "53ae11ac35051433": ["+", ["count"], " mais"],
+  "db7dcd5a98ce89ea": "Mais implantações"
 }

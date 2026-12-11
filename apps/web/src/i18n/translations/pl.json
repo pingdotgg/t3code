@@ -24953,5 +24953,7 @@
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
-  "3523f13cff5c5356": "Wdrożenia"
+  "3523f13cff5c5356": "Wdrożenia",
+  "53ae11ac35051433": ["+", ["count"], " więcej"],
+  "db7dcd5a98ce89ea": "Więcej wdrożeń"
 }

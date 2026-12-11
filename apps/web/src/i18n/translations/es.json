@@ -23317,5 +23317,7 @@
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
-  "3523f13cff5c5356": "Despliegues"
+  "3523f13cff5c5356": "Despliegues",
+  "53ae11ac35051433": ["+", ["count"], " más"],
+  "db7dcd5a98ce89ea": "Más despliegues"
 }

@@ -23424,5 +23424,7 @@
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
-  "3523f13cff5c5356": "Déploiements"
+  "3523f13cff5c5356": "Déploiements",
+  "53ae11ac35051433": ["+", ["count"], " autres"],
+  "db7dcd5a98ce89ea": "Autres déploiements"
 }
