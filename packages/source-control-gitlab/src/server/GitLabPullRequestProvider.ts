@@ -452,12 +452,22 @@ export const make = Effect.gen(function* () {
             ),
             null,
           ),
+          // GitLab records verdicts as system notes, which carry no state, so they are read from
+          // its approval and reviewer state instead. Each part already falls back on its own.
+          cli.listReviewVerdicts(input),
         ],
-        { concurrency: 5 },
+        { concurrency: 6 },
       ).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.map(
-          ([notes, commits, discussions, awards, detail]): ProviderChangeRequestActivity => {
+          ([
+            notes,
+            commits,
+            discussions,
+            awards,
+            detail,
+            verdicts,
+          ]): ProviderChangeRequestActivity => {
             const noteUrl = (id: string) => (detail === null ? null : `${detail.url}#note_${id}`);
             const findingIds = new Set(discussions.overviewFindingIds);
             const edited = (id: string) => {
@@ -478,15 +488,18 @@ export const make = Effect.gen(function* () {
             });
             return {
               reactions: awards.reactions,
-              comments: notes.comments.map((comment) => ({
-                ...comment,
-                ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),
-                ...edited(comment.id),
-                author: withBotFlag(comment.author),
-                url: noteUrl(comment.id),
-                reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
-              })),
-              commentCount: notes.comments.length,
+              comments: [
+                ...notes.comments.map((comment) => ({
+                  ...comment,
+                  ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),
+                  ...edited(comment.id),
+                  author: withBotFlag(comment.author),
+                  url: noteUrl(comment.id),
+                  reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
+                })),
+                ...verdicts.map((verdict) => ({ ...verdict, author: withBotFlag(verdict.author) })),
+              ].toSorted((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)),
+              commentCount: notes.comments.length + verdicts.length,
               commentsTruncated: notes.truncated || discussions.truncated,
               reviewThreads: discussions.threads.flatMap((thread) =>
                 thread.path === null
