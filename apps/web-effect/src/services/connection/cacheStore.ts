@@ -601,6 +601,13 @@ export const make = Effect.gen(function* () {
       return markEnvironmentCleared.pipe(
         Effect.andThen(removeRows),
         Effect.mapError(persistenceError("clear-environment")),
+        Effect.ensuring(
+          Effect.promise(() =>
+            import("../../lib/projectFaviconCache.ts").then(({ projectFaviconCache }) =>
+              projectFaviconCache.clearEnvironment(environmentId),
+            ),
+          ),
+        ),
       );
     }),
   });

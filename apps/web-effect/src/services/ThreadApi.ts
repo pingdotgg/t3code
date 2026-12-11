@@ -25,7 +25,6 @@ import {
   type HeldWorktreeSetup,
 } from "@t3tools/client-runtime/worktree-setup";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -104,6 +103,7 @@ import type {
 } from "@t3tools/contracts";
 import { nextId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import * as Environments from "./Environments.ts";
+import { lazyCachedProjectFavicon } from "./ProjectFavicons.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
 export type ThreadApiCall =
@@ -1451,14 +1451,10 @@ const make = Effect.gen(function* () {
     }),
     projectFavicon: (cwd, faviconPath) =>
       Stream.unwrap(
-        Effect.map(environmentId, (environment) =>
-          faviconUrls
-            .changes({ environmentId: environment, cwd, faviconPath: faviconPath ?? null })
-            // The server's "no icon file" placeholder 404s; apps/web shows the monogram instead.
-            .pipe(
-              Stream.map((url) => (url !== null && isProjectFaviconFallbackUrl(url) ? null : url)),
-            ),
-        ),
+        Effect.map(environmentId, (environment) => {
+          const target = { environmentId: environment, cwd, faviconPath: faviconPath ?? null };
+          return lazyCachedProjectFavicon(target, faviconUrls.changes(target));
+        }),
       ),
     vcsBranches: Effect.fn("ThreadApi.vcsBranches")(function* (cwd: string) {
       const client = yield* rpc.client;
