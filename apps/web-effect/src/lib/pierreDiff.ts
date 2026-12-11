@@ -27,6 +27,9 @@ import {
   ReviewCommentContext,
 } from "../components/panel/reviewCommentContext.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { currentPlatform } from "./keybindings.ts";
+import { SourceSelection } from "./sourceSelection.ts";
 
 // apps/web's t3-light: pierre-light with each syntax colour darkened until it reads on the
 // darkest light code surface (a changed word on a deleted line).
@@ -976,6 +979,85 @@ const READ_ONLY_SOURCE_CSS = `${DIFF_SURFACE_CSS}
 }
 `;
 
+const isEditableElement = (node: EventTarget) =>
+  node instanceof Element &&
+  (node.matches("input, textarea") || (node instanceof HTMLElement && node.isContentEditable));
+
+const isSearchElement = (node: EventTarget) =>
+  node instanceof Element && node.matches("[data-search-panel]");
+
+/** apps/web's isScopedSelectAllEvent: Cmd/Ctrl+A pressed inside the surface. */
+const isScopedSelectAll = (event: KeyboardEvent, surface: HTMLElement) =>
+  !event.defaultPrevented &&
+  !event.isComposing &&
+  event.key.toLowerCase() === "a" &&
+  (isMacPlatform(currentPlatform())
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey) &&
+  !event.shiftKey &&
+  !event.altKey &&
+  event.target instanceof Node &&
+  surface.contains(event.target);
+
+/**
+ * apps/web's ReadOnlySourcePreview selection: Select All takes the whole file and a selection
+ * outlives the rows scrolled out of view, so copy returns all of it. Returns the cleanup.
+ */
+function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text: () => string) {
+  const root = () => node.querySelector("diffs-container")?.shadowRoot ?? null;
+  const sync = () => {
+    const shadowRoot = root();
+    if (shadowRoot) selection.sync(shadowRoot, text());
+  };
+  // A drag that autoscrolls is usually released outside the preview.
+  const release = () => {
+    const shadowRoot = root();
+    if (shadowRoot) selection.release(shadowRoot, text());
+  };
+  const copy = (event: ClipboardEvent) => {
+    if (event.composedPath().some((target) => isEditableElement(target) || isSearchElement(target)))
+      return;
+    const shadowRoot =
+      (event.target instanceof Element
+        ? event.target.closest("diffs-container")?.shadowRoot
+        : undefined) ?? root();
+    const copied = shadowRoot ? selection.copy(shadowRoot, text()) : undefined;
+    if (copied === undefined || event.clipboardData === null) return;
+    event.clipboardData.setData("text/plain", copied);
+    event.preventDefault();
+  };
+  const selectAll = (event: KeyboardEvent) => {
+    if (!isScopedSelectAll(event, node) || event.composedPath().some(isEditableElement)) return;
+    event.preventDefault();
+    const shadowRoot = root();
+    const pre = shadowRoot?.querySelector("pre");
+    if (!shadowRoot || !pre || pre.childNodes.length === 0) return;
+    window.getSelection()?.selectAllChildren(pre);
+    selection.sync(shadowRoot, text());
+  };
+  const press = (event: PointerEvent) => {
+    if (event.target instanceof Element && event.target.closest("[data-search-panel]")) return;
+    selection.press(event.button !== 0 || event.shiftKey);
+  };
+  document.addEventListener("selectionchange", sync);
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+  node.addEventListener("copy", copy);
+  node.addEventListener("keydown", selectAll);
+  node.addEventListener("pointerdown", press);
+  // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
+  node.addEventListener("scroll", sync, { capture: true, passive: true });
+  return () => {
+    document.removeEventListener("selectionchange", sync);
+    window.removeEventListener("pointerup", release, true);
+    window.removeEventListener("pointercancel", release, true);
+    node.removeEventListener("copy", copy);
+    node.removeEventListener("keydown", selectAll);
+    node.removeEventListener("pointerdown", press);
+    node.removeEventListener("scroll", sync, { capture: true });
+  };
+}
+
 /**
  * apps/web's ReadOnlySourcePreview: a whole file in Pierre's virtualised CodeView, so only the
  * lines in view are in the DOM. `node` is the scroll container. New contents update the one item
@@ -1003,6 +1085,11 @@ export const RenderPierreFile = Mount.make(
         let current = initial;
         let drawnTheme = "";
         let version = 0;
+        const selection = new SourceSelection();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => keepSourceSelection(node, selection, () => current.contents)),
+          (release) => Effect.sync(release),
+        );
 
         const optionsOf = (args: typeof initial): CodeViewOptions<undefined, undefined> => {
           const { name, themes } = diffThemesFor(diffs, args.theme);
@@ -1020,7 +1107,10 @@ export const RenderPierreFile = Mount.make(
             // apps/web's StyledDiffCodeView metrics: no gap above the file, Pierre's 8px below.
             itemMetrics: { spacing: 0, paddingTop: 0, paddingBottom: 8 },
             layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
-            onPostRender: (fileNode: HTMLElement) => {
+            onPostRender: (fileNode: HTMLElement, _instance, phase) => {
+              if (phase !== "unmount" && fileNode.shadowRoot) {
+                selection.render(fileNode.shadowRoot, current.contents);
+              }
               const max = current.maxHeight;
               if (max === undefined) return;
               node.style.height = `${Math.min(max, Math.ceil(fileNode.getBoundingClientRect().height))}px`;
