@@ -359,6 +359,10 @@ it.live("the prompt editor leaves focus where it is as it attaches, as apps/web"
         Effect.andThen(
           step(async () => {
             await expect.poll(() => router.location().url).toMatch(/^\/draft\//);
+            // A new draft's prompt takes focus as it mounts, so focus moves away only after that.
+            await expect
+              .poll(() => document.activeElement?.closest('[data-composer-prompt="true"]') ?? null)
+              .not.toBe(null);
             elsewhere.focus();
             await expect
               .poll(() => document.querySelector('[data-editor-loaded="true"]'))
