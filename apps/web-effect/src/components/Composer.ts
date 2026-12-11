@@ -9051,6 +9051,31 @@ export const ComposerNoDeps = ComposerDef.make({
       );
       return writeDraft($, next.text, next.text.length, { reviewComments: next.reviewComments });
     },
+    ReceivedReviewCommentMoves: ($, { comments }) => {
+      const moved = new Map(comments.map((comment) => [comment.id, comment]));
+      const held = $.reads.reviewComments;
+      if (!held.some((comment) => moved.has(comment.id))) return $;
+      // A comment can move to other lines, so its chip label follows the record.
+      const references = new Map(
+        comments.map((comment) => {
+          const reference = reviewCommentContextReference(comment);
+          return [reference.contextId, reference] as const;
+        }),
+      );
+      const next = replaceComposerContextReferencesWithCaret(
+        $.model.draft,
+        $.model.cursor ?? $.model.draft.length,
+        (occurrence) => {
+          const reference = references.get(occurrence.contextId);
+          return reference === undefined
+            ? occurrence.source
+            : formatComposerContextReference(reference);
+        },
+      );
+      return writeDraft($, next.text, $.model.cursor === null ? null : next.caret, {
+        reviewComments: held.map((comment) => moved.get(comment.id) ?? comment),
+      });
+    },
     ReceivedReviewCommentRemoval: ($, { id }) => {
       const next = withoutReference($.model.draft, $.model.cursor, reviewCommentContextId(id));
       return writeDraft($, next.text, next.cursor, {
@@ -9766,17 +9791,19 @@ export const ComposerNoDeps = ComposerDef.make({
         Subscription.make("review-comment-deliveries", storageKeyOf(props) ?? "", (key) =>
           Stream.unwrap(
             Effect.map(ReviewCommentInbox, (inbox) =>
-              inbox
-                .receive(key)
-                .pipe(
-                  Stream.map((delivery) =>
-                    delivery._tag === "Add"
-                      ? ComposerMessage.ReceivedReviewComment({ comment: delivery.comment })
-                      : delivery._tag === "Handoff"
-                        ? ComposerMessage.ReceivedHandoff({ handoff: delivery.handoff })
+              inbox.receive(key).pipe(
+                Stream.map((delivery) =>
+                  delivery._tag === "Add"
+                    ? ComposerMessage.ReceivedReviewComment({ comment: delivery.comment })
+                    : delivery._tag === "Handoff"
+                      ? ComposerMessage.ReceivedHandoff({ handoff: delivery.handoff })
+                      : delivery._tag === "Relocate"
+                        ? ComposerMessage.ReceivedReviewCommentMoves({
+                            comments: delivery.comments,
+                          })
                         : ComposerMessage.ReceivedReviewCommentRemoval({ id: delivery.id }),
-                  ),
                 ),
+              ),
             ),
           ),
         ),

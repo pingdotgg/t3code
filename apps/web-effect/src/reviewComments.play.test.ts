@@ -142,6 +142,44 @@ it.effect(
   },
 );
 
+it.effect(
+  "a queued comment a refreshed diff moved keeps its record and chip on the new lines (#51484)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, props);
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const inbox = yield* ReviewCommentInbox;
+      yield* play.mounted(MountPromptEditor, edited("Fix"));
+      yield* inbox.deliver(key, { _tag: "Add", comment });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+
+      const moved: ReviewCommentContext = {
+        ...comment,
+        startIndex: 4,
+        endIndex: 4,
+        rangeLabel: "+5",
+        diff: "@@ -0,0 +5,1 @@\n+line 3",
+        selection: { start: 5, side: "additions", end: 5, endSide: "additions" },
+      };
+      yield* inbox.deliver(key, { _tag: "Relocate", comments: [moved] });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const api = yield* ComposerApi.ComposerApi;
+      const draft = yield* api.loadDraft(key);
+      assert.strictEqual(
+        Option.getOrThrow(draft).text,
+        `Fix ${formatComposerContextReference(reviewCommentContextReference(moved))} `,
+      );
+      assert.deepStrictEqual(registry.get(DraftReviewComments.family(key)), [moved]);
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/threads/thread-1" },
+          ComposerApiFixtures.makeMemory({}),
+        ),
+      ),
+    ),
+);
+
 it.effect("a panel's Delete takes the comment and its reference out of the draft", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, props);

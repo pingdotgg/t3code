@@ -23,7 +23,8 @@ import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import {
   buildDiffReviewComment,
-  type ReviewCommentContext,
+  relocateDiffReviewComment,
+  ReviewCommentContext,
 } from "../components/panel/reviewCommentContext.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 
@@ -721,6 +722,18 @@ const SelectedRange = Schema.Struct({
   endSide: Schema.Literals(["additions", "deletions"]),
 });
 
+/** What a commentable diff reports: a comment begun on lines, or comments its new patch moved. */
+export type CommentableDiffEvent =
+  | { readonly _tag: "Began"; readonly comment: ReviewCommentContext }
+  | { readonly _tag: "Relocated"; readonly comments: ReadonlyArray<ReviewCommentContext> };
+
+const sameLines = (a: ReviewCommentContext, b: ReviewCommentContext) =>
+  a.diff === b.diff &&
+  a.startIndex === b.startIndex &&
+  a.endIndex === b.endIndex &&
+  a.rangeLabel === b.rangeLabel &&
+  JSON.stringify(a.selection ?? null) === JSON.stringify(b.selection ?? null);
+
 /**
  * `RenderReviewDiff`, with hunk separators that expand unchanged lines, for a `DiffsContainer` whose children are the caller's line
  * annotations, as apps/web's AnnotatableCodeView: Pierre leaves its light DOM to the view
@@ -738,12 +751,14 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
       slots: Schema.Array(DiffAnnotationSlot),
       /** The lines an open draft comments on; the gutter and line selection rest meanwhile. */
       drafting: Schema.NullOr(SelectedRange),
+      /** The file's queued comments and draft, which a refreshed patch moves onto their lines. */
+      comments: Schema.optionalKey(Schema.Array(ReviewCommentContext)),
     },
   },
   (node: HTMLElement, initial, changes) =>
     Stream.unwrap(
       Effect.map(FilesApi.FilesApi, (files) =>
-        Stream.callback<ReviewCommentContext>((queue) =>
+        Stream.callback<CommentableDiffEvent>((queue) =>
           Effect.gen(function* () {
             if (typeof window === "undefined" || !("attachShadow" in node)) return;
             const diffs = yield* loadDiffs;
@@ -757,6 +772,7 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
             let renderedOptionsKey = "";
             let emptySlot: HTMLSlotElement | null = null;
             let drawnDrafting = "null";
+            let relocatedKey: string | null = null;
 
             const fileDiffOf = () => {
               const key = `${args.fileName}\u0000${args.diffStr}`;
@@ -794,7 +810,25 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
                 range,
                 text: "",
               });
-              if (comment !== null) Queue.offerUnsafe(queue, comment);
+              if (comment !== null) Queue.offerUnsafe(queue, { _tag: "Began", comment });
+            };
+
+            // A new patch can move the lines the file's comments quote; they follow them.
+            const relocate = () => {
+              const comments = args.comments ?? [];
+              const key = `${args.fileName}\u0000${args.diffStr}`;
+              if (comments.length === 0 || key === relocatedKey) return;
+              const fileDiff = fileDiffOf();
+              if (fileDiff === null) return;
+              relocatedKey = key;
+              const moved = comments.flatMap((comment) => {
+                const relocated = relocateDiffReviewComment(fileDiff, comment);
+                return relocated === null || sameLines(relocated, comment)
+                  ? []
+                  : [{ ...comment, ...relocated, text: comment.text }];
+              });
+              if (moved.length > 0)
+                Queue.offerUnsafe(queue, { _tag: "Relocated", comments: moved });
             };
 
             const optionsOf = (): FileDiffOptions<undefined, undefined> => {
@@ -914,9 +948,11 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
                   instance = null;
                 }),
             );
+            relocate();
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
                 args = next;
+                relocate();
                 if (visible) draw();
               }),
             ).pipe(Effect.forkScoped);

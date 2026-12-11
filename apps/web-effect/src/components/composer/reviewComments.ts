@@ -38,6 +38,7 @@ export const threadReviewCommentsKey = (environmentId: EnvironmentId, threadId: 
 export type ReviewCommentDelivery =
   | { readonly _tag: "Add"; readonly comment: ReviewCommentContext }
   | { readonly _tag: "Remove"; readonly id: string }
+  | { readonly _tag: "Relocate"; readonly comments: ReadonlyArray<ReviewCommentContext> }
   | { readonly _tag: "Handoff"; readonly handoff: PullRequestHandoff };
 
 /** Deliveries to the newest composer listening on a draft key, as PreviewComposerInbox's. */
@@ -95,6 +96,18 @@ export const RemoveReviewComment = Command.make(
     Effect.gen(function* () {
       const inbox = yield* ReviewCommentInbox;
       yield* inbox.deliver(key, { _tag: "Remove", id });
+      return Component.noop;
+    }),
+);
+
+/** Queued comments a refreshed diff moved onto the lines they quote; their chips follow. */
+export const RelocateReviewComments = Command.make(
+  "t3/composer/RelocateReviewComments",
+  { args: { key: Schema.String, comments: Schema.Array(ReviewCommentContext) } },
+  ({ key, comments }) =>
+    Effect.gen(function* () {
+      const inbox = yield* ReviewCommentInbox;
+      yield* inbox.deliver(key, { _tag: "Relocate", comments });
       return Component.noop;
     }),
 );

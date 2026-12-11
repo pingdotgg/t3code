@@ -13,6 +13,7 @@ import {
 import {
   type DiffExcerptLine,
   diffChangeMarker,
+  findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
 import * as Schema from "effect/Schema";
@@ -352,6 +353,50 @@ export function buildDiffReviewComment(input: {
     fenceLanguage: "diff",
     selection,
   };
+}
+
+function diffReviewSelectionPoint(
+  line: DiffExcerptLine,
+): { lineNumber: number; side: SelectionSide } | null {
+  if (line.change === "delete" && line.oldLineNumber !== null) {
+    return { lineNumber: line.oldLineNumber, side: "deletions" };
+  }
+  if (line.newLineNumber !== null) return { lineNumber: line.newLineNumber, side: "additions" };
+  if (line.oldLineNumber !== null) return { lineNumber: line.oldLineNumber, side: "deletions" };
+  return null;
+}
+
+/**
+ * apps/web's relocateDiffReviewComment: a diff comment moved to the rows it quotes in a refreshed
+ * diff, or null when they are gone.
+ */
+export function relocateDiffReviewComment(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): ReviewCommentContext | null {
+  const quoted = (diff: string) => diff.replace(/^@@.*(\n|$)/gm, "");
+  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
+  const inPlace = comment.selection
+    ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
+    : null;
+  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
+  const found = findDiffExcerpt(rows, comment.diff, comment.startIndex);
+  if (!found) return null;
+  const startRow = rows[found.startIndex];
+  const endRow = rows[found.endIndex];
+  const start = startRow === undefined ? null : diffReviewSelectionPoint(startRow);
+  const end = endRow === undefined ? null : diffReviewSelectionPoint(endRow);
+  if (!start || !end) return null;
+  return buildDiffReviewComment({
+    id: comment.id,
+    sectionId: comment.sectionId,
+    sectionTitle: comment.sectionTitle,
+    filePath: comment.filePath,
+    text: comment.text,
+    fileDiff,
+    range: { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side },
+  });
 }
 
 /** Where a diff comment is drawn: under the line its selection ended on. */

@@ -23,11 +23,13 @@ import {
   DIFF_EMPTY_SLOT,
   diffAnnotationSlot,
   DiffsContainer,
+  type CommentableDiffEvent,
   RenderCommentableReviewDiff,
 } from "../../lib/pierreDiff.ts";
 import {
   AddReviewComment,
   DraftReviewComments,
+  RelocateReviewComments,
   RemoveReviewComment,
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
@@ -328,6 +330,8 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   FailedCopyPath: { message: Schema.String },
   PressedOpenFile: { path: Schema.String },
   PressedCommentGutter: { fileId: Schema.String, comment: ReviewCommentContext },
+  /** A refreshed patch moved these comments (queued, or the open draft) onto the lines they quote. */
+  RelocatedComments: { comments: Schema.Array(ReviewCommentContext) },
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
@@ -1743,6 +1747,19 @@ export const DiffPanelNoDeps = Html.component({
             ),
           );
     },
+    RelocatedComments: ($, { comments }) => {
+      const draft = $.model.commentDraft;
+      const movedDraft =
+        draft === null ? undefined : comments.find((comment) => comment.id === draft.comment.id);
+      const queued = comments.filter((comment) => comment.id !== movedDraft?.id);
+      const step =
+        draft === null || movedDraft === undefined
+          ? $
+          : $.evolve({ commentDraft: { ...draft, comment: movedDraft } });
+      return queued.length === 0
+        ? step
+        : step.run(RelocateReviewComments.make({ key: reviewKeyOf($.props), comments: queued }));
+    },
     PressedCommentGutter: ($, { fileId, comment }) =>
       $.evolve({ commentDraft: { fileId, comment, text: "" } }),
     UpdatedComment: ($, { text }) =>
@@ -2834,9 +2851,20 @@ export const DiffPanelNoDeps = Html.component({
                             sectionTitle: label,
                             slots: annotations.map((annotation) => annotation.anchor),
                             drafting: draft?.comment.selection ?? null,
+                            comments: [
+                              ...h.reads.reviewComments.filter(
+                                isFileDiffComment(model.scope, path),
+                              ),
+                              ...(draft === null ? [] : [draft.comment]),
+                            ],
                           }).pipe(
-                            Mount.map((comment: ReviewCommentContext) =>
-                              DiffPanelMessage.PressedCommentGutter({ fileId: file.id, comment }),
+                            Mount.map((event: CommentableDiffEvent) =>
+                              event._tag === "Began"
+                                ? DiffPanelMessage.PressedCommentGutter({
+                                    fileId: file.id,
+                                    comment: event.comment,
+                                  })
+                                : DiffPanelMessage.RelocatedComments({ comments: event.comments }),
                             ),
                           ),
                         )
@@ -3291,6 +3319,12 @@ interface CommentAnnotation {
   readonly entries: ReadonlyArray<CommentEntry>;
 }
 
+/** A queued comment on `path`'s diff in `scope`. */
+const isFileDiffComment = (scope: string, path: string) => (comment: ReviewCommentContext) =>
+  comment.sectionId === scope &&
+  comment.filePath === path &&
+  (comment.fenceLanguage ?? "diff") === "diff";
+
 /** apps/web's appendAnnotationEntry: a file's comments in `scope`, grouped under their lines. */
 const commentAnnotations = (
   comments: ReadonlyArray<ReviewCommentContext>,
@@ -3300,12 +3334,7 @@ const commentAnnotations = (
 ): ReadonlyArray<CommentAnnotation> => {
   const entries: Array<CommentEntry> = [
     ...comments
-      .filter(
-        (comment) =>
-          comment.sectionId === scope &&
-          comment.filePath === path &&
-          (comment.fenceLanguage ?? "diff") === "diff",
-      )
+      .filter(isFileDiffComment(scope, path))
       .map((comment) => ({ kind: "comment" as const, comment })),
     ...(draft === null ? [] : [{ kind: "draft" as const, comment: draft.comment }]),
   ];

@@ -877,6 +877,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedHandoff: { handoff: PullRequestHandoff },
   /** apps/web's removeReviewComment: a panel deleted one of the draft's comments. */
   ReceivedReviewCommentRemoval: { id: Schema.String },
+  /** A refreshed diff moved these of the draft's comments onto the lines they quote. */
+  ReceivedReviewCommentMoves: { comments: Schema.Array(ReviewCommentContext) },
   /** apps/web's citeAssistantText: a response's quote at the caret, its comment editor open. */
   ReceivedCitation: { citation: AssistantCitation },
   PressedCitationSource: { path: Schema.String },

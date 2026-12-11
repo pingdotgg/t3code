@@ -10,6 +10,7 @@ import { COMMENT_ANNOTATION_ATTRIBUTE, RenderCommentableReviewDiff } from "../..
 import {
   AddReviewComment,
   DraftReviewComments,
+  RelocateReviewComments,
   RemoveReviewComment,
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
@@ -103,7 +104,9 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
 
     // A gutter press on line 3 opens a draft under that line; its field focuses itself on mount.
     const draft = comment("draft-1", 3, "");
-    s.mounted(RenderCommentableReviewDiff, draft).mounted(FocusCommentField);
+    s.mounted(RenderCommentableReviewDiff, { _tag: "Began", comment: draft }).mounted(
+      FocusCommentField,
+    );
     const field = HtmlLocator.label("Comment on lines +3");
     s.expect(Locator.inside(slot(3), field)).toExist();
     s.type(field, "  Check the bounds  ")
@@ -139,7 +142,10 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
       .loaded("gitDiff", preview)
       // The client's settings arrive with files open; they start collapsed by default.
       .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
-    s.mounted(RenderCommentableReviewDiff, comment("draft-2", 2, "")).mounted(FocusCommentField);
+    s.mounted(RenderCommentableReviewDiff, {
+      _tag: "Began",
+      comment: comment("draft-2", 2, ""),
+    }).mounted(FocusCommentField);
     const field = HtmlLocator.label("Comment on lines +2");
     // The annotation hears Escape from its field and its buttons alike, so pressing it on the
     // Comment button cancels too, rather than closing the panel's sheet underneath.
@@ -148,6 +154,53 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
     s.expect(field).toBeAbsent();
     assert.isUndefined(argsOf(s, AddReviewComment.name));
   }),
+);
+
+it.effect(
+  "a refreshed diff keeps the draft and queued comments on the lines they quote, as apps/web (#51340, #51484)",
+  () =>
+    Effect.gen(function* () {
+      const saved = comment("saved-1", 1, "Rename this");
+      const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
+      s.shared(I18n, { locale: "en" })
+        .shared(DiffWhitespaceOverride, null)
+        .shared(DraftReviewComments, [saved])
+        .keepPending("context")
+        .keepPending("vcsStatus")
+        .loaded("gitDiff", preview)
+        .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
+      const draft = comment("draft-1", 3, "");
+      s.mounted(RenderCommentableReviewDiff, { _tag: "Began", comment: draft }).mounted(
+        FocusCommentField,
+      );
+      s.type(HtmlLocator.label("Comment on lines +3"), "Check the bounds");
+      // Two lines were added above: both comments now quote lines 3 and 5.
+      const movedSaved = { ...saved, startIndex: 2, endIndex: 2, rangeLabel: "+3" };
+      const movedDraft = {
+        ...draft,
+        startIndex: 4,
+        endIndex: 4,
+        rangeLabel: "+5",
+        selection: { start: 5, side: "additions", end: 5, endSide: "additions" },
+      } as const;
+      s.mounted(RenderCommentableReviewDiff, {
+        _tag: "Relocated",
+        comments: [movedSaved, movedDraft],
+      });
+      assert.deepStrictEqual(argsOf(s, RelocateReviewComments.name), {
+        key,
+        comments: [movedSaved],
+      });
+      s.resolve(RelocateReviewComments, Component.noop).mounted(FocusCommentField);
+      const field = HtmlLocator.label("Comment on lines +5");
+      s.expect(Locator.inside(slot(5), field)).toExist();
+      s.keydown(field, "Enter", { meta: true });
+      assert.deepStrictEqual(argsOf(s, AddReviewComment.name), {
+        key,
+        comment: { ...movedDraft, text: "Check the bounds" },
+      });
+      s.resolve(AddReviewComment, Component.noop);
+    }),
 );
 
 it("labels a comment on unchanged diff lines with L line numbers, as apps/web", () => {
