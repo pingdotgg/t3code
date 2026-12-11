@@ -103,10 +103,14 @@ function splitTextIntoChunks(text: string): ReadonlyArray<StructuredChunk> {
   let start = 0;
   let cursor = 0;
   let linesInChunk = 0;
+  // Reused while cutting one long line so its end is found once, not once per cut.
+  let lineEnd = 0;
 
   while (cursor < text.length) {
-    const newline = text.indexOf("\n", cursor);
-    const lineEnd = newline === -1 ? text.length : newline + 1;
+    if (lineEnd <= cursor) {
+      const newline = text.indexOf("\n", cursor);
+      lineEnd = newline === -1 ? text.length : newline + 1;
+    }
     const lineLength = lineEnd - cursor;
 
     if (cursor > start && lineEnd - start > STRUCTURED_CHUNK_MAX_CHARS) {
