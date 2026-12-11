@@ -74,7 +74,10 @@ struct WorkspaceDocument {
     }
 
     func range(ofLine number: Int) -> NSRange {
-        let value = text as NSString
+        Self.range(ofLine: number, in: text as NSString)
+    }
+
+    static func range(ofLine number: Int, in value: NSString) -> NSRange {
         var offset = 0
         for _ in 1..<max(1, number) {
             guard offset < value.length else { break }
@@ -171,7 +174,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let path: String
     private var editKey: FileEdits.Key
     private var line: Int?
-    private let column: DiagnosticColumn?
+    private var column: DiagnosticColumn?
     private let text = InlineSourceTextView()
     private lazy var search = ToolFindBar(text: text)
     private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
@@ -206,6 +209,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
     private var connection: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
+    private var pendingWatchVersion: String?
     private var fileChanged = false
     private var watchStopped = false {
         didSet { if oldValue != watchStopped { updateFileStatus() } }
@@ -554,7 +558,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 for try await version in try await files.rpc.stream("subscribeProjectFile", input) {
                     guard let self, !Task.isCancelled else { return }
                     watchStopped = false
-                    if refresh == nil, let current = self.document?.watchVersion, version.string == current { continue }
+                    // An initial watch event can race the checkout check on return. Compare
+                    // it with the result of that read before starting another one.
+                    if refresh != nil, let version = version.string {
+                        pendingWatchVersion = version
+                        continue
+                    }
+                    if let current = self.document?.watchVersion, version.string == current { continue }
                     checkForChanges()
                 }
             } catch {
@@ -576,6 +586,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func cancelRefresh() {
         if refresh != nil { fileChanged = true }
+        pendingWatchVersion = nil
         refresh?.cancel()
         refresh = nil
     }
@@ -597,9 +608,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         refresh = Task { [weak self, files, path, serverCopy, pending = edit] in
             defer {
-                if !Task.isCancelled {
-                    self?.refresh = nil
-                    self?.refreshChangedFile()
+                if !Task.isCancelled, let self {
+                    refresh = nil
+                    if let pendingWatchVersion, pendingWatchVersion != document?.watchVersion { fileChanged = true }
+                    pendingWatchVersion = nil
+                    refreshChangedFile()
                 }
             }
             do {
@@ -939,6 +952,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             items.insert(history, at: visible ? 1 : 0)
         }
         if edit != nil {
+            items.insert(contentsOf: copyActions, at: 0)
             items.insert(UIAction(title: String(localized: "Done"), image: UIImage(systemName: "checkmark")) {
                 [weak self] _ in self?.done()
             }, at: 0)
@@ -960,6 +974,29 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let directory = (path as NSString).deletingLastPathComponent
         let target = WorkspaceFiles.isAbsolute(link.path) || directory.isEmpty ? link.path : directory + "/" + link.path
         files.open(path: target, line: link.line, from: self)
+    }
+
+    func follow(_ target: String, line: Int?, column: DiagnosticColumn?, in workspace: WorkspaceFiles) -> Bool {
+        guard !serverCopy, !resumeEdit, !openingEditor, !saving, text.markedTextRange == nil,
+              workspace.rpc === files.rpc, workspace.environment.id == files.environment.id,
+              workspace.environment.permissions.contains("filesystem:read"),
+              files.cwd.utf8.elementsEqual(workspace.cwd.utf8),
+              path.utf8.elementsEqual(workspace.relativePath(target).utf8) else { return false }
+        guard let line else { return true }
+        search.close()
+        self.column = column
+        if edit == nil, renderedMarkdown || prefersTable || document == nil || text.textStorage.length == 0 {
+            self.line = line
+            renderedMarkdown = false
+            prefersTable = false
+            if document != nil { display() }
+            else if isViewLoaded, request == nil { read() }
+        } else {
+            self.line = nil
+            text.stopScrollingAndZooming()
+            text.revealLine(number: line, column: column, countsBytes: ext != "rs")
+        }
+        return true
     }
 
     private func display() {
@@ -1334,7 +1371,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 edit.exportAll(path: path, using: document?.writes, from: self)
             })
         }
-        actions += copyActions
         for copy in edit.backupExports {
             actions.append(UIAction(title: copy.title, subtitle: copy.detail,
                                     image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in

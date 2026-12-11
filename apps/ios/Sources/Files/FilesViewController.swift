@@ -67,10 +67,14 @@ struct WorkspaceFiles {
         case reader(SourceFileViewController)
     }
 
-    @MainActor fileprivate func destination(path: String, line: Int?, column: DiagnosticColumn? = nil, resumeEdit: Bool) -> Destination {
+    func relativePath(_ path: String) -> String {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
-        let relative = path.utf8.starts(with: prefix.utf8)
+        return path.utf8.starts(with: prefix.utf8)
             ? String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self) : path
+    }
+
+    @MainActor fileprivate func destination(path: String, line: Int?, column: DiagnosticColumn? = nil, resumeEdit: Bool) -> Destination {
+        let relative = relativePath(path)
         let ext = (relative as NSString).pathExtension.lowercased()
         if !resumeEdit, !LocalAsset.typeScriptExtensions.contains(ext), let type = UTType(filenameExtension: ext),
             [.image, .audiovisualContent, .pdf, .archive].contains(where: type.conforms(to:))
@@ -81,6 +85,8 @@ struct WorkspaceFiles {
     }
 
     @MainActor func open(path: String, line: Int?, resumeEdit: Bool = false, from source: UIViewController) {
+        if !resumeEdit, let reader = source as? SourceFileViewController,
+           reader.follow(path, line: line, column: nil, in: self) { return }
         open(destination(path: path, line: line, resumeEdit: resumeEdit), from: source)
     }
 
@@ -120,6 +126,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private var truncated = false
     private var request: Task<Void, Never>?
     private var watch: Task<Void, Never>?
+    private(set) var watchStopped = false {
+        didSet {
+            if watchStopped != oldValue { (navigationController as? ThreadTools)?.updateMachineSubtitle(self) }
+        }
+    }
     private var needsListing = false
     private var editsRequest: Task<Void, Never>?
     private var unsaved: [String] = []
@@ -217,7 +228,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         stopWatching()
         request?.cancel()
         request = nil
-        guard enclosingWorkspace?.catalog?.supportsDirectoryWatch == true else { refresh(); return }
+        guard enclosingWorkspace?.catalog?.supportsDirectoryWatch == true else {
+            watchStopped = true
+            load(debounce: false)
+            return
+        }
         loadEdits()
         if entries.isEmpty { emptyState = .loading(); reload() }
         // Each connection sends its first version after the host has attached the watch.
@@ -226,14 +241,16 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             let input: JSON = ["cwd": .string(files.cwd), "relativePath": .string(directory.isEmpty ? "." : directory), "directory": true]
             var received = false
             do {
-                for try await _ in try await files.rpc.stream("subscribeProjectFile", input) {
+                for try await version in try await files.rpc.stream("subscribeProjectFile", input) {
                     guard !Task.isCancelled else { return }
+                    self?.watchStopped = version.string == nil
                     received = true
                     self?.folderChanged()
                 }
             } catch { /* Keep ordinary folder reads available on hosts without a watch. */ }
             guard !Task.isCancelled else { return }
             self?.watch = nil
+            self?.watchStopped = true
             if !received { self?.folderChanged() }
         }
     }
@@ -289,6 +306,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         if searchText.isEmpty { showFolder() }
         else {
             stopWatching()
+            watchStopped = false
             load(debounce: true)
         }
     }
@@ -300,7 +318,10 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         showFolder()
     }
 
-    @objc private func refresh() { load(debounce: false) }
+    @objc private func refresh() {
+        if search.text?.isEmpty != false, watch == nil || watchStopped { showFolder() }
+        else { load(debounce: false) }
+    }
 
     @objc private func loadEdits() {
         guard directory.isEmpty else { return }

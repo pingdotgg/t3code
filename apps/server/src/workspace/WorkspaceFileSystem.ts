@@ -881,17 +881,17 @@ export const make = Effect.gen(function* () {
         cause,
       });
     const queue = yield* Queue.sliding<void, WorkspaceFileSystemOperationError | Cause.Done>(1);
+    let directoryRevision = 0;
     yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
           // Editors replace the inode. Watch a file's parent, or a folder's direct children.
           const watcher = NodeFS.watch(directory ? file : path.dirname(file), (event, entry) => {
-            if (
-              entry === null ||
-              (directory ? event === "rename" && entry !== ".git" : entry === name)
-            ) {
-              Queue.offerUnsafe(queue, undefined);
-            }
+            if (entry !== null && (directory ? entry === ".git" : entry !== name)) return;
+            // A rename can leave the same timestamps on a coarse filesystem. Check other
+            // events too, but avoid listing the folder again for ordinary in-place writes.
+            if (directory && (event === "rename" || entry === null)) directoryRevision++;
+            Queue.offerUnsafe(queue, undefined);
           });
           watcher.on("error", (cause) =>
             Queue.failCauseUnsafe(queue, Cause.fail(watchError(cause))),
@@ -914,7 +914,8 @@ export const make = Effect.gen(function* () {
               return null;
             const stat = await NodeFSP.lstat(file, { bigint: true }).catch(changedPathAsNull);
             if (!stat || !(directory ? stat.isDirectory() : stat.isFile())) return null;
-            return watchVersion(stat);
+            const version = watchVersion(stat);
+            return directory ? `${directoryRevision}:${version}` : version;
           },
           catch: watchError,
         }),

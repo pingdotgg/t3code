@@ -224,6 +224,17 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         else { reading = saved }
     }
 
+    func revealLine(number: Int, column: DiagnosticColumn?, countsBytes: Bool) {
+        let range: NSRange
+        if lineStarts.isEmpty {
+            range = WorkspaceDocument.range(ofLine: number, in: textStorage.mutableString)
+        } else {
+            let index = max(1, number) - 1
+            range = NSRange(location: index < lineStarts.count ? lineStarts[index] : textStorage.length, length: 0)
+        }
+        revealLine(range, column: column, countsBytes: countsBytes)
+    }
+
     // Only a matching compiler diagnostic can select text for the first keystroke to replace.
     func revealLine(_ range: NSRange, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
         guard NSMaxRange(range) <= textStorage.length else { return }

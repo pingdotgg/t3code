@@ -55,6 +55,16 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     var terminal: TerminalViewController? { stack(.terminal).first as? TerminalViewController }
 
+    func followFile(_ path: String, line: Int?, column: DiagnosticColumn?, from chat: ChatController) -> Bool {
+        guard source === chat, let workspace, workspace.chat === chat,
+              context == Context(target: .init(chat), directory: chat.cwd),
+              let reader = stack(.files).last as? SourceFileViewController,
+              reader.follow(path, line: line, column: column,
+                            in: WorkspaceFiles(rpc: chat.rpc, environment: chat.environment, cwd: chat.cwd)) else { return false }
+        workspace.showTool(.files, from: chat) { reader }
+        return true
+    }
+
     // A returning thread can attach these tools to a new chat controller.
     var activeSource: ChatController? {
         guard let source, source.threadTools === self, workspace?.chat === source,
@@ -366,11 +376,14 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             review.updateLocation()
             return
         case let file as SourceFileViewController: detail = file.fileSubtitle
+        case let folder as FilesViewController:
+            let project = checkoutName(rpc: folder.files.rpc, directory: folder.files.cwd)
+            detail = folder.watchStopped ? String(localized: "Not live") + " · " + project : project
         case let terminal as TerminalViewController: detail = terminal.projectTitle
         case let tool as TimelineToolController: detail = tool.statusText
         case let git as GitViewController: detail = git.repositoryName
         default:
-            let files = (page as? FilesViewController)?.files ?? (page as? FileCopyViewController)?.files
+            let files = (page as? FileCopyViewController)?.files
                 ?? (page as? GitReviewViewController)?.workspace ?? (page as? GitDiffViewController)?.workspace
             detail = files.map { checkoutName(rpc: $0.rpc, directory: $0.cwd) }
         }
