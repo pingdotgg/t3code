@@ -112,6 +112,19 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("Shift-click does not reselect a thread Cmd-click deselected, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const click = { ...pointer, button: 0 };
+    yield* play.fire(row("Wire keybindings"), "click", { ...click, ctrl: true });
+    yield* play.fire(row("Wire keybindings"), "click", { ...click, ctrl: true });
+    yield* play.fire(row("Try Effect UI"), "click", { ...click, shift: true });
+    yield* play.fire(row("Try Effect UI"), "contextmenu", pointer);
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Rename thread" })).toExist();
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Settle (3)" })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect(
   "a fresh undo notice takes Mod+Z from a text field until text is edited, as apps/web",
   () =>

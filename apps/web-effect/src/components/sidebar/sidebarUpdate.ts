@@ -847,10 +847,18 @@ export const clickedThread = (input: {
     const { thread } = input;
     if (input.meta || input.ctrl) {
       const selected = $.model.selection;
-      const selection = includesThread(selected, thread)
+      const deselected = includesThread(selected, thread);
+      const selection = deselected
         ? selected.filter((ref) => !sameThreadRef(ref, thread))
         : [...selected, thread];
-      return $.evolve({ selection, selectionAnchor: thread, menu: null });
+      // apps/web: a thread Cmd-click deselected stops anchoring a Shift-click range.
+      const anchor = $.model.selectionAnchor;
+      const selectionAnchor = !deselected
+        ? thread
+        : anchor !== null && sameThreadRef(anchor, thread)
+          ? null
+          : anchor;
+      return $.evolve({ selection, selectionAnchor, menu: null });
     }
     if (input.shift) {
       const visible = ctxFor($).derived.visibleThreads;
