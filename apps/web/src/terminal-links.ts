@@ -62,6 +62,9 @@ const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
   String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}?[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
   "u",
 );
+// A quoted `,&!` followed by two more words in its segment is a sentence, as in
+// `"Bad config, check config/app.yaml:12"`, so the bare path inside it keeps its link.
+const QUOTED_PROSE_PATTERN = /^[^\\/]*[,&!](?:[^\\/\s]*\s){2}/u;
 const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
 const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
 // The prefix of a string literal, as in Python's `b'my dir/a.txt'`.
@@ -197,7 +200,7 @@ function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
 
     if (opener && (escaped || !opener.escaped) && (!isBlank(before) || isBlank(after))) {
       const path = line.slice(opener.index + 1, escaped && opener.escaped ? index - 1 : index);
-      if (!QUOTED_PATH_CONTENT_PATTERN.test(path)) continue;
+      if (!QUOTED_PATH_CONTENT_PATTERN.test(path) || QUOTED_PROSE_PATTERN.test(path)) continue;
       POSITION_AFTER_QUOTE_PATTERN.lastIndex = index + 1;
       const position = opener.escaped ? "" : (POSITION_AFTER_QUOTE_PATTERN.exec(line)?.[0] ?? "");
       yield { 0: quote + path + quote + position, index: opener.index, groups: { path, position } };

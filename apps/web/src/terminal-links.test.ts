@@ -183,6 +183,14 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
 
+  it.each([
+    ['    raise ValueError("Bad config, check config/app.yaml:12")', ["config/app.yaml:12"]],
+    ['git commit -m "Fix crash, update src/app.ts:10"', ["src/app.ts:10"]],
+    ["echo 'Done! see ./build/out.js:1:2'", ["./build/out.js:1:2"]],
+  ])("links the path inside the quoted sentence of %j", (line, texts) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
+  });
+
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
   });
