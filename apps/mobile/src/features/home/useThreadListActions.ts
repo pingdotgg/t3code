@@ -10,6 +10,7 @@ import * as Haptics from "expo-haptics";
 import { msg, part, plural } from "gt-react-native";
 import { useRef } from "react";
 
+import { classifyThreadActionFailure } from "./threadActionFailure";
 import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
@@ -17,6 +18,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { forgetThread } from "../../state/forgotten-threads";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -68,12 +70,61 @@ const ACTION_FAILURES: Record<ThreadListAction, string> = {
   unsettle: msg("The thread could not be un-settled."),
 };
 
-function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
+/** Explains a rejected action and offers what the user can do about it. */
+function showActionFailure(
+  action: ThreadListAction,
+  thread: EnvironmentThreadShell,
+  cause: Cause.Cause<unknown>,
+  run: ((action: ThreadListAction) => void) | null,
+): void {
+  const failure = classifyThreadActionFailure(cause);
+  if (failure.kind === "missing") {
+    Dialog.alert(
+      m(msg("Thread no longer exists")),
+      m(
+        msg`“${{ title: thread.title }}” is no longer on its server. It was probably deleted on another device, and this list is showing an old copy.`,
+      ),
+      run === null
+        ? [{ text: m(msg("OK")), style: "cancel" }]
+        : [
+            { text: m(msg("Keep")), style: "cancel" },
+            {
+              text: m(msg("Remove from list")),
+              style: "destructive",
+              onPress: () => {
+                forgetThread(thread.environmentId, thread.id);
+                // Archive rows come from the server's archived snapshot, which reloads without it.
+                if (thread.archivedAt != null)
+                  refreshArchivedThreadsForEnvironment(thread.environmentId);
+              },
+            },
+          ],
+    );
+    return;
   }
-  return m(ACTION_FAILURES[action]);
+  if (failure.kind === "archived" && action !== "unarchive" && run !== null) {
+    Dialog.alert(
+      m(msg("Thread is archived")),
+      m(
+        msg`“${{ title: thread.title }}” is archived, so it is already out of your active list. Unarchive it first, then try again.`,
+      ),
+      [
+        { text: m(msg("OK")), style: "cancel" },
+        { text: m(msg("Unarchive")), onPress: () => run("unarchive") },
+      ],
+    );
+    return;
+  }
+  Dialog.alert(
+    actionFailureTitle(action),
+    failure.message ?? m(ACTION_FAILURES[action]),
+    run === null
+      ? [{ text: m(msg("OK")), style: "cancel" }]
+      : [
+          { text: m(msg("OK")), style: "cancel" },
+          { text: m(msg("Try again")), onPress: () => run(action) },
+        ],
+  );
 }
 
 function selectionHaptic(): void {
@@ -145,6 +196,8 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
+type ThreadActionRerun = (action: ThreadListAction, thread: EnvironmentThreadShell) => void;
+
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -159,6 +212,8 @@ function useThreadActionExecutor(
     action: ThreadListAction,
     thread: EnvironmentThreadShell,
     onStarted?: () => void,
+    // null disables retries of individual steps in compound actions.
+    rerun?: ThreadActionRerun | null,
     restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
   ) => {
@@ -226,7 +281,19 @@ function useThreadActionExecutor(
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
-        Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
+        showActionFailure(
+          action,
+          thread,
+          result.cause,
+          rerun === null
+            ? null
+            : (next) => {
+                // The dialog can stay open while the row changes elsewhere.
+                const current = liveThread(thread);
+                if (rerun) rerun(next, current);
+                else void executeAction(next, current);
+              },
+        );
         return false;
       }
       onSucceeded?.(result.value);
@@ -356,9 +423,18 @@ export function useThreadListActions(): {
         }
         switch (step.action) {
           case "unsettle":
-            return unsettleThread(thread, step.restoreUnsettledAt, (value) => {
-              cancelledOnDevice = ThreadUndo.cancelledOnDevice(value);
-            });
+            return (
+              (await executeAction(
+                "unsettle",
+                thread,
+                undefined,
+                null,
+                step.restoreUnsettledAt,
+                (value) => {
+                  cancelledOnDevice = ThreadUndo.cancelledOnDevice(value);
+                },
+              )) === true
+            );
           case "unsnooze":
             return unsnoozeThread(thread);
           case "pin":
@@ -480,11 +556,17 @@ export function useThreadListActions(): {
     const plan = ThreadUndo.planThreadUndo("settle", thread);
     const sequence = ThreadUndo.nextSequence();
     let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
-    const succeeded = await executeAction("settle", thread, () => {
-      ThreadUndo.invalidate("pin", key);
-      ThreadUndo.invalidate("snooze", key);
-      claim = ThreadUndo.begin("settle", key);
-    });
+    const succeeded = await executeAction(
+      "settle",
+      thread,
+      () => {
+        ThreadUndo.invalidate("pin", key);
+        ThreadUndo.invalidate("snooze", key);
+        claim = ThreadUndo.begin("settle", key);
+      },
+      (next, target) =>
+        void (next === "settle" ? settleThread(target) : executeAction(next, target)),
+    );
     if (claim) {
       if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
       else claim.finish();
@@ -613,9 +695,7 @@ export function useThreadListActions(): {
   const unsettleThread = async (
     thread: EnvironmentThreadShell,
     restoreUnsettledAt?: string | null,
-    onSucceeded?: (value: unknown) => void,
-  ) =>
-    (await executeAction("unsettle", thread, undefined, restoreUnsettledAt, onSucceeded)) === true;
+  ) => (await executeAction("unsettle", thread, undefined, undefined, restoreUnsettledAt)) === true;
   const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string | null) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not pin thread")))) return false;
     if (!environmentConfigLoaded(thread.environmentId)) {
@@ -857,7 +937,7 @@ export function useThreadListActions(): {
       appAtomRegistry.set(threadDropBusyAtom, true);
       const moved =
         (!lifecycle.unpin || (await unpinThread(thread))) &&
-        (!lifecycle.unsettle || (await unsettleThread(thread))) &&
+        (!lifecycle.unsettle || (await executeAction("unsettle", thread, undefined, null))) &&
         (!lifecycle.unsnooze || (await unsnoozeThread(thread)));
       appAtomRegistry.set(threadDropBusyAtom, false);
       return moved;
@@ -941,7 +1021,8 @@ export function useThreadListActions(): {
           }
         } else {
           if (lifecycle.unpin && !(await unpinThread(thread))) return false;
-          if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
+          if (lifecycle.unsettle && !(await executeAction("unsettle", thread, undefined, null)))
+            return false;
           if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
         }
       }

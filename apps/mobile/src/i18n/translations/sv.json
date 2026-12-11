@@ -735,6 +735,21 @@
   "88bfd515a4849e8f": "Tråden kunde inte tas bort.",
   "aee4f63ebd0a7bc5": "Tråden kunde inte markeras som klar.",
   "57e709214d46e57b": "Tråden kunde inte markeras som ej klar.",
+  "1b63f7396c987870": "Tråden finns inte längre",
+  "0d4a1a2384cea90f": [
+    "”",
+    ["title"],
+    "” finns inte längre på servern. Den har förmodligen tagits bort på en annan enhet, och den här listan visar en gammal kopia."
+  ],
+  "a51e035ce74eef1f": "Behåll",
+  "fa646f3760e72497": "Ta bort från listan",
+  "a6a352ab02e83543": "Tråden är arkiverad",
+  "1972a37ba160b1b4": [
+    "”",
+    ["title"],
+    "” är arkiverad och finns därför inte längre i din aktiva lista. Avarkivera den först och försök sedan igen."
+  ],
+  "23b9335e655cc1be": "Avarkivera",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "00fd39155f15d018": "Den här miljöns server stöder inte markering som klar än. Uppdatera servern för att använda Markera som klar.",
   "1bc98082547bea7b": "Tråden arbetar. Avbryt den först och försök sedan igen.",
