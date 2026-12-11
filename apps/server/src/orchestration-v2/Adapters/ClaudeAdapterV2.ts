@@ -7603,7 +7603,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
         // `end` is the offered wake's last frame once known: its result, or the last frame a user turn absorbed.
         // A retired latch belongs to a cancelled wake that has not ended; its root frames are dropped until it does.
-        // Claude may never open an "unopened" one, so a later task's notification releases it instead.
+        // Claude may never open an "unopened" one, so a later task's notification or promoted agent start
+        // releases it instead. An "opened" one holds such a start in `promotedBehind` until its wake ends.
         const requestedContinuations = yield* Ref.make(
           new Map<
             string,
@@ -7611,6 +7612,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               readonly token: symbol;
               readonly end: SDKMessage | undefined;
               readonly retired: "unopened" | "opened" | null;
+              readonly promotedBehind: ReadonlyArray<SDKMessage>;
               // Offered as Monitor progress, which starts no delegated follow-up.
               readonly monitorEvent: boolean;
             }
@@ -8556,11 +8558,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // folded in. The continuation replays that wake's buffered frames but gets no result of its own.
         const markAbsorbedWake = Effect.fnUntraced(function* (nativeThreadId: string) {
           const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+          const messages = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
           if (latch !== undefined && latch.retired !== null) {
             yield* releaseContinuationLatch(nativeThreadId);
+            // A cancelled wake ends here too, and the agent starts it held have had no offer.
+            if (latch.promotedBehind.some((entry) => messages.includes(entry))) {
+              yield* offerWakeContinuation(nativeThreadId);
+            }
             return;
           }
-          const messages = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
           const lastResult = messages.findLastIndex((entry) => entry.type === "result");
           if (!messages.slice(lastResult + 1).some(isClaudeRootTurnFrame)) return;
           yield* Ref.update(absorbedWakes, (current) => new Set(current).add(nativeThreadId));
@@ -12003,25 +12009,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!isWakeEvidence) {
             return;
           }
-          const retired = (yield* Ref.get(requestedContinuations)).get(
+          const retiredLatch = (yield* Ref.get(requestedContinuations)).get(
             wakeInput.nativeThreadId,
-          )?.retired;
+          );
+          const retired = retiredLatch?.retired;
+          const isPromotedStart = promotedAgentStarts.has(message);
           if (
             retired === "unopened" &&
-            (isPendingTaskNotification || isPendingSubagentNotification)
+            (isPendingTaskNotification || isPendingSubagentNotification || isPromotedStart)
           ) {
             yield* releaseContinuationLatch(wakeInput.nativeThreadId);
           } else if (
-            retired != null &&
+            retiredLatch?.retired != null &&
             (isClaudeRootTurnFrame(message) ||
               message.type === "result" ||
               message.type === "rate_limit_event")
           ) {
-            if (isClaudeEmptyTaskNotificationSuccess(message)) {
+            // A lifecycle result leaves the latch unopened, which a waiting promoted start releases.
+            if (
+              isClaudeEmptyTaskNotificationSuccess(message) &&
+              retiredLatch.promotedBehind.length === 0
+            ) {
               yield* setRetiredLatch(wakeInput.nativeThreadId, "unopened");
             } else if (message.type === "result") {
               yield* releaseContinuationLatch(wakeInput.nativeThreadId);
-              yield* offerBufferedWake(wakeInput.nativeThreadId);
+              yield* offerBufferedWake(wakeInput.nativeThreadId, retiredLatch.promotedBehind);
             } else if (isClaudeRootTurnFrame(message)) {
               yield* setRetiredLatch(wakeInput.nativeThreadId, "opened");
               yield* dropSettledSubagents(
@@ -12104,6 +12116,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return new Map(current).set(wakeInput.nativeThreadId, { ...latch, end: message });
             });
           }
+          if (retired === "opened" && isPromotedStart) {
+            // The cancelled offer never covered this start, and its wake's reply is still to come.
+            yield* Ref.update(requestedContinuations, (current) => {
+              const latch = current.get(wakeInput.nativeThreadId);
+              return latch === undefined
+                ? current
+                : new Map(current).set(wakeInput.nativeThreadId, {
+                    ...latch,
+                    promotedBehind: [...latch.promotedBehind, message],
+                  });
+            });
+          }
           // Open continuations only after root init, user, assistant, or result frames prove a wake began.
           // Background child frames can stream while the root is idle.
           const buffered = (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId);
@@ -12154,6 +12178,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (entry) => entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
               ),
               retired: null,
+              promotedBehind: [],
               monitorEvent,
             });
             return [true, updated] as const;
@@ -12194,7 +12219,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
           const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
-          if (latch?.token !== token) return;
+          // A repeated call must not retire what arrived behind the retired latch.
+          if (latch?.token !== token || latch.retired !== null) return;
           const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages;
           const messages = buffered ?? [];
           const endIndex =
@@ -12262,7 +12288,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           yield* releaseContinuationLatch(nativeThreadId);
           yield* forgetAbsorbedWake(nativeThreadId);
-          yield* offerBufferedWake(nativeThreadId);
+          yield* offerBufferedWake(nativeThreadId, later);
         });
 
         const setRetiredLatch = (nativeThreadId: string, retired: "unopened" | "opened") =>
@@ -12339,9 +12365,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         // After a retired wake releases its latch, a wake buffered behind it has had no offer of its own.
-        const offerBufferedWake = Effect.fnUntraced(function* (nativeThreadId: string) {
+        // Nor has an agent start promoted behind that wake's end or cancellation, which `behind` lists.
+        // One promoted before both had the retired offer, so it waits for the next wake like any kept start.
+        const offerBufferedWake = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          behind: ReadonlyArray<SDKMessage> = [],
+        ) {
           const messages = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
-          if (yield* holdsBufferedWake(nativeThreadId, messages))
+          if (
+            behind.some((entry) => promotedAgentStarts.has(entry) && messages.includes(entry)) ||
+            (yield* holdsBufferedWake(nativeThreadId, messages))
+          )
             yield* offerWakeContinuation(nativeThreadId);
         });
 
