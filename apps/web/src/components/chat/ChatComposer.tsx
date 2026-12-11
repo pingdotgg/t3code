@@ -4497,6 +4497,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const voiceError =
+    speechInput.available && speechInput.state.phase === "error" ? (
+      <VoiceInputErrorPill
+        error={speechInput.state.error}
+        errorCode={speechInput.state.errorCode}
+        errorAction={speechInput.state.errorAction}
+        disabled={dictationDisabled}
+        cancelShortcutLabel="Esc"
+        onRetry={() => void speechInput.start()}
+        onDismiss={() => speechInput.cancel()}
+      />
+    ) : null;
   const composerAttachButton = showComposerAttachAction ? (
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
@@ -4711,6 +4723,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <T>Drop files to attach</T>
                 </span>
               </div>
+            ) : null}
+            {isMobileViewport && !isComposerCollapsedMobile && voiceError ? (
+              <div className="flex justify-end px-2 pt-2">{voiceError}</div>
             ) : null}
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 py-2 ps-3.5 pe-2">
@@ -5068,16 +5083,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   keepFullHistory={props.keepFullHistory}
                   onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                 >
-                  {speechInput.available && speechInput.state.phase === "error" ? (
-                    <VoiceInputErrorPill
-                      error={speechInput.state.error}
-                      errorAction={speechInput.state.errorAction}
-                      disabled={dictationDisabled}
-                      cancelShortcutLabel="Esc"
-                      onRetry={() => void speechInput.start()}
-                      onDismiss={() => speechInput.cancel()}
-                    />
-                  ) : null}
+                  {!isMobileViewport && voiceError}
                   {speechInput.available &&
                   speechInput.state.phase !== "idle" &&
                   speechInput.state.phase !== "error" ? (
