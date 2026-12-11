@@ -130,6 +130,13 @@ describe("wordsHast", () => {
   });
 
   it.each([
+    '<SVG width="16"><circle r="4"/></SVG> Status\n\n- [x] done\n- [ ] open\n\n<ul><li>one<li>two</ul>',
+    '<p align="center"><Svg height="20"></Svg></p>\n\n<table><tr><td>a<td>b<tr><td>c<td>d</table>',
+  ])("reads an svg tag name in any case, as an HTML parser does: %j", (markdown) => {
+    expect(wordsHtml(markdown)).toBe(wordsHtml(markdown.replace(/svg/gi, "svg")));
+  });
+
+  it.each([
     [
       "<p align=center><img src=https://img.shields.io/badge/ci-passing-green?style=flat alt=CI></p>",
       '<p align="center"><img src="https://img.shields.io/badge/ci-passing-green?style=flat" alt="CI"></p>',
@@ -144,6 +151,19 @@ describe("wordsHast", () => {
       expect(wordsHtml(unquoted)).toBe(wordsHtml(quoted));
     },
   );
+
+  it.each([
+    [
+      '<p align="center">\n<img src="https://x.dev/logo.png" width="120" / >\n</p>',
+      '<p align="center">\n<img src="https://x.dev/logo.png" width="120">\n</p>',
+    ],
+    [
+      '<p align="center"><img src="https://x.dev/logo.png"width="120"></p>',
+      '<p align="center"><img src="https://x.dev/logo.png" width="120"></p>',
+    ],
+  ])("reads the attributes of %j as an HTML parser does", (markdown, spaced) => {
+    expect(wordsHtml(markdown)).toBe(wordsHtml(spaced));
+  });
 
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
