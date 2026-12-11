@@ -184,7 +184,7 @@ export function ConversationOnlyNote() {
         <T>Only the conversation moves</T>
       </AlertTitle>
       <AlertDescription>
-        <T>This thread's folder is not a Git repository, so its files stay on this machine.</T>
+        <T>This thread's folder has no Git commit. Its files stay on this machine.</T>
       </AlertDescription>
     </Alert>
   );

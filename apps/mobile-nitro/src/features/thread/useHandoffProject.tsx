@@ -124,7 +124,7 @@ export function useHandoffProject(
     projectId: project?.id,
     clone:
       needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
+        ? (conversationOnly: boolean) =>
             navigation.push("AddProjectDestination", {
               environmentId: targetId,
               remoteUrl,
@@ -137,6 +137,7 @@ export function useHandoffProject(
                 environmentId: threadRef.environmentId,
                 threadId: threadRef.threadId,
                 ...(turnItemId === undefined ? {} : { turnItemId }),
+                conversationOnly,
               },
             })
         : undefined,

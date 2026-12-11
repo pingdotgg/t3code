@@ -10822,19 +10822,12 @@
   "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
   "3142a6397a47397d": "Wybierz komputer",
   "bd89fcb9c155edd4": [["machine"], " (jeszcze niepowiązany)"],
-  "abb2b1c0ab8a69cf": [
-    "Ten komputer nie jest jeszcze powiązany z ",
-    ["machine"],
-    ". Przeniesienie wątku najpierw je powiąże, używając kodu, który to urządzenie tam utworzy. Wybierz, co agenci stąd mogą tam robić."
-  ],
   "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
   "ecda9fcf706022e0": "Dodaj projekt i przenieś",
   "f857fb59247dda45": "Przenieść ten wątek na inny komputer?",
-  "1ad453f8658db1fe": "Przenosi się z rozmową i kodem, łącznie z niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "6b2743e5e1d65c18": "Tylko osoba, która może uruchamiać agentów na tym komputerze, może go przenieść lub odmówić.",
   "21d0ab2cb7685f9c": "Nie teraz",
   "599ad83173ef7607": "Przenieś",
-  "8d565e4ae2a09706": "Powiąż i przenieś",
   "7a8be2a02eeeb420": ["Rozwinięty podgląd: ", ["title"]],
   "d14a69aabac45068": "Pomniejsz",
   "f4dee37d2c7da429": "Resetuj powiększenie",
@@ -12613,7 +12606,6 @@
     ]
   ],
   "f56ef0798575e4fa": "Przenosi się tylko rozmowa",
-  "7c2fbd2f6bce2279": "Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -24999,7 +24991,14 @@
   ],
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
-  "670bde2b69883876": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie.",
   "9e490c422f09536f": "Przenieś rozmowę",
-  "db14a08b474a3692": ["Przenieś rozmowę na ", ["machine"]]
+  "db14a08b474a3692": ["Przenieś rozmowę na ", ["machine"]],
+  "af30227b802d3394": [
+    "To urządzenie nie jest jeszcze połączone z ",
+    ["machine"],
+    ". Połącz urządzenia przed potwierdzeniem przeniesienia. Wybierz, co agenci z tego urządzenia mogą robić na drugim."
+  ],
+  "2c6dc8dd6e3aac34": "Połącz urządzenie",
+  "43d0ab9e5090741a": "Po przeniesieniu ta kopia będzie dostępna tylko do odczytu.",
+  "b322d8de293d8a6b": "Folder tego wątku nie zawiera żadnego commita Git. Pliki pozostaną na tym urządzeniu."
 }

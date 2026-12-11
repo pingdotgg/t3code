@@ -9911,19 +9911,12 @@
   "95aa1ee493ef0d9d": "Interrogation des machines liées…",
   "3142a6397a47397d": "Choisir une machine",
   "bd89fcb9c155edd4": [["machine"], " (pas encore liée)"],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
-    ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
-  ],
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
   "ecda9fcf706022e0": "Ajouter le projet et déplacer",
   "f857fb59247dda45": "Déplacer ce fil vers une autre machine ?",
-  "1ad453f8658db1fe": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
   "6b2743e5e1d65c18": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
   "21d0ab2cb7685f9c": "Pas maintenant",
   "599ad83173ef7607": "Déplacer",
-  "8d565e4ae2a09706": "Lier et déplacer",
   "7a8be2a02eeeb420": ["Aperçu agrandi de ", ["title"]],
   "d14a69aabac45068": "Zoom arrière",
   "f4dee37d2c7da429": "Réinitialiser le zoom",
@@ -11636,7 +11629,6 @@
     ]
   ],
   "f56ef0798575e4fa": "Seule la conversation est déplacée",
-  "7c2fbd2f6bce2279": "Le dossier de ce fil n'est pas un dépôt Git, ses fichiers restent donc sur cette machine.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23464,7 +23456,14 @@
   ],
   "41c31c6ea26aba37": "Organiser",
   "cdba86ce40c29852": "Transférer",
-  "670bde2b69883876": "Seule la conversation est déplacée. Le dossier de ce fil n'est pas un dépôt Git, ses fichiers restent donc sur cette machine.",
   "9e490c422f09536f": "Déplacer la conversation",
-  "db14a08b474a3692": ["Déplacer la conversation vers ", ["machine"]]
+  "db14a08b474a3692": ["Déplacer la conversation vers ", ["machine"]],
+  "af30227b802d3394": [
+    "Cette machine n’est pas encore liée à ",
+    ["machine"],
+    ". Liez les machines avant de confirmer le déplacement. Choisissez ce que les agents de cette machine peuvent faire sur l’autre."
+  ],
+  "2c6dc8dd6e3aac34": "Lier la machine",
+  "43d0ab9e5090741a": "Cette copie passe en lecture seule après le déplacement.",
+  "b322d8de293d8a6b": "Le dossier de ce fil ne contient aucun commit Git. Ses fichiers restent sur cette machine."
 }

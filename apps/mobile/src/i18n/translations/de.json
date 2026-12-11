@@ -3497,7 +3497,6 @@
   "a0f6a0dbc5d114e1": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "95aa1ee493ef0d9d": "Verknüpfte Rechner werden gefragt…",
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
-  "e2037b82572fb3c6": "Er zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "ef6e33947cebd566": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Thread verschieben oder ablehnen.",
   "4a60f0faf05b4ef1": "Rechner",
   "172369da3b8a662e": "Noch nicht verknüpft",
@@ -3506,17 +3505,11 @@
     ["machine"],
     " keine Verknüpfung erstellen. Verknüpfe den Rechner in den Einstellungen auf einem Gerät, das das darf."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Dieser Rechner ist noch nicht mit ",
-    ["machine"],
-    " verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen."
-  ],
   "522b0a03d2b2eae6": "Was Agenten von hier dort tun dürfen",
   "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
   "08b6c2cfe79acd94": "Wird verschoben…",
   "ecda9fcf706022e0": "Projekt hinzufügen und verschieben",
   "d9923c1b9b9b32f5": "Verschieben",
-  "5876a5055aedbd50": "Verknüpfen und verschieben",
   "2fe2e8bfed08e676": "Seite nicht verfügbar",
   "cbb0ab0547a749c5": "Nur lesen",
   "9240bd2df689ab30": "Projekte und Threads lesen. Kann nichts starten, keine Nachrichten senden und nichts ändern.",
@@ -14179,7 +14172,14 @@
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
   "cdba86ce40c29852": "Übergeben",
-  "85d7873d5627bfa2": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner.",
   "024e8e74fe3b6cd9": "Unterhaltung verschieben",
-  "670bde2b69883876": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner."
+  "af30227b802d3394": [
+    "Dieses Gerät ist noch nicht mit ",
+    ["machine"],
+    " verknüpft. Verknüpfe die Geräte, bevor du das Verschieben bestätigst. Wähle, was Agenten von hier dort tun dürfen."
+  ],
+  "2c6dc8dd6e3aac34": "Gerät verknüpfen",
+  "da8f71d2ec946935": "Diese Kopie ist nach dem Verschieben schreibgeschützt.",
+  "d8450174dab5e498": "Nur die Unterhaltung wird verschoben. Der Ordner dieses Threads enthält keinen Git-Commit. Die Dateien bleiben auf diesem Gerät.",
+  "10adb613f1936b22": "Nur die Unterhaltung wird verschoben. Der Ordner dieses Threads enthält keinen Git-Commit. Die Dateien bleiben auf diesem Gerät."
 }

@@ -85,6 +85,7 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [justLinked, setJustLinked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +101,7 @@ function PendingHandoffRequest(props: {
     (machine) =>
       targets.data !== null &&
       mayLinkHere &&
+      machine.environmentId !== justLinked &&
       mayLink.has(machine.environmentId) &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
@@ -109,9 +111,8 @@ function PendingHandoffRequest(props: {
   const target = toLink ?? chosen;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
-  const needsProject =
-    suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+  const needsProject = suggestedProject === undefined && chosen?.projectSelectionRequired === true;
+  const conversationOnly = chosen?.conversationOnly === true;
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
@@ -135,7 +136,6 @@ function PendingHandoffRequest(props: {
   };
   const disabled = submitting || !canMove;
 
-  const conversationOnly = chosen?.conversationOnly === true;
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({
       environmentId: props.environmentId,
@@ -169,8 +169,7 @@ function PendingHandoffRequest(props: {
     return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 
-  /** Links to a machine this client is connected to, then moves the thread there. */
-  const linkAndMove = async (machine: (typeof linkable)[number], projectId?: ProjectId) => {
+  const linkMachine = async (machine: (typeof linkable)[number]) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -182,13 +181,12 @@ function PendingHandoffRequest(props: {
       if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
       return;
     }
+    setJustLinked(machine.environmentId);
     targets.refresh();
-    await answer(() => move(machine.environmentId, projectId));
   };
 
   const moveToTarget = (projectId?: ProjectId) => {
-    if (toLink !== undefined) void linkAndMove(toLink, projectId);
-    else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
+    if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
   };
 
   return (
@@ -203,10 +201,7 @@ function PendingHandoffRequest(props: {
           <T>Move this thread to another machine?</T>
         </h3>
         <p className="text-xs text-muted-foreground">
-          <T>
-            It moves with its conversation and its code, uncommitted changes included. This copy
-            becomes read-only.
-          </T>
+          <T>This copy becomes read-only after the move.</T>
         </p>
       </div>
       <Select
@@ -246,7 +241,7 @@ function PendingHandoffRequest(props: {
       {toLink !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">
-            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
+            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Link the machines before you confirm the move. Choose what agents here may do there.`}
           </p>
           <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} forWriting />
         </div>
@@ -293,7 +288,8 @@ function PendingHandoffRequest(props: {
             (needsProject && !project.projectId && !project.clone)
           }
           onClick={() => {
-            if (project.clone) project.clone(moveToTarget);
+            if (toLink !== undefined) void linkMachine(toLink);
+            else if (project.clone) project.clone(moveToTarget);
             else moveToTarget(project.projectId ?? suggestedProject);
           }}
         >
@@ -306,7 +302,7 @@ function PendingHandoffRequest(props: {
               <T>Move</T>
             )
           ) : (
-            <T>Link and move</T>
+            gt`Link machine`
           )}
         </Button>
       </div>

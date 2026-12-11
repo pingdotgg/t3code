@@ -3633,7 +3633,6 @@
   "a0f6a0dbc5d114e1": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
   "eb1ec0903b8ed338": "Ten komputer nie ma powiązanych komputerów.",
-  "e2037b82572fb3c6": "Przenosi się z rozmową i kodem, łącznie z niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "ef6e33947cebd566": "Tylko osoba, która może uruchamiać agentów na tym komputerze, może go przenieść lub odmówić.",
   "4a60f0faf05b4ef1": "Maszyna",
   "172369da3b8a662e": "Jeszcze niepowiązany",
@@ -3642,17 +3641,11 @@
     ["machine"],
     ". Powiąż go w Ustawieniach na urządzeniu, które może."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Ten komputer nie jest jeszcze powiązany z ",
-    ["machine"],
-    ". Przeniesienie wątku najpierw je powiąże, używając kodu, który to urządzenie tam utworzy. Wybierz, co agenci stąd mogą tam robić."
-  ],
   "522b0a03d2b2eae6": "Co agenci tutaj mogą robić tam",
   "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
   "08b6c2cfe79acd94": "Przenoszenie…",
   "ecda9fcf706022e0": "Dodaj projekt i przenieś",
   "d9923c1b9b9b32f5": "Przenieś",
-  "5876a5055aedbd50": "Powiąż i przenieś",
   "2fe2e8bfed08e676": "Strona niedostępna",
   "cbb0ab0547a749c5": "Tylko do odczytu",
   "9240bd2df689ab30": "Odczyt projektów i wątków. Nie może uruchamiać, wysyłać wiadomości ani zmieniać czegokolwiek.",
@@ -15233,7 +15226,14 @@
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
-  "85d7873d5627bfa2": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie.",
   "024e8e74fe3b6cd9": "Przenieś rozmowę",
-  "670bde2b69883876": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie."
+  "af30227b802d3394": [
+    "To urządzenie nie jest jeszcze połączone z ",
+    ["machine"],
+    ". Połącz urządzenia przed potwierdzeniem przeniesienia. Wybierz, co agenci z tego urządzenia mogą robić na drugim."
+  ],
+  "2c6dc8dd6e3aac34": "Połącz urządzenie",
+  "da8f71d2ec946935": "Po przeniesieniu ta kopia będzie dostępna tylko do odczytu.",
+  "d8450174dab5e498": "Przeniesiona zostanie tylko rozmowa. Folder tego wątku nie zawiera żadnego commita Git. Pliki pozostaną na tym urządzeniu.",
+  "10adb613f1936b22": "Przeniesiona zostanie tylko rozmowa. Folder tego wątku nie zawiera żadnego commita Git. Pliki pozostaną na tym urządzeniu."
 }

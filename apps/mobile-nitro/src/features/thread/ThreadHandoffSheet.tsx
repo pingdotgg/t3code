@@ -176,7 +176,7 @@ export function ThreadHandoffSheet() {
         <Text fontSize={14} lineHeight={20} color={theme.secondary}>
           {m(
             msg(
-              "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.",
+              "Only the conversation moves. This thread's folder has no Git commit. Its files stay on this machine.",
             ),
           )}
         </Text>
@@ -195,7 +195,7 @@ export function ThreadHandoffSheet() {
           fullWidth
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
-            if (project.clone) project.clone();
+            if (project.clone) project.clone(conversationOnly);
             else void choose(picked, project.projectId, conversationOnly);
           }}
         />

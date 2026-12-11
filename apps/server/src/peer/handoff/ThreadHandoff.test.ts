@@ -836,9 +836,9 @@ it.live("a thread outside git does not arrive without its files", () =>
           label: "Box",
           projectId: null,
           conversationOnly: true,
-          reason: null,
+          reason: "Choose the destination project for this thread.",
           projectSelectionRequired: true,
-          projectChoices: [expect.objectContaining({ projectId: ProjectId.make("project:box") })],
+          projectChoices: [expect.objectContaining({ id: ProjectId.make("project:box") })],
         },
       ]);
       const started = yield* Effect.result(
@@ -904,6 +904,11 @@ it.live('a "No project" thread moves with only its conversation once its user ac
         conversationOnly: true,
       });
 
+      // A first commit can land after the picker offers a conversation-only move.
+      yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
+      yield* git(laptopFolder, ["add", "notes.md"]);
+      yield* git(laptopFolder, ["commit", "--quiet", "-m", "First commit"]);
+
       yield* a.handoff.start({
         threadId,
         environmentId: box.environmentId,
@@ -916,6 +921,9 @@ it.live('a "No project" thread moves with only its conversation once its user ac
       expect(there.thread.projectId).toBe(ProjectId.make("project:box-scratch"));
       // Its own empty folder, as a new "No project" thread there gets.
       expect(path.dirname(there.thread.worktreePath ?? "")).toBe(boxScratch);
+      expect(
+        yield* fileSystem.exists(path.join(there.thread.worktreePath ?? boxScratch, "notes.md")),
+      ).toBe(false);
       expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
     }),
   ).pipe(Effect.provide(layerTestHost)),

@@ -635,7 +635,9 @@ const make = Effect.gen(function* () {
       // project's folders when it runs in the project folder itself. A retry confirming an
       // import skips them: the attempt that sent it already found them clean.
       const taskFolder =
-        thread.worktreePath === null || handoff.confirmingImport === true
+        thread.worktreePath === null ||
+        handoff.confirmingImport === true ||
+        handoff.conversationOnly === true
           ? null
           : yield* taskFolders
               .find(thread.worktreePath)
@@ -645,7 +647,7 @@ const make = Effect.gen(function* () {
                 ),
               );
       const trackedFolders =
-        handoff.confirmingImport === true
+        handoff.confirmingImport === true || handoff.conversationOnly === true
           ? []
           : taskFolder !== null
             ? taskFolder.repositories.map(({ worktreePath, name }) => ({
@@ -693,7 +695,7 @@ const make = Effect.gen(function* () {
       const orSentBundle = <E>(error: E) =>
         handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
       const packed =
-        cwd === undefined
+        cwd === undefined || handoff.conversationOnly === true
           ? undefined
           : yield* git
               .pack({
@@ -704,11 +706,6 @@ const make = Effect.gen(function* () {
                 extras: requested,
               })
               .pipe(
-                // Outside Git only the conversation can move, and only when the user accepted that.
-                Effect.catchTags({
-                  HandoffNotARepositoryError: (error) =>
-                    handoff.conversationOnly === true ? Effect.undefined : Effect.fail(error),
-                }),
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
@@ -1269,7 +1266,13 @@ const make = Effect.gen(function* () {
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, conversationOnly: _o, ...failed } = handoff;
+          const {
+            acceptedAt: _a,
+            projectId: _p,
+            continuationPrompt: _c,
+            conversationOnly: _o,
+            ...failed
+          } = handoff;
           yield* failMove(threadId, "pending", {
             ...failed,
             state: "failed",

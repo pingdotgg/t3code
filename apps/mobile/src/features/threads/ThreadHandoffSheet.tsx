@@ -145,8 +145,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       {conversationOnly ? (
         <Text className="pt-3 text-sm leading-normal text-foreground-secondary">
           <T>
-            Only the conversation moves. This thread's folder is not a Git repository, so its files
-            stay on this machine.
+            Only the conversation moves. This thread's folder has no Git commit. Its files stay on
+            this machine.
           </T>
         </Text>
       ) : null}
@@ -163,7 +163,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           tone="primary"
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
-            if (project.clone) project.clone();
+            if (project.clone) project.clone(conversationOnly);
             else void choose(picked, project.projectId, conversationOnly);
           }}
         />

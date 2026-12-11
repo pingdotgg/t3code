@@ -3522,7 +3522,6 @@
   "a0f6a0dbc5d114e1": "Todavía hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
   "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
-  "e2037b82572fb3c6": "Se mueve con su conversación y su código, incluidos los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "ef6e33947cebd566": "Solo quien pueda ejecutar agentes en esta máquina puede moverlo o rechazarlo.",
   "4a60f0faf05b4ef1": "Máquina",
   "172369da3b8a662e": "Aún sin vincular",
@@ -3531,17 +3530,11 @@
     ["machine"],
     ". Vincúlala desde Ajustes en un dispositivo que pueda."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina aún no está vinculada a ",
-    ["machine"],
-    ". Al mover el hilo, primero se vinculan con un código que este dispositivo crea allí. Elige qué pueden hacer allí los agentes de aquí."
-  ],
   "522b0a03d2b2eae6": "Qué pueden hacer allí los agentes de aquí",
   "0f07629ec19e8b16": "No hay ningún proyecto disponible en esta máquina.",
   "08b6c2cfe79acd94": "Moviendo…",
   "ecda9fcf706022e0": "Añadir proyecto y mover",
   "d9923c1b9b9b32f5": "Mover",
-  "5876a5055aedbd50": "Vincular y mover",
   "2fe2e8bfed08e676": "Página no disponible",
   "cbb0ab0547a749c5": "Solo lectura",
   "9240bd2df689ab30": "Leer proyectos e hilos. No puede iniciar, enviar mensajes ni cambiar nada.",
@@ -14149,7 +14142,14 @@
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
-  "85d7873d5627bfa2": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina.",
   "024e8e74fe3b6cd9": "Mover conversación",
-  "670bde2b69883876": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina."
+  "af30227b802d3394": [
+    "Este equipo aún no está vinculado a ",
+    ["machine"],
+    ". Vincula los equipos antes de confirmar el traslado. Elige qué pueden hacer allí los agentes de este equipo."
+  ],
+  "2c6dc8dd6e3aac34": "Vincular equipo",
+  "da8f71d2ec946935": "Esta copia quedará en modo de solo lectura tras el traslado.",
+  "d8450174dab5e498": "Solo se mueve la conversación. La carpeta de este hilo no tiene ningún commit de Git. Sus archivos se quedan en este equipo.",
+  "10adb613f1936b22": "Solo se mueve la conversación. La carpeta de este hilo no tiene ningún commit de Git. Sus archivos se quedan en este equipo."
 }

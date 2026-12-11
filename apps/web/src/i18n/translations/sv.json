@@ -9797,19 +9797,12 @@
   "95aa1ee493ef0d9d": "Frågar länkade maskiner…",
   "3142a6397a47397d": "Välj en dator",
   "bd89fcb9c155edd4": [["machine"], " (inte länkad än)"],
-  "abb2b1c0ab8a69cf": [
-    "Den här maskinen är inte länkad till ",
-    ["machine"],
-    " än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där."
-  ],
   "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
   "ecda9fcf706022e0": "Lägg till projekt och flytta",
   "f857fb59247dda45": "Flytta den här tråden till en annan maskin?",
-  "1ad453f8658db1fe": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
   "6b2743e5e1d65c18": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
   "21d0ab2cb7685f9c": "Inte nu",
   "599ad83173ef7607": "Flytta",
-  "8d565e4ae2a09706": "Länka och flytta",
   "7a8be2a02eeeb420": ["Expanderad förhandsvisning av ", ["title"]],
   "d14a69aabac45068": "Zooma ut",
   "f4dee37d2c7da429": "Återställ zoom",
@@ -11520,7 +11513,6 @@
     ]
   ],
   "f56ef0798575e4fa": "Bara konversationen flyttas",
-  "7c2fbd2f6bce2279": "Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23198,7 +23190,14 @@
   ],
   "41c31c6ea26aba37": "Organisera",
   "cdba86ce40c29852": "Lämna över",
-  "670bde2b69883876": "Bara konversationen flyttas. Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn.",
   "9e490c422f09536f": "Flytta konversationen",
-  "db14a08b474a3692": ["Flytta konversationen till ", ["machine"]]
+  "db14a08b474a3692": ["Flytta konversationen till ", ["machine"]],
+  "af30227b802d3394": [
+    "Den här datorn är ännu inte länkad till ",
+    ["machine"],
+    ". Länka datorerna innan du bekräftar flytten. Välj vad agenter här får göra på den andra datorn."
+  ],
+  "2c6dc8dd6e3aac34": "Länka datorn",
+  "43d0ab9e5090741a": "Den här kopian blir skrivskyddad efter flytten.",
+  "b322d8de293d8a6b": "Trådens mapp har ingen Git-commit. Filerna blir kvar på den här datorn."
 }
