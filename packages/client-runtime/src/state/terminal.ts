@@ -112,6 +112,23 @@ export function createTerminalEnvironmentAtoms<R, E>(
       if (oldest !== undefined) cachedBuffers.delete(oldest);
     }
   };
+  // Closes and exits no mounted view saw must not leave a cache that resumes a gone or ended shell.
+  const forgetCachedBuffers = (
+    keyPrefix: ReadonlyArray<string>,
+    keep?: (key: string) => boolean,
+  ) => {
+    const prefix = `${JSON.stringify(keyPrefix).slice(0, -1)},`;
+    for (const key of cachedBuffers.keys()) {
+      if (key.startsWith(prefix) && !keep?.(key)) cachedBuffers.delete(key);
+    }
+  };
+  const markCachedBufferEnded = (environmentId: string, terminal: TerminalSummary) => {
+    const key = terminalSessionKey({ environmentId, input: terminal });
+    const cached = cachedBuffers.get(key);
+    const { status } = terminal;
+    if (cached === undefined || status === "running" || status === "starting") return;
+    cachedBuffers.set(key, { ...cached, buffer: { ...cached.buffer, status } });
+  };
   const incrementalCursor = (buffer: TerminalBufferState) =>
     buffer.sessionGeneration !== null && buffer.lastSequence !== null
       ? {
@@ -161,8 +178,28 @@ export function createTerminalEnvironmentAtoms<R, E>(
   };
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
-    subscribe: (_input: null) =>
+    subscribe: (_input: null, environmentId: EnvironmentId) =>
       subscribe(WS_METHODS.subscribeTerminalMetadata, {}).pipe(
+        Stream.tap((event) =>
+          Effect.sync(() => {
+            switch (event.type) {
+              case "remove":
+                cachedBuffers.delete(terminalSessionKey({ environmentId, input: event }));
+                return;
+              case "upsert":
+                markCachedBufferEnded(environmentId, event.terminal);
+                return;
+              case "snapshot": {
+                const keys = new Set(
+                  event.terminals.map((input) => terminalSessionKey({ environmentId, input })),
+                );
+                forgetCachedBuffers([environmentId], (key) => keys.has(key));
+                for (const terminal of event.terminals)
+                  markCachedBufferEnded(environmentId, terminal);
+              }
+            }
+          }),
+        ),
         Stream.scan(
           (): TerminalMetadataFeed => ({ terminals: [], snapshotId: Symbol() }),
           (feed, event): TerminalMetadataFeed => ({
@@ -281,6 +318,11 @@ export function createTerminalEnvironmentAtoms<R, E>(
       tag: WS_METHODS.terminalClose,
       scheduler: lifecycleScheduler,
       concurrency: lifecycleConcurrency,
+      onStart: ({ environmentId, input }) => {
+        if (input.terminalId !== undefined) {
+          cachedBuffers.delete(terminalSessionKey({ environmentId, input }));
+        } else forgetCachedBuffers([environmentId, input.threadId]);
+      },
     }),
   };
   return {

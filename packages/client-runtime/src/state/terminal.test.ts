@@ -8,10 +8,12 @@ import {
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
+  type TerminalMetadataStreamEvent,
   type TerminalObserveInput,
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
+  type TerminalSummary,
   TerminalWriteInput,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -34,6 +36,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as RpcHttp from "../rpc/http.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   createTerminalEnvironmentAtoms,
@@ -426,6 +429,8 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   const attachInputs = yield* Queue.unbounded<TerminalAttachInput>();
   const observeInputs = yield* Queue.unbounded<TerminalObserveInput>();
   const events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+  const metadataEvents = yield* Queue.unbounded<TerminalMetadataStreamEvent>();
+  const closeInputs: Array<TerminalCloseInput> = [];
   let attachAttempt = 0;
   let observeAttempt = 0;
   const makeClient = () =>
@@ -450,6 +455,11 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
           ),
         );
       },
+      [WS_METHODS.subscribeTerminalMetadata]: () => Stream.fromQueue(metadataEvents),
+      [WS_METHODS.terminalClose]: (input: TerminalCloseInput) =>
+        Effect.sync(() => {
+          closeInputs.push(input);
+        }),
     }) as unknown as RpcSession.RpcSession["client"];
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
     ...AVAILABLE_CONNECTION_STATE,
@@ -467,10 +477,20 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     target: TERMINAL_TEST_TARGET,
     state: supervisorState,
     session: supervisorSession,
-    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+      Option.some({
+        environmentId,
+        label: TERMINAL_TEST_TARGET.label,
+        httpBaseUrl: TERMINAL_TEST_TARGET.httpBaseUrl,
+        socketUrl: `${TERMINAL_TEST_TARGET.wsBaseUrl}/ws`,
+        httpAuthorization: { _tag: "Bearer", token: "test-token" },
+        target: TERMINAL_TEST_TARGET,
+      }),
+    ),
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    checkHttpOrigin: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
@@ -493,13 +513,21 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+    Layer.mergeAll(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+      // The session lookup behind the close command's terminal:operate check.
+      RpcHttp.layerRemoteHttpClient(async () =>
+        Response.json({ authenticated: true, permissions: ["terminal:operate"] }),
+      ),
+    ),
   );
   return {
     atoms: createTerminalEnvironmentAtoms(runtime),
     attachInputs,
     observeInputs,
     events,
+    metadataEvents,
+    closeInputs,
     streamGeneration,
     reconnectSession: () =>
       SubscriptionRef.set(
@@ -1241,6 +1269,151 @@ effectIt.effect(
         afterSequence: 1,
       });
     }),
+);
+
+function makeSummary(overrides: Partial<TerminalSummary> = {}): TerminalSummary {
+  return {
+    threadId,
+    terminalId: "term-1",
+    cwd: "/repo",
+    worktreePath: null,
+    status: "running",
+    pid: 123,
+    exitCode: null,
+    exitSignal: null,
+    hasRunningSubprocess: false,
+    label: "Terminal 1",
+    updatedAt: "2026-11-15T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+effectIt.effect.each([
+  {
+    name: "a close of that terminal",
+    close: { threadId, terminalId: "term-1" },
+    expected: "fresh",
+  },
+  { name: "a close of its whole thread", close: { threadId }, expected: "fresh" },
+  {
+    name: "a close of another terminal",
+    close: { threadId, terminalId: "term-2" },
+    expected: "resume",
+  },
+  {
+    name: "a metadata remove",
+    metadata: { type: "remove", threadId, terminalId: "term-1" },
+    expected: "fresh",
+  },
+  {
+    name: "a metadata snapshot without it",
+    metadata: { type: "snapshot", terminals: [] },
+    expected: "fresh",
+  },
+  {
+    name: "a metadata exit upsert",
+    metadata: { type: "upsert", terminal: makeSummary({ status: "exited", exitCode: 0 }) },
+    expected: "restart",
+  },
+  {
+    name: "a metadata snapshot with it exited",
+    metadata: { type: "snapshot", terminals: [makeSummary({ status: "exited", exitCode: 0 })] },
+    expected: "restart",
+  },
+  {
+    name: "a metadata running upsert",
+    metadata: { type: "upsert", terminal: makeSummary({ hasRunningSubprocess: true }) },
+    expected: "resume",
+  },
+] satisfies ReadonlyArray<{
+  readonly name: string;
+  readonly close?: TerminalCloseInput;
+  readonly metadata?: TerminalMetadataStreamEvent;
+  readonly expected: "fresh" | "restart" | "resume";
+}>)("a detached cached attach follows $name", ({ close, metadata, expected }) =>
+  Effect.gen(function* () {
+    const harness = yield* makeTerminalAtomsHarness();
+    const input = { threadId, terminalId: "term-1", cwd: "/repo", restartIfNotRunning: true };
+    const sent = {
+      ...input,
+      maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+      supportsSnapshotSequenceState: true,
+    };
+    const atom = harness.atoms.attach({ environmentId, input });
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+    const metadataAtom = harness.atoms.metadata({ environmentId, input: null });
+    const metadataSeen = Effect.fnUntraced(function* (terminalId: string) {
+      const seen = yield* Deferred.make<void>();
+      const unsubscribe = registry.subscribe(
+        metadataAtom,
+        (result) => {
+          if (
+            AsyncResult.isSuccess(result) &&
+            result.value.some((terminal) => terminal.terminalId === terminalId)
+          ) {
+            Deferred.doneUnsafe(seen, Exit.void);
+          }
+        },
+        { immediate: true },
+      );
+      yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(unsubscribe)));
+    });
+    if (metadata) {
+      registry.mount(metadataAtom);
+      yield* Queue.offer(harness.metadataEvents, { type: "snapshot", terminals: [makeSummary()] });
+      yield* metadataSeen("term-1");
+    }
+
+    const ready = yield* Deferred.make<void>();
+    const viewRegistry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => viewRegistry.dispose()));
+    const unmount = viewRegistry.subscribe(
+      atom,
+      (result) => {
+        if (AsyncResult.isSuccess(result) && result.value.version >= 1) {
+          Deferred.doneUnsafe(ready, Exit.void);
+        }
+      },
+      { immediate: true },
+    );
+    expect(yield* Queue.take(harness.attachInputs)).toEqual(sent);
+    yield* Queue.offer(harness.events, {
+      type: "snapshot",
+      snapshot: makeSnapshot({ sessionGeneration: "gen-1", sequence: 2 }),
+    });
+    yield* Deferred.await(ready);
+    unmount();
+    viewRegistry.dispose();
+
+    // The view is gone, so only the command or the metadata feed can see the change.
+    if (close) {
+      yield* harness.atoms.close.run(registry, { environmentId, input: close });
+      expect(harness.closeInputs).toEqual([close]);
+    }
+    if (metadata) {
+      yield* Queue.offer(harness.metadataEvents, metadata);
+      // A later upsert for a sentinel terminal marks the event above as applied.
+      yield* Queue.offer(harness.metadataEvents, {
+        type: "upsert",
+        terminal: makeSummary({ terminalId: "term-sentinel" }),
+      });
+      yield* metadataSeen("term-sentinel");
+    }
+
+    const remountRegistry = AtomRegistry.make();
+    remountRegistry.mount(atom);
+    yield* Effect.addFinalizer(() => Effect.sync(() => remountRegistry.dispose()));
+    const cursor = { sessionGeneration: "gen-1", afterSequence: 2 };
+    expect(yield* Queue.take(harness.attachInputs)).toEqual(
+      expected === "fresh"
+        ? sent
+        : expected === "restart"
+          ? { ...sent, ...cursor }
+          : { ...sent, resume: true, ...cursor },
+    );
+  }),
 );
 
 effectIt.effect(
