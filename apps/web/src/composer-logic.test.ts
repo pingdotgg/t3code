@@ -277,6 +277,23 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
   });
 
+  it("detects a path right after full-width punctuation", () => {
+    const text = "请看，@src";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "src",
+      rangeStart: "请看，".length,
+      rangeEnd: text.length,
+    });
+    expect(detectComposerTrigger("请看，@a.ts:12", "请看，@a.ts:12".length)).toBeNull();
+    expect(detectComposerTrigger("user@host", "user@host".length)).toBeNull();
+    expect(detectComposerTrigger("@报告（最终）.md", "@报告（最终）.md".length)).toMatchObject({
+      kind: "path",
+      query: "报告（最终）.md",
+      rangeStart: 0,
+    });
+  });
+
   it("detects a pull request number at a token boundary", () => {
     const text = "Compare this with #8737";
 

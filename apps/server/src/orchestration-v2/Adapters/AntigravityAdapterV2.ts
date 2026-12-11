@@ -320,6 +320,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // A finished background command or timer wakes the agent with no prompt open: it streams a
     // reply and asks for permissions, and no prompt response ever ends that reply.
     enablePostSettleContinuation: true,
+    backgroundTasksEndWithProcess: true,
     deferFinalizeForBackgroundWork: true,
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,

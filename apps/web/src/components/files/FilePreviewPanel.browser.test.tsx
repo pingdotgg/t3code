@@ -842,7 +842,7 @@ describe("rendered Markdown fragment links", () => {
       { length: 40 },
       (_, index) => `## Part ${index}\n\n${"Words. ".repeat(80)}`,
     );
-    const contents = `[Jump](#bottom-section)\n\n${sections.join("\n\n")}\n\n## Bottom Section\n`;
+    const contents = `[Jump](#bottom-section)\n\n## Setup\n\n${sections.join("\n\n")}\n\n## Bottom Section\n\n<a id="setup">Explicit</a> [Back](#setup-1)\n`;
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, contents, "long.md")}
@@ -853,6 +853,9 @@ describe("rendered Markdown fragment links", () => {
     expect(document.getElementById("user-content-bottom-section")).toBeNull();
     await userEvent.click(link);
     await expect.element(screen.getByRole("heading", { name: "Bottom Section" })).toBeInViewport();
+    // The later explicit id="setup" takes the slug, so the earlier heading is setup-1.
+    await userEvent.click(screen.getByRole("link", { name: "Back" }));
+    await expect.element(screen.getByRole("heading", { name: "Setup" })).toBeInViewport();
   });
 });
 

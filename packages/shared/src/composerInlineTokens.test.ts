@@ -49,6 +49,14 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Budget is $20k tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
+    expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
+      [],
+    );
+    expect(collectComposerInlineTokens("Budget is $50-100k, or $5k-10k now")).toEqual([]);
+    // A stashed or recalled prompt ending in a price range comes back without a stray space.
+    expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
+      "Budget is $50-100k",
+    );
   });
 
   it("does not convert incomplete trailing tokens", () => {
@@ -222,6 +230,45 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+  });
+
+  it("keeps a skill chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at $review** now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 10, end: 17 },
+    ]);
+    expect(collectComposerInlineTokens("*$review is new* now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 1, end: 8 },
+    ]);
+    expect(collectComposerInlineTokens("~~$review~~ now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 2, end: 9 },
+    ]);
+  });
+
+  it("does not read an earlier skill through an emphasised one as a formula", () => {
+    for (const text of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual([
+        "$review",
+        "$review",
+        "$review",
+      ]);
+    }
+    expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+  });
+
+  it("reads math once however many emphasised skills follow a stray dollar", () => {
+    let parses = 0;
+    const text = `$review ${"*$review text ".repeat(750)}`;
+    const tokens = collectWithoutMath(text, {
+      findMath: (source) => {
+        parses += 1;
+        return markdownMathRanges(source);
+      },
+    });
+    expect(parses).toBe(1);
+    expect(tokens).toHaveLength(751);
   });
 
   it("keeps a file link chip wrapped in parentheses", () => {
