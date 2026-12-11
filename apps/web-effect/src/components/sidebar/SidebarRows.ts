@@ -37,7 +37,15 @@ import {
   UserRound,
 } from "lucide";
 
-import { Button, LucideIcon, PlainButton, PreviewCard, Spinner, Tooltip } from "../../ui/index.ts";
+import {
+  Button,
+  Kbd,
+  LucideIcon,
+  PlainButton,
+  PreviewCard,
+  Spinner,
+  Tooltip,
+} from "../../ui/index.ts";
 import { sameThreadRef } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -661,12 +669,13 @@ function surfaceClass(view: RowView, recede: boolean) {
 }
 
 function JumpBadge<Msg>(h: Html.H<Msg>, label: string) {
-  return h.span
-    .class(
-      "ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-sidebar-border px-1 font-mono text-[10px] text-sidebar-muted-foreground",
-    )
-    .children(label);
+  return Kbd(h).attr("aria-hidden", "true").attr("data-jump-hint", "").children(label);
 }
+
+// The hint stacks over the slot's hidden contents, so the slot keeps their width and the row
+// does not shift under the pointer when the hint is narrower, as apps/web.
+const JUMP_HINT_SLOT_CLASS =
+  "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
 function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 16) {
   return (
@@ -1166,6 +1175,7 @@ export function CardLines<Msg>(
             .class(
               "relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
               statusInSlot ? "min-w-8" : "",
+              slots.jumpLabel !== null ? JUMP_HINT_SLOT_CLASS : "",
             )
             .children(
               h.span
@@ -1176,13 +1186,14 @@ export function CardLines<Msg>(
                     ? "group-hover:absolute group-hover:right-0 group-hover:opacity-0 group-has-[:focus-visible]:absolute group-has-[:focus-visible]:right-0 group-has-[:focus-visible]:opacity-0"
                     : "",
                 )
-                .children(slotted, slots.jumpLabel !== null && JumpBadge(h, slots.jumpLabel)),
+                .children(slotted),
               slots.actions.length > 0 &&
                 h.span
                   .class(
                     "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:static group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100",
                   )
                   .children(...slots.actions),
+              slots.jumpLabel !== null && JumpBadge(h, slots.jumpLabel),
             ),
         ),
       middleFolds
@@ -1412,6 +1423,7 @@ export function SlimRow(
             h.span
               .class(
                 "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end text-xs text-secondary-label",
+                view.jumpLabel !== null ? JUMP_HINT_SLOT_CLASS : "",
               )
               .children(
                 h.span
@@ -1430,7 +1442,6 @@ export function SlimRow(
                           m(msg({ context: "thread status: woke from snooze" })`Woke`),
                         )
                       : trailing,
-                    view.jumpLabel !== null && JumpBadge(h, view.jumpLabel),
                   ),
                 h.span
                   .class(
