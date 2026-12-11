@@ -6,7 +6,7 @@ import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentMachineKind, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -716,6 +716,7 @@ export function ThreadPreviewCard(
                     h.div.class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2").children(
                       h.div
                         .class("min-w-0 truncate text-xs leading-tight font-medium text-foreground")
+                        .attr("dir", textDirection(thread.title))
                         .children(thread.title),
                       h.div.class("grid gap-1.5 pl-0.5 text-xs text-muted-foreground").children(
                         options.projectLabel !== null &&
@@ -723,7 +724,10 @@ export function ThreadPreviewCard(
                             .class(PREVIEW_ROW)
                             .children(
                               project !== undefined && ProjectAvatar(h, project, 12),
-                              h.div.class(PREVIEW_TEXT).children(options.projectLabel),
+                              h.div
+                                .class(PREVIEW_TEXT)
+                                .attr("dir", textDirection(options.projectLabel))
+                                .children(options.projectLabel),
                             ),
                         options.environmentLabel !== null &&
                           h.div

@@ -40,29 +40,32 @@ const thread = sidebarThreadOf({
   lastError: null,
 });
 
-const Host = Html.component({
-  name: "PreviewCardHost",
-  model: Schema.Null,
-  message: SidebarMessage,
-}).make({
-  init: () => null,
-  update: () => null,
-  view: (h) =>
-    ThreadPreviewCard(h, mFallback, {
-      thread,
-      project: undefined,
-      projectLabel: "codething-mvp",
-      environmentLabel: "Build box",
-      machineKind: "mac-mini",
-      brand: null,
-      modelLabel: "GPT 6",
-      previousProviders: ["Claude"],
-      runningTerminals: 2,
-      hostPressureNote: null,
-      checkout: { cwd: thread.worktreePath ?? null, tracksFolders: false, comparedBranch: null },
-      listsPullRequests: true,
-    }),
-});
+const host = (card: { readonly title: string; readonly projectLabel: string }) =>
+  Html.component({
+    name: "PreviewCardHost",
+    model: Schema.Null,
+    message: SidebarMessage,
+  }).make({
+    init: () => null,
+    update: () => null,
+    view: (h) =>
+      ThreadPreviewCard(h, mFallback, {
+        thread: { ...thread, title: card.title },
+        project: undefined,
+        projectLabel: card.projectLabel,
+        environmentLabel: "Build box",
+        machineKind: "mac-mini",
+        brand: null,
+        modelLabel: "GPT 6",
+        previousProviders: ["Claude"],
+        runningTerminals: 2,
+        hostPressureNote: null,
+        checkout: { cwd: thread.worktreePath ?? null, tracksFolders: false, comparedBranch: null },
+        listsPullRequests: true,
+      }),
+  });
+
+const Host = host({ title: thread.title, projectLabel: "codething-mvp" });
 
 it.effect("the thread hover card draws what apps/web's does", () =>
   Effect.gen(function* () {
@@ -74,6 +77,23 @@ it.effect("the thread hover card draws what apps/web's does", () =>
       .expect(Locator.text("Build box"))
       .toExist();
   }),
+);
+
+it.effect(
+  "the hover card lays right-to-left titles and project names out right to left, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        host({ title: "إصلاح Sidebar في الإصدار", projectLabel: "مشروع React الجديد" }),
+        {},
+      );
+      s.expect(Locator.text("إصلاح Sidebar في الإصدار"))
+        .toHaveAttribute("dir", "rtl")
+        .expect(Locator.text("مشروع React الجديد"))
+        .toHaveAttribute("dir", "rtl")
+        .expect(Locator.text("Build box"))
+        .toHaveAttribute("dir", false);
+    }),
 );
 
 const status = (isRepo: boolean): VcsStatusResult => ({
