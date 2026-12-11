@@ -158,6 +158,8 @@ export function SidebarProjectScopeMenu({
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
+  const hasPinnableProjects =
+    hasPopupContent && scopeGroups.some((project) => canPinProjectGroup(project));
 
   const handleProjectSettings = (
     event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
@@ -190,6 +192,7 @@ export function SidebarProjectScopeMenu({
     primaryEnvironmentId,
     environmentMachineById,
     pinShortcutLabel,
+    hasPinnableProjects,
     scopeGroups,
   };
 
@@ -400,6 +403,7 @@ export function SidebarProjectScopeMenu({
                 ) : null}
                 {project ? (
                   <ProjectRowActions
+                    reservePinSlot={hasPinnableProjects}
                     pin={
                       canPinProjectGroup(project) ? (
                         <ProjectPinButton
