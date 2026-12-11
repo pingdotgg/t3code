@@ -2635,9 +2635,31 @@ describe("AcpRegistryAdapterV2", () => {
           message(root, "parent-c11", {
             content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
           }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c11",
+            content: [{ type: "image", mimeType: "image/png", data: "AQ==" }],
+          }),
+          message(child, "c11", { _meta: { revision: 2 } }),
           message(root, "parent-c11", {
             content: [{ type: "image", mimeType: "image/png", data: "AQ==" }],
           }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "image-marker",
+            content: text("Before the stale image"),
+          }),
+          message(root, "parent-c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+          }),
+          outgoing("c12", `${"x".repeat(65_536)}A`),
+          incoming("c12", `${"x".repeat(65_536)}A`),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "text-marker",
+            content: text("Before the different text suffix"),
+          }),
+          message(root, "parent-c12", { content: text(`${"x".repeat(65_536)}B`) }),
           childState(root, child, "idle"),
           claudeFrames.idle("end_turn"),
         ],
@@ -2674,17 +2696,33 @@ describe("AcpRegistryAdapterV2", () => {
           "",
           "Newest snapshot",
           "[ACP image (image/png)]",
+          "Before the stale image",
+          "x".repeat(65_536),
+          "Before the different text suffix",
         ],
       );
-      assert.equal(
-        events.filter(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.title === "Unsupported ACP update: session_message",
-        ).length,
-        1,
-        "the parent-only image replacement remains visible as a warning",
-      );
+      const warningsAndMarkers = events.flatMap((event) => {
+        if (
+          event.type === "turn_item.updated" &&
+          event.turnItem.title === "Unsupported ACP update: session_message"
+        )
+          return ["warning"];
+        if (
+          event.type === "message.updated" &&
+          ["Before the stale image", "Before the different text suffix"].includes(
+            event.message.text,
+          )
+        ) {
+          return [event.message.text];
+        }
+        return [];
+      });
+      assert.deepEqual(warningsAndMarkers, [
+        "Before the stale image",
+        "warning",
+        "Before the different text suffix",
+        "warning",
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 
