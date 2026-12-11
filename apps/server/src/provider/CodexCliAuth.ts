@@ -1,4 +1,3 @@
-// @effect-diagnostics globalFetch:off globalFetchInEffect:off - Delivers a pasted redirect to the Codex CLI's own loopback listener; no proxy or HttpClient layer applies.
 import {
   ProviderSetupError,
   type ProviderAuthMethod,
@@ -8,6 +7,8 @@ import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlo
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -33,21 +34,15 @@ const DEVICE_CODE_DISABLED =
 const DEVICE_CODE_DISABLED_DETAIL =
   "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings, or use an API key.";
 
-/** The CLI's own loopback redirect, when its browser sign-in uses one. */
+function isLoopback(url: URL) {
+  return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+}
+
 function loopbackRedirect(authUrl: string) {
-  try {
-    const url = new URL(authUrl);
-    const redirectUri = url.searchParams.get("redirect_uri");
-    const state = url.searchParams.get("state");
-    if (!redirectUri || !state) return null;
-    const redirect = new URL(redirectUri);
-    return redirect.protocol === "http:" &&
-      (redirect.hostname === "127.0.0.1" || redirect.hostname === "localhost")
-      ? { redirectUri, state }
-      : null;
-  } catch {
-    return null;
-  }
+  const params = URL.parse(authUrl)?.searchParams;
+  const state = params?.get("state");
+  const redirect = URL.parse(params?.get("redirect_uri") ?? "");
+  return state && redirect && isLoopback(redirect) ? { redirectUri: redirect.href, state } : null;
 }
 
 /**
@@ -56,26 +51,26 @@ function loopbackRedirect(authUrl: string) {
  */
 const forwardLoopbackCallback = Effect.fn("CodexCliAuth.forwardLoopbackCallback")(
   function* (callback: URL, failed: () => ProviderSetupError) {
+    const client = HttpClient.withScope(yield* HttpClient.HttpClient);
     let current = callback;
     for (let hop = 0; hop < 4; hop++) {
-      const target = current;
-      const response = yield* Effect.tryPromise({
-        try: (signal) => fetch(target, { redirect: "manual", signal }),
-        catch: failed,
-      });
-      yield* Effect.promise(() => response.arrayBuffer().catch(() => undefined));
-      if (response.ok) return;
-      const location = response.headers.get("location");
-      if (response.status < 300 || response.status >= 400 || !location) break;
-      if (!URL.canParse(location, target.href)) break;
-      current = new URL(location, target);
-      if (current.protocol !== "http:" || current.port !== callback.port) break;
-      if (current.hostname !== "127.0.0.1" && current.hostname !== "localhost") break;
+      const { status, headers } = yield* client
+        .get(current)
+        .pipe(Effect.scoped, Effect.mapError(failed));
+      if (status >= 200 && status < 300) return;
+      if (status < 300 || status >= 400 || !headers.location) break;
+      const next = URL.parse(headers.location, current.href);
+      if (!next || !isLoopback(next) || next.port !== callback.port) break;
+      current = next;
     }
     return yield* failed();
   },
   (effect, _callback, failed) =>
     effect.pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      // Both the callback and the success URL contain credentials.
+      Effect.withTracerEnabled(false),
       Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(failed()) }),
     ),
 );

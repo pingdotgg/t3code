@@ -13,9 +13,7 @@ NodeFS.writeFileSync(`${log}.pid`, String(process.pid));
 let signedIn = false;
 let callbackServer;
 const closeCallbackServer = () => {
-  callbackServer?.closeAllConnections?.();
   callbackServer?.close();
-  callbackServer = undefined;
 };
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const complete = (loginId) => {
@@ -61,11 +59,9 @@ rl.on("line", (line) => {
           const server = NodeHttp.createServer((request, response) => {
             const parsed = new URL(request.url ?? "/", "http://127.0.0.1");
             if (parsed.pathname === "/auth/callback") {
-              const address = server.address();
-              const port = typeof address === "object" && address ? address.port : 0;
               const location =
                 scenario === "loopbackRedirect"
-                  ? `http://localhost:${port}/success?ok=1`
+                  ? "/success?ok=1"
                   : "https://example.invalid/success";
               response.writeHead(302, { location }).end();
               return;
