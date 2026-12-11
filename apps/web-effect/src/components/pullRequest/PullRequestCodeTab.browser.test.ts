@@ -13,6 +13,7 @@ import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fi
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { Toast } from "../../ui/index.ts";
 import { shouldTypeToFocusComposer } from "../composer/promptEditor/typeToFocus.ts";
 import { codePlaceKey, PullRequestCodeTab, savedCodePlace } from "./PullRequestCodeTab.ts";
 
@@ -75,21 +76,25 @@ const Host = Html.component({
       I18n(h, {
         props: {},
         view: () =>
-          h.div.class("flex h-[400px] w-[700px] flex-col").children(
-            PullRequestCodeTab(h, {
-              props: {
-                reference: REFERENCE,
-                theme: "dark",
-                headSha: null,
-                commits: [],
-                reviewThreads: [],
-                pendingComments: [],
-                canInlineComment: false,
-                canRangeComment: false,
-                canMarkViewed: false,
-              },
-            }),
-          ),
+          Toast.Provider(h, {
+            children: [
+              h.div.class("flex h-[400px] w-[700px] flex-col").children(
+                PullRequestCodeTab(h, {
+                  props: {
+                    reference: REFERENCE,
+                    theme: "dark",
+                    headSha: null,
+                    commits: [],
+                    reviewThreads: [],
+                    pendingComments: [],
+                    canInlineComment: false,
+                    canRangeComment: false,
+                    canMarkViewed: false,
+                  },
+                }),
+              ),
+            ],
+          }),
       }),
   })
   .pipe(Component.provide(pagedDiff), Component.provide(ImageLightbox.layer));

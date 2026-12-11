@@ -29,7 +29,11 @@ import {
 import { PatchFile, splitPatchByFile } from "../../domain/patch.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { patchReviewComment, RenderReviewDiff } from "../../lib/pierreDiff.ts";
+import {
+  patchReviewComment,
+  RenderReviewDiff,
+  type ReviewLineEvent,
+} from "../../lib/pierreDiff.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -42,6 +46,7 @@ import {
   PlainButton,
   Spinner,
   Textarea,
+  Toast,
   Tooltip,
 } from "../../ui/index.ts";
 import {
@@ -53,6 +58,7 @@ import {
 } from "./guideTour.ts";
 import { DiffStat, MUTED } from "./presentation.ts";
 import { toReviewComment } from "./PullRequestCodeTab.ts";
+import { findReviewPosition } from "./pullRequestRef.ts";
 import { PendingReviewComment } from "./pullRequestDetailSchema.ts";
 import { PullRequestRefArgs, toPullRequestRef } from "./pullRequestRef.ts";
 
@@ -115,6 +121,8 @@ export const PullRequestGuideTabMessage = UiSchema.TaggedEnum({
     side: Schema.Literals(["left", "right"]),
     start: Schema.Number,
     end: Schema.Number,
+    /** A finished line selection, which says why lines outside the diff take no comment. */
+    selected: Schema.optionalKey(Schema.Boolean),
   },
   UpdatedDraftBody: { value: Schema.String },
   PressedCancelDraft: {},
@@ -346,17 +354,17 @@ const diffView = (
         wrap: true,
         commentable: commentable !== null,
       }).pipe(
-        Mount.map(
-          (range: { readonly start: number; readonly end: number; readonly side: string }) =>
-            commentable === null
-              ? Component.noop
-              : PullRequestGuideTabMessage.PressedExcerptGutter({
-                  excerpt: commentable,
-                  path: fileName,
-                  side: range.side === "deletions" ? "left" : "right",
-                  start: range.start,
-                  end: range.end,
-                }),
+        Mount.map(({ range, selected }: ReviewLineEvent) =>
+          commentable === null
+            ? Component.noop
+            : PullRequestGuideTabMessage.PressedExcerptGutter({
+                excerpt: commentable,
+                path: fileName,
+                side: range.side === "deletions" ? "left" : "right",
+                start: range.start,
+                end: range.end,
+                selected,
+              }),
         ),
       ),
     ),
@@ -933,8 +941,31 @@ export const PullRequestGuideTab = Html.component({
           .emit(PullRequestGuideTabEvents.RequestedFinishReview());
       },
       // apps/web's excerpts take a selection to comment on, or, without that right, to ask about.
-      PressedExcerptGutter: ($, draft) =>
-        $.evolve({ draft: { ...draft, body: $.model.draft?.body ?? "" }, commentError: null }),
+      PressedExcerptGutter: ($, { selected, ...draft }) => {
+        const file = $.model.diffFiles.find((candidate) => candidate.path === draft.path);
+        // apps/web's commentDraftFor: lines outside the file's hunks have no review anchor.
+        if (
+          file !== undefined &&
+          findReviewPosition(file.diffStr, draft.side, draft.end) === null
+        ) {
+          return selected === true
+            ? $.send(
+                Toast.Owner,
+                Toast.add({
+                  id: "pull-request-unanchored-selection",
+                  variant: "info",
+                  title: messagesFor($.reads.i18n.locale)(
+                    msg("Comments must be anchored to a line within the diff."),
+                  ),
+                }),
+              )
+            : $;
+        }
+        return $.evolve({
+          draft: { ...draft, body: $.model.draft?.body ?? "" },
+          commentError: null,
+        });
+      },
       UpdatedDraftBody: ($, { value }) =>
         $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, body: value }) }),
       PressedCancelDraft: ($) => $.evolve({ draft: null, commentError: null }),

@@ -32,6 +32,8 @@ import {
   type PullRequestDetail,
   type PullRequestDiffInput,
   type PullRequestFilesViewedResult,
+  type PullRequestDiffFileContentsInput,
+  type PullRequestDiffFileContentsResult,
   type PullRequestFilterOptions,
   type PullRequestFilterOptionsInput,
   type PullRequestInvalidateInput,
@@ -93,6 +95,7 @@ const OPERATION_LABELS = {
   pullRequestActivity: "Activity failed",
   pullRequestDiff: "Diff failed",
   pullRequestFilesViewed: "Viewed files failed",
+  pullRequestDiffFileContents: "File contents failed",
   setPullRequestFilesViewed: "Marking files failed",
   pullRequestLinkedThreads: "Linked threads failed",
   pullRequestThreadComments: "Older replies failed",
@@ -307,6 +310,11 @@ export class SourceControlApi extends Context.Service<
     /** Read over HTTP: the server keeps large diffs off the WebSocket. */
     readonly pullRequestDiff: Scoped<PullRequestDiffInput, PullRequestDiffResult>;
     readonly pullRequestFilesViewed: Scoped<PullRequestRef, PullRequestFilesViewedResult>;
+    /** A changed file's two sides, which expand the unchanged lines around its hunks. */
+    readonly pullRequestDiffFileContents: Scoped<
+      PullRequestDiffFileContentsInput,
+      PullRequestDiffFileContentsResult
+    >;
     readonly setPullRequestFilesViewed: Scoped<PullRequestSetFilesViewedInput, void>;
     /** The threads are the pull request's environment's. */
     readonly pullRequestLinkedThreads: Scoped<PullRequestRef, PullRequestLinkedThreadsResult>;
@@ -490,6 +498,10 @@ const make = Effect.gen(function* () {
     pullRequestDiff,
     pullRequestFilesViewed: run("pullRequestFilesViewed", (c, i: PullRequestRef) =>
       c[WS_METHODS.pullRequestsFilesViewed](i),
+    ),
+    pullRequestDiffFileContents: run(
+      "pullRequestDiffFileContents",
+      (c, i: PullRequestDiffFileContentsInput) => c[WS_METHODS.pullRequestsDiffFileContents](i),
     ),
     setPullRequestFilesViewed: run(
       "setPullRequestFilesViewed",

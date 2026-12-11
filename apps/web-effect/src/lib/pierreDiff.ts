@@ -21,6 +21,8 @@ import { msg } from "gt-i18n";
 
 import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
+import * as SourceControlApi from "../services/SourceControlApi.ts";
+import { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
 import {
   buildDiffReviewComment,
   relocateDiffReviewComment,
@@ -305,9 +307,13 @@ export const DiffThreadAnnotation = Schema.Struct({
 });
 export type DiffThreadAnnotation = typeof DiffThreadAnnotation.Type;
 
-/** What an annotated review diff reports: a gutter comment press, or a conversation's button. */
+/**
+ * What an annotated review diff reports: a gutter comment press, a finished line selection, or a
+ * conversation's button.
+ */
 export type ReviewDiffEvent =
   | { readonly _tag: "Gutter"; readonly range: PierreLineRange }
+  | { readonly _tag: "Selected"; readonly range: PierreLineRange }
   | {
       readonly _tag: "ThreadAction";
       readonly threadId: string;
@@ -500,16 +506,97 @@ interface ReviewDiffArgs {
   readonly wrap: boolean;
   readonly commentable: boolean;
   readonly emptyLabel?: string;
-  readonly expand?: DiffContentsSource | null;
+  readonly contents?: PullRequestContentsSource | null;
   readonly annotations?: ReadonlyArray<DiffThreadAnnotation>;
 }
 
+/** The pull request file a review diff expands its unchanged lines from. */
+export const PullRequestContentsSource = Schema.Struct({
+  ...PullRequestRef.fields,
+  environmentId: EnvironmentId,
+  commit: Schema.NullOr(Schema.String),
+  previousPath: Schema.NullOr(Schema.String),
+});
+export type PullRequestContentsSource = typeof PullRequestContentsSource.Type;
+
 type LoadContents = (
-  source: DiffContentsSource,
+  source: PullRequestContentsSource,
+  fileDiff: FileDiffMetadata,
+  path: string,
 ) => Effect.Effect<
   { readonly oldContents: string; readonly newContents: string },
-  FilesApi.FilesRequestError
+  SourceControlApi.SourceControlError
 >;
+
+/** apps/web's createPullRequestDiffFileContentsLoader, through the pull request's host. */
+const pullRequestContents =
+  (api: SourceControlApi.SourceControlApi["Service"]): LoadContents =>
+  ({ commit, previousPath, ...reference }, fileDiff, path) =>
+    api.pullRequestDiffFileContents({
+      ...reference,
+      ...(commit === null ? {} : { commit }),
+      changeType: fileDiff.type,
+      oldPath: previousPath ?? path,
+      newPath: path,
+    });
+
+// Mirrors Pierre's splitFileContents so line counts match its hydration.
+const splitLines = (contents: string): ReadonlyArray<string> =>
+  contents === "" ? [] : contents.split(/(?<=\n)/);
+
+// Whitespace-insensitive: `git diff -w` prints context lines from only one side.
+const sameLine = (patchLine: string | undefined, fileLine: string | undefined) =>
+  patchLine !== undefined &&
+  fileLine !== undefined &&
+  patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, "");
+
+const hunkSideEnd = (start: number, count: number) => start - (count === 0 ? 0 : 1) + count;
+
+function hunkSideMatches(
+  patchLines: ReadonlyArray<string>,
+  patchIndex: number,
+  fileLines: ReadonlyArray<string>,
+  start: number,
+  count: number,
+) {
+  const fileIndex = hunkSideEnd(start, count) - count;
+  for (let offset = 0; offset < count; offset++) {
+    if (!sameLine(patchLines[patchIndex + offset], fileLines[fileIndex + offset])) return false;
+  }
+  return true;
+}
+
+/**
+ * apps/web's reproducesPatch: Pierre hydrates a partial patch by trusting its hunk positions, so
+ * contents that changed since the patch was read would render corrupt hunks or throw.
+ */
+function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newContents: string) {
+  const lastHunk = fileDiff.hunks.at(-1);
+  if (lastHunk === undefined) return true;
+  const oldLines = splitLines(oldContents);
+  const newLines = splitLines(newContents);
+  return (
+    fileDiff.hunks.every(
+      (hunk) =>
+        hunkSideMatches(
+          fileDiff.deletionLines,
+          hunk.deletionLineIndex,
+          oldLines,
+          hunk.deletionStart,
+          hunk.deletionCount,
+        ) &&
+        hunkSideMatches(
+          fileDiff.additionLines,
+          hunk.additionLineIndex,
+          newLines,
+          hunk.additionStart,
+          hunk.additionCount,
+        ),
+    ) &&
+    oldLines.length - hunkSideEnd(lastHunk.deletionStart, lastHunk.deletionCount) ===
+      newLines.length - hunkSideEnd(lastHunk.additionStart, lastHunk.additionCount)
+  );
+}
 
 const REVIEW_DIFF_ARGS = {
   fileName: Schema.String,
@@ -545,15 +632,27 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
       const runPromise = yield* FiberSet.makeRuntimePromise();
 
       const loadDiffFiles = (fileDiff: FileDiffMetadata) => {
-        const source = args.expand;
+        const source = args.contents;
         if (!source || !loadContents) return Promise.reject(new Error("No contents source"));
-        return runPromise(
-          loadContents(source).pipe(
-            Effect.map(({ oldContents, newContents }) => ({
-              oldFile: { name: fileDiff.prevName ?? fileDiff.name, contents: oldContents },
+        return runPromise(loadContents(source, fileDiff, args.fileName)).then(
+          ({ oldContents, newContents }) => {
+            if (!reproducesPatch(fileDiff, oldContents, newContents)) {
+              throw new Error(
+                messagesFor(undefined)(
+                  msg(
+                    "This file changed since the diff was loaded. Refresh the diff to expand it.",
+                  ),
+                ),
+              );
+            }
+            return {
+              oldFile:
+                fileDiff.type === "rename-pure"
+                  ? null
+                  : { name: fileDiff.prevName ?? fileDiff.name, contents: oldContents },
               newFile: { name: fileDiff.name, contents: newContents },
-            })),
-          ),
+            };
+          },
         );
       };
 
@@ -572,7 +671,7 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           node.appendChild(empty);
           return;
         }
-        const expandable = Boolean(args.expand) && loadContents !== null;
+        const expandable = Boolean(args.contents) && loadContents !== null;
         const { name, themes } = diffThemesFor(diffs, args.theme);
         drawnTheme = name;
         instance = new diffs.FileDiff({
@@ -585,8 +684,14 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           preferredHighlighter: PREFERRED_HIGHLIGHTER,
           unsafeCSS: DIFF_SURFACE_CSS,
           enableGutterUtility: args.commentable,
+          enableLineSelection: args.commentable,
           onGutterUtilityClick: (range) =>
             Queue.offerUnsafe(queue, { _tag: "Gutter", range: toLineRange(range) }),
+          onLineSelectionEnd: (range) => {
+            if (range !== null) {
+              Queue.offerUnsafe(queue, { _tag: "Selected", range: toLineRange(range) });
+            }
+          },
           ...(slotted
             ? {}
             : {
@@ -625,11 +730,21 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
             { root: node.closest("[data-diff-scroll]"), rootMargin: "800px 0px" },
           );
           observer.observe(node);
-          return observer;
+          // A press inside a slotted card is not a line selection: Pierre listens inside the
+          // shadow root, which a capture listener on its host runs before.
+          const keepCardPresses = (event: Event) => {
+            const target = event.composedPath()[0];
+            if (target instanceof Node && target !== node && node.contains(target)) {
+              event.stopPropagation();
+            }
+          };
+          if (slotted) node.addEventListener("pointerdown", keepCardPresses, true);
+          return { observer, keepCardPresses };
         }),
-        (observer) =>
+        ({ observer, keepCardPresses }) =>
           Effect.sync(() => {
             observer.disconnect();
+            node.removeEventListener("pointerdown", keepCardPresses, true);
             instance?.cleanUp();
             instance = null;
           }),
@@ -649,30 +764,50 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
 
 /**
  * Renders one file's patch once it scrolls near the viewport, so a long
- * stacked review only highlights what the user can see. Emits the line range
- * of each gutter "comment" press.
+ * stacked review only highlights what the user can see. Emits the lines of each gutter
+ * "comment" press and finished line selection.
  */
 export const RenderReviewDiff = Mount.makeStream(
   "RenderReviewDiff",
   { args: REVIEW_DIFF_ARGS },
   (node: HTMLDivElement, initial, changes) =>
-    reviewDiffStream(node, initial, changes, null).pipe(Stream.filterMap(gutterRange)),
+    reviewDiffStream(node, initial, changes, null).pipe(Stream.filterMap(lineEvent)),
 );
+
+/** The pull request whose file expands unchanged lines; null leaves them folded. */
+const PULL_REQUEST_CONTENTS_ARG = { contents: Schema.NullOr(PullRequestContentsSource) };
 
 /**
  * `RenderReviewDiff` with review conversations drawn at their lines, as apps/web's Code tab
- * draws them; reports their buttons as well as gutter presses.
+ * draws them; reports their buttons as well as gutter presses and line selections.
  */
 export const RenderAnnotatedReviewDiff = Mount.makeStream(
   "RenderAnnotatedReviewDiff",
   {
-    args: { ...REVIEW_DIFF_ARGS, annotations: Schema.Array(DiffThreadAnnotation) },
+    args: {
+      ...REVIEW_DIFF_ARGS,
+      ...PULL_REQUEST_CONTENTS_ARG,
+      annotations: Schema.Array(DiffThreadAnnotation),
+    },
   },
-  (node: HTMLDivElement, initial, changes) => reviewDiffStream(node, initial, changes, null),
+  (node: HTMLDivElement, initial, changes) =>
+    Stream.unwrap(
+      Effect.map(SourceControlApi.SourceControlApi, (api) =>
+        reviewDiffStream(node, initial, changes, pullRequestContents(api)),
+      ),
+    ),
 );
 
-const gutterRange = (event: ReviewDiffEvent) =>
-  event._tag === "Gutter" ? Result.succeed(event.range) : Result.failVoid;
+/** A gutter press or finished line selection; only a selection explains lines it can't use. */
+export interface ReviewLineEvent {
+  readonly range: PierreLineRange;
+  readonly selected: boolean;
+}
+
+const lineEvent = (event: ReviewDiffEvent) =>
+  event._tag === "ThreadAction"
+    ? Result.failVoid
+    : Result.succeed<ReviewLineEvent>({ range: event.range, selected: event._tag === "Selected" });
 
 /** Pierre's `diffs-container`: draws the diff in its shadow root and shows slotted children. */
 export const DiffsContainer = Html.customElement({ tag: "diffs-container" });
@@ -687,11 +822,18 @@ export type DiffAnnotationSlot = typeof DiffAnnotationSlot.Type;
 /**
  * `RenderReviewDiff` in a `DiffsContainer` whose children are the cards under the lines `slots`
  * names, as apps/web's Code tab draws review conversations: the cards are ordinary view
- * elements, so they reply, resolve and load more like the Summary tab's. Emits gutter presses.
+ * elements, so they reply, resolve and load more like the Summary tab's. Emits gutter presses
+ * and line selections.
  */
 export const RenderSlottedReviewDiff = Mount.makeStream(
   "RenderSlottedReviewDiff",
-  { args: { ...REVIEW_DIFF_ARGS, slots: Schema.Array(DiffAnnotationSlot) } },
+  {
+    args: {
+      ...REVIEW_DIFF_ARGS,
+      ...PULL_REQUEST_CONTENTS_ARG,
+      slots: Schema.Array(DiffAnnotationSlot),
+    },
+  },
   (node: HTMLElement, initial, changes) => {
     const withSlots = (args: typeof initial) => ({
       ...args,
@@ -701,13 +843,17 @@ export const RenderSlottedReviewDiff = Mount.makeStream(
         threads: [],
       })),
     });
-    return reviewDiffStream(
-      node,
-      withSlots(initial),
-      Stream.map(changes, withSlots),
-      null,
-      true,
-    ).pipe(Stream.filterMap(gutterRange));
+    return Stream.unwrap(
+      Effect.map(SourceControlApi.SourceControlApi, (api) =>
+        reviewDiffStream(
+          node,
+          withSlots(initial),
+          Stream.map(changes, withSlots),
+          pullRequestContents(api),
+          true,
+        ),
+      ),
+    ).pipe(Stream.filterMap(lineEvent));
   },
 );
 

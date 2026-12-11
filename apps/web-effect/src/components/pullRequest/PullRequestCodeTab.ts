@@ -41,7 +41,9 @@ import {
   RenderSlottedReviewDiff,
   DiffsContainer,
   diffAnnotationSlot,
+  type PullRequestContentsSource,
   type ReviewDiffEvent,
+  type ReviewLineEvent,
 } from "../../lib/pierreDiff.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -58,6 +60,7 @@ import {
   PlainButton,
   Spinner,
   Textarea,
+  Toast,
   Toggle,
   Tooltip,
   VirtualList,
@@ -241,7 +244,14 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
   PressedFixThread: { threadId: Schema.String },
   SucceededMarkViewed: {},
   FailedMarkViewed: { path: Schema.String, message: Schema.String },
-  PressedGutter: { path: Schema.String, side: Side, start: Schema.Number, end: Schema.Number },
+  PressedGutter: {
+    path: Schema.String,
+    side: Side,
+    start: Schema.Number,
+    end: Schema.Number,
+    /** A finished line selection, which says why lines outside the diff take no comment. */
+    selected: Schema.optionalKey(Schema.Boolean),
+  },
   PressedCommentOnLine: { path: Schema.String },
   SelectedDraftSide: { side: Side },
   UpdatedDraftLine: { value: Schema.String },
@@ -764,13 +774,29 @@ export const PullRequestCodeTab = Html.component({
             $.model.viewed.includes(path) ? list.filter((p) => p !== path) : [...list, path],
           error: message,
         }),
-      PressedGutter: ($, { path, side, start, end }) =>
-        $.props.canInlineComment && $.model.commit === null
-          ? $.evolve({
-              draft: { path, side, start, end, lineText: "", body: $.model.draft?.body ?? "" },
-              commentError: null,
-            })
-          : $,
+      PressedGutter: ($, { path, side, start, end, selected }) => {
+        if (!$.props.canInlineComment || $.model.commit !== null) return $;
+        const file = $.model.files.find((candidate) => candidate.path === path);
+        // apps/web's resolveDiffReviewAnchor: an expanded line is outside every hunk.
+        if (file !== undefined && findReviewPosition(file.patch, side, end) === null) {
+          return selected === true
+            ? $.send(
+                Toast.Owner,
+                Toast.add({
+                  id: "pull-request-unanchored-selection",
+                  variant: "info",
+                  title: messagesFor($.reads.i18n.locale)(
+                    msg("Comments must be anchored to a line within the diff."),
+                  ),
+                }),
+              )
+            : $;
+        }
+        return $.evolve({
+          draft: { path, side, start, end, lineText: "", body: $.model.draft?.body ?? "" },
+          commentError: null,
+        });
+      },
       PressedCommentOnLine: ($, { path }) =>
         $.evolve({
           draft: { path, side: "right", start: 0, end: 0, lineText: "", body: "" },
@@ -1327,6 +1353,11 @@ export const PullRequestCodeTab = Html.component({
         return [...bySlot.values()];
       };
       const commentable = h.props.canInlineComment && model.commit === null;
+      const contentsOf = (file: PullRequestFile): PullRequestContentsSource => ({
+        ...toPullRequestRef(h.props.reference),
+        commit: model.commit,
+        previousPath: file.previousPath ?? null,
+      });
       const conversation = h.props.conversation;
       // apps/web's component-managed annotations: each line's conversations are ordinary cards,
       // projected into the slot Pierre leaves under the line.
@@ -1358,14 +1389,16 @@ export const PullRequestCodeTab = Html.component({
               diffStyle: layout === "split" ? "split" : "unified",
               wrap,
               commentable,
+              contents: contentsOf(file),
               slots,
             }).pipe(
-              Mount.map((range) =>
+              Mount.map(({ range, selected }: ReviewLineEvent) =>
                 PullRequestCodeTabMessage.PressedGutter({
                   path: file.path,
                   side: range.side === "deletions" ? "left" : "right",
                   start: range.start,
                   end: range.end,
+                  selected,
                 }),
               ),
             ),
@@ -1644,15 +1677,17 @@ export const PullRequestCodeTab = Html.component({
                           diffStyle: layout === "split" ? "split" : "unified",
                           wrap,
                           commentable,
+                          contents: contentsOf(file),
                           annotations: annotationsOf(file.path),
                         }).pipe(
                           Mount.map((event: ReviewDiffEvent) =>
-                            event._tag === "Gutter"
+                            event._tag !== "ThreadAction"
                               ? PullRequestCodeTabMessage.PressedGutter({
                                   path: file.path,
                                   side: event.range.side === "deletions" ? "left" : "right",
                                   start: event.range.start,
                                   end: event.range.end,
+                                  selected: event._tag === "Selected",
                                 })
                               : event.action === "fix"
                                 ? PullRequestCodeTabMessage.PressedFixThread({

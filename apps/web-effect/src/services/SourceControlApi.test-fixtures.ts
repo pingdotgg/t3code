@@ -609,6 +609,17 @@ export const makeMemory = (environmentId: EnvironmentId) =>
               truncated: false,
             })),
           ),
+        pullRequestDiffFileContents: (input) =>
+          findPr(input, "pullRequestDiffFileContents").pipe(
+            Effect.flatMap(() =>
+              Effect.fail(
+                new SourceControlRequestError({
+                  operation: "pullRequestDiffFileContents",
+                  cause: new Error("The memory host keeps patches only"),
+                }),
+              ),
+            ),
+          ),
         setPullRequestFilesViewed: (input) =>
           editPr(input, (pr) => {
             const viewed = new Set(pr.viewed);

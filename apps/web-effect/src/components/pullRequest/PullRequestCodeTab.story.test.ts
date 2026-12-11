@@ -5,6 +5,8 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
 
+import { Toast } from "../../ui/index.ts";
+
 import {
   LoadPullRequestDiff,
   PullRequestCodeTab,
@@ -111,6 +113,58 @@ it.effect(
         );
     }),
 );
+it.effect(
+  "a selection of lines outside the diff says why it takes no comment, as apps/web (#50527)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestCodeTab, {
+        reference: {
+          environmentId: EnvironmentId.make("memory"),
+          projectId: ProjectId.make("proj-1"),
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 142,
+        },
+        theme: "dark",
+        headSha: null,
+        commits: [],
+        reviewThreads: [],
+        pendingComments: [],
+        canInlineComment: true,
+        canRangeComment: false,
+        canMarkViewed: false,
+      });
+      s.resolve(
+        LoadPullRequestDiff,
+        PullRequestCodeTabMessage.SucceededLoadDiff({
+          commit: null,
+          patch: PATCH,
+          truncated: false,
+          nextCursor: null,
+          append: false,
+        }),
+      );
+      const expanded = { path: "src/a.ts", side: "right", start: 9, end: 9 } as const;
+      const draft = () => s.model.draft;
+      // A gutter press on an expanded line ends a selection too, which alone explains it.
+      s.send(PullRequestCodeTabMessage.PressedGutter(expanded));
+      assert.isNull(draft());
+      s.send(PullRequestCodeTabMessage.PressedGutter({ ...expanded, selected: true })).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "pull-request-unanchored-selection",
+          variant: "info",
+          title: "Comments must be anchored to a line within the diff.",
+        }),
+      );
+      assert.isNull(draft());
+      s.send(
+        PullRequestCodeTabMessage.PressedGutter({ ...expanded, start: 2, end: 2, selected: true }),
+      );
+      assert.strictEqual(draft()?.end, 2);
+    }),
+);
+
 it("lists GitHub commits newest first even when they share a timestamp", () => {
   const at = "2026-11-26T00:00:00Z";
   const commits = ["first", "second", "third"].map((oid) => ({
