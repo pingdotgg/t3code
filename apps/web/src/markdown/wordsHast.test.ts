@@ -152,6 +152,19 @@ describe("wordsHast", () => {
     },
   );
 
+  it.each([
+    ["<h2>Install</h3>\n\nRun the script.", "<h2>Install</h2>\n\nRun the script."],
+    [
+      '<div><h1 align="center">Project</h2>\n<p>Fast notes.</p></div>',
+      '<div><h1 align="center">Project</h1>\n<p>Fast notes.</p></div>',
+    ],
+  ])(
+    "closes a heading at any heading end tag in %j, as an HTML parser does",
+    (markdown, closed) => {
+      expect(wordsHtml(markdown)).toBe(wordsHtml(closed));
+    },
+  );
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
