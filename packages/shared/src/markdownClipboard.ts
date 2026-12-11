@@ -1,7 +1,6 @@
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
 import { parseUrl } from "./url.ts";
-
-import { markdownMathRanges } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
