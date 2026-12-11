@@ -6,7 +6,6 @@ import {
   CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
-  type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   type OrchestrationV2PromptSuggestion,
@@ -14,7 +13,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -73,7 +71,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
+import { delegatedTaskWillWake, runAwaitsPullRequest } from "./pendingGoalWake.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -136,91 +134,6 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
-
-/** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
-const delegatedTaskWillWake = (records: {
-  readonly thread: Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt">;
-  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "delegatedCompletion">>;
-  readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "origin" | "status" | "runId" | "completionDelivery">
-  >;
-}): boolean =>
-  records.thread.archivedAt === null &&
-  records.thread.deletedAt === null &&
-  records.subagents.some((task) => {
-    const run = records.runs.find((candidate) => candidate.id === task.runId);
-    const delivery = task.completionDelivery?.state;
-    return (
-      task.origin === "app_owned" &&
-      isOrchestrationV2WorkActive(task.status) &&
-      run !== undefined &&
-      (run.delegatedCompletion?.disposition ?? "open") === "open" &&
-      delivery !== "acknowledged" &&
-      delivery !== "delivered" &&
-      delivery !== "disposed"
-    );
-  });
-
-/** A delivered result continues its originating run's wait, even after the
- * last child has settled. Follow only the server-recorded parent association. */
-const runAwaitsPullRequest = Effect.fnUntraced(function* (
-  runs: ReadonlyArray<OrchestrationV2Run>,
-  thread: OrchestrationV2AppThread,
-  awaited: NonNullable<OrchestrationV2AppThread["pullRequests"]>,
-  getRunMessage: ProjectionStore.ProjectionStoreV2Shape["getRunMessage"],
-) {
-  let run = latestStartedRun(runs, thread.activeProviderThreadId);
-  let before = Infinity;
-  while (run?.startedAt) {
-    const start = DateTime.toEpochMillis(run.startedAt);
-    const end = run.completedAt ? DateTime.toEpochMillis(run.completedAt) : Infinity;
-    if (
-      awaited.some((link) => {
-        const t = Date.parse(link.watch!.startedAt);
-        return start <= t && t <= end && t < before;
-      })
-    )
-      return true;
-    const message = yield* getRunMessage(thread.id, run.id);
-    const source = message?.notification?.source;
-    if (
-      source?.kind === "monitor" &&
-      source.pullRequest &&
-      [source.pullRequest, ...(source.otherPullRequests ?? [])].some((stamp) =>
-        awaited.some(
-          (link) =>
-            threadPullRequestKeysEqual(link, stamp) &&
-            link.watch!.startedAt === stamp.watchStartedAt,
-        ),
-      )
-    )
-      return true;
-
-    const parentId = message?.delegatedCompletion?.parentRunId;
-    if (!parentId) return false;
-    const parent = runs.find((candidate) => candidate.id === parentId);
-    if (
-      !parent ||
-      parent.ordinal >= run.ordinal ||
-      parent.status === "rolled_back" ||
-      parent.providerThreadId !== run.providerThreadId
-    )
-      return false;
-    // A waiting parent can lack completedAt. Another run's watch must never
-    // be attributed to it merely because the delivery arrived later.
-    before = runs.reduce(
-      (bound, candidate) =>
-        candidate.providerThreadId === parent.providerThreadId &&
-        candidate.ordinal > parent.ordinal &&
-        candidate.startedAt
-          ? Math.min(bound, DateTime.toEpochMillis(candidate.startedAt))
-          : bound,
-      start,
-    );
-    run = parent;
-  }
-  return false;
-});
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",

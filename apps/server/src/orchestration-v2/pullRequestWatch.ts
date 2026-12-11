@@ -290,6 +290,7 @@ export function evaluatePullRequestWatch(
     changes,
     next: {
       startedAt: watch.startedAt,
+      ...(watch.adoptedByRunId !== undefined && { adoptedByRunId: watch.adoptedByRunId }),
       headSha,
       failedChecks,
       passed,

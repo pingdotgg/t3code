@@ -106,6 +106,7 @@ import {
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import { releasesGoalWait } from "./pendingGoalWake.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -117,6 +118,7 @@ import {
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
+  pullRequestWatchHoldsCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -997,8 +999,12 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  // A host read can predate an explicit renewal of the same watch.
+  const watch = withWatchSettings(
+    command.watch,
+    existing?.until ?? "checks",
+    existing?.adoptedByRunId,
+  );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -1006,10 +1012,12 @@ function syncedPullRequestWatch(
   return withoutChecksAnswer(watch);
 }
 
-function withUntil(
-  watch: ThreadPullRequestWatch,
+function withWatchSettings(
+  read: ThreadPullRequestWatch,
   until: PullRequestWatchUntil | undefined,
+  adoptedByRunId: RunId | undefined,
 ): ThreadPullRequestWatch {
+  const watch = adoptedByRunId === read.adoptedByRunId ? read : { ...read, adoptedByRunId };
   if (until === undefined || until === (watch.until ?? "checks")) return watch;
   if (until === "merged") return { ...watch, until };
   const { until: _checks, ...rest } = watch;
@@ -4628,7 +4636,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const { others = [], wake, ...primary } = command;
+      const { others = [], wake: requestedWake, ...primary } = command;
+      let wake = requestedWake;
       const entries = [
         { ...primary, includesRemarks: wake?.includesRemarks },
         ...others.map((other) => ({
@@ -4652,6 +4661,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.handoff?.state === "departing" ||
         thread.handoff?.state === "departed" ||
         isProviderNativeSubagentThread(thread);
+      const link = entries[0]!.link;
+      // A quiet host read can release a native goal's last wait without producing PR news.
+      // Commit the resume turn with that transition so a retry cannot strand or wake it twice.
+      if (
+        !inactive &&
+        !wake &&
+        others.length === 0 &&
+        link?.watch?.startedAt === command.startedAt &&
+        command.watch !== null &&
+        pullRequestWatchHoldsCompletion(link) &&
+        !pullRequestWatchHoldsCompletion({
+          ...link,
+          watch: syncedPullRequestWatch(link.watch, command),
+        }) &&
+        (yield* releasesGoalWait(projectionStore, thread, link).pipe(mapDispatchError(command)))
+      ) {
+        wake = {
+          messageId: MessageId.make(`message:pr-watch-release:${command.commandId}`),
+          text: `The wait for checks on pull request #${link.number} (${link.url}) has ended. The pull request is still watched.`,
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "updated",
+            summary: `#${link.number}: check wait ended`,
+          },
+        };
+      }
       // An idle thread dispatches immediately, bypassing queued-wake validation.
       const outdated = entries.map(
         ({ entry, link }) =>
@@ -4901,6 +4936,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    let watchRunId: RunId | undefined;
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
@@ -4911,6 +4947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadRecords(command.threadId, ["runs"])
         .pipe(mapDispatchError(command));
       const latest = latestExecutedRun(runs);
+      if (latest && isLiveRun(latest)) watchRunId = latest.id;
       if (latest !== null && (yield* stopReachedRun(command, command.threadId, latest.id))) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -5992,7 +6029,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : existing.watch
               : !command.watching
                 ? undefined
-                : withUntil(
+                : withWatchSettings(
                     existing.watch ?? {
                       startedAt,
                       headSha: null,
@@ -6037,6 +6074,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       wakes: 0,
                     },
                     command.until,
+                    watchRunId ?? existing.watch?.adoptedByRunId,
                   );
           if (watch === existing.watch && links === linked) return thread;
           const final =

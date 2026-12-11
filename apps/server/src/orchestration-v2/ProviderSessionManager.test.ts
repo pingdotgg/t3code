@@ -2531,7 +2531,9 @@ it.effect(
             },
           ],
         });
-        const updateWatch = (next: typeof watch | undefined) =>
+        const updateWatch = (
+          next: (typeof watch & { adoptedByRunId?: typeof runId }) | undefined,
+        ) =>
           Effect.gen(function* () {
             yield* eventSink.write({
               events: [
@@ -2552,6 +2554,11 @@ it.effect(
         // A watch belonging to a previous run cannot stall a new, unrelated task.
         yield* updateWatch({ ...watch, startedAt: "1969-12-31T23:59:59Z" });
         assert.isFalse(yield* captured!.hasPendingWake!);
+        yield* updateWatch({ ...watch, startedAt: "1969-12-31T23:59:59Z", adoptedByRunId: runId });
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "this run explicitly renewed the old watch",
+        );
         const deliveredAt = DateTime.add(now, { seconds: 5 });
         const completedAt = DateTime.add(now, { seconds: 1 });
         const deliveryId = idAllocator.derive.run({ threadId, ordinal: 2 });

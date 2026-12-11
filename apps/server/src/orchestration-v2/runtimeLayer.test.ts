@@ -4427,11 +4427,35 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  const startWatchRun = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make(`${threadId}:wait`),
+        messageId: MessageId.make(`${threadId}:wait`),
+        text: "Wait for the pull request",
+        createdBy: "user",
+        creationSource: "web",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+    });
+
   it.effect("keeps how long a watch holds across reads until the agent changes it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const maintenance = yield* ProjectionReplay.ProjectionReplay;
       const threadId = ThreadId.make("runtime-pull-request-watch-until-merged");
+      yield* seedProject({
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "PR watch",
+        workspaceRoot: "/workspace/watch",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
@@ -4465,13 +4489,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* watch("pr-watch-until-start");
       assert.isUndefined((yield* watchOf)?.until);
 
+      const originalStart = (yield* watchOf)?.startedAt;
+      yield* TestClock.adjust("1 second");
+      yield* startWatchRun(threadId);
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
       yield* watch("pr-watch-until-on", "merged");
       const started = yield* watchOf;
       assert.equal(started?.until, "merged");
+      assert.equal(started?.startedAt, originalStart);
+      assert.equal(started?.adoptedByRunId, runs[0]!.id);
       if (started === undefined) return;
 
       // A read that began before the agent set it must not drop it.
-      const { until: _read, ...readBefore } = started;
+      const { until: _read, adoptedByRunId: _owner, ...readBefore } = started;
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make("pr-watch-until-record"),
@@ -4483,6 +4513,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal((yield* watchOf)?.until, "merged");
       assert.equal((yield* watchOf)?.headSha, "abc123");
 
+      assert.equal((yield* watchOf)?.adoptedByRunId, runs[0]!.id);
       yield* watch("pr-watch-until-again");
       assert.equal((yield* watchOf)?.until, "merged");
       assert.isTrue((yield* maintenance.rebuild).valid);
@@ -5837,11 +5868,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // regression: #23701 a head no check runs on never woke the watch
-  it.effect("wakes once when no checks report on the head, without saying they passed", () =>
+  it.effect.each([true, false])("wakes once for missing checks (guaranteed: %s)", (alwaysReports) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make("runtime-pull-request-watch-no-checks");
-      const projectId = ProjectId.make("pr-watch-no-checks-project");
+      const threadId = ThreadId.make(`runtime-pull-request-watch-no-checks-${alwaysReports}`);
+      const projectId = ProjectId.make(`pr-watch-no-checks-project-${alwaysReports}`);
       yield* seedProject({
         projectId,
         title: "Watch no checks",
@@ -5853,7 +5884,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         type: "thread.create",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("pr-watch-no-checks-create"),
+        commandId: CommandId.make(`pr-watch-no-checks-create-${alwaysReports}`),
         threadId,
         projectId,
         title: "Watch no checks",
@@ -5863,15 +5894,49 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         branch: null,
         worktreePath: null,
       });
+      if (!alwaysReports) yield* startWatchRun(threadId);
       const key = { host: "github.com", repository: "pingdotgg/t3code", number: 14 };
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
-        commandId: CommandId.make("pr-watch-no-checks-start"),
+        commandId: CommandId.make(`pr-watch-no-checks-start-${alwaysReports}`),
         threadId,
         ...key,
         watching: true,
         link: { url: "https://github.com/pingdotgg/t3code/pull/14", source: "agent" },
       });
+
+      if (!alwaysReports) {
+        const { runs, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
+          "runs",
+          "providerThreads",
+        ]);
+        const now = yield* DateTime.now;
+        const run = runs[0]!;
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`wait-for-pr-goal-${alwaysReports}`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThreads[0]!,
+                goal: { objective: "Wait for checks", status: "paused", resumeOnWake: true },
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make(`wait-for-pr-complete-${alwaysReports}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      }
 
       // A docs-only push that path filters keep every workflow off.
       let headSha = "6074dd48ff";
@@ -5881,15 +5946,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
           detail: () =>
-            Effect.sync(() => ({
-              ...watchedPullRequestDetail({
+            Effect.sync(() => {
+              const result = watchedPullRequestDetail({
                 projectId,
                 number: 14,
                 at: "2026-10-02T12:00:00.000Z",
-              }),
-              headSha,
-              checks,
-            })),
+              });
+              return {
+                ...result,
+                capabilities: { ...result.capabilities, checksAlwaysReport: alwaysReports },
+                headSha,
+                checks,
+              };
+            }),
           activity: () =>
             Effect.succeed({
               comments: [],
@@ -5919,6 +5988,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* anHourOfSweeps;
       const told = yield* wakes;
       assert.equal(told.length, 1, "one wake for a head with no checks");
+      assert.match(
+        told[0]!.text,
+        alwaysReports ? /No checks have reported/ : /wait for checks.*ended/i,
+      );
       assert.notMatch(told[0]!.text, /\bpass/i);
       assert.notEqual(told[0]!.notification?.outcome, "completed");
 
@@ -5934,7 +6007,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
-        commandId: CommandId.make("pr-watch-no-checks-end"),
+        commandId: CommandId.make(`pr-watch-no-checks-end-${alwaysReports}`),
         threadId,
         ...key,
         watching: false,
