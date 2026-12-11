@@ -371,6 +371,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           workspaceId !== current.auth.workspaceId);
       if (switchedAccount) {
         yield* Ref.set(lastGoodCapabilities, undefined);
+        yield* Ref.set(scopedLimitNames, { overageIncluded: undefined });
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
       if (!capabilities.usage) {
