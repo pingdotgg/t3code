@@ -326,6 +326,7 @@ it("tests the selected model after download and preserves its transcript across 
           preview: null,
           level: 0,
           recordingStartedAt: null,
+          draftHadText: false,
           preparing: false,
           busyElsewhere: false,
           blocksSubmission: false,

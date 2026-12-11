@@ -55,7 +55,7 @@ it("ignores composing keys in the search", async () => {
   await expect.element(search).toHaveValue("");
 });
 
-it("keeps the query and results after opening a result on a wide layout", async () => {
+it("keeps the query after opening a result on a wide layout and clears it when narrowed", async () => {
   const accent: SettingsSearchItem = {
     id: "theme-accent",
     title: "Theme accent",
@@ -90,6 +90,16 @@ it("keeps the query and results after opening a result on a wide layout", async 
   await userEvent.keyboard("{Escape}");
   await expect.element(search).toHaveValue("");
   await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
+
+  await search.fill("theme");
+  await page.getByRole("option", { name: /Theme accent/ }).click();
+  await page.viewport(640, 800);
+  await expect.element(search).toHaveValue("");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Appearance" })).toBeInTheDocument();
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await search.fill("theme");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).toBeVisible();
 });
 
 it("navigates from a section label in the compact search overlay and closes on blank space or Escape", async () => {

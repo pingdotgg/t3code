@@ -1019,6 +1019,7 @@ describe("ChatMarkdown copy", () => {
     "See ![the \\`config\\` file](missing.png) now.",
     "See ![x \\~\\~old\\~\\~ y](missing.png) now.",
     "See ![\\_draft\\_ shot](missing.png) now.",
+    String.raw`See ![C:\Users\alice\shot_1.png](missing.png) now.`,
     "See ![\\<https://example.com\\> and \\<dev@example.com\\>](missing.png) now.",
     'See <img src="missing.png" alt="&amp;#10; one&#10;&#10;# two"> now.',
     'See <img src="missing.png" alt="Shot" title="one&#13;&#10;&#13;&#10;two"> now.',
