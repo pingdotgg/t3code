@@ -454,57 +454,78 @@ describe("watchAntigravityPromptOutcome", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reads only this session's own unlinked log, and keeps a typed refusal", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profileDirectory = yield* fs.makeTempDirectoryScoped();
-      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-      yield* fs.makeDirectory(conversations, { recursive: true });
-      const own = "e6aba774-5472-4277-b6ee-27b2e05570a7";
-      const peer = "0d9c2b4e-1111-4222-8333-944455556666";
-      const append = (sessionId: string, type: number, payload: Uint8Array) => {
-        const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
-        try {
-          database.exec(
-            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
-          );
-          database
-            .prepare("INSERT INTO steps (step_type, step_payload) VALUES (?, ?)")
-            .run(type, payload);
-        } finally {
-          database.close();
-        }
-      };
+  it.effect(
+    "marks a retired prompt completed only for a final DONE planner response without tool calls",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "b8c4a0d2-3d17-42b0-9a14-0e7d6c5b4a32";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const varint = (value: number) => {
+          const bytes: number[] = [];
+          let remaining = value;
+          do {
+            let byte = remaining & 0x7f;
+            remaining >>>= 7;
+            if (remaining > 0) byte |= 0x80;
+            bytes.push(byte);
+          } while (remaining > 0);
+          return Buffer.from(bytes);
+        };
+        const protoField = (field: number, body: Uint8Array) =>
+          Buffer.concat([varint((field << 3) | 2), varint(body.length), body]);
+        const finalPlannerPayload = protoField(20, protoField(1, Buffer.from("All done.")));
+        const toolCallPlannerPayload = protoField(
+          20,
+          Buffer.concat([
+            protoField(1, Buffer.from("Running command.")),
+            protoField(7, protoField(1, Buffer.from("call_1"))),
+          ]),
+        );
+        let nextIndex = 0;
+        const runRetired = (steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
+              for (const [type, status, format, payload] of steps) {
+                insert.run(nextIndex++, type, status, format, payload);
+              }
+            } finally {
+              database.close();
+            }
+            return yield* check({ stopReason: "end_turn" }, { retired: true });
+          });
 
-      // own.db links to a peer session; the peer's new error step is not this turn's.
-      append(peer, USER_INPUT, Buffer.from("peer"));
-      yield* fs.symlink(
-        path.join(conversations, `${peer}.db`),
-        path.join(conversations, `${own}.db`),
-      );
-      const linked = yield* watchAntigravityPromptOutcome(profileDirectory, own);
-      append(peer, ERROR_MESSAGE, QUOTA_ERROR);
-      assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
-      assert.equal(
-        failureOf(yield* linked({ stopReason: "refusal" }))?.failure.class,
-        "usage_limit",
-      );
-
-      // An unreadable log gives no evidence, but the agent's typed refusal still fails the turn.
-      yield* fs.remove(path.join(conversations, `${own}.db`));
-      yield* fs.writeFileString(path.join(conversations, `${own}.db`), "not a database");
-      const corrupt = yield* watchAntigravityPromptOutcome(profileDirectory, own);
-      assert.isUndefined(yield* corrupt({ stopReason: "end_turn" }));
-      assert.deepEqual(
-        yield* corrupt({ stopReason: "refusal" }),
-        reusable({
-          class: "usage_limit",
-          message: "You have reached your Antigravity quota for this period.",
-          code: "QUOTA_EXHAUSTED",
-          retryable: true,
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
+        assert.equal(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Continue")],
+            [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
+          ]),
+          "completed",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Run command")],
+            [PLANNER_RESPONSE, 3, 0, toolCallPlannerPayload],
+          ]),
+          "a DONE planner response that issued tool calls has not finished the turn",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Still thinking")],
+            [PLANNER_RESPONSE, 2, 0, finalPlannerPayload],
+          ]),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

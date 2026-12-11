@@ -61,6 +61,7 @@ export interface MuseSdkHostOptions {
   readonly signal?: AbortSignal;
   readonly startupTimeoutMs?: number;
   readonly onProcessExit?: (exit: ProcessExit) => void;
+  readonly onProcessSpawn?: (pid: number) => void;
 }
 
 export function makeMuseEnvironment(
@@ -76,7 +77,7 @@ export function makeMuseEnvironment(
   };
 }
 
-export function museVerbatimPath(path: string): string {
+function museVerbatimPath(path: string): string {
   if (path.startsWith("\\\\?\\")) return path;
   return path.startsWith("\\\\") ? `\\\\?\\UNC\\${path.slice(2)}` : `\\\\?\\${path}`;
 }
@@ -138,9 +139,10 @@ export function museApprovalMode(runtimeMode: RuntimeMode) {
   return runtimeMode === "full-access" ? "allowAll" : "promptUnmatched";
 }
 
-// Select explicitly; Muse defaults may let an AI reviewer decide approvals.
+// Select explicitly; Muse's default profile need not match the chosen runtime mode.
 export function musePermissionProfile(runtimeMode: RuntimeMode) {
-  return runtimeMode === "full-access" ? ":unrestricted" : ":ask-me";
+  if (runtimeMode === "full-access") return ":unrestricted";
+  return runtimeMode === "auto" ? ":auto-review" : ":ask-me";
 }
 
 export function museServeArgs(
@@ -178,6 +180,7 @@ export async function createMuseSdkHost(
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
     ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
+    ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {

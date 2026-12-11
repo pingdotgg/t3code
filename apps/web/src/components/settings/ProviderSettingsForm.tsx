@@ -203,7 +203,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     "Path to the fx binary. All fx instances on this machine share its fx login.",
     msg("Path to the fx binary. All fx instances on this machine share its fx login."),
   ],
-  ["Path to the Grok CLI binary.", msg("Path to the Grok CLI binary.")],
   ["Path to the Kiro CLI binary.", msg("Path to the Kiro CLI binary.")],
   [
     "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
@@ -403,8 +402,25 @@ const makeCommandArgumentDraftRow = (value: string) => ({
   value,
 });
 
-const toCommandArgumentRows = (args: ReadonlyArray<string>) =>
-  args.map(makeCommandArgumentDraftRow);
+// A reseed keeps the id of the next unclaimed row with the same value, so another tab's edit
+// does not remount a row mid-typing and drop what it holds. A value that lost copies remounts:
+// nothing says which copy went, so a deleted row's unfinished edit must not land on a survivor.
+export function toCommandArgumentRows(
+  args: ReadonlyArray<string>,
+  previousRows: ReadonlyArray<{ readonly id: string; readonly value: string }> = [],
+) {
+  const count = (values: ReadonlyArray<string>, value: string) =>
+    values.filter((candidate) => candidate === value).length;
+  const previousValues = previousRows.map((row) => row.value);
+  const unclaimed = previousRows.filter(
+    (row) => count(previousValues, row.value) <= count(args, row.value),
+  );
+  return args.map((value) => {
+    const match = unclaimed.findIndex((row) => row.value === value);
+    const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
+    return previous === undefined ? makeCommandArgumentDraftRow(value) : { id: previous.id, value };
+  });
+}
 
 function commandArgumentsEqual(left: ReadonlyArray<string>, right: ReadonlyArray<string>) {
   return left.length === right.length && left.every((argument, index) => argument === right[index]);
@@ -430,7 +446,9 @@ function ProviderCommandArguments({
   const gt = useGT();
   const args = configuredCommandArgs(value);
   const [storedDraft, setDraft] = useState(() => seedRowsDraft(args, toCommandArgumentRows));
-  const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, toCommandArgumentRows);
+  const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, (incoming) =>
+    toCommandArgumentRows(incoming, storedDraft.rows),
+  );
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
 
