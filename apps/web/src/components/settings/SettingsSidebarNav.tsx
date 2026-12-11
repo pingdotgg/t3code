@@ -285,7 +285,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (isSearching && event.currentTarget.contains(event.target as Node)) {
+    if (isSearching && event.target instanceof Node && event.currentTarget.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();
       clearSearch();
