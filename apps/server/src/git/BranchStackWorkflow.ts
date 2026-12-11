@@ -1486,6 +1486,15 @@ export const make = Effect.gen(function* () {
         if (branch !== base) yield* head(cwd, branch);
       }
       const all = (yield* read(cwd, files.state, SavedState)) ?? [];
+      const localBranches = new Set(
+        (yield* text(cwd, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"]))
+          .split("\n")
+          .filter(Boolean),
+      );
+      const survivingStack = (stack: Stack) => ({
+        ...stack,
+        layers: stack.layers.filter((layer) => localBranches.has(layer.branch)),
+      });
       const overlaps = all.filter((stack) =>
         stack.layers.some((layer) => branches.includes(layer.branch)),
       );
@@ -1495,25 +1504,13 @@ export const make = Effect.gen(function* () {
       const existing =
         input.action === "edit"
           ? all.find((stack) => stack.layers.some((layer) => layer.branch === currentBranch))
-          : extension &&
-              extendsStack(
-                {
-                  ...extension,
-                  layers: extension.layers.filter(
-                    (layer) =>
-                      !status.layers.some(
-                        (item) => item.branch === layer.branch && item.headSha === null,
-                      ),
-                  ),
-                },
-                base,
-                branches,
-              )
+          : extension && extendsStack(survivingStack(extension), base, branches)
             ? extension
             : undefined;
       if (
         overlaps.some(
-          (stack) => stack !== existing && !isLowerStack(stack, branches, currentBranch),
+          (stack) =>
+            stack !== existing && !isLowerStack(survivingStack(stack), branches, currentBranch),
         )
       )
         return yield* failure(

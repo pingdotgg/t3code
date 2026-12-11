@@ -422,7 +422,7 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         expect(yield* f.fs.exists(marker)).toBe(false);
       }).pipe(Effect.scoped),
   );
-  it.effect.each(["prefix", "middle", "tip", "changed-parent"] as const)(
+  it.effect.each(["prefix", "middle", "tip", "changed-parent", "renamed-tip"] as const)(
     "repairs a locally deleted %s layer without dropping its commits",
     (mode) =>
       Effect.gen(function* () {
@@ -434,13 +434,34 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
           yield* f.git(["checkout", "a"]);
           yield* f.commit("extra.txt", "new parent change\n");
         }
-        const current = mode === "tip" ? "b" : "c";
+        if (mode === "renamed-tip") {
+          yield* f.git(["checkout", "c"]);
+          yield* f.git(["reset", "--hard", "b"]);
+          yield* f.git(["config", "branch.c.t3-merge-base", "b"]);
+          yield* f.git(["branch", "-m", "renamed-c"]);
+        }
+        const current = mode === "tip" ? "b" : mode === "renamed-tip" ? "renamed-c" : "c";
         yield* f.git(["checkout", current]);
         const before = yield* f.git(["rev-parse", "HEAD"]);
         const deleted = mode === "prefix" ? ["a", "b"] : mode === "tip" ? ["c"] : ["b"];
-        yield* f.git(["branch", "-D", ...deleted]);
+        if (mode === "renamed-tip") {
+          const detected = yield* f.stacks.inspect(f.cwd);
+          expect(detected.needsAdoption).toBe(true);
+          expect(detected.layers.map((layer) => layer.branch)).toEqual(["a", "b", "renamed-c"]);
+          yield* f.stacks.manage({
+            cwd: f.cwd,
+            action: "adopt",
+            base: detected.base,
+            branches: detected.layers.map((layer) => layer.branch),
+          });
+        } else {
+          yield* f.git(["branch", "-D", ...deleted]);
+        }
         const result = yield* f.stacks.manage({ cwd: f.cwd, action: "update" });
-        const names = ["a", "b", "c"].filter((branch) => !deleted.includes(branch));
+        const names =
+          mode === "renamed-tip"
+            ? ["a", "b", "renamed-c"]
+            : ["a", "b", "c"].filter((branch) => !deleted.includes(branch));
         expect(result.layers.map((layer) => layer.branch)).toEqual(names);
         expect(result.operation).toBeNull();
         const saved = decodeSavedStacks(
@@ -451,7 +472,9 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         if (mode !== "changed-parent") expect(yield* f.git(["rev-parse", "HEAD"])).toBe(before);
         if (mode === "prefix") expect(result.layers[0]?.parentHead).toBe(base);
         if (mode === "middle") expect(result.layers[1]?.parentHead).toBe(parent);
-        for (const branch of mode === "tip" ? ["a", "b"] : ["a", "b", "c"])
+        for (const branch of mode === "tip" || mode === "renamed-tip"
+          ? ["a", "b"]
+          : ["a", "b", "c"])
           expect(yield* f.git(["show", `HEAD:${branch}.txt`])).toBe(branch);
         if (mode === "changed-parent")
           expect(yield* f.git(["show", "HEAD:extra.txt"])).toBe("new parent change");
