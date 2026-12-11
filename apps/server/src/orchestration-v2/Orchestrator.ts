@@ -4723,7 +4723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         wake.notification.source.kind === "monitor" && awaited.length > 0
           ? yield* projectionStore.getThreadRecords(thread.id, ["runs"]).pipe(
               Effect.flatMap(({ runs }) =>
-                pullRequestWaitRunId(runs, thread, awaited, projectionStore.getRunMessage),
+                pullRequestWaitRunId(runs, thread, awaited, projectionStore),
               ),
               mapDispatchError(command),
             )

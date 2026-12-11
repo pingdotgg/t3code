@@ -1,6 +1,7 @@
 import { pullRequestWatchHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   isOrchestrationV2WorkActive,
+  parseGoalCommand,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -63,14 +64,67 @@ function legacyMonitorParent(
   return undefined;
 }
 
+type RunStart = { time: number; ordinal: number };
+
+const compareStarts = (a: RunStart, b: RunStart) => a.time - b.time || a.ordinal - b.ordinal;
+
+function watchStart(
+  link: ThreadPullRequestLink,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): RunStart {
+  const watch = link.watch!;
+  const owner = watch.adoptedByRunId && runs.find((run) => run.id === watch.adoptedByRunId);
+  return owner && owner.startedAt
+    ? { time: DateTime.toEpochMillis(owner.startedAt), ordinal: owner.ordinal }
+    : { time: Date.parse(watch.startedAt), ordinal: Number.MAX_SAFE_INTEGER };
+}
+
+/** Runs can start out of queue order. At delivery, find any newer task that took ownership
+ * while the wake was queued. Inspecting, pausing, or resuming a goal keeps its task. */
+const interveningTask = Effect.fnUntraced(function* (
+  after: RunStart,
+  before: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
+) {
+  if (!before.startedAt) return undefined;
+  const end = { time: DateTime.toEpochMillis(before.startedAt), ordinal: before.ordinal };
+  const between = runs.flatMap((run) => {
+    if (
+      run.providerThreadId !== before.providerThreadId ||
+      !run.startedAt ||
+      run.status === "rolled_back" ||
+      run.restartContinuationOfRunId
+    )
+      return [];
+    const start = { time: DateTime.toEpochMillis(run.startedAt), ordinal: run.ordinal };
+    return compareStarts(start, after) > 0 && compareStarts(start, end) < 0 ? [{ run, start }] : [];
+  });
+  if (!between.length) return undefined;
+  const inputs = yield* store.getMessagesById(
+    before.threadId,
+    between.map(({ run }) => run.userMessageId),
+  );
+  return between
+    .sort((a, b) => compareStarts(b.start, a.start))
+    .find(({ run }) => {
+      const input = inputs.get(run.userMessageId);
+      if (input?.creationSource === "server" && (input.notification || input.delegatedCompletion))
+        return false;
+      const command = input && parseGoalCommand(input);
+      return command?.type !== "show" && command?.type !== "pause" && command?.type !== "resume";
+    })?.run;
+});
+
 /** Return the current run if it owns a wait, including one inherited through a server wake. */
 export const pullRequestWaitRunId = Effect.fnUntraced(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
   thread: OrchestrationV2AppThread,
   awaited: NonNullable<OrchestrationV2AppThread["pullRequests"]>,
-  getRunMessage: ProjectionStore.ProjectionStoreV2Shape["getRunMessage"],
+  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getRunMessage" | "getMessagesById">,
 ) {
   const current = latestStartedRun(runs, thread.activeProviderThreadId);
+  if (!current?.startedAt) return undefined;
   let run = current;
   let before = Infinity;
   while (run?.startedAt) {
@@ -86,19 +140,21 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
         return start <= t && t <= end && t < before;
       })
     )
-      return current?.id;
-    const message = yield* getRunMessage(thread.id, run.id);
+      return current.id;
+    const message = yield* store.getRunMessage(thread.id, run.id);
     const stamps = monitorPullRequestStamps(message?.notification?.source);
-    if (
-      stamps.some((stamp) =>
-        awaited.some(
-          (link) =>
-            threadPullRequestKeysEqual(link, stamp) &&
-            link.watch?.startedAt === stamp.watchStartedAt,
-        ),
-      )
-    )
-      return current?.id;
+    const stamped = awaited.filter((link) =>
+      stamps.some(
+        (stamp) =>
+          threadPullRequestKeysEqual(link, stamp) && link.watch?.startedAt === stamp.watchStartedAt,
+      ),
+    );
+    if (stamped.length) {
+      const newest = stamped
+        .map((link) => watchStart(link, runs))
+        .reduce((a, b) => (compareStarts(a, b) >= 0 ? a : b));
+      if (!(yield* interveningTask(newest, run, runs, store))) return current.id;
+    }
 
     const monitorParent =
       stamps.length > 0 && message?.creationSource === "server" && message.createdBy === "agent"
@@ -106,25 +162,37 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
         : undefined;
     const parentId = message?.delegatedCompletion?.parentRunId ?? monitorParent;
     if (!parentId) return undefined;
-    const parent = runs.find((candidate) => candidate.id === parentId);
+    const sourceRun = runs.find((candidate) => candidate.id === parentId);
     if (
-      !parent ||
-      parent.ordinal >= run.ordinal ||
-      parent.status === "rolled_back" ||
-      parent.providerThreadId !== run.providerThreadId
+      !sourceRun?.startedAt ||
+      sourceRun.status === "rolled_back" ||
+      sourceRun.providerThreadId !== run.providerThreadId
     )
       return undefined;
+    const origin = {
+      time: DateTime.toEpochMillis(sourceRun.startedAt),
+      ordinal: sourceRun.ordinal,
+    };
+    if (compareStarts(origin, { time: start, ordinal: run.ordinal }) >= 0) return undefined;
+    const parent = (yield* interveningTask(origin, run, runs, store)) ?? sourceRun;
     // A waiting parent can lack completedAt. Another run's watch must never
     // be attributed to it merely because the delivery arrived later.
-    before = runs.reduce(
-      (bound, candidate) =>
-        candidate.providerThreadId === parent.providerThreadId &&
-        candidate.ordinal > parent.ordinal &&
-        candidate.startedAt
-          ? Math.min(bound, DateTime.toEpochMillis(candidate.startedAt))
-          : bound,
-      start,
-    );
+    const parentStart = {
+      time: DateTime.toEpochMillis(parent.startedAt!),
+      ordinal: parent.ordinal,
+    };
+    before = runs.reduce((bound, candidate) => {
+      if (
+        candidate.providerThreadId !== parent.providerThreadId ||
+        !candidate.startedAt ||
+        candidate.status === "rolled_back"
+      )
+        return bound;
+      const time = DateTime.toEpochMillis(candidate.startedAt);
+      return compareStarts({ time, ordinal: candidate.ordinal }, parentStart) > 0
+        ? Math.min(bound, time)
+        : bound;
+    }, start);
     run = parent;
   }
   return undefined;
@@ -147,7 +215,7 @@ export const releasesGoalWait = Effect.fnUntraced(function* (
   if (goal?.status !== "active" && !(goal?.status === "paused" && goal.resumeOnWake)) return false;
   if (delegatedTaskWillWake(records)) return false;
   const awaits = (links: ReadonlyArray<ThreadPullRequestLink>) =>
-    pullRequestWaitRunId(records.runs, thread, links, store.getRunMessage);
+    pullRequestWaitRunId(records.runs, thread, links, store);
   if (!(yield* awaits([released]))) return false;
   const others = thread.pullRequests?.filter(
     (link) => !threadPullRequestKeysEqual(link, released) && pullRequestWatchHoldsCompletion(link),

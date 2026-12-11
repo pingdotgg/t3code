@@ -2569,7 +2569,7 @@ it.effect(
         );
         const deliveredAt = DateTime.add(now, { seconds: 5 });
         const completedAt = DateTime.add(now, { seconds: 1 });
-        const deliveryId = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const deliveryId = idAllocator.derive.run({ threadId, ordinal: 3 });
         const messageId = MessageId.make("delivery-result");
         const wakeMessage = {
           id: messageId,
@@ -2604,7 +2604,7 @@ it.effect(
               payload: {
                 ...parentRun,
                 id: deliveryId,
-                ordinal: 2,
+                ordinal: 3,
                 startedAt: deliveredAt,
                 requestedAt: deliveredAt,
                 userMessageId: messageId,
@@ -2647,17 +2647,88 @@ it.effect(
 
         // A monitor turn for the first PR still owns the second PR's pending checks.
         yield* updateWatch({ ...watch, adoptedByRunId: runId });
-        for (const origin of ["monitor", "legacy-monitor", "user"] as const) {
+        const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const nextGoalMessageId = MessageId.make("replacement-goal");
+        const queuedAt = DateTime.add(now, { seconds: 2 });
+        const nextGoal = {
+          ...parentRun,
+          id: nextGoalId,
+          ordinal: 2,
+          userMessageId: nextGoalMessageId,
+          status: "queued" as const,
+          requestedAt: queuedAt,
+          startedAt: null,
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: nextGoalId,
+              occurredAt: queuedAt,
+              payload: nextGoal,
+            },
+          ],
+        });
+        for (const origin of [
+          "monitor",
+          "legacy-monitor",
+          "user",
+          "inspected",
+          "replaced",
+          "direct-replaced",
+          "readopted",
+        ] as const) {
           const monitor = origin !== "user";
+          if (origin === "inspected" || origin === "replaced") {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "run.updated",
+                  threadId,
+                  runId: nextGoalId,
+                  occurredAt: queuedAt,
+                  payload: {
+                    ...nextGoal,
+                    status: "completed",
+                    startedAt: queuedAt,
+                    completedAt: queuedAt,
+                  },
+                },
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "message.updated",
+                  threadId,
+                  runId: nextGoalId,
+                  occurredAt: queuedAt,
+                  payload: {
+                    ...wakeMessage,
+                    id: nextGoalMessageId,
+                    runId: nextGoalId,
+                    createdBy: "user",
+                    creationSource: "web",
+                    text: origin === "inspected" ? "/goal" : "/goal A different objective",
+                    createdAt: queuedAt,
+                    updatedAt: queuedAt,
+                  },
+                },
+              ],
+            });
+          }
           const firstPr = {
             host: link.host,
             repository: link.repository,
-            number: 41,
+            number: origin === "direct-replaced" ? 42 : 41,
             headSha: null,
             // Only the legacy wake still has its original registration in the thread.
             watchStartedAt:
-              origin === "legacy-monitor" ? watch.startedAt : DateTime.formatIso(completedAt),
+              origin === "direct-replaced" || origin === "legacy-monitor"
+                ? watch.startedAt
+                : DateTime.formatIso(completedAt),
           };
+          if (origin === "readopted") yield* updateWatch({ ...watch, adoptedByRunId: nextGoalId });
           yield* eventSink.write({
             events: [
               {
@@ -2671,7 +2742,7 @@ it.effect(
                       ...wakeMessage,
                       notification: {
                         source: { kind: "monitor", pullRequest: firstPr },
-                        ...(origin === "monitor" && { sourceRunId: runId }),
+                        ...(origin !== "legacy-monitor" && { sourceRunId: runId }),
                         outcome: "completed",
                         summary: "First PR checks finished",
                       },
@@ -2687,8 +2758,8 @@ it.effect(
           });
           assert.equal(
             yield* captured!.hasPendingWake!,
-            monitor,
-            "only the monitor continues the sibling wait",
+            monitor && origin !== "replaced" && origin !== "direct-replaced",
+            `sibling wait after ${origin}`,
           );
         }
 

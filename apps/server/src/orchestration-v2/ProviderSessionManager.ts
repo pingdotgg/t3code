@@ -849,7 +849,7 @@ export const layerWithOptions = (
                           records.runs,
                           thread,
                           awaited,
-                          projectionStore.getRunMessage,
+                          projectionStore,
                         )) !== undefined
                       );
                     }),
