@@ -1166,7 +1166,7 @@ describe("document preview contents", () => {
     const page = await (await openEpub(archive)).page(0);
     expect(page.assets).toHaveLength(9);
     expect(page.html).toContain(`<audio id="direct" src="${page.assets[0]}" controls></audio>`);
-    expect(page.html).toContain(`<source type="audio/x-wav" src="${page.assets[1]}">`);
+    expect(page.html).toContain(`<source type="audio/wav" src="${page.assets[1]}">`);
     expect(page.html).toContain(
       `<video id="clip" src="${page.assets[7]}" controls playsinline><source src="${page.assets[8]}"></video>`,
     );
