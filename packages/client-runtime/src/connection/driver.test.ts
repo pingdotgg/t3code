@@ -1,7 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -333,6 +338,7 @@ describe("ConnectionDriver", () => {
               connect: () =>
                 Effect.succeed({
                   ready: Effect.fail(transportFailure),
+                  initialConfig: Effect.fail(transportFailure),
                 } as unknown as RpcSession.RpcSession),
             }),
             Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
@@ -438,6 +444,369 @@ describe("ConnectionDriver", () => {
         expect(error).toBe(transportFailure);
         expect(fetchCalls).toEqual([]);
       }),
+    );
+  });
+
+  describe("upgrade headers and pre-descriptor validation", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const target = new BearerConnectionTarget({
+      environmentId,
+      label: "Mac mini",
+      connectionId: "dpop-1",
+    });
+    const entry: ConnectionCatalogEntry = {
+      target,
+      profile: Option.none(),
+      enabled: true,
+      alternateRoutes: [],
+    };
+    const descriptor = (
+      overrides?: Partial<ExecutionEnvironmentDescriptor>,
+    ): ExecutionEnvironmentDescriptor => ({
+      environmentId,
+      label: "Mac mini",
+      platform: { os: "darwin", arch: "arm64" },
+      serverVersion: "1.0.0",
+      orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        shellThreadFamilies: true,
+        shellOlderSettled: true,
+        wsAckWindow: 8,
+      },
+      ...overrides,
+    });
+
+    it.effect(
+      "retries a 401 header upgrade once by ticket and keeps the host refusal only when the same credential succeeds",
+      () =>
+        Effect.gen(function* () {
+          let refused = false;
+          const refusalChanges: Array<boolean> = [];
+          const scopesClosed: Array<number> = [];
+          let connectAttempt = 0;
+
+          const makePrepared = (): PreparedConnection => ({
+            environmentId,
+            label: "Mac mini",
+            httpBaseUrl: "https://host.example.test",
+            socketUrl: refused
+              ? "wss://host.example.test/ws?wsTicket=ticket-1"
+              : "wss://host.example.test/ws",
+            ...(refused ? {} : { socketHeaders: { authorization: "DPoP tok-1", dpop: "proof-1" } }),
+            httpAuthorization: {
+              _tag: "Dpop",
+              accessToken: "tok-1",
+              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+            },
+            ...(refused ? { descriptor: descriptor() } : {}),
+            target,
+          });
+
+          const layer = ConnectionDriver.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                  prepare: () => Effect.die("unused"),
+                  prepareConnect: () => Effect.sync(makePrepared),
+                  prepareForUpdate: () => Effect.die("unused"),
+                }),
+                Layer.succeed(RpcSession.RpcSessionFactory, {
+                  connect: (prepared) =>
+                    Effect.gen(function* () {
+                      const attempt = ++connectAttempt;
+                      yield* Effect.addFinalizer(() =>
+                        Effect.sync(() => {
+                          scopesClosed.push(attempt);
+                        }),
+                      );
+                      if (prepared.socketHeaders !== undefined) {
+                        const err = new ConnectionTransientError({
+                          reason: "transport",
+                          detail: "Unauthorized",
+                          httpStatus: 401,
+                        });
+                        return {
+                          ready: Effect.fail(err),
+                          initialConfig: Effect.fail(err),
+                        } as unknown as RpcSession.RpcSession;
+                      }
+                      return {
+                        ready: Effect.void,
+                        initialConfig: Effect.succeed({ environment: descriptor() }),
+                      } as unknown as RpcSession.RpcSession;
+                    }),
+                }),
+                Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                  authorizeBearer: () => Effect.die("unused"),
+                  rememberCheckedDescriptor: () => Effect.void,
+                  authorizeDpop: () => Effect.die("unused"),
+                  authorizeDirectDpop: () => Effect.die("unused"),
+                  authorizeDirectDpopHttp: () => Effect.die("unused"),
+                  authorizeDpopHttp: () => Effect.die("unused"),
+                  renewDpopBeforeExpiry: () => Effect.never,
+                  setUpgradeHeadersRefused: (_url, value) =>
+                    Effect.sync(() => {
+                      refused = value;
+                      refusalChanges.push(value);
+                    }),
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+          );
+
+          const lease = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer));
+
+          expect(connectAttempt).toBe(2);
+          expect(scopesClosed).toEqual([1, 2]);
+          expect(refusalChanges).toEqual([true]);
+          expect(lease.prepared.socketHeaders).toBeUndefined();
+          expect(lease.prepared.descriptor?.environmentId).toBe(environmentId);
+        }),
+    );
+
+    it.effect(
+      "clears host refusal and stops retrying when a 401 header upgrade fails ticket auth as revoked",
+      () =>
+        Effect.gen(function* () {
+          let refused = false;
+          const refusalChanges: Array<boolean> = [];
+          const revoked = new ConnectionBlockedError({
+            reason: "authentication",
+            detail: "The environment session was revoked.",
+            failureCause: "session_revoked",
+            hop: "server",
+            via: "direct",
+          });
+
+          const layer = ConnectionDriver.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                  prepare: () => Effect.die("unused"),
+                  prepareConnect: () =>
+                    refused
+                      ? Effect.fail(revoked)
+                      : Effect.succeed<PreparedConnection>({
+                          environmentId,
+                          label: "Mac mini",
+                          httpBaseUrl: "https://host.example.test",
+                          socketUrl: "wss://host.example.test/ws",
+                          socketHeaders: { authorization: "DPoP tok-revoked", dpop: "proof-1" },
+                          httpAuthorization: {
+                            _tag: "Dpop",
+                            accessToken: "tok-revoked",
+                            expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                          },
+                          target,
+                        }),
+                  prepareForUpdate: () => Effect.die("unused"),
+                }),
+                Layer.succeed(RpcSession.RpcSessionFactory, {
+                  connect: () => {
+                    const err = new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Unauthorized",
+                      httpStatus: 401,
+                    });
+                    return Effect.succeed({
+                      ready: Effect.fail(err),
+                      initialConfig: Effect.fail(err),
+                    } as unknown as RpcSession.RpcSession);
+                  },
+                }),
+                Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                  authorizeBearer: () => Effect.die("unused"),
+                  rememberCheckedDescriptor: () => Effect.void,
+                  authorizeDpop: () => Effect.die("unused"),
+                  authorizeDirectDpop: () => Effect.die("unused"),
+                  authorizeDirectDpopHttp: () => Effect.die("unused"),
+                  authorizeDpopHttp: () => Effect.die("unused"),
+                  renewDpopBeforeExpiry: () => Effect.never,
+                  setUpgradeHeadersRefused: (_url, value) =>
+                    Effect.sync(() => {
+                      refused = value;
+                      refusalChanges.push(value);
+                    }),
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+          );
+
+          const error = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
+
+          expect(error).toBe(revoked);
+          expect(refusalChanges).toEqual([true, false]);
+        }),
+    );
+
+    it.effect(
+      "a skipped-descriptor socket refused with HTTP 426 reports the checked prepare's protocol error",
+      () =>
+        Effect.gen(function* () {
+          const incompatible = new ConnectionBlockedError({
+            reason: "unsupported",
+            detail: "Update the host.",
+          });
+          const layer = ConnectionDriver.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                  prepare: () => Effect.fail(incompatible),
+                  prepareConnect: () =>
+                    Effect.succeed<PreparedConnection>({
+                      environmentId,
+                      label: "Mac mini",
+                      httpBaseUrl: "https://host.example.test",
+                      socketUrl: "wss://host.example.test/ws",
+                      socketHeaders: { authorization: "DPoP tok-1", dpop: "proof-1" },
+                      httpAuthorization: {
+                        _tag: "Dpop",
+                        accessToken: "tok-1",
+                        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                      },
+                      target,
+                    }),
+                  prepareForUpdate: () => Effect.die("unused"),
+                }),
+                Layer.succeed(RpcSession.RpcSessionFactory, {
+                  connect: () => {
+                    const err = new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Upgrade Required",
+                      httpStatus: 426,
+                    });
+                    return Effect.succeed({
+                      ready: Effect.fail(err),
+                      initialConfig: Effect.fail(err),
+                    } as unknown as RpcSession.RpcSession);
+                  },
+                }),
+                Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                  authorizeBearer: () => Effect.die("unused"),
+                  rememberCheckedDescriptor: () => Effect.void,
+                  authorizeDpop: () => Effect.die("unused"),
+                  authorizeDirectDpop: () => Effect.die("unused"),
+                  authorizeDirectDpopHttp: () => Effect.die("unused"),
+                  authorizeDpopHttp: () => Effect.die("unused"),
+                  renewDpopBeforeExpiry: () => Effect.never,
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+          );
+
+          const error = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
+          expect(error).toBe(incompatible);
+        }),
+    );
+
+    it.effect(
+      "a silent cached relay socket times out, closes, and retries once with a fresh token",
+      () =>
+        Effect.gen(function* () {
+          const events: Array<string> = [];
+          let attempt = 0;
+
+          const layer = ConnectionDriver.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                  prepare: () => Effect.die("unused"),
+                  prepareConnect: () =>
+                    Effect.sync((): PreparedConnection => {
+                      attempt += 1;
+                      return attempt === 1
+                        ? {
+                            environmentId,
+                            label: "Mac mini",
+                            httpBaseUrl: "https://stale-tunnel.example.test",
+                            socketUrl: "wss://stale-tunnel.example.test/ws",
+                            socketHeaders: { authorization: "DPoP stale-tok", dpop: "proof-1" },
+                            httpAuthorization: {
+                              _tag: "Dpop",
+                              accessToken: "stale-tok",
+                              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                            },
+                            fromCachedRelayToken: true,
+                            target,
+                          }
+                        : {
+                            environmentId,
+                            label: "Mac mini",
+                            httpBaseUrl: "https://fresh-tunnel.example.test",
+                            socketUrl: "wss://fresh-tunnel.example.test/ws",
+                            socketHeaders: { authorization: "DPoP fresh-tok", dpop: "proof-2" },
+                            httpAuthorization: {
+                              _tag: "Dpop",
+                              accessToken: "fresh-tok",
+                              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                            },
+                            descriptor: descriptor(),
+                            target,
+                          };
+                    }),
+                  prepareForUpdate: () => Effect.die("unused"),
+                }),
+                Layer.succeed(RpcSession.RpcSessionFactory, {
+                  connect: (prepared) => {
+                    if (prepared.fromCachedRelayToken) {
+                      // A stale tunnel accepts the connection and never answers.
+                      return Effect.addFinalizer(() =>
+                        Effect.sync(() => events.push("closed")),
+                      ).pipe(
+                        Effect.as({
+                          ready: Effect.never,
+                          initialConfig: Effect.never,
+                        } as unknown as RpcSession.RpcSession),
+                      );
+                    }
+                    return Effect.succeed({
+                      ready: Effect.void,
+                      initialConfig: Effect.succeed({ environment: descriptor() }),
+                    } as unknown as RpcSession.RpcSession);
+                  },
+                }),
+                Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                  authorizeBearer: () => Effect.die("unused"),
+                  rememberCheckedDescriptor: () => Effect.void,
+                  authorizeDpop: () => Effect.die("unused"),
+                  authorizeDirectDpop: () => Effect.die("unused"),
+                  authorizeDirectDpopHttp: () => Effect.die("unused"),
+                  authorizeDpopHttp: () => Effect.die("unused"),
+                  renewDpopBeforeExpiry: () => Effect.never,
+                  evictCachedDpopToken: (_id, token) =>
+                    Effect.sync(() => {
+                      events.push(`evicted ${token}`);
+                    }),
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+          );
+
+          const connecting = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.forkChild);
+
+          yield* TestClock.adjust("3 seconds");
+          const lease = yield* Fiber.join(connecting);
+          expect(events).toEqual(["closed", "evicted stale-tok"]);
+          expect(lease.prepared.httpBaseUrl).toBe("https://fresh-tunnel.example.test");
+        }),
     );
   });
 });

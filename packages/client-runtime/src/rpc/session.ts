@@ -60,6 +60,7 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
 
@@ -161,6 +162,11 @@ function withIdleOnlyClientPings(
     }),
     writer: socket.writer,
   });
+}
+
+/** A platform socket that keeps the HTTP status of a refused upgrade, which a browser's hides. */
+export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
+  readonly upgradeStatus?: number | undefined;
 }
 
 export interface RpcSession {
@@ -375,6 +381,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     let pingTimedOut = false;
+    let socket: WebSocketWithUpgradeStatus | undefined;
+    // Only a header-authorized upgrade reports its status: the driver retries a refused one
+    // with a ticket. A refused ticket stays a plain transport failure, as on the web.
+    const refusedUpgrade = () => {
+      const httpStatus =
+        connection.socketHeaders === undefined || Deferred.isDoneUnsafe(connected)
+          ? undefined
+          : socket?.upgradeStatus;
+      return typeof httpStatus === "number" ? { httpStatus } : {};
+    };
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
         reason: "transport",
@@ -393,6 +409,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
+        ...refusedUpgrade(),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
@@ -412,12 +429,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let inboundFrames = 0;
     let awaitingReply = false;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
-      const socket = webSocketConstructor(url, options);
-      socket.addEventListener("message", () => {
+      const opened = webSocketConstructor(url, options);
+      socket = opened;
+      opened.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply = false;
       });
-      return socket;
+      return opened;
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
@@ -817,6 +835,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             actual: config.environment.environmentId,
           }),
       ),
+      // A header-authorized socket may skip the descriptor read. Then this config is the host's
+      // first answer, so its protocol version is checked before any subscriber sees it.
+      Effect.tap((config) => {
+        const incompatible =
+          connection.descriptor === undefined && connection.socketHeaders !== undefined
+            ? orchestrationProtocolCompatibilityError(config.environment)
+            : null;
+        return incompatible === null ? Effect.void : Effect.fail(incompatible);
+      }),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(

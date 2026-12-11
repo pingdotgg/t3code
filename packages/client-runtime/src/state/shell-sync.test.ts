@@ -22,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -1196,6 +1197,7 @@ describe("environment shell cold start", () => {
           options?: {
             readonly relay?: boolean;
             readonly holdEarlyLoad?: boolean;
+            readonly skippedDescriptor?: Persistence.ShellCacheOrigin | null;
           },
         ) {
           const subscriptions = yield* Queue.unbounded<{
@@ -1204,6 +1206,8 @@ describe("environment shell cold start", () => {
           }>();
           const saved = yield* Queue.unbounded<OrchestrationV2ShellSnapshot>();
           const releaseLoad = yield* Deferred.make<void>();
+          const httpLoads = yield* Ref.make(0);
+          const cachedOrigin = options?.skippedDescriptor;
           const client = {
             [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
               Stream.unwrap(
@@ -1231,7 +1235,7 @@ describe("environment shell cold start", () => {
                     } as unknown as PreparedConnection["target"],
                   }
                 : {}),
-              descriptor: FAMILY_DESCRIPTOR,
+              ...(cachedOrigin === undefined ? { descriptor: FAMILY_DESCRIPTOR } : {}),
             }),
           );
           const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
@@ -1246,7 +1250,14 @@ describe("environment shell cold start", () => {
             retryNow: Effect.void,
           } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
           const cache = Persistence.EnvironmentCacheStore.of({
-            loadShell: () => Effect.succeedNone,
+            loadShell: () =>
+              cachedOrigin == null
+                ? Effect.succeedNone
+                : Effect.succeedSome({
+                    ...v2ShellSnapshot,
+                    snapshotSequence: CACHED_SEQUENCE,
+                    origin: cachedOrigin,
+                  }),
             saveShell: (_environmentId, snapshot) =>
               Queue.offer(saved, snapshot).pipe(Effect.asVoid),
             loadThread: () => Effect.succeedNone,
@@ -1262,9 +1273,13 @@ describe("environment shell cold start", () => {
           });
           const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
             load: () =>
-              options?.holdEarlyLoad === true
-                ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
-                : Effect.succeedNone,
+              Ref.update(httpLoads, (count) => count + 1).pipe(
+                Effect.andThen(
+                  options?.holdEarlyLoad === true
+                    ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
+                    : Effect.succeedNone,
+                ),
+              ),
           });
           const shellState = yield* makeEnvironmentShellState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -1276,7 +1291,9 @@ describe("environment shell cold start", () => {
             saved,
             shellState,
             releaseLoad,
+            httpLoads,
             openingSession,
+            prepared,
             supervisorState,
             client,
           };
@@ -1432,6 +1449,64 @@ describe("environment shell cold start", () => {
         });
         yield* TestClock.adjust("1 millis");
         expect((yield* SubscriptionRef.get(cancelled.shellState)).status).toBe("live");
+
+        // 5. A socket that opened before the descriptor read resumes cached rows on the opening
+        // session. Another environment's config applies nothing and sends no HTTP request.
+        const skippedConfig = yield* Deferred.make<never>();
+        const skipped = yield* makeOpeningHarness(Deferred.await(skippedConfig) as never, {
+          skippedDescriptor: { ...CURRENT_ORIGIN, ...FAMILY_FLAGS, snapshotAt: 0 },
+        });
+        const skippedSub = yield* Queue.take(skipped.subscriptions);
+        expect(skippedSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE, ...FAMILY_FLAGS });
+        yield* Queue.offerAll(skippedSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
+          { kind: "synchronized" },
+        ]);
+        yield* Deferred.succeed(skippedConfig, {
+          ...FAMILY_CONFIG,
+          environment: {
+            ...FAMILY_CONFIG.environment,
+            environmentId: EnvironmentId.make("environment-other"),
+          },
+        } as never);
+        yield* TestClock.adjust("500 millis");
+        expect(yield* SubscriptionRef.get(skipped.shellState)).toMatchObject({
+          status: "synchronizing",
+          snapshot: Option.some({ snapshotSequence: CACHED_SEQUENCE }),
+        });
+        expect(yield* Queue.size(skipped.saved)).toBe(0);
+        expect(yield* Ref.get(skipped.httpLoads)).toBe(0);
+
+        // With no cached rows, a failed config also sends no HTTP request to the unchecked host.
+        const configRequested = yield* Deferred.make<void>();
+        const failedConfig = yield* Deferred.make<never, ConnectionTransientError>();
+        const unchecked = yield* makeOpeningHarness(
+          Deferred.succeed(configRequested, undefined).pipe(
+            Effect.andThen(Deferred.await(failedConfig)),
+          ),
+          { skippedDescriptor: null },
+        );
+        yield* Deferred.await(configRequested);
+        yield* Deferred.fail(
+          failedConfig,
+          new ConnectionTransientError({ reason: "transport", detail: "Closed." }),
+        );
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(unchecked.httpLoads)).toBe(0);
+
+        // 6. The verified lease of a relay socket that resumed this way starts no HTTP snapshot.
+        const resumed = yield* makeOpeningHarness(Effect.succeed(FAMILY_CONFIG) as never, {
+          relay: true,
+          skippedDescriptor: { ...CURRENT_ORIGIN, ...FAMILY_FLAGS, snapshotAt: 0 },
+        });
+        const resumedSub = yield* Queue.take(resumed.subscriptions);
+        expect(resumedSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+        yield* SubscriptionRef.update(
+          resumed.prepared,
+          Option.map((current) => ({ ...current, descriptor: FAMILY_DESCRIPTOR })),
+        );
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(resumed.httpLoads)).toBe(0);
       }),
   );
 

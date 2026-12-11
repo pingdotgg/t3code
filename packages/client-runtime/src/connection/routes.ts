@@ -158,6 +158,47 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
 }
 
 /**
+ * True only for a TLS or loopback address. Any other address can belong to another host
+ * after a network change, so a credential is never sent there before the host is checked.
+ */
+export function addressKeepsItsHost(httpBaseUrl: string): boolean {
+  try {
+    const url = new URL(httpBaseUrl);
+    return (
+      url.protocol === "https:" || (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when the socket address is the HTTP address's own origin: `wss:` for `https:` or `ws:`
+ * for `http:`, the same host and effective port, and no userinfo. Saved profiles store the two
+ * independently, so a credential trusted to the HTTP host goes in upgrade headers only then.
+ */
+export function socketSharesHttpOrigin(httpBaseUrl: string, wsBaseUrl: string): boolean {
+  try {
+    const http = new URL(httpBaseUrl);
+    const ws = new URL(wsBaseUrl);
+    const socketProtocol =
+      http.protocol === "https:" ? "wss:" : http.protocol === "http:" ? "ws:" : undefined;
+    // URL normalizes the host and drops a default port for these special schemes.
+    return (
+      ws.protocol === socketProtocol &&
+      ws.hostname === http.hostname &&
+      ws.port === http.port &&
+      http.username === "" &&
+      http.password === "" &&
+      ws.username === "" &&
+      ws.password === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether uploads reach the server with no relay, tunnel, or forward between. Only then may a
  * file pass the usual size cap, and the server checks the same from its side.
  *

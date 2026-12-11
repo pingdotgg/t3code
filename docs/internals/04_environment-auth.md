@@ -25,10 +25,28 @@ model.
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
-- **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
-  and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **WebSocket authorization.** A browser socket cannot set headers, so web and desktop mint
+  short-lived tickets over authenticated HTTP, and long-lived tokens never appear in socket URLs.
+  DPoP RPC tickets stay proof-key bound at upgrade. Mobile sockets can set headers, so they send
+  the credential (and a DPoP proof for the upgrade request) on `/ws` and skip the ticket, but only
+  when the socket address shares the HTTP address's origin (`https:`/`wss:` or `http:`/`ws:`, same
+  host and port). Saved profiles store the two separately, so any other pair uses a ticket. A header
+  upgrade refused with 401 or 403 retries once with a ticket, since a proxy can strip headers. A
+  route prepared without a connect, as in a check for a better route, still asks for a ticket: no
+  upgrade follows there to refuse a bad credential. The update socket of an outdated host asks for
+  one too, since it has no retry. A successful handshake grants no extra authority: every RPC
+  declares and checks its required scope in
+  [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **Credentials before the descriptor.** A client reads `GET /.well-known/t3/environment` before it
+  sends a credential, with one exception: a mobile header upgrade with a key-bound DPoP token over
+  TLS or loopback opens the socket first, and the first `ServerConfig` validates the expected
+  `environmentId` and orchestration protocol before any subscriber sees it. The supervisor
+  publishes that connection for HTTP requests only after the check
+  ([`service.ts`](../../packages/client-runtime/src/authorization/service.ts),
+  [`session.ts`](../../packages/client-runtime/src/rpc/session.ts)). This saves a round trip on
+  each cold connect, and a wrong host gets a token it cannot use without the proof key. A renewal
+  of the saved credential still reads the descriptor first. Reusable bearer tokens and plain
+  non-loopback `http:` always read the descriptor first.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
