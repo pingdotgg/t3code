@@ -287,9 +287,9 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
     const resetKey = antigravityWeeklyResetKey(report);
     if (!resetKey) return null;
     const matches = accountsByWeeklyReset.get(resetKey);
-    if (!matches) return resetKey;
+    if (!matches) return inWorkspace(resetKey, report.workspaceId);
     const [only] = matches;
-    return matches.size === 1 && only ? inWorkspace(only, undefined) : null;
+    return matches.size === 1 && only ? inWorkspace(only, report.workspaceId) : null;
   };
 }
 

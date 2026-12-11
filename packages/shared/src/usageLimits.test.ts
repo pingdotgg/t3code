@@ -401,6 +401,20 @@ describe("pools", () => {
         ),
       ),
     ).toHaveLength(3);
+    expect(
+      collectLimitAccounts(
+        machines(
+          {
+            ...antigravity("a@example.com", reset, 88),
+            auth: { status: "authenticated", email: "a@example.com", workspaceId: "A" },
+          },
+          {
+            ...antigravity(undefined, reset, 88),
+            auth: { status: "authenticated", workspaceId: "B" },
+          },
+        ),
+      ),
+    ).toHaveLength(2);
   });
 
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
