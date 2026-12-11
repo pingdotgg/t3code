@@ -174,6 +174,15 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
 
+  it.each([
+    ["'Smith, John.pdf'  notes.md", ["Smith, John.pdf"]],
+    ["cat: 'Q&A notes.md': No such file or directory", ["Q&A notes.md"]],
+    ["'Budget 2026, final/plan.md'", ["Budget 2026, final/plan.md"]],
+    ['  File "Launch plan, v2!.py", line 3, in <module>', ["Launch plan, v2!.py:3"]],
+  ])("keeps a comma, ampersand or exclamation mark in the quoted name of %j", (line, texts) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
+  });
+
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
   });
