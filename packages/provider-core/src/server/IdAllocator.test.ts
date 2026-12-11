@@ -27,3 +27,18 @@ it.effect("allocates compact monotonic UUIDv7 event ids across contexts", () =>
     assert.isTrue(first < second && second < third);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it.effect("derives short delegated-task ids that do not embed the command id", () =>
+  Effect.gen(function* () {
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    const commandId = CommandId.make(
+      "command:mcp:8a0b9243-4bc5-45c2-9828-4e1c90038a21:delegate-task:6bfd4bdd-c071-4864-a90e-3b62fd59ca15",
+    );
+    const threadId = ids.derive.delegatedTaskThread({ commandId });
+    const nodeId = ids.derive.delegatedTaskNode({ commandId });
+
+    assert.isTrue(IdAllocator.isDelegatedTaskThread(threadId));
+    assert.match(threadId, /^thread:delegated-task:[0-9a-f]{16}$/);
+    assert.strictEqual(nodeId.split(":").at(-1), threadId.split(":").at(-1));
+  }).pipe(Effect.provide(IdAllocator.layer)),
+);
