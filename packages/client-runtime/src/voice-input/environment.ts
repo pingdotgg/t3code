@@ -103,15 +103,13 @@ export const requireCloudSpeechKey = (
   provider: CloudSpeechProvider,
 ) =>
   getCloudSpeechKeys(prepared).pipe(
-    Effect.flatMap((keys) =>
-      keys[provider]
-        ? Effect.succeed(keys)
-        : Effect.fail(
-            new VoiceTranscriptionError({
-              code: "unavailable",
-              message: new CloudSpeechError({ provider, reason: "missing-key" }).message,
-            }),
-          ),
+    Effect.filterOrFail(
+      (keys) => keys[provider] === true,
+      () =>
+        new VoiceTranscriptionError({
+          code: "unavailable",
+          message: new CloudSpeechError({ provider, reason: "missing-key" }).message,
+        }),
     ),
   );
 
