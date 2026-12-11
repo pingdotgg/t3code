@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
@@ -136,19 +137,20 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const draft = useAtomValue(newChatDraftAtom);
   const draftProjectId =
     shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
-  const draftProject = useAtomValue(
-    ref && draftProjectId
-      ? environmentProjects.projectAtom({
-          environmentId: ref.environmentId,
-          projectId: draftProjectId,
-        })
+  const projectId = shell?.projectId ?? draftProjectId;
+  const project = useAtomValue(
+    ref && projectId
+      ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
-  const projectId = shell?.projectId ?? draftProjectId;
   const selection: ModelSelection | null =
     settings.modelSelection ??
-    shell?.modelSelection ??
-    (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
+    (shell
+      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+          defaultNewThreadModel(config, project),
+        )
+      : null) ??
+    (draftProjectId ? defaultNewThreadModel(config, project) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
@@ -160,7 +162,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     runtimeMode:
       settings.runtimeMode ??
       shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
+      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }
 const NO_SHELL = Atom.make(null);
@@ -358,7 +360,7 @@ function ModelRowView(props: MainRowMap["model"]) {
               cornerRadius: 6,
             }}
           >
-            <Text fontSize={11} fontWeight="semibold" color={theme.secondary}>
+            <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
               {m(msg({ context: "badge on the default model" })`Default`)}
             </Text>
           </View>
@@ -374,13 +376,13 @@ function ModelRowView(props: MainRowMap["model"]) {
               cornerRadius: 6,
             }}
           >
-            <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
+            <Text fontSize={11} fontWeight="medium" color={theme.muted}>
               {m(msg({ context: "badge on an older model" })`Legacy`)}
             </Text>
           </View>
         ) : null}
         <View layout={{ flexGrow: 1 }} />
-        {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}
+        {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
         <Pressable
           onPress={() => actions?.current.toggleFavorite(props.option)}
           layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
@@ -388,7 +390,7 @@ function ModelRowView(props: MainRowMap["model"]) {
           <Icon
             name={props.favorite ? "star.fill" : "star"}
             size={18}
-            color={props.favorite ? theme.warning : theme.tertiary}
+            color={props.favorite ? theme.icon : theme.iconSubtle}
           />
         </Pressable>
       </Pressable>

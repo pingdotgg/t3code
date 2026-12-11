@@ -8,6 +8,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type ModelSelection,
+  OrchestrationV2ProviderTurn,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -236,6 +237,26 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
+
+const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
+  status === "completed" ||
+  status === "interrupted" ||
+  status === "failed" ||
+  status === "cancelled";
+
+/**
+ * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
+ * under the session's request permit and never block a steer, so they stay unlocked.
+ */
+const opensLiveTurnQuestion = (
+  event: ProviderAdapter.ProviderAdapterV2Event,
+): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }> =>
+  event.type === "runtime_request.updated" &&
+  event.runtimeRequest.status === "pending" &&
+  event.runtimeRequest.kind === "user_input" &&
+  event.runtimeRequest.responseCapability.type === "live" &&
+  event.runtimeRequest.providerTurnId !== null;
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -345,6 +366,66 @@ export const layer: Layer.Layer<
         return events;
       },
     );
+
+    const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>
+      projections
+        .getThreadRecords(threadId, ["providerTurns"], { providerTurnIds: [providerTurnId] })
+        .pipe(
+          Effect.map(({ providerTurns }) => providerTurns[0]),
+          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
+        );
+
+    /** The root turn's `turn.terminal` ends its stored provider turn; adapters need not repeat it. */
+    const endRootProviderTurn = Effect.fn("ProviderEventIngestor.endRootProviderTurn")(function* (
+      input: ProviderEventIngestInput,
+      terminal: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>,
+    ) {
+      const stored = yield* storedProviderTurn(input.threadId, terminal.providerTurnId);
+      const promptDropped = terminal.promptDropped === true || stored?.promptDropped === true;
+      if (
+        stored === undefined ||
+        (stored.status === terminal.status &&
+          stored.completedAt !== null &&
+          promptDropped === (stored.promptDropped === true))
+      ) {
+        return [];
+      }
+      return [
+        yield* makeDomainEvent(input, {
+          type: "provider-turn.updated",
+          nodeId: stored.nodeId,
+          payload: {
+            ...stored,
+            status: terminal.status,
+            completedAt: stored.completedAt ?? (yield* DateTime.now),
+            ...(promptDropped ? { promptDropped: true } : {}),
+          },
+        }),
+      ];
+    });
+
+    /**
+     * A root turn's terminal `provider_turn.updated` that repeats what its `turn.terminal`
+     * already stored. Only `completedAt` may differ, since the ingestor stamped it.
+     */
+    const repeatsEndedRootTurn = Effect.fn("ProviderEventIngestor.repeatsEndedRootTurn")(function* (
+      input: ProviderEventIngestInput,
+      event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }>,
+    ) {
+      const incoming = event.providerTurn;
+      // Child turns have no turn.terminal; their provider_turn.updated is their only end.
+      if (incoming.runAttemptId === null || !isEndedProviderTurn(incoming.status)) return false;
+      const stored = yield* storedProviderTurn(event.threadId ?? input.threadId, incoming.id);
+      if (stored === undefined || stored.status !== incoming.status) return false;
+      return sameProviderTurn(stored, {
+        ...incoming,
+        completedAt: stored.completedAt,
+        // The projection keeps stored usage when an update omits it.
+        ...(incoming.tokenUsage === undefined && stored.tokenUsage !== undefined
+          ? { tokenUsage: stored.tokenUsage }
+          : {}),
+      });
+    });
 
     /** Providers may reveal native subagent models late; lock full-row updates against concurrent thread commands. */
     const syncSubagentThreadModel = Effect.fn("ProviderEventIngestor.syncSubagentThreadModel")(
@@ -554,10 +635,9 @@ export const layer: Layer.Layer<
                   ];
             }
             case "provider_turn.updated":
+              if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               return [
-                ...(["completed", "interrupted", "failed", "cancelled"].includes(
-                  input.event.providerTurn.status,
-                )
+                ...(isEndedProviderTurn(input.event.providerTurn.status)
                   ? yield* dismissNativeUserInputs(
                       input,
                       input.event.providerTurn.id,
@@ -657,8 +737,9 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              // A steered delegated completion or notification is shown as a notification item.
               if (
-                item?.type !== "user_message" ||
+                (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
@@ -690,14 +771,17 @@ export const layer: Layer.Layer<
               // The session manager handles these before ingestion.
               return [];
             case "turn.terminal":
-              const dismissed = yield* dismissNativeUserInputs(
-                input,
-                input.event.providerTurnId,
-                undefined,
-                input.event.retainedRuntimeRequestIds,
-              );
+              const ended = [
+                ...(yield* dismissNativeUserInputs(
+                  input,
+                  input.event.providerTurnId,
+                  undefined,
+                  input.event.retainedRuntimeRequestIds,
+                )),
+                ...(yield* endRootProviderTurn(input, input.event)),
+              ];
               if (input.event.status !== "failed") {
-                return dismissed;
+                return ended;
               }
               const occurredAt = yield* DateTime.now;
               const reported = (yield* agentScope.oomKilled(input.threadId))
@@ -734,7 +818,7 @@ export const layer: Layer.Layer<
                     );
               const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
               return [
-                ...dismissed,
+                ...ended,
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   payload: makeProviderFailureTurnItem({
@@ -809,7 +893,8 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  update?.type === "turn-item.updated"
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,
@@ -882,7 +967,7 @@ export const layer: Layer.Layer<
                   ),
                 ),
               ),
-              // @effect-diagnostics-next-line flatMapConditionalToFilterOrFail:off - The predicate narrows the captured event for the subagent update.
+              // oxlint-disable-next-line effecttsgo/flat-map-conditional-to-filter-or-fail -- The predicate narrows the captured event for the subagent update.
               Effect.flatMap((storedEvents) =>
                 storedEvents.length === 0 || input.event.type !== "subagent.updated"
                   ? Effect.succeed(storedEvents)
@@ -900,16 +985,20 @@ export const layer: Layer.Layer<
               ),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
-                  if (storedEvents.length === 0 || input.event.type !== "provider_turn.updated")
-                    return;
-                  const providerTurn = input.event.providerTurn;
                   if (
-                    providerTurn.status !== "completed" &&
-                    providerTurn.status !== "failed" &&
-                    providerTurn.status !== "interrupted" &&
-                    providerTurn.status !== "cancelled"
+                    input.event.type !== "provider_turn.updated" &&
+                    input.event.type !== "turn.terminal"
                   )
                     return;
+                  let providerTurn: OrchestrationV2ProviderTurn | undefined;
+                  for (const { event } of storedEvents) {
+                    if (
+                      event.type === "provider-turn.updated" &&
+                      isEndedProviderTurn(event.payload.status)
+                    )
+                      providerTurn = event.payload;
+                  }
+                  if (providerTurn === undefined) return;
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
                   if (completedTurnAnalytics.has(key)) return;
                   completedTurnAnalytics.add(key);
@@ -931,7 +1020,10 @@ export const layer: Layer.Layer<
                   ? threadCommands.withLock(input.event.appThread.id, effect)
                   : input.event.type === "thread_model_selection.updated"
                     ? threadCommands.withLock(input.event.threadId, effect)
-                    : effect,
+                    : opensLiveTurnQuestion(input.event)
+                      ? // An agent's steer checks for this question under the same lock.
+                        threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                      : effect,
             ),
         ),
     });

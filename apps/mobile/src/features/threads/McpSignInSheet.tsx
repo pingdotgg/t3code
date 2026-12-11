@@ -1,5 +1,13 @@
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ProviderThreadId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { isT3McpServer } from "@t3tools/shared/agentTools";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -15,6 +23,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -45,6 +55,17 @@ export function McpSignInSheet(props: {
   });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, {
     label: "finish MCP sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer = settings != null && !isT3McpServer(settings, server) && !server.includes(".");
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "stop MCP sign-in notices",
     reportFailure: false,
     reportDefect: false,
   });
@@ -165,6 +186,52 @@ export function McpSignInSheet(props: {
             loading={busy}
             disabled={busy || callbackUrl.trim().length === 0}
             onPress={() => void finish()}
+            fullWidth
+          />
+        ) : null}
+        {canDismiss && settings != null && ownServer ? (
+          <Button
+            label={gt`Turn off`}
+            accessibilityLabel={gt`Turn off ${{ server }} for agents in T3 Code`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              setError(null);
+              const result = await writeAgentMcpServerOff(
+                props.environmentId,
+                settings.disabledAgentMcpServers,
+                { server, off: true },
+                (disabledAgentMcpServers) =>
+                  updateSettings({
+                    environmentId: props.environmentId,
+                    input: { patch: { disabledAgentMcpServers } },
+                  }),
+              );
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
+            fullWidth
+          />
+        ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+          <Button
+            label={gt`Don't ask again`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              setError(null);
+              const result = await updateSettings({
+                environmentId: props.environmentId,
+                input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+              });
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
             fullWidth
           />
         ) : null}
