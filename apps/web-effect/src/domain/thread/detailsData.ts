@@ -422,6 +422,30 @@ function remoteLineage(
   });
 }
 
+/**
+ * The lineage with looked-up titles (`""`: the lookup answered without the thread, so it is
+ * gone). As apps/web ThreadRelationshipsPanel, a row proven gone leaves, and a transfer-only row
+ * waits while its lookup is `pending`, as transfers outlive their endpoints; a lookup that failed
+ * left no answer, so it hides nothing.
+ */
+export const lineageWithTitles = (
+  relations: ThreadRelations,
+  titles: ReadonlyMap<string, string>,
+  pending: boolean,
+): ThreadRelations =>
+  relations.lineage.every((row) => row.title !== null)
+    ? relations
+    : {
+        ...relations,
+        lineage: relations.lineage.flatMap((row) => {
+          if (row.title !== null || row.remote !== null) return [row];
+          const found = titles.get(row.threadId);
+          if (row.kind === "subagent") return [{ ...row, title: found || null }];
+          if (found === undefined) return pending && row.kind === "transfer" ? [] : [row];
+          return found === "" ? [] : [{ ...row, title: found }];
+        }),
+      };
+
 /** Rows whose titles the projection lacks, for one `getThreadTitles` lookup; remote ones aside. */
 export const untitledLineage = (relations: ThreadRelations) =>
   relations.lineage.flatMap((row) =>

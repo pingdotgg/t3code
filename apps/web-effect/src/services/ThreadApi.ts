@@ -89,6 +89,7 @@ import {
 import {
   deriveThreadRelations,
   type RemoteShell,
+  lineageWithTitles,
   untitledLineage,
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
@@ -877,25 +878,20 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // Titles of related threads neither the projection nor the shell names, looked up once each.
+  // Titles of related threads neither the projection nor the shell names, looked up once each;
+  // "" once a lookup answered without it, which proves the thread is gone.
   const titles = new Map<ThreadId, string>();
-  const withTitles = (relations: ThreadRelations) =>
-    relations.lineage.every((row) => row.title !== null)
-      ? relations
-      : {
-          ...relations,
-          lineage: relations.lineage.map((row) =>
-            row.title === null ? { ...row, title: titles.get(row.threadId) || null } : row,
-          ),
-        };
+  const withTitles = (relations: ThreadRelations, pending: boolean) =>
+    lineageWithTitles(relations, titles, pending);
   const lookUpTitles = Effect.fn("ThreadApi.lookUpTitles")(function* (
     missing: ReadonlyArray<ThreadId>,
   ) {
     const client = yield* rpc.client;
     const found = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({
       threadIds: missing,
-    }).pipe(Effect.orElseSucceed(() => ({})));
-    const byId = new Map<string, string>(Object.entries(found));
+    }).pipe(Effect.option);
+    if (Option.isNone(found)) return;
+    const byId = new Map<string, string>(Object.entries(found.value));
     for (const id of missing) titles.set(id, byId.get(id) ?? "");
   });
 
@@ -1040,13 +1036,13 @@ const make = Effect.gen(function* () {
           ),
           Stream.switchMap((relations) => {
             const missing = untitledLineage(relations).filter((id) => !titles.has(id));
-            const now = Stream.succeed(withTitles(relations));
+            const now = Stream.succeed(withTitles(relations, missing.length > 0));
             return missing.length === 0
               ? now
               : Stream.concat(
                   now,
                   Stream.fromEffect(lookUpTitles(missing)).pipe(
-                    Stream.map(() => withTitles(relations)),
+                    Stream.map(() => withTitles(relations, false)),
                   ),
                 );
           }),
