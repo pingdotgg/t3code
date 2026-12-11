@@ -22,7 +22,12 @@ function renderedFile(topLineNumber: number) {
   };
 }
 
-function viewer(scrollHeight: number, height = 500, topLineNumber: number | null = null) {
+function viewer(
+  scrollHeight: number,
+  height = 500,
+  topLineNumber: number | null = null,
+  tops: Record<string, number> = { "notes.txt": 120 },
+) {
   const instance = {
     scrollHeight,
     height,
@@ -31,8 +36,10 @@ function viewer(scrollHeight: number, height = 500, topLineNumber: number | null
     getScrollHeight: () => instance.scrollHeight,
     getScrollTop: () => instance.scrollTop,
     getRenderedItems: () =>
-      topLineNumber === null ? [{ id: "notes.txt" }] : [renderedFile(topLineNumber)],
-    getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+      topLineNumber === null
+        ? Object.keys(tops).map((id) => ({ id }))
+        : [renderedFile(topLineNumber)],
+    getTopForItem: (id: string) => tops[id],
     getContainerElement: () =>
       topLineNumber === null
         ? undefined
@@ -49,7 +56,7 @@ function viewer(scrollHeight: number, height = 500, topLineNumber: number | null
     scrollTo: (target: CodeViewScrollTarget) => {
       targets.push(target);
       if (target.type !== "item") return;
-      const top = 120 - (target.offset ?? 0);
+      const top = tops[target.id]! - (target.offset ?? 0);
       scrolls.push(Math.max(0, Math.min(top, instance.scrollHeight - instance.height)));
     },
   };
@@ -82,6 +89,15 @@ describe("createCodeViewScrollRestore", () => {
       expect(again.scrolls).toEqual([scrollTop]);
     },
   );
+
+  it("puts a remounted viewer back on its scope's file after files above it change height", () => {
+    const first = viewer(10_000, 500, null, { "a.ts": 0, "b.ts": 1000, "c.ts": 3000 });
+    mount("grown-scope", first).onScroll(1200, first.instance);
+
+    const grown = viewer(10_000, 500, null, { "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
+    mount("grown-scope", grown);
+    expect(grown.scrolls).toEqual([4200]);
+  });
 
   // Rows not drawn since the remount, such as review threads, have estimated heights.
   it("puts a remounted viewer back at the line it left, not the same offset", () => {

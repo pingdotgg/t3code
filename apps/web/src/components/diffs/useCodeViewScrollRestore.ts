@@ -24,8 +24,16 @@ interface TopLine {
   readonly side: "additions" | "deletions";
 }
 
+interface ScrollAnchor {
+  readonly id: string;
+  /** How far below the item's top the viewport started. */
+  readonly offset: number;
+}
+
 interface SavedPosition {
   readonly scrollTop: number;
+  // Files above that load or collapse after a remount move the pixel offset to another file.
+  readonly anchor: ScrollAnchor | null;
   // Rows the viewer has not drawn since a remount, such as review threads, have estimated
   // heights, so the same scrollTop can land lines away; the line at the top does not.
   readonly line: TopLine | null;
@@ -92,12 +100,19 @@ export function createCodeViewScrollRestore() {
       pending = null;
       return;
     }
-    const anchor = viewer.getRenderedItems()[0];
-    const anchorTop = anchor && viewer.getTopForItem(anchor.id);
-    if (!anchor || anchorTop === undefined) return;
-    const offset = anchorTop - pending.scrollTop;
+    const { anchor } = pending;
+    if (anchor !== null && viewer.getTopForItem(anchor.id) !== undefined) {
+      pending = null;
+      // Pierre lands an item target at the item's top less the offset.
+      handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset: -anchor.offset });
+      return;
+    }
+    const first = viewer.getRenderedItems()[0];
+    const firstTop = first && viewer.getTopForItem(first.id);
+    if (!first || firstTop === undefined) return;
+    const offset = firstTop - pending.scrollTop;
     pending = null;
-    handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
+    handle.scrollTo({ type: "item", id: first.id, align: "start", offset });
   };
   return {
     update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
@@ -116,12 +131,26 @@ export function createCodeViewScrollRestore() {
       flush();
     },
     onScroll(scrollTop: number, source: object) {
-      if (source !== viewer || scopeKey === null) return;
+      if (source !== viewer || !viewer || scopeKey === null) return;
       // A remounted viewer reports the top before anyone scrolls; only later events are the user's.
       if (pending !== null && !userScrolled && scrollTop === 0) return;
       if (pending !== null) userScrolled = true;
-      if (scrollTop === 0) positionByScopeKey.delete(scopeKey);
-      else positionByScopeKey.set(scopeKey, { scrollTop, line: null });
+      if (scrollTop === 0) {
+        positionByScopeKey.delete(scopeKey);
+        return;
+      }
+      let anchor: ScrollAnchor | null = null;
+      for (const { id } of viewer.getRenderedItems()) {
+        const top = viewer.getTopForItem(id);
+        if (
+          top !== undefined &&
+          top <= scrollTop &&
+          (anchor === null || top > scrollTop - anchor.offset)
+        ) {
+          anchor = { id, offset: scrollTop - top };
+        }
+      }
+      positionByScopeKey.set(scopeKey, { scrollTop, anchor, line: null });
     },
     /** Before the viewer unmounts, while the rows the user left are still laid out. */
     leave() {

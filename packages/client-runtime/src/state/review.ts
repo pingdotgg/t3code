@@ -212,6 +212,8 @@ export function createReviewEnvironmentAtoms<R, E>(
       execute: (input: {
         request: ReviewDiffPreviewInput & { file: ReviewFile };
         cacheKey: string;
+        /** Read without the user asking, so a slow read gives up sooner. */
+        background?: boolean;
         /** The preview this patch belongs to; its revisions refresh the patch. */
         preview?: ReviewDiffPreviewInput;
       }) =>
@@ -219,6 +221,8 @@ export function createReviewEnvironmentAtoms<R, E>(
           ...input.request,
           includeFileFingerprints: true,
         }).pipe(
+          // A stuck read fails into the file's Retry instead of holding a read slot forever.
+          Effect.timeout(input.background ? "20 seconds" : "1 minute"),
           patchReads.withPermit,
           Effect.flatMap((result) => {
             const source = result.sources.find(
