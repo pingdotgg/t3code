@@ -19,7 +19,6 @@ import {
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -122,7 +121,7 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly onDelta?: (update: InteractionUpdate) => Effect.Effect<void, Error>;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
-  /** Runs `agent.resume()`: Cursor's ResumeAction from the latest checkpoint, with no message. */
+  /** Continues the interrupted turn without sending a message. */
   readonly resume?: boolean;
   /**
    * Runs, in order, when a background shell this agent starts from now on starts and when it
@@ -739,7 +738,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           },
         });
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
-      }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? disposeOwnedStore : Effect.void)));
+      }).pipe(Effect.onError(() => disposeOwnedStore));
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
 
       const runOptions = {
@@ -825,10 +824,10 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               },
             };
             if (sendInput.resume !== true) return agent.send(sendInput.message, options);
-            if (agent.resume === undefined) {
+            if (agent.resumeTurn === undefined) {
               throw new Error("This Cursor SDK agent cannot resume.");
             }
-            return agent.resume(options);
+            return agent.resumeTurn(options);
           };
           const onStartupPhase = sendInput.onStartupPhase;
           const startRun = () =>
@@ -844,7 +843,10 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             });
           const run = yield* startRun().pipe(
             Effect.catchIf(
-              (error) => abandonedRunRecoveryAvailable && isActiveRunConflict(error.cause),
+              (error) =>
+                sendInput.resume !== true &&
+                abandonedRunRecoveryAvailable &&
+                isActiveRunConflict(error.cause),
               (error) =>
                 Effect.gen(function* () {
                   abandonedRunRecoveryAvailable = false;

@@ -90,9 +90,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
         {props.showNewBadge ? (
           <span
             className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
-            aria-label={gt("New model")}
+            aria-label={gt`New model`}
           >
-            {gt("New", { $context: "badge on a newly added model" })}
+            {gt({ context: "badge on a newly added model" })`New`}
           </span>
         ) : null}
         {props.unavailable ? (
@@ -113,10 +113,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
                 props.onToggleFavorite(props.instanceId, props.slug);
               }}
               onKeyDown={(event) => {
-                event.stopPropagation();
+                if (event.key !== "Escape") event.stopPropagation();
               }}
               disabled={Boolean(props.disabledReason)}
-              aria-label={props.isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
+              aria-label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
             >
               <StarIcon
                 className={cn(
@@ -128,7 +128,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
               />
             </Button>
           }
-          label={props.isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
+          label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
           align="center"
         />
         {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
@@ -141,6 +141,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
   }
 
   return (
-    <SharedTooltipTrigger render={row} label={props.disabledReason} side="left" align="center" />
+    <SharedTooltipTrigger
+      render={row}
+      label={props.disabledReason}
+      side="left"
+      align="center"
+      disabled={false}
+    />
   );
 });

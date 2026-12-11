@@ -81,11 +81,15 @@ describe("Clerk webhook", () => {
         data: {
           id: "user_3",
           deleted: true,
-          primary_email_address_id: "idn_primary",
-          email_addresses: [
-            { id: "idn_other", email_address: "other@example.com" },
-            { id: "idn_primary", email_address: "primary@example.com" },
-          ],
+          object: "user",
+          user: {
+            id: "user_3",
+            primary_email_address_id: "idn_primary",
+            email_addresses: [
+              { id: "idn_other", email_address: "other@example.com" },
+              { id: "idn_primary", email_address: "primary@example.com" },
+            ],
+          },
         },
       };
       expect(yield* respond(clerkRequest(withUser))).toBe(200);
@@ -214,6 +218,7 @@ describe("AccountDeletion", () => {
         const accounts = yield* AccountDeletion.AccountDeletion;
         yield* accounts.deleteAccount({ userId: "user_1" });
         expect(calls.filter((call) => !call.startsWith("select"))).toEqual([
+          "delete relay_host_requests user_1",
           "clear 0123456789abcdef",
           "deprovision env-shared",
           "deprovision env-own",

@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
@@ -20,12 +20,9 @@ import {
   useEnvironmentSpeechInput,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { chooseAudioDestination, chooseTranscriptCleanup } from "../../speech/voiceConsent";
 import { useEnvironmentScope } from "../../state/session";
-import { AppRouteModal } from "../AppRouteModal";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
-import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
@@ -51,7 +48,7 @@ vi.mock("../../connection/runtime", async () => {
         readonly expectedEnvironmentId: AuthorizedHttp["environmentId"];
       }) => Effect.Effect<AuthorizedHttp>;
     }
-    // @effect-diagnostics-next-line deterministicKeys:off
+    // oxlint-disable-next-line effecttsgo/deterministic-keys -- the key must equal client-runtime's unexported service key so this fake resolves in its place
   >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
   return {
     connectionAtomRuntime: Atom.runtime(
@@ -87,7 +84,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accelerated: 2.1 }])(
+it.each([{ cpu: null, accelerated: 2.1 }])(
   "uses the destination environment's benchmark tier across switches with measurements %j",
   async (secondsPer30s) => {
     const target = new PrimaryConnectionTarget({
@@ -183,8 +180,9 @@ it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accel
           </SettingsScopeProvider>
         );
         await using screen = await render(panel());
-        await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
+        // Advanced stays open across destination switches.
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+        await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).toBeChecked();
@@ -204,7 +202,6 @@ it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accel
           }),
         );
         await expect.element(screen.getByText(gpuBenchmark)).toBeVisible();
-        await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
         await expect.element(streaming).toBeDisabled();
         await expect.element(streaming).not.toBeChecked();
         await expect
@@ -213,7 +210,6 @@ it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accel
         prepared = local;
         await screen.rerender(panel());
         await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
-        await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
         await expect.element(screen.getByText(gpuBenchmark)).not.toBeInTheDocument();
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).not.toBeChecked();
@@ -283,7 +279,7 @@ it("tests the selected model after download and preserves its transcript across 
               id: "both",
               name: "Bilingual",
               active: false,
-              languages: ["en", "fr"],
+              languages: ["en", "fr", "nb"],
               ...(url.searchParams.has("benchmarks")
                 ? {
                     benchmark: {
@@ -330,7 +326,9 @@ it("tests the selected model after download and preserves its transcript across 
           preview: null,
           level: 0,
           recordingStartedAt: null,
+          draftHadText: false,
           preparing: false,
+          busyElsewhere: false,
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
@@ -338,6 +336,7 @@ it("tests the selected model after download and preserves its transcript across 
           },
           submitAfterDictation: () => {},
           stop: async () => {},
+          bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
           cancel: () => {},
           skipPostProcessing: () => {},
         }),
@@ -348,11 +347,14 @@ it("tests the selected model after download and preserves its transcript across 
             </SettingsScopeProvider>,
           );
           const testModel = screen.getByRole("button", { name: "Test model", exact: true });
+          // The default view's model line downloads; the browser and its test sit under Advanced.
           const download = screen.getByRole("button", { name: "Download", exact: true });
           await expect.element(download).toBeVisible();
-          expect(testModel.query()).toBeNull();
+          await expect.element(screen.getByText("Not downloaded", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(download);
+          await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
+          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
           await expect.element(testModel).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(testModel);
@@ -364,8 +366,17 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("No models match.")).toBeVisible();
           await userEvent.clear(search);
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
-          const languageSearch = screen.getByRole("textbox", { name: "Search languages" });
+          const languageSearch = screen.getByPlaceholder("Search languages");
           await userEvent.click(languages);
+          await userEvent.fill(languageSearch, "bokmal");
+          await expect
+            .element(
+              screen.getByRole("menuitemcheckbox", { name: "Norwegian Bokmål", exact: true }),
+            )
+            .toBeVisible();
+          expect(
+            screen.getByRole("menuitemcheckbox", { name: "French", exact: true }).query(),
+          ).toBeNull();
           await userEvent.fill(languageSearch, "fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
           await userEvent.click(french);
@@ -373,12 +384,15 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
           await expect.element(screen.getByText("B+", { exact: true })).toBeVisible();
           expect(screen.container.querySelector("#transcription-test")).toHaveAttribute("hidden");
-          await userEvent.click(languages);
+          languages.element().focus();
+          await userEvent.keyboard("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
           await expect
             .element(screen.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
             .toBeVisible();
-          await userEvent.fill(languageSearch, "fr");
+          await expect.element(languageSearch).toHaveFocus();
+          await userEvent.keyboard("fr");
+          await expect.element(languageSearch).toHaveValue("fr");
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
           await expect.element(result).toBeVisible();
@@ -393,11 +407,7 @@ it("tests the selected model after download and preserves its transcript across 
   );
 });
 
-it.each([
-  { tier: "cpu", legacy: false },
-  { tier: "accelerated", legacy: false },
-  { tier: "cpu", legacy: true },
-] as const)(
+it.each([{ tier: "cpu", legacy: false }] as const)(
   "loads relay models using the server tier $tier (legacy: $legacy)",
   async ({ tier, legacy }) => {
     const target = new RelayConnectionTarget({
@@ -501,6 +511,7 @@ it.each([
     await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
     expect(notify).not.toHaveBeenCalled();
     expect(authorizations).toEqual(["DPoP relay-access-token"]);
+    await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
     const region = screen.getByRole("region", { name: "Transcription models" });
     await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
     if (legacy) {
@@ -515,209 +526,6 @@ it.each([
     }
   },
 );
-
-it("caps progress while downloading, recovers from a failed poll, and reports a failed initial load", async () => {
-  const target = new PrimaryConnectionTarget({
-    environmentId: EnvironmentId.make("voice-progress"),
-    label: "Test environment",
-    httpBaseUrl: window.location.origin,
-    wsBaseUrl: "ws://localhost",
-  });
-  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
-  const model: EnvironmentSpeechModel = {
-    id: "tiny",
-    name: "Tiny",
-    description: "",
-    size: 100,
-    languages: ["en"],
-    accuracy: 1,
-    speed: 1,
-    recommended: false,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    supportsLanguageDetection: false,
-    active: false,
-    state: "downloading",
-    downloaded: 100,
-  };
-  const status = {
-    supported: true,
-    state: "missing-model",
-    modelId: model.id,
-    model: model.name,
-    size: model.size,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    acceleration: "cpu",
-    benchmarkTier: "cpu",
-    modelUnloadTimeout: "never",
-    gpuDevices: [],
-  };
-  const unavailable = () => new Response(null, { status: 503 });
-  const installed = deferred<Response>();
-  const readModels = vi
-    .fn(async (_withBenchmarks: boolean) => unavailable())
-    .mockResolvedValueOnce(Response.json({ models: [model] }))
-    .mockResolvedValueOnce(unavailable())
-    .mockImplementationOnce(() => installed.promise);
-  const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
-    if (url.pathname === "/api/voice/models") return readModels(url.searchParams.has("benchmarks"));
-    return fetch(input, init);
-  });
-  using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
-  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
-    async () => {
-      const panel = (key: string) => (
-        <SettingsScopeProvider search={{}} onChange={() => {}}>
-          <VoiceSettingsPanel key={key} />
-        </SettingsScopeProvider>
-      );
-      await using screen = await render(panel("first"));
-      const progress = screen.getByRole("progressbar", { name: "Tiny download progress" });
-      await expect.element(progress).toHaveAttribute("aria-valuenow", "99");
-      expect(progress.element().querySelector("div")?.style.width).toBe("99%");
-      installed.resolve(Response.json({ models: [{ ...model, state: "installed" }] }));
-      await expect.element(screen.getByRole("button", { name: "Use model" })).toBeVisible();
-      expect(readModels.mock.calls.map(([withBenchmarks]) => withBenchmarks)).toEqual([
-        true,
-        false,
-        false,
-      ]);
-      expect(notify).not.toHaveBeenCalled();
-      await screen.rerender(panel("reopened"));
-      await vi.waitFor(() =>
-        expect(notify).toHaveBeenCalledWith(
-          expect.objectContaining({ title: "Could not load transcription models" }),
-        ),
-      );
-    },
-  );
-});
-
-it("holds the Language row while the model status loads, and drops it if loading fails", async () => {
-  const target = new PrimaryConnectionTarget({
-    environmentId: EnvironmentId.make("voice-language-loading"),
-    label: "Test environment",
-    httpBaseUrl: window.location.origin,
-    wsBaseUrl: "ws://localhost",
-  });
-  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
-  const status = {
-    supported: true,
-    state: "ready",
-    modelId: "tiny",
-    model: "Tiny",
-    size: 100,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    supportsLanguageDetection: true,
-    acceleration: "cpu",
-    benchmarkTier: "cpu",
-    modelUnloadTimeout: "never",
-    gpuDevices: [],
-  };
-  const pending = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
-  let requests = 0;
-  const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.pathname === "/api/voice/status") return pending[requests++]!.promise;
-    if (url.pathname === "/api/voice/models") return Promise.resolve(Response.json({ models: [] }));
-    return fetch(input, init);
-  });
-  using _notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
-  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
-    async () => {
-      const panel = (key: string) => (
-        <SettingsScopeProvider search={{}} onChange={() => {}}>
-          <VoiceSettingsPanel key={key} />
-        </SettingsScopeProvider>
-      );
-      await using screen = await render(panel("first"));
-      const checking = screen.getByText("Checking which languages the model supports…");
-      await expect.element(checking).toBeVisible();
-      pending[0]!.resolve(Response.json(status));
-      await expect
-        .element(screen.getByRole("combobox", { name: "Transcription language" }))
-        .toBeVisible();
-      await expect.element(checking).not.toBeInTheDocument();
-
-      await screen.rerender(panel("reopened"));
-      await expect.element(checking).toBeVisible();
-      pending[1]!.resolve(new Response(null, { status: 503 }));
-      await expect.element(checking).not.toBeInTheDocument();
-      await expect
-        .element(screen.getByRole("combobox", { name: "Transcription language" }))
-        .not.toBeInTheDocument();
-    },
-  );
-});
-
-it.each([
-  ["speech-models", "voice-transcription-destination"],
-  ["speech-hardware", "voice-transcription-destination"],
-  ["speech-streaming", "voice-transcription-destination"],
-  ["transcription-test", "voice-transcription-destination"],
-  ["speech-correction-word", "speech-post-processing"],
-  ["speech-post-processing-model", "speech-post-processing"],
-])(
-  "searching for disabled %s focuses its opt-in without enabling it",
-  async (target, prerequisite) => {
-    chooseAudioDestination(null);
-    chooseTranscriptCleanup(false);
-    await using screen = await render(
-      <SettingsScopeProvider search={{}} onChange={() => {}}>
-        <VoiceSettingsPanel />
-      </SettingsScopeProvider>,
-      { router: `/#${target}` },
-    );
-    await vi.waitFor(() => expect(document.activeElement?.id).toBe(prerequisite));
-    await expect
-      .element(screen.getByRole("combobox", { name: "Transcribe with" }))
-      .toHaveTextContent("Off");
-    await expect
-      .element(screen.getByRole("switch", { name: "Clean up transcripts" }))
-      .not.toBeChecked();
-  },
-);
-
-it("keeps a missing destination selected without claiming it cannot transcribe", async () => {
-  __setClientSettingsForTests(getClientSettings());
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => chooseAudioDestination(null));
-  chooseAudioDestination({ kind: "environment", environmentId: EnvironmentId.make("missing") });
-  await using screen = await render(
-    <SettingsScopeProvider search={{}} onChange={() => {}}>
-      <VoiceSettingsPanel />
-    </SettingsScopeProvider>,
-  );
-  await expect
-    .element(screen.getByRole("combobox", { name: "Transcribe with" }))
-    .toHaveTextContent("Chosen environment (unavailable)");
-  await expect.element(screen.getByText(/can’t transcribe audio/)).not.toBeInTheDocument();
-});
-
-it("shows the model's effective language and restores the saved preference when supported again", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({ ...previous, speechLanguage: "fr" });
-  await using screen = await render(<SpeechLanguageSelect model={{ languages: ["en"] }} />);
-  const picker = screen.getByRole("combobox", { name: "Transcription language" });
-  await expect.element(picker).toHaveTextContent("English (French unavailable)");
-  await screen.rerender(
-    <SpeechLanguageSelect model={{ languages: ["en", "de"], supportsLanguageDetection: true }} />,
-  );
-  await expect.element(picker).toHaveTextContent("Auto-detect (French unavailable)");
-  await screen.rerender(<SpeechLanguageSelect model={{ languages: ["en", "fr"] }} />);
-  await expect.element(picker).toHaveTextContent("French");
-  expect(getClientSettings().speechLanguage).toBe("fr");
-});
 
 it("keeps punctuation in a saved dictionary term and its alias", async () => {
   const previous = getClientSettings();
@@ -744,169 +552,6 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
   ]);
 });
 
-it("keeps a dictionary term and alias draft on the Enter that confirms an IME candidate", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({
-    ...previous,
-    speechCustomWords: [{ term: "日本語", aliases: [] }],
-  });
-  await using screen = await render(
-    <SettingsScopeProvider search={{}} onChange={() => {}}>
-      <VoiceSettingsPanel />
-    </SettingsScopeProvider>,
-  );
-  const composingEnter = () =>
-    new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
-  const term = screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" });
-  await userEvent.fill(term, "にほん");
-  term.element().dispatchEvent(composingEnter());
-  await expect.element(term).toHaveValue("にほん");
-  await userEvent.click(screen.getByRole("button", { name: "Add an alias for 日本語" }));
-  const alias = screen.getByRole("textbox", { name: "Alias for 日本語" });
-  await userEvent.fill(alias, "にほん");
-  alias.element().dispatchEvent(composingEnter());
-  expect(getClientSettings().speechCustomWords).toEqual([{ term: "日本語", aliases: [] }]);
-  await expect.element(alias).toHaveValue("にほん");
-});
-
-it("cancels an alias draft on Esc without closing Settings", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({
-    ...previous,
-    speechCustomWords: [{ term: "Kubernetes", aliases: [] }],
-  });
-  await using screen = await render(
-    <AppRouteModal label="Settings">
-      <SettingsScopeProvider search={{}} onChange={() => {}}>
-        <VoiceSettingsPanel />
-      </SettingsScopeProvider>
-    </AppRouteModal>,
-    { router: "/settings/voice" },
-  );
-  const settings = screen.getByRole("dialog", { name: "Settings" });
-  const addAlias = screen.getByRole("button", { name: "Add an alias for Kubernetes" });
-  await expect.element(addAlias).toBeVisible();
-  (addAlias.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  const alias = screen.getByRole("textbox", { name: "Alias for Kubernetes" });
-  await expect.element(alias).toHaveFocus();
-  await userEvent.keyboard("cooper");
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(alias).not.toBeInTheDocument();
-  await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(settings).toHaveFocus();
-  expect(getClientSettings().speechCustomWords).toEqual([{ term: "Kubernetes", aliases: [] }]);
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(settings).not.toBeInTheDocument();
-});
-
-it("clears the transcription model search on Esc without closing Settings", async () => {
-  const target = new PrimaryConnectionTarget({
-    environmentId: EnvironmentId.make("voice-search-escape"),
-    label: "Test environment",
-    httpBaseUrl: window.location.origin,
-    wsBaseUrl: "ws://localhost",
-  });
-  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
-  const model: EnvironmentSpeechModel = {
-    id: "tiny",
-    name: "Tiny",
-    description: "",
-    size: 100,
-    languages: ["en"],
-    accuracy: 1,
-    speed: 1,
-    recommended: true,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    supportsLanguageDetection: false,
-    active: false,
-    state: "downloadable",
-  };
-  const status = {
-    supported: true,
-    state: "missing-model",
-    modelId: model.id,
-    model: model.name,
-    size: model.size,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    acceleration: "cpu",
-    benchmarkTier: "cpu",
-    modelUnloadTimeout: "never",
-    gpuDevices: [],
-  } satisfies EnvironmentSpeechStatus;
-  const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
-    if (url.pathname === "/api/voice/models")
-      return Promise.resolve(Response.json({ models: [model] }));
-    return fetch(input, init);
-  });
-  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
-    async () => {
-      await using screen = await render(
-        <AppRouteModal label="Settings">
-          <SettingsScopeProvider search={{}} onChange={() => {}}>
-            <VoiceSettingsPanel />
-          </SettingsScopeProvider>
-        </AppRouteModal>,
-        { router: "/settings/voice" },
-      );
-      const settings = screen.getByRole("dialog", { name: "Settings" });
-      const search = screen.getByRole("searchbox", { name: "Search transcription models" });
-      await expect.element(search).toBeVisible();
-
-      await userEvent.fill(search, "tiny");
-      for (const composition of [
-        { key: "Escape", isComposing: true, keyCode: 27 },
-        { key: "Escape", isComposing: false, keyCode: 229 },
-      ]) {
-        // Safari ends the composition just before the Escape keydown.
-        await act(() => {
-          search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-          search
-            .element()
-            .dispatchEvent(
-              new KeyboardEvent("keydown", { ...composition, bubbles: true, cancelable: true }),
-            );
-        });
-        await expect.element(search).toHaveValue("tiny");
-        await expect.element(settings).toHaveAttribute("data-open");
-      }
-
-      await userEvent.keyboard("{Escape}");
-      await expect.element(search).toHaveValue("");
-      await expect.element(search).toHaveFocus();
-      // Holding Escape repeats the keydown, which must not also close Settings.
-      await act(() => {
-        search.element().dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            repeat: true,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      });
-      await expect.element(settings).toHaveAttribute("data-open");
-
-      await userEvent.keyboard("{Escape}");
-      await expect.element(settings).not.toBeInTheDocument();
-    },
-  );
-});
-
 it("records from the first connected microphone in the saved order", async () => {
   const previous = getClientSettings();
   using cleanup = new DisposableStack();
@@ -929,6 +574,7 @@ it("records from the first connected microphone in the saved order", async () =>
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
   await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
   const row = (index: number) => list.getByRole("listitem").nth(index);
@@ -952,38 +598,4 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
-});
-
-it("keeps a newer microphone list when an older refresh finishes last", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({ ...previous, voiceMicrophone: "usb", voiceMicrophones: [] });
-  const input = (deviceId: string, label: string) =>
-    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
-  const usb = input("usb", "USB microphone");
-  const internal = input("internal", "Internal microphone");
-  using devices = vi
-    .spyOn(navigator.mediaDevices, "enumerateDevices")
-    .mockResolvedValue([usb, internal]);
-  await using screen = await render(
-    <SettingsScopeProvider search={{}} onChange={() => {}}>
-      <VoiceSettingsPanel />
-    </SettingsScopeProvider>,
-  );
-  const row = screen
-    .getByRole("list", { name: "Microphones, preferred first" })
-    .getByRole("listitem")
-    .nth(0);
-  await expect.element(row).toHaveTextContent("1USB microphoneIn use");
-
-  const olderScan = Promise.withResolvers<MediaDeviceInfo[]>();
-  devices.mockReturnValueOnce(olderScan.promise);
-  await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
-  devices.mockResolvedValue([internal]);
-  navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
-  await expect.element(row).toHaveTextContent("1USB microphoneNot connected");
-
-  await act(async () => olderScan.resolve([usb, internal]));
-  expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
 });

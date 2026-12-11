@@ -23,6 +23,7 @@ import { flushSync } from "react-dom";
 import { cn } from "~/lib/utils";
 import { usePullRequestFilterOptions } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 
 import { Popover, PopoverPopup } from "../ui/popover";
 import { Textarea, type TextareaProps } from "../ui/textarea";
@@ -138,7 +139,9 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
     <>
       <ReferenceStateIcon candidate={candidate} />
       <span className="shrink-0 font-medium tabular-nums">{candidate.reference}</span>
-      <span className="min-w-0 truncate text-muted-foreground">{candidate.title}</span>
+      <span className="min-w-0 truncate text-muted-foreground" dir={textDirection(candidate.title)}>
+        {candidate.title}
+      </span>
     </>
   );
 }
@@ -220,6 +223,7 @@ export function PullRequestMarkdownTextarea({
   return (
     <>
       <Textarea
+        dir={markdownProseDirection(value)}
         {...props}
         ref={(node) => {
           setElement(node);

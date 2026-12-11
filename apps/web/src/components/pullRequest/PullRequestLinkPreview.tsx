@@ -17,6 +17,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useEnvironmentQuery } from "~/state/query";
+import { textDirection } from "~/textDirection";
 
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -41,6 +42,7 @@ export function PullRequestLinkPreview({
   originalUrl,
   target,
   confirmBeforeOpen,
+  startOpen,
   onOpenPullRequest,
   onOpenFallback,
   fallback,
@@ -49,6 +51,8 @@ export function PullRequestLinkPreview({
   originalUrl: string;
   target: PullRequestLinkPreviewTarget;
   confirmBeforeOpen?: boolean;
+  /** Called on click; the check it returns says whether the click may still open its result. */
+  startOpen?: () => () => boolean;
   onOpenPullRequest?: (url: string) => boolean;
   onOpenFallback?: (url: string) => Promise<void>;
   fallback?: ReactNode;
@@ -97,9 +101,10 @@ export function PullRequestLinkPreview({
             if (resolvingClick) return;
             setOpen(false);
             setResolvingClick(true);
+            const isCurrent = startOpen?.() ?? (() => true);
             void readPreview(target)
               .then(async (result) => {
-                if (isAtomCommandInterrupted(result)) return;
+                if (isAtomCommandInterrupted(result) || !isCurrent()) return;
                 if (result._tag === "Success" && onOpenPullRequest?.(result.value.url)) return;
                 await onOpenFallback?.(originalUrl);
               })
@@ -228,7 +233,10 @@ function LinkedComment({
         </span>
       </div>
       {subject.excerpt === null ? null : (
-        <p className="mt-1.5 line-clamp-4 text-xs leading-relaxed text-foreground text-pretty">
+        <p
+          dir={textDirection(subject.excerpt)}
+          className="mt-1.5 line-clamp-4 text-xs leading-relaxed text-foreground text-pretty"
+        >
           {subject.excerpt}
         </p>
       )}

@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Shared with the standalone launcher, which has no Effect runtime.
-// @effect-diagnostics globalTimers:off -- Bounded cross-process lease acquisition in the standalone launcher.
-// @effect-diagnostics globalDate:off -- The standalone launcher has no Effect clock for its acquisition deadline.
+// oxlint-disable effecttsgo/node-builtin-import -- Shared with the standalone launcher, which has no Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Bounded cross-process lease acquisition in the standalone launcher.
+// oxlint-disable effecttsgo/global-date -- The standalone launcher has no Effect clock for its acquisition deadline.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

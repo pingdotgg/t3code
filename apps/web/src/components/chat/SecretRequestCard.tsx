@@ -211,7 +211,9 @@ function PendingSecretRequestForm(props: {
           </label>
         )}
         {item.reason.trim() ? (
-          <p className="text-sm wrap-anywhere text-muted-foreground">{item.reason}</p>
+          <p className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
+            {item.reason}
+          </p>
         ) : null}
       </div>
       {link !== null ? (
@@ -343,6 +345,8 @@ function SecretRequestField(props: {
         data-1p-ignore
         data-lpignore="true"
         data-bwignore
+        // Edge adds its own reveal button to password inputs; this field has its own toggle.
+        className="[&_input::-ms-reveal]:hidden"
         placeholder={input.placeholder}
         value={props.value}
         disabled={props.disabled}
@@ -356,7 +360,7 @@ function SecretRequestField(props: {
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Show {label}", { label: input.label })}
+            aria-label={gt`Show ${{ label: input.label }}`}
             aria-pressed={revealed}
             disabled={props.disabled}
             // Keep focus, and the caret, in the input.

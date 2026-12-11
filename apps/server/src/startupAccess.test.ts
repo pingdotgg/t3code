@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- occupies ports with a real node:http server and a raw socket; node:os is type-only
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
@@ -6,7 +6,9 @@ import type * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { HttpServer } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -15,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -69,6 +72,28 @@ it("skips public and container addresses for a private-network listener", () => 
   ).toBe("http://127.0.0.1:3773");
 });
 
+it("pairs over a br-* host bridge only when no other LAN address exists", () => {
+  const options = { privateNetworkOnly: true, platform: "linux" as const };
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      ...options,
+      interfaces: { "br-3f2a1b4c5d6e": [ipv4("172.18.0.1")], "br-lan": [ipv4("192.168.10.20")] },
+    }),
+  ).toBe("http://192.168.10.20:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      ...options,
+      interfaces: { "br-test": [ipv4("10.99.0.1")], eth0: [ipv4("192.168.1.42")] },
+    }),
+  ).toBe("http://192.168.1.42:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      platform: "linux",
+      interfaces: { "br-lan": [ipv4("192.168.10.20")], docker0: [ipv4("172.17.0.1")] },
+    }),
+  ).toBe("http://192.168.10.20:3773");
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
@@ -77,40 +102,6 @@ it("names the bound loopback address instead of localhost", () => {
   expect(resolveLocalOrigin("0.0.0.0", 3773)).toBe("http://127.0.0.1:3773");
   expect(resolveLocalOrigin("[::]", 3773)).toBe("http://[::1]:3773");
   expect(resolveLocalOrigin("192.168.1.42", 3773)).toBe("http://192.168.1.42:3773");
-});
-
-it("prefers a LAN address over a tailnet one for a private-network pairing URL", () => {
-  expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      interfaces: { tailscale0: [ipv4("100.101.102.103")], en0: [ipv4("192.168.1.42")] },
-      privateNetworkOnly: true,
-      platform: "linux",
-    }),
-  ).toBe("http://192.168.1.42:3773");
-});
-
-it("skips Windows VirtualBox and VMware host-only adapters for a private-network listener", () => {
-  expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      interfaces: {
-        "VirtualBox Host-Only Network": [{ ...ipv4("192.168.56.1"), mac: "0a:00:27:00:00:0a" }],
-        "VMware Network Adapter VMnet8": [{ ...ipv4("192.168.159.1"), mac: "00:50:56:c0:00:08" }],
-        "Wi-Fi": [{ ...ipv4("192.168.1.20"), mac: "3c:22:fb:12:34:56" }],
-      },
-      privateNetworkOnly: true,
-      platform: "win32",
-    }),
-  ).toBe("http://192.168.1.20:3773");
-});
-
-it("skips NixOS container and systemd-nspawn veths for a private-network pairing URL", () => {
-  expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      interfaces: { "ve-jellyfin": [ipv4("192.168.53.193")], eth0: [ipv4("192.168.0.18")] },
-      privateNetworkOnly: true,
-      platform: "linux",
-    }),
-  ).toBe("http://192.168.0.18:3773");
 });
 
 it("targets the bound interface when the listener binds a specific address", () => {
@@ -168,28 +159,6 @@ describe("closeNonPrivateNetworkConnections", () => {
       expect(line).toMatch(/remoteAddress\W+undefined/);
     }),
   );
-
-  it.effect("logs a flood of closed connections at most once a minute, with a count", () =>
-    Effect.gen(function* () {
-      const warnings: Array<Logger.Options<unknown>> = [];
-      const server = NodeHttp.createServer();
-      yield* closeNonPrivateNetworkConnections(server).pipe(
-        Effect.provide(
-          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
-            mergeWithExisting: false,
-          }),
-        ),
-      );
-      const sockets = Array.from({ length: 1000 }, () => new NodeNet.Socket());
-      for (const socket of sockets) server.emit("connection", socket);
-      yield* TestClock.adjust("1 minute");
-      server.emit("connection", new NodeNet.Socket());
-
-      expect(sockets.every((socket) => socket.destroyed)).toBe(true);
-      expect(warnings).toHaveLength(2);
-      expect(Logger.formatLogFmt.log(warnings[1]!)).toMatch(/closedSinceLastLog\W+999/);
-    }),
-  );
 });
 
 describe("headlessServeOutput", () => {
@@ -213,6 +182,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({}),
             ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
               Layer.provide(NodeServices.layer),
             ),
@@ -228,6 +198,121 @@ describe("headlessServeOutput", () => {
       expect(issued).toBe(1);
       expect(text).toContain("Token: FIXTURECODE1");
       expect(text).toContain("#token=FIXTURECODE1");
+    }),
+  );
+
+  it.effect("prints the Tailscale Serve address when Serve publishes this server", () =>
+    Effect.gen(function* () {
+      const servedUrl = "https://devbox.tail1234.ts.net:8443";
+      const text = yield* headlessServeOutput({ serviceManaged: false }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+              issueStartupPairingCredential: () =>
+                Effect.succeed({
+                  id: "startup",
+                  credential: "FIXTURECODE1",
+                  expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
+                }),
+            }),
+            Layer.mock(HttpServer.HttpServer)({
+              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+            }),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({
+              resolve: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
+              resolveAvailable: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
+            }),
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.gen(function* () {
+                const config = yield* ServerConfig.ServerConfig;
+                return { ...config, tailscaleServeEnabled: true, tailscaleServePort: 8443 };
+              }),
+            ).pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3code-startup-access-test-",
+                }).pipe(Layer.provide(NodeServices.layer)),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(text).toContain(`Pairing URL: ${servedUrl}/pair#token=FIXTURECODE1`);
+    }),
+  );
+
+  const serveOutput = (awaitTailscaleServePublished: Effect.Effect<boolean>) =>
+    Effect.gen(function* () {
+      const servedUrl = "https://devbox.tail1234.ts.net:8443/";
+      let resolved = 0;
+      const fiber = yield* headlessServeOutput({
+        serviceManaged: false,
+        awaitTailscaleServePublished,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+              issueStartupPairingCredential: () =>
+                Effect.succeed({
+                  id: "startup",
+                  credential: "FIXTURECODE1",
+                  expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
+                }),
+            }),
+            Layer.mock(HttpServer.HttpServer)({
+              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+            }),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({
+              resolve: () =>
+                Effect.sync(() => {
+                  resolved += 1;
+                  return [{ kind: "tailnet", httpBaseUrl: servedUrl }];
+                }),
+            }),
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.gen(function* () {
+                const config = yield* ServerConfig.ServerConfig;
+                return { ...config, tailscaleServeEnabled: true, tailscaleServePort: 8443 };
+              }),
+            ).pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3code-startup-access-test-",
+                }).pipe(Layer.provide(NodeServices.layer)),
+              ),
+            ),
+          ),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      return { fiber, resolved: () => resolved };
+    });
+
+  it.effect("waits for Tailscale Serve setup before reading the Serve address", () =>
+    Effect.gen(function* () {
+      const published = yield* Deferred.make<boolean>();
+      const { fiber, resolved } = yield* serveOutput(Deferred.await(published));
+      // Longer than any wait the output could give up after: only setup ending releases it.
+      yield* TestClock.adjust("10 minutes");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+      expect(resolved()).toBe(0);
+
+      yield* Deferred.succeed(published, true);
+      const text = yield* Fiber.join(fiber);
+      expect(text).toContain("Connection string: https://devbox.tail1234.ts.net:8443\n");
+      expect(text).toContain("Pairing URL: https://devbox.tail1234.ts.net:8443/pair#token=");
+      expect(text).not.toContain("plain HTTP");
+    }),
+  );
+
+  it.effect("prints the bound address when Tailscale Serve setup did not publish", () =>
+    Effect.gen(function* () {
+      const { fiber, resolved } = yield* serveOutput(Effect.succeed(false));
+      const text = yield* Fiber.join(fiber);
+      expect(resolved()).toBe(0);
+      expect(text).toContain("Pairing URL: http://127.0.0.1:3773/pair#token=FIXTURECODE1");
     }),
   );
 

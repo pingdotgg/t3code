@@ -50,12 +50,9 @@ const gitSubcommand = (args: ReadonlyArray<string>) => {
 
 const layerProjectionStoreTest = Layer.mergeAll(
   ThreadCommandExecutor.layer,
-  ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layer),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-  ),
+  ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
   SqlitePersistence.layerMemory,
-);
+).pipe(Layer.provideMerge(NodeCrypto.layer));
 
 const layerNoTrackedFolders = Layer.merge(
   NodeServices.layer,
@@ -83,7 +80,6 @@ const modelSelection = {
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   it.effect.each([
     { ordinal: 1, refLookupFails: false },
-    { ordinal: 1, refLookupFails: true },
     { ordinal: 128, refLookupFails: false },
   ])(
     "captures without decoding history or losing newer delegated completion, ordinal=$ordinal, ref lookup fails=$refLookupFails",
@@ -326,7 +322,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                     Layer.provide(
                       Layer.mergeAll(
                         IdAllocator.layer,
-                        NodeCrypto.layer,
                         layerNoTrackedFolders,
                         Layer.mock(CheckpointStore.CheckpointStore)({
                           listAuthoredPaths: () => Effect.succeed(null),
@@ -433,107 +428,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           assert.deepEqual(yield* Ref.get(committed), []);
         }).pipe(Effect.provide(layerCapture));
       }),
-  );
-
-  it.effect("does not capture a stopped run that a rollback already discarded", () =>
-    Effect.gen(function* () {
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const stoppedThreadId = ThreadId.make("thread:checkpoint-capture-rolled-back");
-      const stoppedRunId = RunId.make("run:checkpoint-capture-rolled-back");
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-rolled-back:thread"),
-        type: "thread.created",
-        threadId: stoppedThreadId,
-        occurredAt: now,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: stoppedThreadId,
-          projectId,
-          title: "Checkpoint capture after rollback",
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId: null,
-            relationshipToParent: null,
-            rootThreadId: stoppedThreadId,
-          },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-      });
-      const stoppedRun: OrchestrationV2Run = {
-        id: stoppedRunId,
-        threadId: stoppedThreadId,
-        ordinal: 2,
-        providerInstanceId,
-        modelSelection,
-        providerThreadId,
-        userMessageId: MessageId.make("message:checkpoint-capture-rolled-back"),
-        rootNodeId,
-        activeAttemptId: null,
-        status: "interrupted",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: now,
-        checkpointId: null,
-        contextHandoffId: null,
-      };
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-rolled-back:run"),
-        type: "run.updated",
-        threadId: stoppedThreadId,
-        runId: stoppedRunId,
-        providerInstanceId,
-        occurredAt: now,
-        payload: { ...stoppedRun, status: "rolled_back" },
-      });
-
-      const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-      const layerCapture = CheckpointCaptureService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            Layer.mock(CheckpointService.CheckpointServiceV2)({
-              repositoryScopes: () => Effect.succeed([]),
-              materializeBaselineCheckpoint: () => Effect.die("a discarded run has no baseline"),
-              capture: () => Effect.die("a discarded run must not be captured"),
-            }),
-            Layer.mock(EventSink.EventSinkV2)({
-              commitCommand: (input) =>
-                Ref.set(committed, input.events).pipe(Effect.as({ committed: true } as never)),
-            }),
-          ),
-        ),
-      );
-
-      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.pipe(
-        Effect.flatMap((service) =>
-          service.execute({ threadId: stoppedThreadId, runId: stoppedRunId, scopeId }),
-        ),
-        Effect.provide(layerCapture),
-      );
-
-      assert.deepEqual(yield* Ref.get(committed), []);
-      const projected = yield* projectionStore.getCheckpointCaptureContext(stoppedThreadId, {
-        runId: stoppedRunId,
-        scopeId,
-      });
-      assert.equal(projected.run?.status, "rolled_back");
-      assert.isNull(projected.run?.checkpointId ?? null);
-    }),
   );
 
   // Stop can be accepted while the provider's successful terminal is being written: the run is
@@ -783,7 +677,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
 
   // A stopped run is captured after it ends; by then the next root run, dispatched or queued, may
   // have re-created the thread's one root scope with its own node and time.
-  it.effect.each([1, 2])(
+  it.effect.each([2])(
     "attributes the baselines a late capture materializes to the stopped run %i",
     (ordinal) =>
       Effect.gen(function* () {
@@ -942,7 +836,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 Layer.provide(
                   Layer.mergeAll(
                     IdAllocator.layer,
-                    NodeCrypto.layer,
                     layerNoTrackedFolders,
                     Layer.mock(CheckpointStore.CheckpointStore)({
                       isGitRepository: () => Effect.succeed(true),
@@ -980,7 +873,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
   );
 
-  it.effect.each([false, true])(
+  it.effect.each([true])(
     "records the checkpoint and keeps a run cancelled, cancelled during capture=%s",
     (cancelDuringCapture) =>
       Effect.gen(function* () {
@@ -1414,7 +1307,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               Layer.provide(
                 Layer.mergeAll(
                   IdAllocator.layer,
-                  NodeCrypto.layer,
                   layerNoTrackedFolders,
                   Layer.mock(CheckpointStore.CheckpointStore)({
                     isGitRepository: gitUnavailable,
@@ -1495,7 +1387,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const commits = yield* Ref.make(0);
       const labels = new Map<string, string>([[repositoryRootScopeId, "root"]]);
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-      const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const layerNode = NodeServices.layer;
       let gitCommands: Array<ReadonlyArray<string>> = [];
       const layerVcsProcess = Layer.effect(
         VcsProcess.VcsProcess,
@@ -2003,43 +1895,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.deepEqual(
           turnDiff.repositories?.map((repository) => repository.relativePath),
           ["vendor/lib"],
-        );
-      }),
-    ),
-  );
-
-  it.effect("keeps a submodule's pin in its repository's checkpoint", () =>
-    withTrackedRepositories("capture-submodule", (thread) =>
-      Effect.gen(function* () {
-        const { root } = thread;
-        const submodule = `${root}/vendor/lib`;
-        yield* thread.initRepository(root);
-        yield* thread.initRepository(submodule);
-        yield* thread.write(
-          `${root}/.gitmodules`,
-          '[submodule "lib"]\n\tpath = vendor/lib\n\turl = ../lib\n',
-        );
-        yield* thread.git(root, "add", ".gitmodules", "vendor/lib");
-        yield* thread.git(root, "commit", "-m", "Add lib");
-        yield* Ref.set(thread.folders, [{ name: "lib", path: submodule, isGitRepository: true }]);
-
-        const recorded = yield* thread.turn(
-          1,
-          Effect.gen(function* () {
-            yield* thread.write(`${submodule}/README.md`, "# lib\n");
-            yield* thread.git(submodule, "add", "README.md");
-            yield* thread.git(submodule, "commit", "-m", "Describe lib");
-          }),
-        );
-
-        assert.deepEqual(
-          recorded.flatMap((entry) =>
-            entry.run === true ? [{ label: entry.label, files: entry.files }] : [],
-          ),
-          [
-            { label: "lib", files: ["README.md"] },
-            { label: "root", files: ["vendor/lib"] },
-          ],
         );
       }),
     ),

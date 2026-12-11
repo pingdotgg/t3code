@@ -78,6 +78,7 @@ export const loadMcpConfigCommand = Effect.fn("Cursor.loadMcpConfigCommand")(fun
   return yield* resolve.pipe(
     Effect.scoped,
     Effect.timeout("30 seconds"),
+    // oxlint-disable-next-line t3code/require-error-cause -- raw command/parse failures can contain MCP credentials
     Effect.mapError(() => new McpConfigCommandError({})),
   );
 });

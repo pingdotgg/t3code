@@ -1,8 +1,10 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
@@ -32,11 +34,18 @@ export const threadHandoffDialogThreadAtom = Atom.make<ScopedThreadRef | null>(n
   Atom.withLabel("thread-handoff:dialog-thread"),
 );
 
+registerThreadOverlay((threadKey) => {
+  const current = appAtomRegistry.get(threadHandoffDialogThreadAtom);
+  if (current !== null && scopedThreadKey(current) !== threadKey) {
+    appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
+  }
+});
+
 export function openThreadHandoffDialog(threadRef: ScopedThreadRef): void {
   appAtomRegistry.set(threadHandoffDialogThreadAtom, threadRef);
 }
 
-/** Failed moves whose notice the user closed. The thread keeps the failure until it moves again. */
+/** Failed moves this client closed, hidden until the environment clears them. */
 export const dismissedThreadHandoffsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
   Atom.keepAlive,
   Atom.withLabel("thread-handoff:dismissed"),
