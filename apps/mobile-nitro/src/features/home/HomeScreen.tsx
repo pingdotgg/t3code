@@ -47,7 +47,9 @@ import {
   buildBoringProjectFolderScopes,
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
-  resolveHomeProjectFilterScope,
+  homeProjectFilterKeys,
+  homeProjectFilterSavedKeys,
+  resolveHomeProjectFilterScopes,
   resolveProjectFolderNewThreadProject,
   sortHomeProjectScopes,
   toProjectFolderGroups,
@@ -67,7 +69,7 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import {
   useCallback,
   useLayoutEffect,
@@ -129,6 +131,7 @@ import {
   type FilterGroup,
   filterGroup,
   filterMenu,
+  multiFilterGroup,
   NavigationBar,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -539,12 +542,26 @@ function ChatsContent() {
       ),
     [projectScopes, threads],
   );
-  const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
-    selectedProjectKey: savedFilters.projectKey,
-    projectGroupingMode,
-  });
-  const projectFilter = projectScope?.key ?? "all";
-  const projectRefs = projectScope?.projectRefs ?? null;
+  const projectFilterScopes = useMemo(
+    () =>
+      resolveHomeProjectFilterScopes(projectScopes, projects, {
+        selectedProjectKeys: homeProjectFilterKeys(savedFilters),
+        projectGroupingMode,
+      }),
+    [projectScopes, projects, savedFilters, projectGroupingMode],
+  );
+  const projectFilterKeys = useMemo(
+    () => projectFilterScopes.map((scope) => scope.key),
+    [projectFilterScopes],
+  );
+  const projectFilter = projectFilterKeys.join(",") || "all";
+  const projectRefs = useMemo(
+    () =>
+      projectFilterScopes.length === 0
+        ? null
+        : projectFilterScopes.flatMap((scope) => scope.projectRefs),
+    [projectFilterScopes],
+  );
   const saveFilters = useCallback(
     (patch: Partial<typeof savedFilters>) =>
       void savePreferences({
@@ -599,18 +616,23 @@ function ChatsContent() {
         environmentFilter,
         (value) => saveFilters({ environmentId: value === "all" ? null : value }),
       ),
-      filterGroup(
+      multiFilterGroup(
         m(msg({ context: "filter menu heading" })`Project`),
-        [
-          { value: "all", label: m(msg("All projects")) },
-          ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
-        ],
-        projectFilter,
-        (value) => saveFilters({ projectKey: value === "all" ? null : value }),
+        m(msg("All projects")),
+        projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
+        projectFilterKeys,
+        (keys) => saveFilters(homeProjectFilterSavedKeys(keys)),
+        (count) =>
+          m(
+            msg`${plural({ count }, { one: part`${{ count }} project`, other: part`${{ count }} projects` })}`,
+          ),
       ),
     ];
-    return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
-  }, [environmentFilter, filterEnvironments, m, projectFilter, projectOptions, saveFilters]);
+    return {
+      chipGroups,
+      chipsKey: JSON.stringify(chipGroups.map((group) => [group.label, group.items])),
+    };
+  }, [environmentFilter, filterEnvironments, m, projectFilterKeys, projectOptions, saveFilters]);
   const listChips = useMemo(
     (): ReadonlyArray<FilterGroup | ChipButton> =>
       recalledQuery === null
@@ -689,12 +711,12 @@ function ChatsContent() {
     const scopes = buildBoringProjectFolderScopes({
       projectScopes,
       threads,
-      filterScope: projectScope,
+      filterScopes: projectFilterScopes,
     });
     return {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
       projectFolders: {
-        groups: toProjectFolderGroups(scopes, projectScope !== null),
+        groups: toProjectFolderGroups(scopes, projectFilterScopes.length > 0),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
       } satisfies ThreadListV2ProjectFolders,
@@ -703,7 +725,7 @@ function ChatsContent() {
     boringSidebarEnabled,
     projectScopes,
     threads,
-    projectScope,
+    projectFilterScopes,
     preferences.threadListCollapsedProjectFolders,
     showAllFolderKeys,
   ]);
@@ -1119,9 +1141,12 @@ function ChatsContent() {
               title: m(msg("No results")),
               detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
             }
-          : projectScope !== null
+          : projectFilterScopes.length > 0
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                title:
+                  projectFilterScopes.length === 1
+                    ? m(msg`No threads in ${{ name: projectFilterScopes[0]!.title }}`)
+                    : m(msg("No threads in these projects")),
                 detail: m(msg("Choose another project or create a new task.")),
               }
             : environmentFilter !== "all"
@@ -1167,7 +1192,7 @@ function ChatsContent() {
     layout.settledCount > 0 ||
     (boringSidebarEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
-        projectScope !== null ||
+        projectFilterScopes.length > 0 ||
         (layout.projectFolders?.length ?? 0) > 0));
   const preferredFolderProjectRef = useMemo(() => {
     if (selectedThreadKey === null) return null;

@@ -95,8 +95,9 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "./workspace/WorkspaceTabsContext";
+import { homeProjectFilterKeys } from "@t3tools/client-runtime/state/home-project-scopes";
 import { HomeListOptionsProvider } from "../home/home-list-options";
-import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
+import { buildHomeProjectScopes, resolveHomeProjectFilterScopes } from "../home/homeThreadList";
 import {
   newTaskDestination,
   newTaskFilteredProject,
@@ -648,11 +649,13 @@ function AdaptiveWorkspaceLayoutContent(
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
     const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
-    const filteredScope = resolveHomeProjectFilterScope(
+    const filteredScopes = resolveHomeProjectFilterScopes(
       buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
       projects,
-      { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
+      { selectedProjectKeys: homeProjectFilterKeys(listFilters), projectGroupingMode },
     );
+    // Several filtered projects name no single destination for the new task.
+    const filteredScope = filteredScopes.length === 1 ? filteredScopes[0]! : null;
     const connectedEnvironmentIds = new Set(
       environments
         .filter((environment) => environment.connectionState === "connected")

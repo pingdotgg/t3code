@@ -13912,5 +13912,9 @@
   "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
   "c582e63ceef6b938": "Gate script (optional)",
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "2efc3a752cd1f1d3": [
+    ["count", "plural", { "one": [["count"], " project"], "other": [["count"], " projects"] }]
+  ],
+  "dabc7968cb221da9": "No threads in these projects"
 }
