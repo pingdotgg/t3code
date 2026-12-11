@@ -332,7 +332,7 @@ export function ArchivedThreadsPanel() {
           <PageEmptyState
             icon={<ArchiveIcon />}
             title={gt`No archived threads`}
-            description={gt`Threads you archive stay searchable here and can be restored at any time.`}
+            description={gt`Threads you archive stay here and can be restored at any time.`}
           >
             <PageEmptyTiles>
               <PageEmptyTile
