@@ -290,6 +290,7 @@ const harness = (input: {
     const dispatched: Array<Record<string, unknown> & { readonly type: string }> = [];
     const parentNotices: Array<Record<string, unknown>> = [];
     const recovered: Array<string> = [];
+    let readingRequests = 0;
     const state = {
       thread: input.thread,
       runs: (input.queued ?? []).map((run, index) => ({
@@ -307,6 +308,9 @@ const harness = (input: {
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
       Layer.succeed(UsageLimitSources.UsageLimitSources, {
         current: Effect.succeed(input.sources ?? []),
+        refresh: Effect.sync(() => {
+          readingRequests += 1;
+        }),
       } as unknown as UsageLimitSources.UsageLimitSources["Service"]),
       Layer.succeed(ProjectionStore.ProjectionStoreV2, {
         getShellSnapshot: () => Effect.sync(() => ({ threads: [state.thread] })),
@@ -375,7 +379,15 @@ const harness = (input: {
       Effect.provide(layer),
       Effect.provideService(PlacementBookRef, book),
     );
-    return { book, worker, dispatched, parentNotices, recovered, state };
+    return {
+      book,
+      worker,
+      dispatched,
+      parentNotices,
+      recovered,
+      state,
+      readingRequests: () => readingRequests,
+    };
   });
 
 describe("local placement decisions", () => {
@@ -775,6 +787,44 @@ describe("local placement worker", () => {
         modelSelection: one,
         expectedLatestRunId: "run-active",
       });
+    }),
+  );
+
+  it.effect("asks for a usage reading while it holds a refusal a reading could end", () =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:10:00.000Z");
+      const { worker, readingRequests } = yield* harness({
+        thread: profileThread({
+          status: "failed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+          lastErrorClass: "usage_limit",
+          latestRunCompletedAt: DateTime.makeUnsafe(now - 60_000),
+          usageLimitResetAt: "2026-12-21T00:00:00.000Z",
+        }),
+        settings: codingSettings(),
+        nowMs: () => now,
+        sources: [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            checkedAt: "2026-11-21T18:00:00.000Z",
+            accounts: [],
+          },
+        ],
+      });
+      yield* worker.sweep();
+      yield* Effect.yieldNow;
+      expect(readingRequests()).toBe(1);
+      now += 60_000;
+      yield* worker.sweep();
+      yield* Effect.yieldNow;
+      expect(readingRequests()).toBe(1);
+      now += 5 * 60_000;
+      yield* worker.sweep();
+      yield* Effect.yieldNow;
+      expect(readingRequests()).toBe(2);
     }),
   );
 

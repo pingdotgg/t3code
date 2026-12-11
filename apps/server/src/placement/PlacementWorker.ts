@@ -22,9 +22,11 @@ import {
   placementWindows,
   sameEntry,
 } from "@t3tools/shared/placement";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { isUsageSpent } from "@t3tools/shared/usageLimits";
 import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -51,6 +53,7 @@ import {
 } from "./delegateRestart.ts";
 import {
   decideProfile,
+  holdsReleasableLimit,
   type PlacementBook,
   PlacementBookRef,
   placementCooldownKey,
@@ -164,6 +167,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const restartHistory = new Map<ThreadId, RestartRecord[]>();
   let lastSweepMs = 0;
   let lastProfileFingerprint = "";
+  let lastReadingRequestMs = -Infinity;
+  const scope = yield* Effect.scope;
 
   const recordMoveNotice = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
@@ -720,6 +725,23 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       spent.set(cooldownKey, Math.max(spent.get(cooldownKey) ?? 0, ...resets));
     }
     book.spentUntilByAccount = spent;
+
+    // Usage readings refresh on their own only while a client shows provider status, and a
+    // refusal held here ends early only on a later reading.
+    const readEvery = Duration.toMillis(
+      resolveServerBackgroundActivitySettings(settings).providerHealthRefreshInterval,
+    );
+    const readAt = Math.min(...book.sources.map((source) => Date.parse(source.checkedAt)));
+    if (
+      readEvery > 0 &&
+      book.sources.length > 0 &&
+      !(nowMs - readAt < readEvery) &&
+      nowMs - lastReadingRequestMs >= readEvery &&
+      holdsReleasableLimit(book, entries.values(), nowMs)
+    ) {
+      lastReadingRequestMs = nowMs;
+      yield* Effect.forkIn(usageSources.refresh, scope);
+    }
 
     for (const [threadId, records] of restartHistory) {
       const kept = records.filter((record) => nowMs - record.at <= RESTART_MAX_AGE_MS);
