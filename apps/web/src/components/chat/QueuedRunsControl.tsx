@@ -628,38 +628,39 @@ function QueuedMessage(props: {
         ) : null}
         {thumbnail ? (
           // The first image and a count keep the row on one line; the preview pages through all of them.
+          // The span keeps the names' tooltip when no image has loaded and the button is disabled.
           <SharedTooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`Preview ${{ name: thumbnail.name }}`}
-                disabled={!thumbnail.previewUrl}
-                className="flex shrink-0 items-center gap-1 enabled:cursor-zoom-in"
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
-                  if (preview) props.onImageExpand(preview);
-                }}
-              />
-            }
+            render={<span className="flex shrink-0" />}
             label={
               <span className="whitespace-pre-wrap">
                 {props.thumbnails.map((image) => image.name).join("\n")}
               </span>
             }
           >
-            <span className="size-5 shrink-0 overflow-hidden rounded-sm border border-border/70 bg-background">
-              {thumbnail.previewUrl ? (
-                <img
-                  src={thumbnail.previewUrl}
-                  alt={thumbnail.name}
-                  className="size-full object-cover"
-                />
-              ) : (
-                <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
-              )}
-            </span>
-            {props.thumbnails.length > 1 ? <span>+{props.thumbnails.length - 1}</span> : null}
+            <button
+              type="button"
+              aria-label={gt`Preview ${{ name: thumbnail.name }}`}
+              disabled={!thumbnail.previewUrl}
+              className="flex shrink-0 items-center gap-1 enabled:cursor-zoom-in"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
+                if (preview) props.onImageExpand(preview);
+              }}
+            >
+              <span className="size-5 shrink-0 overflow-hidden rounded-sm border border-border/70 bg-background">
+                {thumbnail.previewUrl ? (
+                  <img
+                    src={thumbnail.previewUrl}
+                    alt={thumbnail.name}
+                    className="size-full object-cover"
+                  />
+                ) : (
+                  <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
+                )}
+              </span>
+              {props.thumbnails.length > 1 ? <span>+{props.thumbnails.length - 1}</span> : null}
+            </button>
           </SharedTooltipTrigger>
         ) : null}
         {props.previewText ? (
