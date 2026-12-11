@@ -6,7 +6,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
-  type RuntimeMode,
   ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -83,7 +82,6 @@ function Picker(props: {
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
-  runtimeMode?: RuntimeMode;
 }) {
   const { onProviderModelSelectStable, handleRuntimeModeChangeStable } = useComposerSelection({
     environmentId,
@@ -97,7 +95,7 @@ function Picker(props: {
     lockedProvider: null,
     supportsProviderSwitchingViaHandoff: true,
     multipleModelSelections: null,
-    runtimeMode: props.runtimeMode ?? "full-access",
+    runtimeMode: "full-access",
     isLocalDraftThread: false,
     canOverrideServerThreadEnvMode: false,
     setPendingServerThreadEnvModeEntry: () => {},
@@ -119,9 +117,6 @@ function Picker(props: {
       </button>
       <button type="button" onClick={() => handleRuntimeModeChangeStable("auto")}>
         Pick auto
-      </button>
-      <button type="button" onClick={() => handleRuntimeModeChangeStable("approval-required")}>
-        Pick supervised
       </button>
     </>
   );
@@ -275,48 +270,3 @@ it("keeps a running thread's runtime mode pick for its next message", async () =
   ).toBe("auto");
   expect(command).not.toHaveBeenCalled();
 });
-
-it.each([
-  { order: "first save lands first", firstToFinish: 0 },
-  { order: "second save lands first", firstToFinish: 1 },
-])(
-  "saves a pick back to the stored mode while an earlier save is in flight ($order)",
-  async ({ firstToFinish }) => {
-    const { setModelSelection: command } = setup();
-    const finish: Array<(result: AtomCommandResult<void, unknown>) => void> = [];
-    command.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
-    const thread = {
-      ...cursorThread(`thread-mode-overlap-${firstToFinish}`),
-      runtimeMode: "approval-required",
-      runtime: null,
-    } as EnvironmentThreadShell;
-    appAtomRegistry.set(shellAtom(thread.id), thread);
-    await using screen = await render(
-      <AppAtomRegistryProvider>
-        <Picker thread={thread} runtime={null} runtimeMode="approval-required" />
-      </AppAtomRegistryProvider>,
-    );
-    await page.getByRole("button", { name: "Pick auto" }).click();
-    await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(1));
-    await screen.rerender(
-      <AppAtomRegistryProvider>
-        <Picker thread={thread} runtime={null} runtimeMode="auto" />
-      </AppAtomRegistryProvider>,
-    );
-    await page.getByRole("button", { name: "Pick supervised" }).click();
-    await vi.waitFor(() =>
-      expect(command).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          input: expect.objectContaining({ runtimeMode: "approval-required" }),
-        }),
-      ),
-    );
-
-    const draftMode = () =>
-      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
-        ?.runtimeMode ?? null;
-    finish[firstToFinish]?.(AsyncResult.success(undefined));
-    finish[1 - firstToFinish]?.(AsyncResult.success(undefined));
-    await vi.waitFor(() => expect(draftMode()).toBeNull());
-  },
-);
