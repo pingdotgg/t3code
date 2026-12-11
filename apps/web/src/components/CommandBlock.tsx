@@ -34,7 +34,7 @@ export function CommandBlock({
     >
       <span className="min-w-0 truncate">
         <span className="mr-2 text-muted-foreground">$</span>
-        <span>{command}</span>
+        {command}
       </span>
       <Button
         size="icon-xs"

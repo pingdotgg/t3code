@@ -30,7 +30,7 @@ Turn on **Prefer your own browser** to have agents use a connected browser whene
 
 ## Approve sites
 
-The first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer in the thread's Browser panel, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
+The first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
 
 An agent can never open T3 Code itself in your browser. A browser on a different machine than the environment also does not open pages on its own local network, such as `localhost`, for an agent, and pages in an agent tab cannot reach that network either.
 
@@ -43,5 +43,5 @@ Safari cannot enforce that second part, so it works only with T3 Code running on
 
 ## Disconnect
 
-- **A thread**: if the browser a thread uses goes offline, choose **Unbind** in the Browser panel to return the thread to the built-in browser.
+- **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it when the thread's browser goes offline.
 - **A browser**: choose **Revoke** next to it in **Settings → Browser**, or remove the environment in the extension's popup. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**.

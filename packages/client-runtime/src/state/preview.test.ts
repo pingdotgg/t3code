@@ -72,13 +72,17 @@ describe("externalBrowserThreadState", () => {
     expect(bound.tabs.map((tab) => tab.tabId)).toEqual(["ext:work:1"]);
     expect(bound.pendingApprovals.map((approval) => approval.approvalId)).toEqual([
       "approval-work-a",
+      "approval-home-a",
     ]);
 
-    expect(externalBrowserThreadState(live, otherThreadId)).toMatchObject({
-      clientId: null,
-      host: null,
-      offline: false,
-    });
+    // A thread asks to open its first site before it is bound, so it sees the requests of
+    // every connected browser, each with the browser that answers it.
+    const unbound = externalBrowserThreadState(live, otherThreadId);
+    expect(unbound).toMatchObject({ clientId: null, host: null, offline: false, tabs: [] });
+    expect(unbound.pendingApprovals).toMatchObject([
+      { approvalId: "approval-work-b", clientId: "work", browserLabel: "Browser work" },
+      { approvalId: "approval-home-b", clientId: "home", browserLabel: "Browser home" },
+    ]);
 
     const offline = externalBrowserThreadState(
       { hosts: [host("home")], threadBindings: [{ threadId, clientId: "work" }] },
@@ -86,7 +90,9 @@ describe("externalBrowserThreadState", () => {
     );
     expect(offline).toMatchObject({ clientId: "work", host: null, offline: true });
     expect(offline.tabs).toEqual([]);
-    expect(offline.pendingApprovals).toEqual([]);
+    expect(offline.pendingApprovals.map((approval) => approval.approvalId)).toEqual([
+      "approval-home-a",
+    ]);
 
     expect(externalBrowserThreadState(null, threadId)).toMatchObject({
       clientId: null,

@@ -1,0 +1,118 @@
+import {
+  externalBrowserThreadState,
+  type ExternalBrowserThreadState,
+} from "@t3tools/client-runtime/state/preview";
+import {
+  AuthPreviewOperateScope,
+  type ExternalBrowserOriginDecision,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { useState } from "react";
+
+import { previewEnvironment, useExternalBrowserSnapshot } from "~/state/preview";
+import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
+
+import { Button } from "../ui/button";
+
+export type ExternalBrowserApproval = ExternalBrowserThreadState["pendingApprovals"][number];
+
+/** The sites an agent is waiting to open in the user's own browser, each with its answer. */
+export function ExternalBrowserApprovalList({
+  approvals,
+  canAnswer,
+  onAnswer,
+}: {
+  readonly approvals: ReadonlyArray<ExternalBrowserApproval>;
+  readonly canAnswer: boolean;
+  readonly onAnswer: (
+    approval: ExternalBrowserApproval,
+    decision: ExternalBrowserOriginDecision,
+  ) => Promise<unknown>;
+}) {
+  const gt = useGT();
+  const [answering, setAnswering] = useState<string | null>(null);
+  const answer = async (
+    approval: ExternalBrowserApproval,
+    decision: ExternalBrowserOriginDecision,
+  ) => {
+    setAnswering(approval.approvalId);
+    await onAnswer(approval, decision);
+    setAnswering(null);
+  };
+  return approvals.map((approval) => (
+    <div
+      key={approval.approvalId}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/8 px-2.5 py-1.5 text-xs"
+    >
+      <span className="min-w-0 break-words text-foreground">
+        <T>
+          The agent wants to open{" "}
+          <code className="font-mono">
+            <Var>{approval.origin}</Var>
+          </code>{" "}
+          in your browser.
+        </T>
+      </span>
+      {canAnswer ? (
+        <span className="flex shrink-0 items-center gap-1.5">
+          <Button
+            size="xs"
+            disabled={answering === approval.approvalId}
+            onClick={() => void answer(approval, "allow-thread")}
+          >
+            {gt({ context: "verb, lets the agent open a site" })`Allow`}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={answering === approval.approvalId}
+            onClick={() => void answer(approval, "deny")}
+          >
+            {gt({ context: "verb, refuses to let the agent open a site" })`Deny`}
+          </Button>
+        </span>
+      ) : null}
+    </div>
+  ));
+}
+
+/** A thread's share of the user's own browsers, and the commands that answer and leave them. */
+export function useExternalBrowserThread({ environmentId, threadId }: ScopedThreadRef) {
+  const state = externalBrowserThreadState(useExternalBrowserSnapshot(environmentId), threadId);
+  const canOperate = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const bindThread = useAtomCommand(previewEnvironment.externalBrowserBindThread);
+  const resolveOriginApproval = useAtomCommand(
+    previewEnvironment.externalBrowserResolveOriginApproval,
+  );
+  return {
+    state,
+    canOperate,
+    returnToBuiltInPreview: () =>
+      bindThread({ environmentId, input: { threadId, clientId: null } }),
+    answer: (approval: ExternalBrowserApproval, decision: ExternalBrowserOriginDecision) =>
+      resolveOriginApproval({
+        environmentId,
+        input: { clientId: approval.clientId, approvalId: approval.approvalId, decision },
+      }),
+  };
+}
+
+/**
+ * Above the composer while an agent waits to open a site in the user's own browser. The agent's
+ * request times out unanswered, so it shows without the Browser panel open.
+ */
+export function ExternalBrowserApprovals({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const { state, canOperate, answer } = useExternalBrowserThread(threadRef);
+  if (state.pendingApprovals.length === 0) return null;
+  return (
+    <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
+      <ExternalBrowserApprovalList
+        approvals={state.pendingApprovals}
+        canAnswer={canOperate}
+        onAnswer={answer}
+      />
+    </div>
+  );
+}

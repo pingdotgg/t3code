@@ -108,18 +108,43 @@ function InstallSteps({
  * unpacked there; any other browser gets a command to run on its own machine. Renders the menu
  * and then its outcome as siblings, so the parent lays them out.
  */
-export function ExternalBrowserInstallMenu({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
-  const gt = useGT();
+function ExternalBrowserInstallMenu({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const local = useIsClientHostEnvironment(environmentId);
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const canInstall = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const install = useAtomCommand(previewEnvironment.externalBrowserInstall, {
     reportFailure: false,
   });
+  return (
+    <ExternalBrowserInstallMenuView
+      local={local}
+      httpBaseUrl={httpBaseUrl}
+      canInstall={canInstall}
+      onInstall={async (target) => {
+        const result = await install({ environmentId, input: { target } });
+        if (result._tag === "Success") {
+          return { status: "installed", directory: result.value.directory };
+        }
+        const error = squashAtomCommandFailure(result);
+        return { status: "failed", message: error instanceof Error ? error.message : null };
+      }}
+    />
+  );
+}
+
+export function ExternalBrowserInstallMenuView({
+  local,
+  httpBaseUrl,
+  canInstall,
+  onInstall,
+}: {
+  /** Whether the browser runs on the environment's machine, where the extension can be unpacked. */
+  readonly local: boolean;
+  readonly httpBaseUrl: string | null;
+  readonly canInstall: boolean;
+  readonly onInstall: (target: ExternalBrowserTarget) => Promise<InstallOutcome>;
+}) {
+  const gt = useGT();
   const [chosen, setChosen] = useState<
     (InstallOutcome & { readonly target: ExternalBrowserTarget }) | null
   >(null);
@@ -130,13 +155,7 @@ export function ExternalBrowserInstallMenu({
       return;
     }
     setChosen({ target, status: "installing" });
-    const result = await install({ environmentId, input: { target } });
-    if (result._tag === "Success") {
-      setChosen({ target, status: "installed", directory: result.value.directory });
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    setChosen({ target, status: "failed", message: error instanceof Error ? error.message : null });
+    setChosen({ target, ...(await onInstall(target)) });
   };
 
   return (
