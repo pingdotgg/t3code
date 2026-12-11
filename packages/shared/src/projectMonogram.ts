@@ -53,7 +53,9 @@ export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segm
       text
         .replace(taiThamStack, "$1")
         .replace(CONJUNCT_CLUSTER, "$1")
-        .replace(EXCLUDED_SPACING_MARKS, ""),
+        .replace(EXCLUDED_SPACING_MARKS, "")
+        // NFKC spells Thai ำ and Lao ຳ as nikhahit plus aa, still one vowel of the letter.
+        .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, ""),
     ),
   ).length;
 }
