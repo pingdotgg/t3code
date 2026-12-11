@@ -63,3 +63,17 @@ it("Inspect reads the state color a control paints and skips a ring without widt
   expect(role("on")).toBe("messageAction");
   expect(role("ringless")).toBe("border");
 });
+
+it("Inspect reads switches and toggles by their state colors (#53375)", () => {
+  const root = mount(
+    '<button id="switch" data-checked="" class="data-checked:bg-primary data-unchecked:bg-input"></button>' +
+      '<button id="toggle" class="bg-card not-data-pressed:bg-muted"></button>',
+  );
+  const role = (id: string) => {
+    const element = root.querySelector(`#${id}`);
+    if (element === null) throw new Error(`missing #${id}`);
+    return inspectThemeRoleFromUtilitiesAtElement(element)?.role;
+  };
+  expect(role("switch")).toBe("messageAction");
+  expect(role("toggle")).toBe("muted");
+});
