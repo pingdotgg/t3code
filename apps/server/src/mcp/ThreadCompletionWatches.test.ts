@@ -349,10 +349,10 @@ const finishRun = (
     });
   });
 
-/** The caller's completion notices, in order, once there are `count` of them. */
-const noticesWhen = (env: Here, count: number) =>
+/** The caller's completion notices after `afterSequence`, in order, once there are `count`. */
+const noticesWhen = (env: Here, count: number, afterSequence = 0) =>
   env.orchestrator
-    .streamStoredEventsFrom({ threadId: callerId, afterSequence: 0, eventType: "message.updated" })
+    .streamStoredEventsFrom({ threadId: callerId, afterSequence, eventType: "message.updated" })
     .pipe(
       Stream.map((stored) => stored.event),
       Stream.filter(
@@ -418,10 +418,13 @@ it.live("watched threads that settle during the caller's turn share one message 
       expect(apiRun.next).toMatch(/Do not wait on it or poll it/);
       expect((yield* watchRows(database)).map((row) => row.threadId)).toEqual([api, web]);
 
-      yield* finishRun(env, api, apiRun.runId, "API tests pass.");
+      const hook = "https://hooks.test.invalid/api/hooks/sample/";
+      yield* finishRun(env, api, apiRun.runId, `API tests pass. Hook: ${hook}Fake_Token_only-01`);
       yield* finishRun(env, web, webRun.runId, "Web build failed.", "failed");
       yield* endCallerTurn(env);
       const [notice] = yield* noticesWhen(env, 1);
+      expect(notice?.text).toContain(`${hook}[withheld]`);
+      expect(notice?.text).not.toContain("Fake_Token");
       expect(notice?.notification).toMatchObject({
         source: { kind: "system", completionWatch: true },
         outcome: "updated",
@@ -480,7 +483,7 @@ it.live("a watch survives a restart and still reports what settled while the ser
   Effect.gen(function* () {
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
     const target = ThreadId.make("thread:migration");
-    yield* Effect.scoped(
+    const beforeRestart = yield* Effect.scoped(
       Effect.gen(function* () {
         const env = yield* makeHere(database);
         yield* seedCaller(env);
@@ -488,13 +491,14 @@ it.live("a watch survives a restart and still reports what settled while the ser
         const { runId } = yield* sendWatched(env, target, "Run the migration.");
         // Settled, but the caller is still busy, so no notice goes before the server stops.
         yield* finishRun(env, target, runId, "Migration applied.");
+        return yield* env.threads.getThreadEventSequence(callerId);
       }),
     );
     yield* Effect.scoped(
       Effect.gen(function* () {
         const env = yield* makeHere(database);
         yield* endCallerTurn(env);
-        const [notice] = yield* noticesWhen(env, 1);
+        const [notice] = yield* noticesWhen(env, 1, beforeRestart);
         expect(notice?.notification).toMatchObject({ outcome: "completed" });
         expect(notice?.text).toContain("Migration applied.");
       }),

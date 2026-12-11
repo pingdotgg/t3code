@@ -15,7 +15,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  isPullRequestWatchTask,
+  pullRequestWatchTaskId,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -44,6 +47,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { readLinkedReply } from "../peer/RemoteDelegation.ts";
+import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import { forkParked } from "../serverActivation.ts";
 import { visibleThreadPullRequests } from "../sourceControl/threadPullRequests.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -146,20 +150,20 @@ export class ThreadCompletionWatches extends Context.Service<
   {
     /**
      * Watches `target` for the calling thread, unless `taskId` or the linked run is the caller's
-     * own task, whose completion already wakes it. Watching a run again changes nothing, but a
-     * late wait (`again`) revives one cancelled or dropped unsent. Whether a wake is still owed: false once its notice
-     * was sent, cancelled or dropped, or the task's result was delivered.
+     * own task, whose completion already wakes it ("own"). Watching a run again changes nothing,
+     * but a late wait (`again`) revives one cancelled or dropped unsent. False once its notice was
+     * sent, cancelled or dropped, or the task's result was delivered.
      */
     readonly watch: (
       scope: McpInvocationContext.McpInvocationScope,
       target: WatchTarget,
       options?: { readonly taskId?: NodeId | undefined; readonly again?: boolean },
-    ) => Effect.Effect<boolean, OrchestratorMcpFailure>;
+    ) => Effect.Effect<boolean | "own", OrchestratorMcpFailure>;
     /** For a late `t3_thread_wait`: the settled work now, or a watch until it settles, as `watch`. */
     readonly watchUnlessSettled: (
       scope: McpInvocationContext.McpInvocationScope,
       target: WatchTarget,
-    ) => Effect.Effect<Settled | boolean, OrchestratorMcpFailure>;
+    ) => Effect.Effect<Settled | boolean | "own", OrchestratorMcpFailure>;
     /**
      * Ends the calling thread's watches on a thread, or on one run of it, unless their notice is
      * being sent or was sent. The thread keeps running.
@@ -280,14 +284,21 @@ const cancelWait = Effect.fnUntraced(function* (input: OrchestratorMcpThreadWait
     threadId: input.threadId,
     runId: input.runId,
   });
+  const mixed = [
+    cancelled > 0 ? `${cancelled} stopped` : [],
+    sending > 0 ? `${sending} being sent, which may still arrive` : [],
+    sent > 0 ? `${sent} already sent` : [],
+  ].flat();
   const outcome =
-    sending > 0
-      ? "Too late: its completion message is being sent and may still arrive."
-      : cancelled > 0
-        ? "Stopped watching it: no completion message will come."
-        : sent > 0
-          ? "Too late: its completion message was already sent."
-          : "No completion watch was waiting on it.";
+    mixed.length > 1
+      ? `Of its completion messages: ${mixed.join(", ")}.`
+      : sending > 0
+        ? "Too late: its completion message is being sent and may still arrive."
+        : cancelled > 0
+          ? "Stopped watching it: no completion message will come."
+          : sent > 0
+            ? "Too late: its completion message was already sent."
+            : "No completion watch was waiting on it.";
   return {
     threadId: input.threadId,
     runId: input.runId ?? null,
@@ -332,16 +343,21 @@ export const finishWait = Effect.fnUntraced(function* (
       "Nothing to watch: the thread has no run. Send it a message with notifyOnCompletion instead.",
     );
   }
+  // Keyed by the run asked about, so a cancel naming it still matches after a restart moved on.
   const watched = {
     environmentId: environmentId ?? scope.environmentId,
     threadId: input.threadId,
-    runId: now.runId,
+    runId: input.runId ?? now.runId,
   };
   // Unsettled even by its run and delegates: no need to look again before watching.
   const settled = now.timedOut
     ? yield* watches.watch(scope, watched, { again: true })
     : yield* watches.watchUnlessSettled(scope, watched);
-  if (settled === true) return { ...now, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+  // As a local owned task's wait: none while it waits on an answer.
+  if (settled === "own" && now.status === "waiting") return now;
+  if (settled === true || settled === "own") {
+    return { ...now, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+  }
   // Its one notice was already sent or dropped.
   if (settled === false) return now;
   return {
@@ -356,9 +372,29 @@ export const finishWait = Effect.fnUntraced(function* (
 const isTerminal = (status: string): status is Terminal =>
   ThreadManagement.isTerminalRunStatus(status as OrchestrationV2Run["status"]);
 
+/**
+ * Whether awaited pull request checks hold the result. A watch that started after the result
+ * run completed, on the watched thread's own clock, is a later run's and holds only that run.
+ * A watch with no known start still holds.
+ */
 const heldByPullRequestChecks = (
   tasks: ReadonlyArray<Pick<OrchestratorMcpThreadBackgroundTask, "taskId" | "awaited">> | undefined,
-) => (tasks ?? []).some((task) => isPullRequestWatchTask(task) && task.awaited === true);
+  pullRequests: ReadonlyArray<
+    Parameters<typeof pullRequestWatchTaskId>[0] & { readonly startedAt: string | null | undefined }
+  >,
+  completedAt: number | undefined,
+) => {
+  const later = new Set(
+    pullRequests.flatMap((pr) =>
+      completedAt !== undefined && pr.startedAt != null && Date.parse(pr.startedAt) > completedAt
+        ? [pullRequestWatchTaskId(pr)]
+        : [],
+    ),
+  );
+  return (tasks ?? []).some(
+    (task) => isPullRequestWatchTask(task) && task.awaited === true && !later.has(task.taskId),
+  );
+};
 
 /** Refusals following again cannot change, as RemoteDelegation reads them. */
 const isFinal = (error: OrchestratorMcpFailure) =>
@@ -366,10 +402,14 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
-const bounded = (text: string) =>
-  text.length <= ANSWER_CHARS
-    ? text
-    : `${text.slice(0, ANSWER_CHARS)}…\n(Cut off. Read the rest with t3_thread_read.)`;
+/** Withholds webhook tokens first, as t3_thread_read does, then cuts between characters. */
+const bounded = (answer: string) => {
+  const text = withoutWebhookUrlToken(answer);
+  if (text.length <= ANSWER_CHARS) return text;
+  const last = text.charCodeAt(ANSWER_CHARS - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? ANSWER_CHARS - 1 : ANSWER_CHARS;
+  return `${text.slice(0, end)}…\n(Cut off. Read the rest with t3_thread_read.)`;
+};
 
 const OUTCOME_TEXT: Record<Terminal, string> = {
   completed: "completed",
@@ -382,7 +422,7 @@ const OUTCOME_TEXT: Record<Terminal, string> = {
 const noticeOf = (look: Extract<Look, { readonly state: "settled" | "gone" }>): Notice => {
   if (look.state === "gone") {
     return {
-      section: `${look.link}: ${look.reason}`,
+      section: `${look.link}: ${withoutWebhookUrlToken(look.reason)}`,
       outcome: "unknown",
       summary: "Stopped watching a thread",
     };
@@ -623,7 +663,11 @@ const make = Effect.gen(function* () {
     issuedAt: 0,
   });
 
-  const lookHere = Effect.fnUntraced(function* (row: WatchRow, timeoutMs: number) {
+  const lookHere = Effect.fnUntraced(function* (
+    row: WatchRow,
+    timeoutMs: number,
+    withAnswer: boolean,
+  ) {
     const link = (title?: string) =>
       formatThreadLink({ environmentId: hereId, threadId: row.threadId }, title);
     // Taken first, so news landing during this look still wakes a held watch.
@@ -663,7 +707,13 @@ const make = Effect.gen(function* () {
     }
     if (waited.value === undefined) return { state: "running" } as const;
     const after = (yield* threads.getThreadShell(row.threadId)) ?? shell;
-    if (heldByPullRequestChecks(after.pendingBackgroundTasks)) {
+    const settledAt = waited.value.resultRun.completedAt;
+    const held = heldByPullRequestChecks(
+      after.pendingBackgroundTasks,
+      (after.pullRequests ?? []).map((pr) => ({ ...pr, startedAt: pr.watch?.startedAt })),
+      settledAt === null ? undefined : DateTime.toEpochMillis(settledAt),
+    );
+    if (held) {
       // Checks end with an event on the thread: the watch's update, with any wake it queues.
       const again = threads
         .streamStoredEventsFrom({ threadId: row.threadId, afterSequence: sequence })
@@ -677,26 +727,36 @@ const make = Effect.gen(function* () {
     if (Option.isNone(confirmed) || confirmed.value?.resultRun.id !== resultRun.id) {
       return { state: "running" } as const;
     }
-    const records = yield* threads.getThreadRecords(
-      row.threadId,
-      ["messages", "turnItems", "providerTurns"],
-      {
-        messageRoles: ["assistant"],
-        messageRunIds: [resultRun.id],
-        turnItemRunIds: [resultRun.id],
-        turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-      },
-    );
     const runStatus = runOutcome(run);
     const resultStatus = runOutcome(resultRun);
     if (!isTerminal(runStatus) || !isTerminal(resultStatus)) return { state: "running" } as const;
+    const recordsOf = (runIds: ReadonlyArray<RunId>, roles?: ReadonlyArray<"assistant">) =>
+      threads.getThreadRecords(row.threadId, ["messages", "turnItems", "providerTurns"], {
+        ...(roles === undefined ? {} : { messageRoles: roles }),
+        messageRunIds: runIds,
+        turnItemRunIds: runIds,
+        turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+      });
+    let result = withAnswer
+      ? subagentResultForRun(yield* recordsOf([resultRun.id], ["assistant"]), resultRun)
+      : undefined;
+    // A silent later run of the watched work, such as a checks wake, reports what the work
+    // said before it: only runs from the watched run through it, never earlier ones.
+    if (result?.messageId === null && result.turnItemId === null && resultRun.id !== run.id) {
+      const { runs } = yield* threads.getThreadRecords(row.threadId, ["runs"]);
+      const work = runs.filter(
+        (each) => each.ordinal >= run.ordinal && each.ordinal <= resultRun.ordinal,
+      );
+      const records = yield* recordsOf(work.map((each) => each.id));
+      result = subagentResultForRun({ ...records, runs: work }, resultRun);
+    }
     return {
       state: "settled",
       run: { id: run.id, status: runStatus },
       resultRun: { id: resultRun.id, status: resultStatus },
       title: after.title,
       link: link(after.title),
-      answer: subagentResultForRun(records, resultRun).text ?? undefined,
+      answer: result?.text,
       pullRequests: visibleThreadPullRequests(after.pullRequests ?? [])
         .slice(0, 5)
         .map((pr) => `${pr.url} (${pr.snapshot?.state ?? "open"})`),
@@ -725,7 +785,11 @@ const make = Effect.gen(function* () {
       : undefined;
   });
 
-  const lookThere = Effect.fnUntraced(function* (row: WatchRow, timeoutMs: number) {
+  const lookThere = Effect.fnUntraced(function* (
+    row: WatchRow,
+    timeoutMs: number,
+    withAnswer: boolean,
+  ) {
     const caller = yield* threads.getThreadShell(row.callerThreadId);
     if (caller === null) return { state: "running" } as const;
     const scope = scopeFor(row, caller.modelSelection.instanceId);
@@ -748,17 +812,27 @@ const make = Effect.gen(function* () {
         threadId: row.threadId,
         limit: 1,
       });
-      if (heldByPullRequestChecks(read.thread.pendingBackgroundTasks)) return later;
+      const settledAt = read.recentRuns.find(
+        (each) => each.runId === settled.resultRun.id,
+      )?.completedAt;
+      const held = heldByPullRequestChecks(
+        read.thread.pendingBackgroundTasks,
+        (read.thread.pullRequests ?? []).map((pr) => ({ ...pr, startedAt: pr.watchStartedAt })),
+        settledAt == null ? undefined : Date.parse(settledAt),
+      );
+      if (held) return later;
       // As here: a checks wake queued with the end of its hold moves the result.
       const confirmed = yield* settledThere(row.environmentId, yield* wait(1));
       if (confirmed?.resultRun.id !== settled.resultRun.id) {
         return { state: "running" } as const;
       }
-      const reply = yield* readLinkedReply(forwarding, scope, row, settled.resultRun.id, {
-        failed: settled.resultRun.status === "failed",
-        probeSuccess: settled.resultRun.status === "completed",
-        maxChars: ANSWER_CHARS + 1,
-      });
+      const reply = withAnswer
+        ? yield* readLinkedReply(forwarding, scope, row, settled.resultRun.id, {
+            failed: settled.resultRun.status === "failed",
+            probeSuccess: settled.resultRun.status === "completed",
+            maxChars: ANSWER_CHARS + 1,
+          })
+        : undefined;
       const pullRequests = (read.thread.pullRequests ?? []).map(
         (pr) => `${pr.url} (${pr.state ?? "open"})`,
       );
@@ -773,7 +847,7 @@ const make = Effect.gen(function* () {
             { environmentId: row.environmentId, threadId: row.threadId },
             read.thread.title,
           ),
-        answer: reply.text,
+        answer: reply?.text,
         pullRequests:
           linked === undefined || pullRequests.some((pr) => pr.startsWith(`${linked} `))
             ? pullRequests
@@ -810,10 +884,11 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const look = Effect.fnUntraced(function* (row: WatchRow, timeoutMs: number) {
+  /** `withAnswer: false` confirms the outcome only, without reading the answer. */
+  const look = Effect.fnUntraced(function* (row: WatchRow, timeoutMs: number, withAnswer = true) {
     return row.environmentId === hereId
-      ? yield* lookHere(row, timeoutMs)
-      : yield* lookThere(row, timeoutMs);
+      ? yield* lookHere(row, timeoutMs, withAnswer)
+      : yield* lookThere(row, timeoutMs, withAnswer);
   });
 
   const callerBusy = (callerThreadId: ThreadId) =>
@@ -1113,7 +1188,7 @@ const make = Effect.gen(function* () {
         taskId === undefined && target.environmentId === hereId
           ? undefined
           : yield* ownTaskWake(callerThreadId, target, taskId);
-      if (owed !== undefined) return owed;
+      if (owed !== undefined) return owed && ("own" as const);
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       const key = { ...target, callerThreadId };
       // A retried launch or send names a run already watched, maybe already closed: kept as is.
@@ -1168,6 +1243,7 @@ const make = Effect.gen(function* () {
         deliveryCommandId: null,
       },
       1,
+      false,
     ).pipe(storageFailure);
     if (seen.state === "settled") return seen;
     if (seen.state === "gone") return yield* notifyFailure(`Nothing to watch: ${seen.reason}`);
