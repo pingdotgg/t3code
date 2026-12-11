@@ -704,10 +704,14 @@ export function ModelSwitchNote(props: {
     return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   };
   const { from, to } = props.modelSwitch;
+  const label = `${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`;
   return (
-    <span className="min-w-0 truncate text-xs text-muted-foreground">
-      {`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-    </span>
+    <SharedTooltipTrigger
+      render={<span tabIndex={0} className="min-w-0 truncate text-xs text-muted-foreground" />}
+      label={label}
+    >
+      {label}
+    </SharedTooltipTrigger>
   );
 }
 
