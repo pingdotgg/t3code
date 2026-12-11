@@ -86,6 +86,10 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
 
+### Mute notifications
+
+Open the thread menu and choose **Mute notifications** to silence its alerts on every device. The thread stays visible and keeps running. Choose **Unmute notifications** in the same menu to resume alerts.
+
 ### Snooze options
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake thread** to bring a thread back early.

@@ -1268,6 +1268,7 @@ export function applyToProjection(
       };
     case "thread.visited":
     case "thread.marked-unread":
+    case "thread.mute-set":
       return {
         ...projection,
         thread: event.payload,
@@ -1435,6 +1436,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     OrchestrationV2ThreadShell,
     | "projectId"
     | "creationSource"
+    | "mutedAt"
     | "latestRunCompletedAt"
     | "archivedAt"
     | "snoozedUntil"
@@ -2256,6 +2258,7 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
+    mutedAt: projection.thread.mutedAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -2574,6 +2577,7 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
+    mutedAt: input.state.thread.mutedAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
@@ -2863,6 +2867,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.tool-overrides-updated":
             case "thread.visited":
             case "thread.marked-unread":
+            case "thread.mute-set":
             case "thread.metadata-updated":
             case "thread.pull-request-synced":
             case "thread.issue-synced":
@@ -3760,6 +3765,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
             event.type !== "thread.marked-unread" &&
+            event.type !== "thread.mute-set" &&
             event.type !== "thread.metadata-updated" &&
             event.type !== "thread.pull-request-synced" &&
             event.type !== "thread.issue-synced" &&
@@ -11847,6 +11853,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               projectId: state.thread.projectId,
               creationSource: state.thread.creationSource,
               archivedAt: state.thread.archivedAt,
+              mutedAt: state.thread.mutedAt ?? null,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),

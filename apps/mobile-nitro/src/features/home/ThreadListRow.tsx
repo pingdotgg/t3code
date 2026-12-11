@@ -310,6 +310,7 @@ export interface ThreadRowContext {
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
+  readonly muteSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported: boolean;
@@ -1212,6 +1213,9 @@ function ThreadListRowView(props: ThreadRowData) {
         return Actions.settleThread(thread);
       case "unsettle":
         return Actions.unsettleThread(thread);
+      case "mute":
+      case "unmute":
+        return Actions.setThreadMuted(thread, id === "mute");
       case "unsnooze":
         return Actions.unsnoozeThread(thread);
       case "archive":
@@ -1809,6 +1813,13 @@ function threadRowMenu(input: {
           : { id: "pin", title: m(msg({ context: "verb, thread action" })`Pin`), image: "pin" },
       ]
     : [];
+  const mute: RowMenuAction[] = context.muteSupported
+    ? [
+        thread.mutedAt != null
+          ? { id: "unmute", title: m(msg("Unmute notifications")), image: "bell" }
+          : { id: "mute", title: m(msg("Mute notifications")), image: "bell.slash" },
+      ]
+    : [];
   const autoSettle: RowMenuAction[] = context.autoSettleOptOutSupported
     ? [
         {
@@ -1869,7 +1880,7 @@ function threadRowMenu(input: {
       direct: [...direct, { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }],
       reorder: [],
       pin: [],
-      secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
+      secondary: [...title, ...autoSettle, ...mute, ARCHIVE, DELETE],
     });
   }
   if (!context.settlementSupported) {
@@ -1887,7 +1898,7 @@ function threadRowMenu(input: {
       ],
       reorder: reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
       pin,
-      secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
+      secondary: [...title, ...autoSettle, ...mute, ARCHIVE, DELETE],
     });
   }
   const snooze = input.snoozeSecondary
@@ -1911,7 +1922,7 @@ function threadRowMenu(input: {
     ],
     reorder,
     pin,
-    secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
+    secondary: [...title, ...autoSettle, ...mute, ARCHIVE, DELETE],
   });
   // The snooze submenu lists the same choices as the swipe's.
   return entries.map((entry) =>

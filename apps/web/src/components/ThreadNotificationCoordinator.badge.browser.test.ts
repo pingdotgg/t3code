@@ -142,6 +142,7 @@ const thread = {
   id: "thread",
   title: "Test thread",
   archivedAt: null as string | null,
+  mutedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -199,6 +200,7 @@ function toV2ThreadShell(input: typeof thread) {
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
+    mutedAt: input.mutedAt ? DateTime.makeUnsafe(input.mutedAt) : null,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
     settledOverride: null,
     settledAt: null,
@@ -465,6 +467,25 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
   });
+});
+
+it("keeps muted alerts quiet across unmute and resumes for the next request", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  app.start();
+  const mutedAt = "2026-09-13T07:01:00Z";
+  state.shells.set("one", shell({ mutedAt, hasPendingApprovals: true }));
+  const finished = {
+    latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:02:00Z" },
+  };
+  state.shells.set("one", shell({ mutedAt, ...finished }));
+  state.shells.set("one", shell(finished));
+  expect(TestNotification.sent).toHaveLength(0);
+  expect(state.sound).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
+  state.shells.set("one", shell({ hasPendingUserInput: true, pendingRequestId: "next" }));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Input needed"]);
 });
 
 it("follows this tab's project filter without replaying suppressed alerts", async () => {

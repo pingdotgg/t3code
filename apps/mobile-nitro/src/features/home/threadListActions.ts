@@ -608,6 +608,26 @@ export async function unpinThread(input: Thread) {
   return true;
 }
 
+export async function setThreadMuted(input: Thread, muted: boolean) {
+  const thread = liveThread(input);
+  const title = m(msg("Could not update notifications"));
+  if (!checkPermission(thread, title)) return false;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setMuted,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, muted } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(
+      title,
+      failureText(result.cause, m(msg("The notification setting could not be changed."))),
+    );
+    return false;
+  }
+  return true;
+}
+
 export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   const thread = liveThread(input);
   const title = m(msg("Could not update auto-settle"));
