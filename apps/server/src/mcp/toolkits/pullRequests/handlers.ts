@@ -308,6 +308,7 @@ const forgeFailureReason = (
     : {};
 };
 const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
+const isForgeError = Schema.is(PullRequestForgeError);
 const isGitManagerError = Schema.is(GitManagerError);
 const isGitCommandError = Schema.is(GitCommandError);
 
@@ -331,6 +332,12 @@ const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined
   }
   return git === undefined ? undefined : "git-failed";
 };
+
+/** The thread and project lookups fail with a forge error of their own, told apart here. */
+const projectUnreadable = <E>(error: E) =>
+  isForgeError(error)
+    ? new PullRequestForgeError({ local: "project-unreadable", cause: error.cause })
+    : error;
 
 /** A failed pull_request_create, with the forge's reason or else why it failed on this machine. */
 const createFailure = (error: { readonly message: string }, detail = error.message) => {
@@ -1274,8 +1281,12 @@ const make = Effect.gen(function* () {
     ),
     pull_request_create: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const thread = yield* requireThread(PullRequestForgeError, undefined);
-        const project = yield* projectOf(thread, PullRequestForgeError);
+        const thread = yield* requireThread(PullRequestForgeError, undefined).pipe(
+          Effect.mapError(projectUnreadable),
+        );
+        const project = yield* projectOf(thread, PullRequestForgeError).pipe(
+          Effect.mapError(projectUnreadable),
+        );
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }

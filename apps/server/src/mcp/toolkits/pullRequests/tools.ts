@@ -220,9 +220,7 @@ export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeEr
 
   get [ToolFailures.FailureCode](): string {
     if (this.reason !== undefined) return FORGE_FAILURE_CODES[this.reason];
-    // One with no detail is the thread or project lookup failing, as its message says.
-    const local = this.local ?? (this.detail === undefined ? "project-unreadable" : undefined);
-    return local === undefined ? this._tag : LOCAL_FAILURE_CODES[local];
+    return this.local === undefined ? this._tag : LOCAL_FAILURE_CODES[this.local];
   }
 }
 
