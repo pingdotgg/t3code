@@ -5140,6 +5140,11 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
   const sql = yield* SqlClient.SqlClient;
   const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
   const scopes = [AuthOrchestrationReadScope];
+  const projectionError = (cause: unknown) =>
+    new Orchestrator.OrchestratorProjectionError({
+      threadId: ThreadId.make("thread:shell"),
+      cause,
+    });
   const services = Layer.mergeAll(
     layerUnusedConfigRpcServices,
     Layer.fresh(layerConfigSources),
@@ -5153,16 +5158,14 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      readShellSnapshot: (options) => {
-        const projectionError = (cause: unknown) =>
-          new Orchestrator.OrchestratorProjectionError({
-            threadId: ThreadId.make("thread:shell"),
-            cause,
-          });
-        return projections
+      readShellSnapshot: (options) =>
+        projections
           .readShellSnapshot(options)
-          .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError)));
-      },
+          .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError))),
+      getThreadWorktreePaths: () =>
+        projections
+          .getThreadWorktreePaths({ includeArchived: true })
+          .pipe(Effect.mapError(projectionError)),
     }),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
     Layer.succeed(SqlClient.SqlClient, sql),
