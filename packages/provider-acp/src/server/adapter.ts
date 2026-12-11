@@ -11520,7 +11520,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
-            /** Set for a steer sent while the prompt before it is still open. */
+            /** The prompt a user's steer follows, which runs the turn again if the steer is refused. */
             readonly steered?:
               | {
                   readonly outcome: NonNullable<ActiveAcpTurn["promptOutcome"]>;
@@ -11547,16 +11547,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           };
           return prompt(superseded).pipe(
-            // An agent can refuse a steer its open prompt cannot take yet. That prompt still
-            // runs the turn, so its answer settles the turn and the steer stays unread.
+            // An agent can refuse a steer it cannot take yet. The prompt before it still runs
+            // the turn, so that prompt's answer settles the turn and the steer stays unread.
+            // A steer sent meanwhile follows this one, so this also holds once superseded.
             Effect.catchIf(
               (error) =>
                 steered !== undefined &&
                 error._tag === "AcpRequestError" &&
                 !context.interrupted &&
                 !context.finalized &&
-                pendingStopCloseTurn !== context &&
-                !superseded(),
+                pendingStopCloseTurn !== context,
               (error) =>
                 Effect.suspend(() => {
                   if (steered === undefined) return Effect.fail(error);
@@ -12503,7 +12503,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // Once the open prompt has settled, the steer goes out as a plain prompt.
                   const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
                   const trackedSteer = pendingSteer;
-                  const openPrompt = previousPromptSettled ? null : context.promptOutcome;
+                  const steeredPrompt = trackSteer ? context.promptOutcome : null;
+                  let reportedUnread = false;
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
@@ -12599,6 +12600,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       yield* emitPendingSteer(context, trackedSteer);
                                     }
                                   } else if (yield* Deferred.isDone(dispatched)) {
+                                    reportedUnread = true;
                                     yield* emitSteerStatus(
                                       context,
                                       turnInput.message.messageId,
@@ -12617,18 +12619,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       appContext: steerAppContext,
                       compactSession: undefined,
                       steered:
-                        openPrompt === null
+                        steeredPrompt === null
                           ? undefined
                           : {
-                              outcome: openPrompt,
+                              outcome: steeredPrompt,
                               // A deferred steer is already held as pending; orchestration
                               // sends an unread steer again once the run ends.
                               onRejected:
-                                trackSteer && trackedSteer === undefined
+                                trackedSteer === undefined
                                   ? runRuntimeCallbackAtGeneration(
                                       generation,
                                       Effect.suspend(() =>
-                                        context.finalized
+                                        context.finalized || reportedUnread
                                           ? Effect.void
                                           : emitSteerStatus(
                                               context,

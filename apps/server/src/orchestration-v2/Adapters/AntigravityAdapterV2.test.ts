@@ -2963,6 +2963,122 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  const steerRefusal = new EffectAcpErrors.AcpRequestError({
+    code: -32603,
+    errorMessage:
+      "Can't add this prompt to session mock-session-1: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+    method: "session/prompt",
+  });
+  const steerInput = (
+    opened: Effect.Success<ReturnType<typeof openSessionWithRunningCommand>>,
+    providerTurnId: ProviderAdapter.ProviderAdapterV2SteerInput["providerTurnId"],
+    messageId: string,
+  ) => ({
+    threadId: opened.threadId,
+    runId: RunId.make("run-antigravity-wake-1"),
+    providerThread: opened.providerThread,
+    providerTurnId,
+    message: {
+      messageId: MessageId.make(messageId),
+      text: "Also mention the file sizes",
+      attachments: [],
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+    },
+  });
+  const finishCommand = (
+    opened: Effect.Success<ReturnType<typeof openSessionWithRunningCommand>>,
+  ) =>
+    Effect.gen(function* () {
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...opened.command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "The fetch finished." },
+      });
+      yield* opened.send(opened.usage);
+      yield* TestClock.adjust("10 seconds");
+    });
+
+  // Steers sent in quick succession: the first is refused after the second has gone out.
+  it.effect("a refused steer that a later refused steer overtook leaves the turn running", () =>
+    Effect.gen(function* () {
+      const secondSent = yield* Deferred.make<void>();
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.28", holdsFirstPrompt: true },
+        {
+          onSteerPrompt: ({ attempt }) =>
+            (attempt === 1
+              ? Deferred.await(secondSent)
+              : Deferred.succeed(secondSent, undefined)
+            ).pipe(Effect.andThen(Effect.fail(steerRefusal))),
+        },
+      );
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* opened.session.steerTurn(steerInput(opened, providerTurnId, "message-steer-1"));
+      yield* opened.session.steerTurn(steerInput(opened, providerTurnId, "message-steer-2"));
+      yield* finishCommand(opened);
+      const run = yield* opened.until((event) => event.type === "turn.terminal");
+      const terminal = run.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      assert.sameDeepMembers(
+        run.flatMap((event) =>
+          event.type === "steer.updated" ? [[event.messageId, event.status]] : [],
+        ),
+        [
+          ["message-steer-1", "pending"],
+          ["message-steer-2", "pending"],
+        ],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // With background work the prompt has ended by the time the user steers.
+  it.effect("a steer refused after the prompt ended leaves the held run open", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.28", holdsFirstPrompt: false },
+        { onSteerPrompt: () => Effect.fail(steerRefusal) },
+      );
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until((event) => event.type === "provider_turn.updated");
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      yield* opened.session.steerTurn(steerInput(opened, providerTurnId, "message-steer-late"));
+      // The refusal puts the run back on hold for the command.
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      yield* finishCommand(opened);
+      const run = yield* opened.until((event) => event.type === "turn.terminal");
+      const terminal = run.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      assert.deepEqual(
+        run.flatMap((event) =>
+          event.type === "steer.updated" ? [[event.messageId, event.status]] : [],
+        ),
+        [["message-steer-late", "pending"]],
+      );
+      assert.lengthOf(opened.offers, 0, "the open run needs no continuation");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
