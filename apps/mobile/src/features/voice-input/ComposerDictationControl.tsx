@@ -1,6 +1,6 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
-import { memo, useState } from "react";
+import { memo, useEffect, useEffectEvent, useState } from "react";
 import { Linking, Pressable, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   Easing,
@@ -162,31 +162,61 @@ function VoiceActionButton(props: {
   );
 }
 
+const NO_SPEECH_NOTE_MS = 2_500;
+
+/**
+ * What a failed dictation has to say. Silence is not a failure: it is a quiet note that clears
+ * itself. `floating` gives the row its own surface for use above the composer, so it adds no height.
+ */
 export function ComposerDictationError(props: {
   readonly error: string | null;
+  readonly code?: VoiceInputErrorCode | undefined;
+  readonly floating?: boolean;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const heardNothing = props.error !== null && props.code === "no-speech";
+  const dismiss = useEffectEvent(props.onDismiss);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
+  useEffect(() => {
+    if (!heardNothing) return;
+    const timer = setTimeout(dismiss, NO_SPEECH_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [heardNothing]);
   if (!props.error) return null;
   return (
-    <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
-      <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
+    <View
+      className={cn(
+        "min-w-0 flex-row items-center gap-2 px-4 py-3",
+        props.floating && "rounded-3xl border border-border bg-card",
+      )}
+    >
+      <Text
+        accessibilityLiveRegion="polite"
+        accessibilityRole={heardNothing ? undefined : "alert"}
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          heardNothing ? "text-foreground-muted" : "text-danger-foreground",
+        )}
+      >
         {props.error}
       </Text>
-      <Pressable
-        accessibilityLabel={gt`Dismiss voice input error`}
-        accessibilityRole="button"
-        className="size-7 items-center justify-center active:opacity-70"
-        hitSlop={8}
-        onPress={props.onDismiss}
-      >
-        <SymbolView
-          name="xmark"
-          size={12}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
-      </Pressable>
+      {heardNothing ? null : (
+        <Pressable
+          accessibilityLabel={gt`Dismiss voice input error`}
+          accessibilityRole="button"
+          className="size-7 items-center justify-center active:opacity-70"
+          hitSlop={8}
+          onPress={props.onDismiss}
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      )}
     </View>
   );
 }

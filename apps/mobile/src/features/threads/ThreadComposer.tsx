@@ -843,6 +843,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {selectedProviderStatus.compatibilityAdvisory.message}
           </Text>
         ) : null}
+        {/* Floats above the composer so a failed dictation never changes its height. */}
+        {voiceInput.state.phase === "error" ? (
+          <ComposerPopoverAnchor>
+            <ComposerDictationError
+              floating
+              error={voiceInput.state.error}
+              code={voiceInput.state.errorCode}
+              onDismiss={voiceInput.cancel}
+            />
+          </ComposerPopoverAnchor>
+        ) : null}
         {modelUnavailable ? (
           <Button
             label={gt`Model unavailable. Open model settings.`}
@@ -860,10 +871,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             paddingVertical: surfacePaddingVertical,
           }}
         >
-          <ComposerDictationError
-            error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
-            onDismiss={voiceInput.cancel}
-          />
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
