@@ -6,6 +6,7 @@ import { ModelSelection } from "./modelSelection.ts";
 import {
   CommandId,
   ForwardCompatibleUnion,
+  GitRefName,
   isUnknownUnionMember,
   IsoDateTime,
   NonBlankString,
@@ -17,6 +18,7 @@ import {
   TrimmedString,
   type UnknownUnionMember,
 } from "./baseSchemas.ts";
+import { WorktreeMcpSetupScriptStatus } from "./worktreeMcp.ts";
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
@@ -593,6 +595,25 @@ export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
+
+export const ThreadPromoteToWorktreeInput = Schema.Struct({
+  threadId: ThreadId,
+  branch: Schema.optional(GitRefName),
+  baseRef: Schema.optional(GitRefName),
+  startFromOrigin: Schema.optional(Schema.Boolean),
+  runSetupScript: Schema.optional(Schema.Boolean),
+});
+export type ThreadPromoteToWorktreeInput = typeof ThreadPromoteToWorktreeInput.Type;
+
+export const ThreadPromoteToWorktreeResult = Schema.Struct({
+  worktreePath: TrimmedNonEmptyString,
+  branch: GitRefName,
+  baseRef: GitRefName,
+  startedFromOrigin: Schema.Boolean,
+  setupScript: WorktreeMcpSetupScriptStatus,
+  leftOutDetail: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ThreadPromoteToWorktreeResult = typeof ThreadPromoteToWorktreeResult.Type;
 
 export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileError>()(
   "ProjectWriteFileError",

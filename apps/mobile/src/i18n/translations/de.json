@@ -14160,6 +14160,13 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
   ],
+  "6bd4c46bc29e6252": "In neuen Worktree verschieben",
+  "2c1641c58c272c52": "Optional (automatisch erzeugt)",
+  "856887db7d2d43c8": "Diesen Thread in einem neuen Worktree-Branch isolieren",
+  "52e6b006b1dede88": "In Worktree wird verschoben",
+  "3db70727fe49e7da": "In neuen Worktree verschoben",
+  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
+  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen.",
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
     ["targetName"],

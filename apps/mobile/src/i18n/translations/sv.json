@@ -13968,6 +13968,13 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
   ],
+  "6bd4c46bc29e6252": "Flytta till ny worktree",
+  "2c1641c58c272c52": "Valfritt (autogenereras)",
+  "856887db7d2d43c8": "Isolera tråden på en ny worktree-gren",
+  "52e6b006b1dede88": "Flyttar till worktree",
+  "3db70727fe49e7da": "Flyttad till ny worktree",
+  "1233bc04fbbaaf15": "Kunde inte flytta till ny worktree",
+  "c7af90c204e2faee": "Konfigurationsskriptet misslyckades.",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],

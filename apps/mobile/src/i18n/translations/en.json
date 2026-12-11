@@ -13899,6 +13899,13 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
   ],
+  "6bd4c46bc29e6252": "Move to new worktree",
+  "2c1641c58c272c52": "Optional (auto-generated)",
+  "856887db7d2d43c8": "Isolate this thread on a new worktree branch",
+  "52e6b006b1dede88": "Moving to worktree",
+  "3db70727fe49e7da": "Moved to new worktree",
+  "1233bc04fbbaaf15": "Failed to move to new worktree",
+  "c7af90c204e2faee": "Setup script failed.",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],

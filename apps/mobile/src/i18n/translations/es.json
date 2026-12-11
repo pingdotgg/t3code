@@ -14130,6 +14130,13 @@
       { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
   ],
+  "6bd4c46bc29e6252": "Mover a un nuevo worktree",
+  "2c1641c58c272c52": "Opcional (generado automáticamente)",
+  "856887db7d2d43c8": "Aislar este hilo en una nueva rama de worktree",
+  "52e6b006b1dede88": "Moviendo a worktree",
+  "3db70727fe49e7da": "Movido a un nuevo worktree",
+  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree",
+  "c7af90c204e2faee": "Error en el script de configuración.",
   "ed38905fcb789a13": [
     "Tu sesión en ",
     ["targetName"],

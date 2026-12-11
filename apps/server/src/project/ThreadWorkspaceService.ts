@@ -3,6 +3,8 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ThreadId,
+  type ThreadPromoteToWorktreeInput,
+  type ThreadPromoteToWorktreeResult,
   type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -26,6 +28,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as ThreadWorktreePromotionService from "./ThreadWorktreePromotionService.ts";
 
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
@@ -70,6 +73,13 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly promote: (input: {
       readonly threadId: ThreadId;
     }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
+    /**
+     * Promotes an idle local thread into a newly created worktree (or task folder)
+     * without disturbing uncommitted edits in the project workspace.
+     */
+    readonly promoteToWorktree: (
+      input: ThreadPromoteToWorktreeInput,
+    ) => Effect.Effect<ThreadPromoteToWorktreeResult, ThreadWorkspaceError>;
   }
 >()("t3/project/ThreadWorkspaceService") {}
 
@@ -78,6 +88,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const worktreePromotion = yield* ThreadWorktreePromotionService.ThreadWorktreePromotionService;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -391,7 +402,51 @@ const make = Effect.gen(function* () {
     (effect, input) => moves.withLock(input.threadId, effect),
   );
 
-  return ThreadWorkspaceService.of({ promote, moveWorkspace });
+  const promoteToWorktree: ThreadWorkspaceService["Service"]["promoteToWorktree"] = Effect.fn(
+    "ThreadWorkspaceService.promoteToWorktree",
+  )(
+    function* (input) {
+      const thread = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(fail("Could not read the thread.")));
+      if (thread !== null && (yield* managedFolders.isScratchProject(thread.projectId))) {
+        return yield* new ThreadWorkspaceError({
+          reason: "No project threads cannot be moved to a worktree.",
+        });
+      }
+      const outcome = yield* worktreePromotion
+        .promote({
+          threadId: input.threadId,
+          caller: { kind: "user" },
+          ...(input.branch === undefined ? {} : { branch: input.branch }),
+          ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+          ...(input.startFromOrigin === undefined
+            ? {}
+            : { startFromOrigin: input.startFromOrigin }),
+          ...(input.runSetupScript === undefined ? {} : { runSetupScript: input.runSetupScript }),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new ThreadWorkspaceError({ reason: error.reason, cause: error }),
+          ),
+        );
+      const leftOutDetail =
+        outcome.leftOutDetail !== undefined && outcome.leftOutDetail.trim().length > 0
+          ? outcome.leftOutDetail.trim()
+          : undefined;
+      return {
+        worktreePath: outcome.worktreePath,
+        branch: outcome.branch,
+        baseRef: outcome.baseRef,
+        startedFromOrigin: outcome.startedFromOrigin,
+        setupScript: outcome.setupScript,
+        ...(leftOutDetail === undefined ? {} : { leftOutDetail }),
+      };
+    },
+    (effect, input) => moves.withLock(input.threadId, effect),
+  );
+
+  return ThreadWorkspaceService.of({ promote, moveWorkspace, promoteToWorktree });
 });
 
 export const layer = Layer.effect(ThreadWorkspaceService, make);

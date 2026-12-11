@@ -1,6 +1,14 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  canPromoteThreadToWorktree,
+  supportsThreadWorktreePromotion,
+} from "@t3tools/client-runtime/state/models";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
   createVcsStatusRevalidationAtomFamily,
@@ -33,6 +41,7 @@ import { openUrl, randomUUID } from "../../../platform/native.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { commandError, formatQueryError } from "../../../state/forge.ts";
 import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
+import { projectEnvironment } from "../../../state/projects.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import {
   serverEnvironment,
@@ -116,18 +125,49 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const actionState = useAtomValue(
     vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd }),
   );
+  // Promotion binds the new worktree before its setup script ends; its action stays under the root.
+  const rootActionState = useAtomValue(
+    vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd: workspaceRoot }),
+  );
+  const promoting =
+    rootActionState.isRunning && rootActionState.actionId === promotionActionId(threadRef.threadId);
   const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const serverSupportsWorktreePromotion =
+    serverConfig?.environment.capabilities.threadWorktreePromotion === true;
+  const supportsWorktreePromotion = supportsThreadWorktreePromotion({
+    thread: shell,
+    project,
+    serverSupportsWorktreePromotion,
+    scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    worktreePath,
+  });
+  const canPromoteToWorktree = canPromoteThreadToWorktree({
+    thread: shell,
+    project,
+    serverSupportsWorktreePromotion,
+    canOperateThread: canOperate,
+    scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    worktreePath,
+  });
   return {
     target,
     shell,
     status,
     statusError,
     refreshStatusQuery,
-    operationLabel: vcsActionLabelText(actionState, m),
+    operationLabel: vcsActionLabelText(promoting ? rootActionState : actionState, m),
     canWrite,
     canChangeBranch: canWrite && canOperate,
+    supportsWorktreePromotion,
+    canPromoteToWorktree,
+    hasTrackedFolders: (project?.trackedFolders?.length ?? 0) > 0,
   };
+}
+
+function promotionActionId(threadId: string) {
+  return `promote-to-worktree:${threadId}`;
 }
 
 const RESULT_DISMISS_MS = 5_000;
@@ -193,10 +233,16 @@ async function mutate<T>(
   operation: VcsActionOperation,
   label: string,
   execute: () => Promise<AtomCommandResult<T, unknown>>,
-  options?: { readonly managedExternally?: boolean; readonly changesThreadBranch?: boolean },
+  options?: {
+    readonly managedExternally?: boolean;
+    readonly changesThreadBranch?: boolean;
+    readonly requiresSourceControlWrite?: boolean;
+    readonly actionId?: string;
+  },
 ): Promise<T | null> {
   if (
-    !readEnvironmentScope(target.environmentId, AuthSourceControlWriteScope) ||
+    (options?.requiresSourceControlWrite !== false &&
+      !readEnvironmentScope(target.environmentId, AuthSourceControlWriteScope)) ||
     (options?.changesThreadBranch === true &&
       !readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope))
   ) {
@@ -208,11 +254,13 @@ async function mutate<T>(
       : await vcsActionManager.track(
           appAtomRegistry,
           { environmentId: target.environmentId, cwd: target.cwd },
-          { operation, label },
+          { operation, label, ...(options?.actionId ? { actionId: options.actionId } : {}) },
           execute,
         );
   if (AsyncResult.isFailure(result)) {
-    showFailure(failureMessage(result, m(msg("Git action failed."))));
+    if (!isAtomCommandInterrupted(result)) {
+      showFailure(failureMessage(result, m(msg("Git action failed."))));
+    }
     return null;
   }
   return result.value;
@@ -294,10 +342,90 @@ export function createThreadBranch(target: ThreadGitTarget, branch: string) {
   );
 }
 
+export function promoteThreadToWorktree(
+  target: ThreadGitTarget,
+  input?: { readonly baseBranch?: string; readonly newBranch?: string },
+) {
+  const trimmedBase = input?.baseBranch?.trim() ?? "";
+  const trimmedBranch = input?.newBranch?.trim() ?? "";
+  const sanitizedBranch = trimmedBranch.length > 0 ? sanitizeFeatureBranchName(trimmedBranch) : "";
+  if (trimmedBranch.length > 0 && sanitizedBranch.length === 0) return Promise.resolve(null);
+  if (
+    appAtomRegistry.get(
+      vcsActionManager.stateAtom({ environmentId: target.environmentId, cwd: target.cwd }),
+    ).isRunning
+  ) {
+    return Promise.resolve(null);
+  }
+  return mutate(
+    target,
+    "create_worktree",
+    m(msg("Moving to worktree")),
+    async () => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.promoteThreadToWorktree,
+        {
+          environmentId: target.environmentId,
+          input: {
+            threadId: target.threadId,
+            ...(sanitizedBranch.length > 0 ? { branch: sanitizedBranch } : {}),
+            ...(trimmedBase.length > 0 ? { baseRef: trimmedBase } : {}),
+          },
+        },
+        { reportFailure: false },
+      );
+      if (AsyncResult.isFailure(result)) return AsyncResult.failure(result.cause);
+      await refreshStatus(target, { quiet: true, cwd: result.value.worktreePath });
+      const warnings: Array<string> = [];
+      if (result.value.setupScript.status === "failed") {
+        warnings.push(m(msg("Setup script failed.")));
+      }
+      if (result.value.leftOutDetail !== undefined) {
+        warnings.push(result.value.leftOutDetail);
+      }
+      const description =
+        warnings.length === 0
+          ? result.value.branch
+          : `${result.value.branch} · ${warnings.join(" ")}`;
+      showResult(m(msg("Moved to new worktree")), description);
+      return AsyncResult.success({
+        worktree: {
+          path: result.value.worktreePath,
+          refName: result.value.branch,
+        },
+      });
+    },
+    {
+      changesThreadBranch: true,
+      requiresSourceControlWrite: false,
+      actionId: promotionActionId(target.threadId),
+    },
+  );
+}
+
 export function createThreadWorktree(
   target: ThreadGitTarget,
-  input: { readonly baseBranch: string; readonly newBranch: string },
+  input: { readonly baseBranch?: string; readonly newBranch?: string },
 ) {
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(target));
+  const project = appAtomRegistry.get(projectAtomOrNone(target.environmentId, shell?.projectId));
+  const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  const supportsPromotion = supportsThreadWorktreePromotion({
+    thread: shell,
+    project,
+    serverSupportsWorktreePromotion:
+      serverConfig?.environment.capabilities.threadWorktreePromotion === true,
+    scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    worktreePath: target.worktreePath,
+  });
+  if (supportsPromotion) {
+    return promoteThreadToWorktree(target, input);
+  }
+  const trimmedBase = input.baseBranch?.trim() ?? "";
+  const trimmedBranch = input.newBranch?.trim() ?? "";
+  const sanitizedBranch = trimmedBranch.length > 0 ? sanitizeFeatureBranchName(trimmedBranch) : "";
+  if (trimmedBase.length === 0 || sanitizedBranch.length === 0) return Promise.resolve(null);
   return mutate(
     target,
     "create_worktree",
@@ -310,8 +438,8 @@ export function createThreadWorktree(
           environmentId: target.environmentId,
           input: {
             cwd: target.workspaceRoot,
-            refName: input.baseBranch,
-            newRefName: sanitizeFeatureBranchName(input.newBranch),
+            refName: trimmedBase,
+            newRefName: sanitizedBranch,
             path: null,
           },
         },

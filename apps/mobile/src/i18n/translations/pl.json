@@ -15218,6 +15218,13 @@
       }
     ]
   ],
+  "6bd4c46bc29e6252": "Przenieś do nowego worktree",
+  "2c1641c58c272c52": "Opcjonalnie (generowane automatycznie)",
+  "856887db7d2d43c8": "Odizoluj ten wątek na nowej gałęzi worktree",
+  "52e6b006b1dede88": "Przenoszenie do worktree",
+  "3db70727fe49e7da": "Przeniesiono do nowego worktree",
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree",
+  "c7af90c204e2faee": "Skrypt konfiguracji zakończył się błędem.",
   "ed38905fcb789a13": ["Twoja sesja na ", ["targetName"], " nie może tworzyć kodów parowania."],
   "1ea17acfdb86b419": "Użyj zamiast tego kodu parowania",
   "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],

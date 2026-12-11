@@ -21,7 +21,15 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
-import { T, useGT, useMessages } from "gt-react-native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  canPromoteThreadToWorktree,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -52,16 +60,24 @@ import {
   useThreadShell,
   useVisibleThreadShells,
 } from "../../state/entities";
-import { useThreadSearch } from "../../state/queries";
+import { useThreadSearch, VCS_REF_LIST_LIMIT } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
-import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
+import {
+  useCanMoveThreadWorkspace,
+  useCanPromoteThreadToWorktree,
+} from "../threads/useThreadWorkspace";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { projectEnvironment } from "../../state/projects";
+import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatWorktreePromotionDescription } from "../../state/use-selected-thread-git-actions";
+import { showGitActionResult } from "../../state/use-vcs-action-state";
 import { serverEnvironment } from "../../state/server";
+import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -107,6 +123,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
+  moveToNewWorktree: "square.split.2x1",
 };
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
@@ -239,6 +256,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -309,6 +327,46 @@ export function CommandPalette(props: {
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canPromoteWorktreeInEnvironment = useCanPromoteThreadToWorktree(
+    activeThreadRef?.environmentId ?? null,
+  );
+  const activeThreadProject = activeThread
+    ? (projects.find(
+        (project) =>
+          project.environmentId === activeThread.environmentId &&
+          project.id === activeThread.projectId,
+      ) ?? null)
+    : null;
+  const activeThreadVcsActionState = useAtomValue(
+    vcsActionManager.stateAtom({
+      environmentId: activeThread?.environmentId ?? null,
+      cwd: activeThreadProject?.workspaceRoot ?? null,
+    }),
+  );
+  const activeThreadEligibleForWorktree = canPromoteThreadToWorktree({
+    thread: activeThread,
+    project: activeThreadProject,
+    serverSupportsWorktreePromotion: canPromoteWorktreeInEnvironment,
+    canOperateThread: canPromoteWorktreeInEnvironment,
+    scratchWorkspaceRoot:
+      activeThreadProject !== null
+        ? serverConfigs.get(activeThreadProject.environmentId)?.scratchWorkspaceRoot
+        : null,
+  });
+  const activeThreadVcsStatus = useEnvironmentQuery(
+    activeThreadEligibleForWorktree && activeThread != null && activeThreadProject !== null
+      ? vcsEnvironment.status({
+          environmentId: activeThread.environmentId,
+          input: { cwd: activeThreadProject.workspaceRoot },
+        })
+      : null,
+  );
+  const canPromoteWorktree =
+    activeThreadEligibleForWorktree &&
+    activeThreadProject !== null &&
+    !activeThreadVcsActionState.isRunning &&
+    (activeThreadVcsStatus.data?.isRepo === true ||
+      (activeThreadProject.trackedFolders?.length ?? 0) > 0);
   const contentMatchByKey = useMemo(
     () =>
       new Map(
@@ -461,6 +519,88 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      if (canPromoteWorktree && activeThread != null && activeThreadProject != null) {
+        const targetThread = activeThread;
+        const targetThreadRef = activeThreadRef;
+        const targetProjectRoot = activeThreadProject.workspaceRoot;
+        actions.push({
+          key: "moveToNewWorktree",
+          kind: "action",
+          title: gt`Move to new worktree`,
+          searchTerms: [
+            "move",
+            "worktree",
+            "branch",
+            "isolate",
+            "checkout",
+            "workspace",
+            "promote",
+          ],
+          run: () => {
+            const vcsTarget = {
+              environmentId: targetThread.environmentId,
+              cwd: targetProjectRoot,
+            };
+            if (appAtomRegistry.get(vcsActionManager.stateAtom(vcsTarget)).isRunning) {
+              return;
+            }
+            void vcsActionManager
+              .track(
+                appAtomRegistry,
+                vcsTarget,
+                { operation: "create_worktree", label: m(msg("Moving to worktree")) },
+                async () => {
+                  const result = await runAtomCommand(
+                    appAtomRegistry,
+                    projectEnvironment.promoteThreadToWorktree,
+                    {
+                      environmentId: targetThread.environmentId,
+                      input: { threadId: targetThread.id },
+                    },
+                    { reportFailure: false },
+                  );
+                  if (AsyncResult.isFailure(result)) {
+                    return result;
+                  }
+                  appAtomRegistry.refresh(
+                    vcsEnvironment.listRefs({
+                      environmentId: targetThread.environmentId,
+                      input: { cwd: targetProjectRoot, limit: VCS_REF_LIST_LIMIT },
+                    }),
+                  );
+                  await runAtomCommand(
+                    appAtomRegistry,
+                    vcsEnvironment.refreshStatus,
+                    {
+                      environmentId: targetThread.environmentId,
+                      input: { cwd: result.value.worktreePath, omitResult: true },
+                    },
+                    { reportFailure: false },
+                  );
+                  showGitActionResult({
+                    threadRef: targetThreadRef,
+                    type: "success",
+                    title: m(msg("Moved to new worktree")),
+                    description: formatWorktreePromotionDescription(result.value, m),
+                  });
+                  return result;
+                },
+              )
+              .then((result) => {
+                if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
+                  showGitActionResult({
+                    threadRef: targetThreadRef,
+                    type: "error",
+                    title: m(msg("Failed to move to new worktree")),
+                    description:
+                      errorDisplayMessage(Cause.squash(result.cause), m) ??
+                      m(msg("An error occurred.")),
+                  });
+                }
+              });
+          },
+        });
+      }
       if (
         canMoveWorkspace &&
         activeThread != null &&
@@ -553,12 +693,15 @@ export function CommandPalette(props: {
   }, [
     selectTab,
     activeThread,
+    activeThreadProject,
     activeThreadRef,
     environments.length,
     canTriage,
     canShareWithGuest,
     canMoveThreads,
     canMoveWorkspace,
+    canPromoteWorktree,
+    m,
     navigation,
     projects,
     sidebarOrderedProjects,

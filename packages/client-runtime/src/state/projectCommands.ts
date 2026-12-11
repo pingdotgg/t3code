@@ -238,6 +238,15 @@ export function createProjectEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
       },
     }),
+    promoteThreadToWorktree: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:threads:promote-to-worktree",
+      tag: WS_METHODS.threadsPromoteToWorktree,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
     createFromThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-from-thread",
       tag: WS_METHODS.projectsCreateFromThread,

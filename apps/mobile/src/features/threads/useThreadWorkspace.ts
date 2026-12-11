@@ -22,6 +22,19 @@ export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null) {
   );
 }
 
+export function useCanPromoteThreadToWorktree(environmentId: EnvironmentId | null) {
+  const permitted = useAtomValue(
+    projectEnvironment.promoteThreadToWorktree.permissionAtom(environmentId),
+  );
+  return useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      permitted &&
+      environmentId !== null &&
+      configs.get(environmentId)?.environment.capabilities.threadWorktreePromotion === true,
+  );
+}
+
 export function useMissingWorkspace(thread: EnvironmentThreadShell | null | undefined) {
   const project = useProject(
     thread ? scopeProjectRef(thread.environmentId, thread.projectId) : null,

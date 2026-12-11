@@ -1,5 +1,8 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  canPromoteThreadToWorktree,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -26,7 +29,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -60,6 +63,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -68,12 +72,17 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
+import { promoteThreadToWorktree } from "../thread/git/threadGit.ts";
+import {
+  useCanMoveThreadWorkspace,
+  useCanPromoteThreadToWorktree,
+} from "../thread/useThreadWorkspace.ts";
 import { pickTriageEnvironment } from "../triage/triageTarget.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -113,6 +122,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
+  moveToNewWorktree: "square.split.2x1",
   triage: "stethoscope",
   agents: "person.2",
   files: "doc.text",
@@ -365,6 +375,42 @@ function CommandPaletteContent() {
     activeThreadRef !== null &&
     canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canPromoteWorktreeInEnvironment = useCanPromoteThreadToWorktree(
+    activeThreadRef?.environmentId ?? null,
+  );
+  const activeThreadProject = activeThread
+    ? (projects.find(
+        (project) =>
+          project.environmentId === activeThread.environmentId &&
+          project.id === activeThread.projectId,
+      ) ?? null)
+    : null;
+  const activeThreadEligibleForWorktree =
+    isOpen &&
+    canPromoteThreadToWorktree({
+      thread: activeThread,
+      project: activeThreadProject,
+      serverSupportsWorktreePromotion: canPromoteWorktreeInEnvironment,
+      canOperateThread: canPromoteWorktreeInEnvironment,
+      scratchWorkspaceRoot: activeServerConfig?.scratchWorkspaceRoot,
+    });
+  const activeThreadVcsStatusResult = useOptionalAtomValue(
+    activeThreadEligibleForWorktree && activeThread != null && activeThreadProject !== null
+      ? vcsEnvironment.status({
+          environmentId: activeThread.environmentId,
+          input: { cwd: activeThreadProject.workspaceRoot },
+        })
+      : null,
+  );
+  const activeThreadVcsStatus =
+    activeThreadVcsStatusResult === null
+      ? null
+      : AsyncResult.getOrElse(activeThreadVcsStatusResult, () => null);
+  const canPromoteWorktree =
+    activeThreadEligibleForWorktree &&
+    activeThreadProject !== null &&
+    (activeThreadVcsStatus?.isRepo === true ||
+      (activeThreadProject.trackedFolders?.length ?? 0) > 0);
 
   const contentMatchByKey = useMemo(
     () =>
@@ -531,6 +577,34 @@ function CommandPaletteContent() {
           run: () => openTabDetail("Chats", "ThreadGuestShare", activeThreadRef),
         });
       }
+      if (canPromoteWorktree && activeThread != null && activeProject != null) {
+        const target = {
+          environmentId: activeThread.environmentId,
+          threadId: activeThread.id,
+          cwd: activeProject.workspaceRoot,
+          workspaceRoot: activeProject.workspaceRoot,
+          worktreePath: activeThread.worktreePath,
+          branch: activeThread.branch,
+          projectId: activeThread.projectId,
+        };
+        actions.push({
+          key: "moveToNewWorktree",
+          kind: "action",
+          title: m(msg("Move to new worktree")),
+          searchTerms: [
+            "move",
+            "worktree",
+            "branch",
+            "isolate",
+            "checkout",
+            "workspace",
+            "promote",
+          ],
+          run: () => {
+            void promoteThreadToWorktree(target);
+          },
+        });
+      }
       if (
         canMoveWorkspace &&
         activeThread != null &&
@@ -607,6 +681,7 @@ function CommandPaletteContent() {
     activeThread,
     activeThreadRef,
     canMoveWorkspace,
+    canPromoteWorktree,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,
