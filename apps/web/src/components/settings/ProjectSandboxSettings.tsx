@@ -6,6 +6,7 @@ import { useGT } from "gt-react";
 import { BoxIcon } from "lucide-react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useClientSettings } from "../../hooks/useSettings";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { sandboxEnvironment, useSandboxDefaultProfileOverride } from "../../state/sandbox";
 import { resolveEffectiveDefaultProfile } from "../BranchToolbarSandboxSelector.logic";
@@ -29,20 +30,30 @@ const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusRe
 export function ProjectSandboxSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const { connectedEnvironments } = useSettingsScope();
+  const { scope, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateScopedSettings = useUpdateScopedSettings();
   const profileMixed = useScopedSettingsMixed(["sandboxProfile"]);
+  const hasControlPlane = useClientSettings(
+    (clientSettings) => clientSettings.sandboxControlPlaneUrl.trim().length > 0,
+  );
 
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId =
     localEnvironmentId ?? primaryEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null;
+  const hostProjectCwd =
+    !hasControlPlane &&
+    hostEnvironmentId !== null &&
+    (scope.kind === "project" || scope.kind === "checkout")
+      ? (scope.members.find((member) => member.environmentId === hostEnvironmentId)
+          ?.workspaceRoot ?? null)
+      : null;
   const statusResult = useAtomValue(
     hostEnvironmentId
       ? sandboxEnvironment.status({
           environmentId: hostEnvironmentId,
-          input: EMPTY_SANDBOX_STATUS_INPUT,
+          input: hostProjectCwd ? { projectCwd: hostProjectCwd } : EMPTY_SANDBOX_STATUS_INPUT,
         })
       : NO_SANDBOX_STATUS_ATOM,
   );

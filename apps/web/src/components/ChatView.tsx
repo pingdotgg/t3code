@@ -4831,6 +4831,8 @@ export default function ChatView(props: ChatViewProps) {
                                           setDraftSandboxTarget(composerDraftTarget, nextTarget),
                                         sandboxHostEnvironmentId,
                                         sandboxHostProjectId: sandboxHostProjectRef?.projectId,
+                                        sandboxProjectCwd:
+                                          sandboxHostProject?.workspaceRoot ?? null,
                                         onLaunchSandboxNow: (targetOverride) => {
                                           const effectiveTarget = targetOverride ?? sandboxTarget;
                                           if (

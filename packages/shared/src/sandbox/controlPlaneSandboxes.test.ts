@@ -1,7 +1,12 @@
 import type { SandboxEnsureEvent } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import type { ControlPlaneFetch } from "./controlPlane.ts";
+import {
+  type ControlPlaneFetch,
+  extractPairingUrl,
+  extractWorkdirFromUpOutput,
+  parseUntrustedRepoConfig,
+} from "./controlPlane.ts";
 import * as ControlPlaneSandboxes from "./controlPlaneSandboxes.ts";
 
 const CONTROL_PLANE = { url: "https://sbx.example.com", token: "id-token" };
@@ -606,5 +611,38 @@ describe("control plane sandboxes", () => {
     expect(result.stored).toBe(true);
     expect(result.admin).toBe(false);
     expect(result.settings[0]?.scope).toBe("team");
+  });
+
+  it("extracts pairing URLs, workdirs, and untrusted repo config notices from sbx CLI output", () => {
+    expect(
+      extractPairingUrl("Pairing URL: https://api-fix.example.ts.net/pair#token=abc123\n"),
+    ).toEqual({
+      pairingUrl: "https://api-fix.example.ts.net/pair#token=abc123",
+      httpBaseUrl: "https://api-fix.example.ts.net/",
+    });
+    expect(
+      extractPairingUrl(
+        "App link: t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A4567%2Fpair%23token%3Dxyz",
+      ),
+    ).toEqual({
+      pairingUrl: "http://127.0.0.1:4567/pair#token=xyz",
+      httpBaseUrl: "http://127.0.0.1:4567/",
+    });
+    expect(extractPairingUrl("no pairing link here")).toBeNull();
+
+    expect(extractWorkdirFromUpOutput("Synced repo (main → /work/t3code)\n")).toBe("/work/t3code");
+    expect(extractWorkdirFromUpOutput("plain output")).toBeNull();
+
+    expect(
+      parseUntrustedRepoConfig(
+        "sbx: this repo has a sandbox config, .sbxctl/config.toml, that changed since you trusted it.",
+      ),
+    ).toEqual({ file: ".sbxctl/config.toml", changed: true });
+    expect(
+      parseUntrustedRepoConfig(
+        "sbx: this repo has a sandbox config, .sbxctl/config.toml, that this machine has not been told to trust.",
+      ),
+    ).toEqual({ file: ".sbxctl/config.toml", changed: false });
+    expect(parseUntrustedRepoConfig("all good")).toBeNull();
   });
 });

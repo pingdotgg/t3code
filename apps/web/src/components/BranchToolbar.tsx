@@ -47,6 +47,7 @@ import {
   isPinnedSectionBoundary,
   useSetEnvironmentPinned,
 } from "../hooks/useEnvironmentPin";
+import { useClientSettings } from "../hooks/useSettings";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -156,6 +157,7 @@ interface BranchToolbarProps {
   onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
   sandboxHostProjectId?: ProjectId | undefined;
+  sandboxProjectCwd?: string | null | undefined;
   onLaunchSandboxNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
   sandboxLaunchState?: SandboxLaunchTriggerState | null | undefined;
@@ -852,6 +854,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   onSandboxTargetChange,
   sandboxHostEnvironmentId,
   sandboxHostProjectId,
+  sandboxProjectCwd,
   onLaunchSandboxNow,
   sandboxLaunchBusy = false,
   sandboxLaunchState = null,
@@ -930,12 +933,25 @@ export const BranchToolbar = memo(function BranchToolbar({
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
+  const hasControlPlane = useClientSettings(
+    (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
+  );
   const effectiveSandboxHostEnvironmentId = sandboxHostEnvironmentId ?? environmentId;
+  const effectiveSandboxProjectCwd =
+    sandboxProjectCwd !== undefined
+      ? sandboxProjectCwd
+      : environmentId === effectiveSandboxHostEnvironmentId
+        ? (activeProject?.workspaceRoot ?? null)
+        : null;
+  const sandboxStatusInput: SandboxStatusInput =
+    !hasControlPlane && effectiveSandboxProjectCwd
+      ? { projectCwd: effectiveSandboxProjectCwd }
+      : EMPTY_SANDBOX_STATUS_INPUT;
   const sandboxStatusData = useEnvironmentQueryData(
     sandboxActive && sandboxTarget?.mode === "existing"
       ? sandboxEnvironment.status({
           environmentId: effectiveSandboxHostEnvironmentId,
-          input: EMPTY_SANDBOX_STATUS_INPUT,
+          input: sandboxStatusInput,
         })
       : null,
   );
@@ -986,6 +1002,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 isSandboxEnvironment={isSandboxEnvironment}
                 sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
                 {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
+                projectCwd={effectiveSandboxProjectCwd}
                 projectId={activeProject.id}
                 availableEnvironments={availableEnvironments ?? []}
                 autoEnvironmentLabel={autoEnvironmentLabel}
@@ -1093,6 +1110,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             isSandboxEnvironment={isSandboxEnvironment}
             sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
             {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
+            projectCwd={effectiveSandboxProjectCwd}
             projectId={activeProject.id}
             availableEnvironments={availableEnvironments ?? []}
             autoEnvironmentLabel={autoEnvironmentLabel}

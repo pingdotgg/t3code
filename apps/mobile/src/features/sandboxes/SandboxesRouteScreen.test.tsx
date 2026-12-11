@@ -284,10 +284,10 @@ describe("SandboxesRouteScreen", () => {
       buttons[index]!.click();
     });
 
-  it("asks for a control plane before anything else", async () => {
+  it("asks for a host or control plane before anything else", async () => {
     mocks.host = null;
     await render();
-    expect(container.textContent).toContain("No control plane set");
+    expect(container.textContent).toContain("Sandboxes unavailable");
     await press("Set control plane");
     expect(mocks.navigate).toHaveBeenCalledWith("SettingsSandboxControlPlane");
   });
@@ -381,19 +381,63 @@ describe("SandboxesRouteScreen", () => {
     });
   });
 
-  it("asks for a control plane when none is set", async () => {
+  it("shows unavailable state when sbxctl and control plane are absent", async () => {
     mocks.status = {
       data: status({ available: false, sandboxes: [], profiles: [] }),
       error: null,
       isPending: false,
     };
     await render();
-    expect(container.textContent).toContain("No control plane set");
+    expect(container.textContent).toContain("Sandboxes unavailable");
     expect(container.textContent).toContain("Control plane: Not set");
     expect(
       [...container.querySelectorAll("button")].find((b) => b.textContent === "New sandbox")
         ?.disabled,
     ).toBe(true);
+  });
+
+  it("saves or resets the device default profile preference on a local sbxctl host", async () => {
+    mocks.status = {
+      data: status({
+        defaultProfile: "team",
+        profiles: [
+          {
+            name: "team",
+            provider: "modal",
+            sandboxCount: 2,
+            plugins: [],
+            isDefault: true,
+            source: null,
+            shared: true,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+          {
+            name: "gpu",
+            provider: "exe",
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: false,
+            source: null,
+            shared: true,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+    await press("gpu");
+    expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "gpu" });
+
+    mocks.defaultProfileOverride = "gpu";
+    await render();
+    await press("Host default");
+    expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "" });
   });
 
   it("talks to the control plane itself when one is set", async () => {

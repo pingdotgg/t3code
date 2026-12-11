@@ -10951,6 +10951,8 @@
   "0e3ca59c02131255": "Não foi possível iniciar o sandbox nem conectar a ele.",
   "259e16a6497d937d": "O sandbox não ficou pronto com uma conexão.",
   "2892a5efade0c31d": ["Não foi possível conectar ao sandbox pelo ", ["connect"], "."],
+  "0196c2d433f429e6": "Não foi possível parear com o sandbox.",
+  "c688aa5199d013a6": "Este sandbox só pode ser acessado por SSH, o que exige o app desktop.",
   "7b2ead993a617194": ["Tempo esgotado aguardando ", ["sandbox"], " terminar de sincronizar."],
   "bf0961c695fa9abd": ["Conectando a ", ["sandbox"], "…"],
   "e7f28d4ac9d52bdf": ["Abrindo o workspace em ", ["sandbox"], "…"],
@@ -12393,8 +12395,8 @@
   "4d00506a478cd809": ["Abrindo ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Conectando sandboxes",
   "cf0b5031d2a9d150": "Construindo imagem",
-  "abdb5035aaad52e6": "Nenhum plano de controle definido",
-  "f50af8292bcf77a5": "As sandboxes são gerenciadas por um plano de controle do sbxctl. Defina um para ver e criar sandboxes.",
+  "12c70e223844650d": "Sandboxes indisponíveis",
+  "c29b7d7a555dcc92": "Conecte um computador com o sbxctl instalado ou defina um plano de controle para ver e criar sandboxes.",
   "425dce3c09a657fa": "Definir plano de controle",
   "f23b399f584c9f2c": "Pesquisar sandboxes",
   "c28f6f46000ec2b3": "Limpar pesquisa de sandboxes",
@@ -12448,7 +12450,7 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "As sandboxes são gerenciadas por um plano de controle do sbxctl. Defina um abaixo.",
+  "8c83be0bee1feb7c": ["Instale o sbxctl em ", ["host"], " ou defina um plano de controle abaixo."],
   "cc61c0e08d01bcfe": "Todos",
   "00f15881481a736f": "Ativo",
   "aa1e798abc8cc7a3": "Em repouso",
@@ -12465,7 +12467,9 @@
   "a1eba088d4f3ef15": "Todos os sandboxes",
   "83d621e31d8dfac2": "Outros sandboxes",
   "a1d2775efd66601b": ["Plano de controle (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Padrão do plano de controle",
+  "59bb1df5fea8512b": "Padrão do host",
   "31f6640060479991": ["Atualmente ", ["profile"]],
   "7af0441a9655e8f1": "Um plano de controle cria e executa sandboxes para sua equipe, então nenhuma máquina sua precisa do sbxctl nem de credenciais de nuvem.",
   "8353ba60651988db": ["Ações de ", ["sandbox"]],
@@ -13339,10 +13343,16 @@
   ],
   "3c7d6219554ab7dc": "Anexos demais.",
   "7a107d22578ec4fd": ["Referência de ", ["label"], " em ", ["source"]],
-  "6de8e51516a62beb": ["Parando o workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Parar o workflow ", ["label"]],
-  "c601a451642efad7": ["Parando o agente ", ["label"]],
-  "30fce0881e60f363": ["Parar o agente ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agente gerenciado pelo provedor. O trabalho dele aparece na transcrição.",
   "80c7d5ba3fa1bc47": "Abre a thread deste agente",
   "1d6d80b2f96bbc4e": [
@@ -13783,6 +13793,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Parando o workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Parar o workflow ", ["label"]],
+  "c601a451642efad7": ["Parando o agente ", ["label"]],
+  "30fce0881e60f363": ["Parar o agente ", ["label"]],
   "5661986afecc9e5e": "Direcionamento · aguardando leitura",
   "270bc6ec122a3a2f": "Direcionamento aguardando o agente lê-lo depois que o comando em execução terminar",
   "f79d0bbc0cdc88f6": "Direcionada",
@@ -14347,15 +14361,5 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

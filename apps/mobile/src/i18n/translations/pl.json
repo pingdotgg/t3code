@@ -11768,6 +11768,8 @@
   "0e3ca59c02131255": "Nie udało się uruchomić sandboxa ani się z nim połączyć.",
   "259e16a6497d937d": "Sandbox nie osiągnął gotowości z połączeniem.",
   "2892a5efade0c31d": ["Nie udało się połączyć z sandboxem przez ", ["connect"], "."],
+  "0196c2d433f429e6": "Nie udało się sparować z sandboxem.",
+  "c688aa5199d013a6": "Ten sandbox jest dostępny tylko przez SSH, a to wymaga aplikacji desktopowej.",
   "7b2ead993a617194": [
     "Przekroczono limit czasu oczekiwania na zakończenie synchronizacji ",
     ["sandbox"],
@@ -13447,8 +13449,8 @@
   "4d00506a478cd809": ["Otwieranie ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Łączenie sandboxów",
   "cf0b5031d2a9d150": "Budowanie obrazu",
-  "abdb5035aaad52e6": "Nie ustawiono płaszczyzny sterowania",
-  "f50af8292bcf77a5": "Piaskownicami zarządza płaszczyzna sterowania sbxctl. Ustaw ją, aby widzieć i tworzyć piaskownice.",
+  "12c70e223844650d": "Sandboxy niedostępne",
+  "c29b7d7a555dcc92": "Połącz komputer z zainstalowanym sbxctl lub ustaw płaszczyznę sterowania, aby przeglądać i tworzyć sandboxy.",
   "425dce3c09a657fa": "Ustaw płaszczyznę sterowania",
   "f23b399f584c9f2c": "Szukaj sandboxów",
   "c28f6f46000ec2b3": "Wyczyść wyszukiwanie sandboxów",
@@ -13502,7 +13504,11 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Piaskownicami zarządza płaszczyzna sterowania sbxctl. Ustaw ją poniżej.",
+  "8c83be0bee1feb7c": [
+    "Zainstaluj sbxctl na ",
+    ["host"],
+    " lub ustaw płaszczyznę sterowania poniżej."
+  ],
   "cc61c0e08d01bcfe": "Wszystkie",
   "00f15881481a736f": "Działa",
   "aa1e798abc8cc7a3": "Śpi",
@@ -13519,7 +13525,9 @@
   "a1eba088d4f3ef15": "Wszystkie piaskownice",
   "83d621e31d8dfac2": "Inne piaskownice",
   "a1d2775efd66601b": ["Płaszczyzna sterowania (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Domyślny profil płaszczyzny sterowania",
+  "59bb1df5fea8512b": "Domyślny profil hosta",
   "31f6640060479991": ["Obecnie ", ["profile"]],
   "7af0441a9655e8f1": "Warstwa sterowania tworzy i uruchamia sandboxy dla Twojego zespołu, więc żadna z Twoich maszyn nie potrzebuje sbxctl ani danych uwierzytelniających do chmury.",
   "8353ba60651988db": ["Akcje dla ", ["sandbox"]],
@@ -14402,10 +14410,18 @@
   ],
   "3c7d6219554ab7dc": "Za dużo załączników.",
   "7a107d22578ec4fd": ["odwołanie do ", ["label"], " w ", ["source"]],
-  "6de8e51516a62beb": ["Zatrzymywanie workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Zatrzymaj workflow ", ["label"]],
-  "c601a451642efad7": ["Zatrzymywanie agenta ", ["label"]],
-  "30fce0881e60f363": ["Zatrzymaj agenta ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działają"],
+        "many": [["count"], " działa"],
+        "one": [["count"], " działa"],
+        "other": [["count"], " działa"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
@@ -14885,6 +14901,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Zatrzymywanie workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Zatrzymaj workflow ", ["label"]],
+  "c601a451642efad7": ["Zatrzymywanie agenta ", ["label"]],
+  "30fce0881e60f363": ["Zatrzymaj agenta ", ["label"]],
   "5661986afecc9e5e": "Sterowanie · czeka na odczytanie",
   "270bc6ec122a3a2f": "Sterowanie czeka, aż agent je odczyta po zakończeniu działającego polecenia",
   "f79d0bbc0cdc88f6": "Steruj",
@@ -15458,17 +15478,5 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " działają"],
-        "many": [["count"], " działa"],
-        "one": [["count"], " działa"],
-        "other": [["count"], " działa"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

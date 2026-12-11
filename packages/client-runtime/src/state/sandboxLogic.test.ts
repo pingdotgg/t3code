@@ -2,8 +2,17 @@ import { EnvironmentId, type SandboxProfileInfo } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { PrimaryConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
+import {
+  BearerConnectionProfile,
+  SshConnectionProfile,
+  type ConnectionCatalogEntry,
+} from "../connection/catalog.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionTarget,
+} from "../connection/model.ts";
 import {
   collectMatchedSandboxEnvironmentIds,
   findCatalogEnvironmentForSandboxConnection,
@@ -17,12 +26,53 @@ import {
 } from "./sandboxLogic.ts";
 
 const relayEnv = EnvironmentId.make("env-relay");
+const pairedEnv = EnvironmentId.make("env-paired");
+const sshEnv = EnvironmentId.make("env-ssh");
 
 function relayEntry(label: string, enabled = true): ConnectionCatalogEntry {
   return {
     target: new RelayConnectionTarget({ environmentId: relayEnv, label }),
     profile: Option.none(),
     enabled,
+  };
+}
+
+function pairedEntry(label: string, httpBaseUrl: string): ConnectionCatalogEntry {
+  return {
+    target: new BearerConnectionTarget({
+      environmentId: pairedEnv,
+      label,
+      connectionId: "conn-paired",
+    }),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: "conn-paired",
+        environmentId: pairedEnv,
+        label,
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+      }),
+    ),
+    enabled: true,
+  };
+}
+
+function sshEntry(label: string, sshHost: string): ConnectionCatalogEntry {
+  return {
+    target: new SshConnectionTarget({
+      environmentId: sshEnv,
+      label,
+      connectionId: "conn-ssh",
+    }),
+    profile: Option.some(
+      new SshConnectionProfile({
+        connectionId: "conn-ssh",
+        environmentId: sshEnv,
+        label,
+        target: { alias: sshHost, hostname: sshHost, username: null, port: null },
+      }),
+    ),
+    enabled: true,
   };
 }
 
@@ -54,6 +104,7 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection: { kind: "relay", environmentId: relayEnv, sandboxWorkdir: "/work" },
+        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("something else")]]),
         usable: always,
       }),
@@ -65,6 +116,7 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection,
+        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("api-fix", false)]]),
         usable: always,
       }),
@@ -72,10 +124,72 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection,
+        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("api-fix")]]),
         usable: () => false,
       }),
     ).toBeNull();
+  });
+
+  it("matches pairing connections by HTTP origin, SSH host, or label fallback", () => {
+    const byOrigin = pairedEntry("custom", "https://api-fix.ts.net/");
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "https://api-fix.ts.net/pair#token=abc",
+          httpBaseUrl: "https://api-fix.ts.net/",
+          sandboxWorkdir: "/work",
+          sshHost: null,
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[pairedEnv, byOrigin]]),
+        usable: always,
+      }),
+    ).toBe(pairedEnv);
+
+    const bySsh = sshEntry("sbx api-fix", "sbx-api-fix");
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "http://127.0.0.1:4123/pair#token=abc",
+          httpBaseUrl: "http://127.0.0.1:4123/",
+          sandboxWorkdir: "/work",
+          sshHost: "sbx-api-fix",
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[sshEnv, bySsh]]),
+        usable: always,
+      }),
+    ).toBe(sshEnv);
+
+    const byLabel = pairedEntry("sbx api-fix", "https://other.ts.net/");
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "https://fresh.ts.net/pair#token=abc",
+          httpBaseUrl: "https://fresh.ts.net/",
+          sandboxWorkdir: "/work",
+          sshHost: null,
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[pairedEnv, byLabel]]),
+        usable: always,
+      }),
+    ).toBe(pairedEnv);
+  });
+
+  it("matches ssh connections by SSH host", () => {
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: { kind: "ssh", sshHost: "sbx-api-fix", sandboxWorkdir: "/work" },
+        sandboxName: "api-fix",
+        entries: new Map([[sshEnv, sshEntry("custom", "sbx-api-fix")]]),
+        usable: always,
+      }),
+    ).toBe(sshEnv);
   });
 });
 

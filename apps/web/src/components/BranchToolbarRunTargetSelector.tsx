@@ -101,6 +101,7 @@ export interface BranchToolbarRunTargetSelectorProps {
   readonly isSandboxEnvironment?: boolean | undefined;
   readonly sandboxHostEnvironmentId: EnvironmentId;
   readonly sandboxHostProjectId?: ProjectId | undefined;
+  readonly projectCwd?: string | null | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly availableEnvironments: readonly EnvironmentOption[];
   readonly autoEnvironmentLabel?: string | undefined;
@@ -125,6 +126,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   isSandboxEnvironment = false,
   sandboxHostEnvironmentId,
   sandboxHostProjectId,
+  projectCwd,
   projectId,
   availableEnvironments,
   autoEnvironmentLabel,
@@ -169,10 +171,18 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     },
   );
 
+  const hasControlPlane = useClientSettings(
+    (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
+  );
+  const localProjectCwd = !hasControlPlane && projectCwd ? projectCwd : undefined;
+  const statusInput: SandboxStatusInput = localProjectCwd
+    ? { projectCwd: localProjectCwd }
+    : EMPTY_SANDBOX_STATUS_INPUT;
+
   const statusResult = useAtomValue(
     sandboxEnvironment.status({
       environmentId: sandboxHostEnvironmentId,
-      input: EMPTY_SANDBOX_STATUS_INPUT,
+      input: statusInput,
     }),
   );
   const statusData: SandboxStatusResult | null = selectEnvironmentQueryData(statusResult);
@@ -192,9 +202,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   );
   const [savingDefaultProfile, setSavingDefaultProfile] = useState(false);
   const defaultProfileOverride = useSandboxDefaultProfileOverride();
-  const hasControlPlane = useClientSettings(
-    (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
-  );
 
   const hostServerConfig = useAtomValue(
     serverEnvironment.configValueAtom(sandboxHostEnvironmentId),
@@ -463,6 +470,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       input: {
         name: sandbox.name,
         ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+        ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
       },
     });
     setMutatingSandbox(null);
@@ -498,6 +506,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       input: {
         name: sandbox.name,
         ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+        ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
         force: true,
       },
     });
@@ -554,7 +563,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     }
   };
 
-  // The default profile is this device's own choice; a control plane keeps none for a person.
   const handleSetDefaultProfile = async (profileName: string) => {
     if (savingDefaultProfile) return;
     setSavingDefaultProfile(true);
@@ -616,9 +624,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     statusData && !statusData.available ? (
       <div className="rounded-lg border border-border/70 bg-muted/35 p-2.5 text-xs text-muted-foreground leading-relaxed">
         {statusData.error ??
-          gt`Set an sbxctl control plane in Settings → Connections to run prompts in sandboxes.`}
+          gt`Install sbxctl (sbx) on this machine or set a control plane in Settings → Connections to run prompts in sandboxes.`}
       </div>
-    ) : statusError && !statusData ? (
+    ) : statusError ? (
       <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-2.5 text-xs text-destructive-foreground">
         {statusError}
       </div>
@@ -1051,6 +1059,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                         <Badge size="sm" variant="outline">
                           {selectedProfileInfo.provider}
                         </Badge>
+                        {selectedProfileInfo.hasS3Plugin ? (
+                          <Badge size="sm" variant="info">
+                            s3
+                          </Badge>
+                        ) : null}
                         {selectedProfileInfo.hasT3Plugin ? (
                           <Badge size="sm" variant="info">
                             t3
@@ -1108,9 +1121,8 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   ((canWriteProjectSettings &&
                     (effectiveProfile !== projectDefaultProfile ||
                       (hasProjectProfileOverride && effectiveProfile === projectDefaultProfile))) ||
-                    (hasControlPlane && effectiveProfile !== inheritedDefaultProfile) ||
-                    (hasControlPlane &&
-                      defaultProfileOverride !== null &&
+                    effectiveProfile !== inheritedDefaultProfile ||
+                    (defaultProfileOverride !== null &&
                       effectiveProfile === defaultProfileOverride)) ? (
                     <div className="flex flex-wrap items-center gap-1 pt-0.5">
                       {canWriteProjectSettings && effectiveProfile !== projectDefaultProfile ? (
@@ -1134,7 +1146,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                           <T>Reset project default</T>
                         </Button>
                       ) : null}
-                      {hasControlPlane && effectiveProfile !== inheritedDefaultProfile ? (
+                      {effectiveProfile !== inheritedDefaultProfile ? (
                         <Button
                           size="xs"
                           variant="ghost-muted"
@@ -1143,8 +1155,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                         >
                           <T>Set as default</T>
                         </Button>
-                      ) : hasControlPlane &&
-                        defaultProfileOverride !== null &&
+                      ) : defaultProfileOverride !== null &&
                         effectiveProfile === defaultProfileOverride ? (
                         <Button
                           size="xs"

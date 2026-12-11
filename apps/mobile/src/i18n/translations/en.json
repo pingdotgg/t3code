@@ -10775,6 +10775,8 @@
   "0e3ca59c02131255": "Could not start or connect to the sandbox.",
   "259e16a6497d937d": "The sandbox did not become ready with a connection.",
   "2892a5efade0c31d": ["Could not connect to the sandbox through ", ["connect"], "."],
+  "0196c2d433f429e6": "Could not pair with the sandbox.",
+  "c688aa5199d013a6": "This sandbox is reachable only over SSH, which needs the desktop app.",
   "7b2ead993a617194": ["Timed out waiting for ", ["sandbox"], " to finish syncing."],
   "bf0961c695fa9abd": ["Connecting to ", ["sandbox"], "…"],
   "e7f28d4ac9d52bdf": ["Opening the workspace in ", ["sandbox"], "…"],
@@ -12220,8 +12222,8 @@
   "4d00506a478cd809": ["Opening ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Connecting sandboxes",
   "cf0b5031d2a9d150": "Building image",
-  "abdb5035aaad52e6": "No control plane set",
-  "f50af8292bcf77a5": "Sandboxes are managed by an sbxctl control plane. Set one to see and make sandboxes.",
+  "12c70e223844650d": "Sandboxes unavailable",
+  "c29b7d7a555dcc92": "Connect a computer with sbxctl installed or set a control plane to see and make sandboxes.",
   "425dce3c09a657fa": "Set control plane",
   "f23b399f584c9f2c": "Search sandboxes",
   "c28f6f46000ec2b3": "Clear sandbox search",
@@ -12270,7 +12272,7 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Sandboxes are managed by an sbxctl control plane. Set one below.",
+  "8c83be0bee1feb7c": ["Install sbxctl on ", ["host"], " or set a control plane below."],
   "cc61c0e08d01bcfe": "All",
   "00f15881481a736f": "Awake",
   "aa1e798abc8cc7a3": "Asleep",
@@ -12283,7 +12285,9 @@
   "a1eba088d4f3ef15": "All sandboxes",
   "83d621e31d8dfac2": "Other sandboxes",
   "a1d2775efd66601b": ["Control plane (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Control plane default",
+  "59bb1df5fea8512b": "Host default",
   "31f6640060479991": ["Currently ", ["profile"]],
   "7af0441a9655e8f1": "A control plane makes and runs sandboxes for your team, so no machine of yours needs sbxctl or cloud credentials.",
   "8353ba60651988db": ["Actions for ", ["sandbox"]],
@@ -13148,10 +13152,16 @@
   ],
   "3c7d6219554ab7dc": "Too many attachments.",
   "7a107d22578ec4fd": [["label"], " reference in ", ["source"]],
-  "6de8e51516a62beb": ["Stopping workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Stop workflow ", ["label"]],
-  "c601a451642efad7": ["Stopping agent ", ["label"]],
-  "30fce0881e60f363": ["Stop agent ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Provider-managed agent. Its work appears in the transcript.",
   "80c7d5ba3fa1bc47": "Opens this agent's thread",
   "1d6d80b2f96bbc4e": ["Opens a read-only view of this agent's thread on ", ["label"]],
@@ -13579,6 +13589,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Stopping workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Stop workflow ", ["label"]],
+  "c601a451642efad7": ["Stopping agent ", ["label"]],
+  "30fce0881e60f363": ["Stop agent ", ["label"]],
   "5661986afecc9e5e": "Steer · waiting to be read",
   "270bc6ec122a3a2f": "Steer waiting for the agent to read it after the running command finishes",
   "f79d0bbc0cdc88f6": "Steer",
@@ -14135,15 +14149,5 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

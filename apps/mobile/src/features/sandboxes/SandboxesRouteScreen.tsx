@@ -67,8 +67,8 @@ export function SandboxesRouteScreen() {
       <SettingsScreen title={gt`Sandboxes`}>
         <View className="flex-1 justify-center px-5">
           <EmptyState
-            title={gt`No control plane set`}
-            detail={gt`Sandboxes are managed by an sbxctl control plane. Set one to see and make sandboxes.`}
+            title={gt`Sandboxes unavailable`}
+            detail={gt`Connect a computer with sbxctl installed or set a control plane to see and make sandboxes.`}
             actionLabel={gt`Set control plane`}
             onAction={() => navigation.navigate("SettingsSandboxControlPlane")}
           />
@@ -150,10 +150,9 @@ function HostSandboxes(props: {
   const effectiveDefaultProfile = status.data
     ? resolveEffectiveDefaultProfile(profiles, status.data.defaultProfile, defaultProfileOverride)
     : null;
-  // The default profile is this device's own choice; a control plane keeps none for a person.
   const onSelectDefaultProfile = async (nextValue: string) => {
     await savePreferences({
-      sandboxDefaultProfile: nextValue === "__control_plane__" ? "" : nextValue,
+      sandboxDefaultProfile: nextValue === "__default__" ? "" : nextValue,
     });
   };
   const runSyncSessions = async () => {
@@ -309,8 +308,8 @@ function HostSandboxes(props: {
           </Text>
         ) : problem === "unavailable" ? (
           <EmptyState
-            title={gt`No control plane set`}
-            detail={gt`Sandboxes are managed by an sbxctl control plane. Set one below.`}
+            title={gt`Sandboxes unavailable`}
+            detail={gt`Install sbxctl on ${{ host: props.host.label }} or set a control plane below.`}
             actionLabel={gt`Check again`}
             onAction={refresh}
           />
@@ -402,13 +401,17 @@ function HostSandboxes(props: {
                     value={
                       defaultProfileOverride ??
                       (status.data.defaultProfile
-                        ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
-                        : gt`Control plane default`)
+                        ? controlPlane
+                          ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
+                          : gt`Host (${{ profile: status.data.defaultProfile }})`
+                        : controlPlane
+                          ? gt`Control plane default`
+                          : gt`Host default`)
                     }
                     actions={[
                       {
-                        id: "__control_plane__",
-                        title: gt`Control plane default`,
+                        id: "__default__",
+                        title: controlPlane ? gt`Control plane default` : gt`Host default`,
                         ...(status.data.defaultProfile
                           ? { subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}` }
                           : {}),

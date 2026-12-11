@@ -1030,7 +1030,6 @@ export function SandboxesPage({
     );
   };
 
-  // The default profile is this device's own choice; a control plane keeps none for a person.
   const handleSetDefaultProfile = async (profileName: string) => {
     if (settingDefaultProfile !== null) return;
     setSettingDefaultProfile(profileName);
@@ -1039,7 +1038,7 @@ export function SandboxesPage({
   };
 
   const handleResetDefaultProfile = async () => {
-    if (settingDefaultProfile !== null || !controlPlaneUrl) return;
+    if (settingDefaultProfile !== null) return;
     setSettingDefaultProfile("");
     await updateClientSettings({ sandboxDefaultProfile: "" });
     setSettingDefaultProfile(null);
@@ -1357,11 +1356,11 @@ export function SandboxesPage({
               <TerminalIcon />
             </EmptyMedia>
             <EmptyTitle>
-              <T>No control plane set</T>
+              <T>Sandboxes unavailable</T>
             </EmptyTitle>
             <EmptyDescription>
               {statusData.error ??
-                gt`Set an sbxctl control plane in Settings → Connections to manage sandboxes.`}
+                gt`Install sbxctl (sbx) on the host machine or set a control plane in Settings → Connections to manage sandboxes.`}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -1403,6 +1402,11 @@ export function SandboxesPage({
         </Empty>
       ) : (
         <>
+          {statusData?.error ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground">
+              {statusData.error}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <ToggleGroup
               variant="segmented"
@@ -1690,7 +1694,7 @@ export function SandboxesPage({
                           >
                             <T>Set as default</T>
                           </Button>
-                        ) : controlPlaneUrl && defaultProfileOverride === profile.name ? (
+                        ) : defaultProfileOverride === profile.name ? (
                           <Button
                             size="xs"
                             variant="ghost-muted"

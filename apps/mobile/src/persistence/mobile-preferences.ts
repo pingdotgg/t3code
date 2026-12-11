@@ -181,7 +181,7 @@ export interface Preferences {
   readonly workflowQuestionKind?: string;
   /** An sbxctl control plane to manage sandboxes through, in place of a host's own `sbx`. */
   readonly sandboxControlPlaneUrl?: string;
-  /** Preferred sandbox profile name when using a control plane. Empty/unset follows the control plane default. */
+  /** Preferred sandbox profile name on this device. Empty/unset follows the host or control plane default. */
   readonly sandboxDefaultProfile?: string;
   /** The environment whose server sandbox requests go through. Unset picks a connected one. */
   readonly sandboxHostEnvironmentId?: string;

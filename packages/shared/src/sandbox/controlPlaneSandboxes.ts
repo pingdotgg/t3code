@@ -47,7 +47,7 @@ export interface ControlPlaneSandboxOptions {
 const failure = (message: string) => new SandboxOperationError({ message });
 
 /** The last few lines of what a command said, without blank ones. */
-function lastMeaningfulLines(output: string, maxLines = 6): string {
+export function lastMeaningfulLines(output: string, maxLines = 6): string {
   const lines = output
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -55,7 +55,7 @@ function lastMeaningfulLines(output: string, maxLines = 6): string {
   return lines.slice(-maxLines).join("\n");
 }
 
-function optionalSandboxProfile(profile: string | undefined): string | undefined {
+export function optionalSandboxProfile(profile: string | undefined): string | undefined {
   const trimmed = profile?.trim() ?? "";
   if (!trimmed) return undefined;
   if (trimmed.startsWith("-") || /\s/.test(trimmed)) {
@@ -65,7 +65,9 @@ function optionalSandboxProfile(profile: string | undefined): string | undefined
 }
 
 /** The provider asked for a new sandbox, if any, as `sbx up --provider` takes it. */
-function requestedSandboxProvider(input: Pick<SandboxEnsureInput, "provider">): string | undefined {
+export function requestedSandboxProvider(
+  input: Pick<SandboxEnsureInput, "provider">,
+): string | undefined {
   const provider = input.provider?.trim() ?? "";
   if (!provider) return undefined;
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(provider)) throw failure(`"${provider}" is not a provider.`);

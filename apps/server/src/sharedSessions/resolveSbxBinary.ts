@@ -26,6 +26,8 @@ export const resolveSbxBinary: Effect.Effect<
 
   candidates.push(path.join(homeDir, ".local", "bin", "sbx"));
   candidates.push(path.join(homeDir, ".local", "bin", "sbxctl"));
+  candidates.push(path.join(homeDir, ".sbx", "bin", "sbx"));
+  candidates.push(path.join(homeDir, ".sbx", "bin", "sbxctl"));
 
   const pathEnv = env.PATH ?? "";
   const delimiter = platform === "win32" ? ";" : ":";

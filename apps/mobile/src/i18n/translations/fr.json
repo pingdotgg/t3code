@@ -11022,6 +11022,8 @@
   "0e3ca59c02131255": "Impossible de démarrer le bac à sable ou de s’y connecter.",
   "259e16a6497d937d": "Le bac à sable n’est pas devenu prêt avec une connexion.",
   "2892a5efade0c31d": ["Impossible de se connecter au bac à sable via ", ["connect"], "."],
+  "0196c2d433f429e6": "Impossible de s’appairer avec le bac à sable.",
+  "c688aa5199d013a6": "Ce bac à sable n’est accessible qu’en SSH, ce qui nécessite l’app de bureau.",
   "7b2ead993a617194": [
     "Délai dépassé en attendant la fin de la synchronisation de ",
     ["sandbox"],
@@ -12473,8 +12475,8 @@
   "4d00506a478cd809": ["Ouverture de ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Connexion des bacs à sable",
   "cf0b5031d2a9d150": "Construction de l’image",
-  "abdb5035aaad52e6": "Aucun plan de contrôle défini",
-  "f50af8292bcf77a5": "Les sandboxes sont gérées par un plan de contrôle sbxctl. Définissez-en un pour voir et créer des sandboxes.",
+  "12c70e223844650d": "Bacs à sable indisponibles",
+  "c29b7d7a555dcc92": "Connectez un ordinateur sur lequel sbxctl est installé ou définissez un plan de contrôle pour voir et créer des bacs à sable.",
   "425dce3c09a657fa": "Définir le plan de contrôle",
   "f23b399f584c9f2c": "Rechercher des bacs à sable",
   "c28f6f46000ec2b3": "Effacer la recherche de bacs à sable",
@@ -12528,7 +12530,11 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Les sandboxes sont gérées par un plan de contrôle sbxctl. Définissez-en un ci-dessous.",
+  "8c83be0bee1feb7c": [
+    "Installez sbxctl sur ",
+    ["host"],
+    " ou définissez un plan de contrôle ci-dessous."
+  ],
   "cc61c0e08d01bcfe": "Tous",
   "00f15881481a736f": "Éveillé",
   "aa1e798abc8cc7a3": "En veille",
@@ -12545,7 +12551,9 @@
   "a1eba088d4f3ef15": "Tous les sandboxes",
   "83d621e31d8dfac2": "Autres sandboxes",
   "a1d2775efd66601b": ["Plan de contrôle (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Hôte (", ["profile"], ")"],
   "d29f134184d3b261": "Par défaut du plan de contrôle",
+  "59bb1df5fea8512b": "Par défaut de l’hôte",
   "31f6640060479991": ["Actuellement ", ["profile"]],
   "7af0441a9655e8f1": "Un plan de contrôle crée et exécute des bacs à sable pour votre équipe, de sorte qu’aucune de vos machines n’a besoin de sbxctl ni d’identifiants cloud.",
   "8353ba60651988db": ["Actions pour ", ["sandbox"]],
@@ -13419,10 +13427,16 @@
   ],
   "3c7d6219554ab7dc": "Trop de pièces jointes.",
   "7a107d22578ec4fd": ["Référence de ", ["label"], " dans ", ["source"]],
-  "6de8e51516a62beb": ["Arrêt du workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
-  "c601a451642efad7": ["Arrêt de l’agent ", ["label"]],
-  "30fce0881e60f363": ["Arrêter l’agent ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
@@ -13857,6 +13871,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Arrêt du workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
+  "c601a451642efad7": ["Arrêt de l’agent ", ["label"]],
+  "30fce0881e60f363": ["Arrêter l’agent ", ["label"]],
   "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "270bc6ec122a3a2f": "Réorientation en attente : l’agent la lira une fois la commande en cours terminée",
   "f79d0bbc0cdc88f6": "Réorientation",
@@ -14417,15 +14435,5 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

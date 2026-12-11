@@ -10973,6 +10973,8 @@
   "0e3ca59c02131255": "No se pudo iniciar el sandbox ni conectarse a él.",
   "259e16a6497d937d": "El sandbox no llegó a estar listo con una conexión.",
   "2892a5efade0c31d": ["No se pudo conectar con el sandbox a través de ", ["connect"], "."],
+  "0196c2d433f429e6": "No se pudo emparejar con el sandbox.",
+  "c688aa5199d013a6": "Solo se puede acceder a este sandbox por SSH, para lo que se necesita la app de escritorio.",
   "7b2ead993a617194": [
     "Se agotó el tiempo esperando a que ",
     ["sandbox"],
@@ -12426,8 +12428,8 @@
   "4d00506a478cd809": ["Abriendo ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Conectando sandboxes",
   "cf0b5031d2a9d150": "Compilando imagen",
-  "abdb5035aaad52e6": "No hay plano de control configurado",
-  "f50af8292bcf77a5": "Las sandboxes las gestiona un plano de control de sbxctl. Configura uno para ver y crear sandboxes.",
+  "12c70e223844650d": "Sandboxes no disponibles",
+  "c29b7d7a555dcc92": "Conecta una computadora con sbxctl instalado o define un plano de control para ver y crear sandboxes.",
   "425dce3c09a657fa": "Configurar plano de control",
   "f23b399f584c9f2c": "Buscar sandboxes",
   "c28f6f46000ec2b3": "Borrar búsqueda de sandboxes",
@@ -12481,7 +12483,7 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Las sandboxes las gestiona un plano de control de sbxctl. Configura uno abajo.",
+  "8c83be0bee1feb7c": ["Instala sbxctl en ", ["host"], " o define un plano de control abajo."],
   "cc61c0e08d01bcfe": "Todos",
   "00f15881481a736f": "Activo",
   "aa1e798abc8cc7a3": "En reposo",
@@ -12498,7 +12500,9 @@
   "a1eba088d4f3ef15": "Todos los sandboxes",
   "83d621e31d8dfac2": "Otros sandboxes",
   "a1d2775efd66601b": ["Plano de control (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Predeterminado del plano de control",
+  "59bb1df5fea8512b": "Predeterminado del host",
   "31f6640060479991": ["Actualmente ", ["profile"]],
   "7af0441a9655e8f1": "Un plano de control crea y ejecuta sandboxes para tu equipo, así que ninguna de tus máquinas necesita sbxctl ni credenciales de la nube.",
   "8353ba60651988db": ["Acciones de ", ["sandbox"]],
@@ -13375,10 +13379,16 @@
   ],
   "3c7d6219554ab7dc": "Demasiados adjuntos.",
   "7a107d22578ec4fd": ["Referencia de ", ["label"], " en ", ["source"]],
-  "6de8e51516a62beb": ["Deteniendo el flujo de trabajo ", ["label"]],
-  "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
-  "c601a451642efad7": ["Deteniendo el agente ", ["label"]],
-  "30fce0881e60f363": ["Detener el agente ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agente gestionado por el proveedor. Su trabajo aparece en la transcripción.",
   "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
   "1d6d80b2f96bbc4e": ["Abre una vista de solo lectura del hilo de este agente en ", ["label"]],
@@ -13810,6 +13820,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Deteniendo el flujo de trabajo ", ["label"]],
+  "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
+  "c601a451642efad7": ["Deteniendo el agente ", ["label"]],
+  "30fce0881e60f363": ["Detener el agente ", ["label"]],
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "270bc6ec122a3a2f": "Redirección esperando a que el agente la lea cuando termine el comando en ejecución",
   "f79d0bbc0cdc88f6": "Redirigido",
@@ -14375,15 +14389,5 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }
