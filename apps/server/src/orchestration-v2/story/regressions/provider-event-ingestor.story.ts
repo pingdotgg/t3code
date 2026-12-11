@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -204,6 +205,34 @@ describe("Regressions: Provider Event Ingestion", () => {
       Story.projection(t1, (p) =>
         assert.equal(steerOf(p)?.ordinal, atPromptStart ? answerAt + 1 : queuedAt),
       ),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  // A turn-end confirmation only proves the steer was absorbed earlier, so its
+  // read time must not look newer than a settle the agent requested in between.
+  it.effect("[#53870] dates a steer confirmed at turn end to when it was sent", () => {
+    const t1 = Thread.ref("turn-end-steer-confirmation");
+    let startedAt: DateTime.Utc | null = null;
+    const steerOf = (p: OrchestrationV2ThreadProjection) =>
+      p.turnItems.find((item) => item.type === "user_message" && item.inputIntent === "steer");
+    return story(
+      Story.runningTurn(t1, "run the build"),
+      Story.when(Thread.steer(t1, "Absorbed steer")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "Absorbed steer" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.projection(t1, (p) => {
+        startedAt = steerOf(p)?.startedAt ?? null;
+      }),
+      Story.advance("10 seconds"),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.projection(t1, (p) => {
+        const steer = steerOf(p);
+        assert.isNotNull(startedAt);
+        assert.equal(steer?.status, "completed");
+        assert.deepEqual(steer?.completedAt, startedAt);
+      }),
       Story.emit(Provider.turnCompleted(t1)),
     );
   });

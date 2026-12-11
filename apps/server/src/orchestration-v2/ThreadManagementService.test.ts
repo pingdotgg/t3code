@@ -1278,6 +1278,60 @@ it.effect.each(["steer"] as const)(
     }),
 );
 
+// A steer cancelled after the settle request was never read, so it cannot supersede it.
+it.effect(
+  "settleAfterRun settles when a steer after the request was cancelled instead of read",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:settle-after-cancelled-steer");
+      const threadId = ThreadId.make("thread:thread-management:settle-after-cancelled-steer");
+      const runId = RunId.make("run:thread-management:settle-after-cancelled-steer");
+      yield* TestClock.adjust(Duration.millis(60_000));
+      const dispatched: Array<string> = [];
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            restartContinuationPending: () => Effect.succeed(false),
+            streamStoredEventsFrom: () => Stream.empty,
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: [{ id: runId, ordinal: 1, status: "completed", userMessageId: "original" }],
+                messages: [
+                  { id: "original", runId, role: "user" },
+                  { id: "steered", runId, role: "user" },
+                ],
+                turnItems: [
+                  {
+                    runId,
+                    type: "user_message",
+                    inputIntent: "steer",
+                    status: "cancelled",
+                    createdAt: "1970-01-01T00:01:30.000Z",
+                    completedAt: "1970-01-01T00:01:30.000Z",
+                  },
+                ],
+              } as unknown as OrchestrationV2ThreadProjection),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command.type);
+                return { sequence: 1, storedEvents: [] } as never;
+              }),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(layerTest),
+      );
+      yield* service.settleAfterRun({ projectId, threadId, runId });
+      expect(dispatched).toEqual(["thread.settle"]);
+    }),
+);
+
 it.effect.each([
   {
     name: "kills the thread's own agent and ends its turn",
