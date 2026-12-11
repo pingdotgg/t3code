@@ -95,7 +95,7 @@
     },
     {
       "driver": "pi",
-      "t3CodeRange": ">=0.0.46 <0.1.15",
+      "t3CodeRange": ">=0.0.46 <0.1.16",
       "recommendedRange": ">=1.0.0",
       "ranges": [
         { "range": ">=0.84.3", "status": "supported" },
@@ -104,7 +104,7 @@
     },
     {
       "driver": "pi",
-      "t3CodeRange": ">=0.1.15",
+      "t3CodeRange": ">=0.1.16",
       "recommendedRange": ">=1.0.4",
       "ranges": [
         { "range": ">=1.0.4", "status": "supported" },
