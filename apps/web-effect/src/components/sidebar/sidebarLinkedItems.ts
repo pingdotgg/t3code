@@ -4,6 +4,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import type { IssueState, ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg, part as gtPart, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -80,7 +81,10 @@ function Line<Msg>(
         `size-3 shrink-0 ${options.tone ?? "stroke-muted-foreground"}`,
       ),
       h.span.class("shrink-0 font-mono tabular-nums").children(options.lead),
-      h.span.class("min-w-0 truncate text-foreground/75").children(options.title),
+      h.span
+        .class("min-w-0 truncate text-foreground/75")
+        .attr("dir", textDirection(options.title))
+        .children(options.title),
       options.trailing
         ? h.span.class("ml-auto shrink-0 pl-1 text-3xs").children(options.trailing)
         : null,
