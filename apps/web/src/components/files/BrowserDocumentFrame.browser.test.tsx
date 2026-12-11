@@ -245,6 +245,57 @@ describe("HtmlRenderDocument", () => {
     );
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ restored: '{"name":"Ada"}' }));
   });
+
+  it("gives a state saved in one view of a render to its other mounted view", async () => {
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    const views = new Map<MessageEventSource | null, string>();
+    window.addEventListener("message", (event) => reported(views.get(event.source), event.data), {
+      signal: listener.signal,
+    });
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      addEventListener("message", (event) => {
+        if (event.data?.method === "t3/notifications/state") {
+          parent.postMessage({ restored: event.data.params.state }, "*");
+          // Pages echo the state they apply; the host must not bounce it back.
+          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+            params: { state: event.data.params.state } }, "*");
+        } else if (event.data === "type") {
+          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+            params: { state: '{"name":"Grace"}' } }, "*");
+        }
+      });
+      parent.postMessage({ ready: true }, "*");
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("state-thread"));
+    localStorage.clear();
+
+    await using screen = await render(
+      <>
+        <HtmlRenderDocument src={src} title="Inline" threadRef={threadRef} renderId="shared" />
+        <HtmlRenderDocument src={src} title="Fullscreen" threadRef={threadRef} renderId="shared" />
+      </>,
+    );
+    const fullscreen = (screen.getByTitle("Fullscreen").element() as HTMLIFrameElement)
+      .contentWindow;
+    views.set((screen.getByTitle("Inline").element() as HTMLIFrameElement).contentWindow, "inline");
+    views.set(fullscreen, "fullscreen");
+    await vi.waitFor(() => {
+      expect(reported).toHaveBeenCalledWith("inline", { ready: true });
+      expect(reported).toHaveBeenCalledWith("fullscreen", { ready: true });
+    });
+    fullscreen?.postMessage("type", "*");
+    await vi.waitFor(() =>
+      expect(reported).toHaveBeenCalledWith("inline", { restored: '{"name":"Grace"}' }),
+    );
+    expect(reported).not.toHaveBeenCalledWith(
+      "fullscreen",
+      expect.objectContaining({ restored: expect.anything() }),
+    );
+  });
 });
 
 const scrollIntoViewPage = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>

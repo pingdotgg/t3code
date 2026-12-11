@@ -51,6 +51,7 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import {
   htmlRenderStateKey,
   readHtmlRenderState,
+  subscribeHtmlRenderState,
   writeHtmlRenderState,
 } from "~/htmlRenderStateStore";
 import { shortcutConflictKey } from "~/keybindings";
@@ -425,6 +426,18 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
+  const stateKey =
+    props.threadRef !== undefined && props.renderId !== undefined
+      ? htmlRenderStateKey(props.threadRef, props.renderId)
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes state saved by another view of this render (inline or fullscreen) into this page
+  useEffect(() => {
+    if (stateKey === null) return;
+    return subscribeHtmlRenderState(stateKey, (state, source) => {
+      const target = frameRef.current?.contentWindow;
+      if (target && target !== source) target.postMessage(htmlRenderStateMessage(state), "*");
+    });
+  }, [frameRef, stateKey]);
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
@@ -434,13 +447,9 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(height);
       return;
     }
-    const stateKey =
-      props.threadRef !== undefined && props.renderId !== undefined
-        ? htmlRenderStateKey(props.threadRef, props.renderId)
-        : null;
     const state = readHtmlRenderStateChange(event.data);
     if (state !== undefined) {
-      if (stateKey !== null) writeHtmlRenderState(stateKey, state);
+      if (stateKey !== null) writeHtmlRenderState(stateKey, state, frame.contentWindow);
       return;
     }
     if (isHtmlRenderStateRequest(event.data)) {
