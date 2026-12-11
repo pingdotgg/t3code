@@ -6,17 +6,9 @@ export const es: Messages = {
     defaultDescription:
       "RuCode. El panel de control de código abierto para agentes de programación.",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, Cursor, OpenCode, Grok y Antigravity.",
-    homeLabel: "Inicio de RuCode",
-||||||| 163c174803
-      "RuCode: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, Cursor, OpenCode, Grok y Antigravity.",
-    homeLabel: "Inicio de RuCode",
-=======
       "RuCode: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build, Muse Code y Antigravity.",
     homeLabel: "Inicio de RuCode",
     docs: "Docs",
->>>>>>> 48308f146c
     download: "Descargar",
     starsLabel: "Dale una estrella a RuCode en GitHub, {stars} estrellas",
     githubStars: "{stars} estrellas en GitHub",
@@ -48,13 +40,7 @@ export const es: Messages = {
     readPost: "Leer la publicación de {handle} en X",
     harnessTitle: "Trae tu propia suscripción",
     harnessBody:
-<<<<<<< HEAD
-      "RuCode no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode, Cursor o Grok con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
-||||||| 163c174803
-      "RuCode no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode, Cursor o Grok con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
-=======
       "RuCode no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode, Grok Build o Muse Code con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
->>>>>>> 48308f146c
     googleSignIn: "Inicio de sesión con Google",
     harnessPoints: [
       "Sin venta de claves. Sin límites de cuota.",

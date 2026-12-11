@@ -6,17 +6,9 @@ export const pl: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, Cursor, OpenCode, Grok i Antigravity.",
-    homeLabel: "Strona główna RuCode",
-||||||| 163c174803
-      "RuCode: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, Cursor, OpenCode, Grok i Antigravity.",
-    homeLabel: "Strona główna RuCode",
-=======
       "RuCode: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
     homeLabel: "Strona główna RuCode",
     docs: "Dokumentacja",
->>>>>>> 48308f146c
     download: "Pobierz",
     starsLabel: "Oznacz RuCode gwiazdką na GitHubie, {stars} gwiazdek",
     githubStars: "{stars} gwiazdek na GitHubie",
@@ -48,13 +40,7 @@ export const pl: Messages = {
     readPost: "Przeczytaj post {handle} na X",
     harnessTitle: "Przynieś własną subskrypcję",
     harnessBody:
-<<<<<<< HEAD
-      "RuCode nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Cursor lub Grok z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
-||||||| 163c174803
-      "RuCode nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Cursor lub Grok z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
-=======
       "RuCode nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
->>>>>>> 48308f146c
     googleSignIn: "Logowanie Google",
     harnessPoints: [
       "Bez odsprzedaży kluczy. Bez limitów.",

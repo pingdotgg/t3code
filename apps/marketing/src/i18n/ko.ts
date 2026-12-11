@@ -5,17 +5,9 @@ export const ko: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, Cursor, OpenCode, Grok, Antigravity 지원.",
-    homeLabel: "RuCode 홈",
-||||||| 163c174803
-      "RuCode: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, Cursor, OpenCode, Grok, Antigravity 지원.",
-    homeLabel: "RuCode 홈",
-=======
       "RuCode: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity 지원.",
     homeLabel: "RuCode 홈",
     docs: "문서",
->>>>>>> 48308f146c
     download: "다운로드",
     starsLabel: "GitHub에서 RuCode에 스타 주기, 현재 스타 {stars}",
     githubStars: "GitHub 스타 {stars}",
@@ -47,13 +39,7 @@ export const ko: Messages = {
     readPost: "X에서 {handle}님의 게시물 읽기",
     harnessTitle: "쓰던 구독 그대로",
     harnessBody:
-<<<<<<< HEAD
-      "RuCode는 토큰을 재판매하지 않습니다. 이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Cursor, Grok을 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",
-||||||| 163c174803
-      "RuCode는 토큰을 재판매하지 않습니다. 이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Cursor, Grok을 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",
-=======
       "RuCode는 토큰을 재판매하지 않습니다. 이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",
->>>>>>> 48308f146c
     googleSignIn: "Google 로그인",
     harnessPoints: [
       "키 재판매 없음. 사용량 한도 없음.",

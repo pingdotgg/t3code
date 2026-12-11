@@ -2581,16 +2581,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Read {count} Slack conversation} other {Read {count} Slack conversations}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Read ${{ count }} Slack conversation`,
+                other: part`Read ${{ count }} Slack conversations`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to read {count} Slack conversation} other {Tried to read {count} Slack conversations}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to read ${{ count }} Slack conversation`,
+                other: part`Tried to read ${{ count }} Slack conversations`,
+              },
+            )}`,
           );
       break;
     }
@@ -2598,16 +2604,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Searched Slack {count} time} other {Searched Slack {count} times}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Searched Slack ${{ count }} time`,
+                other: part`Searched Slack ${{ count }} times`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to search Slack {count} time} other {Tried to search Slack {count} times}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to search Slack ${{ count }} time`,
+                other: part`Tried to search Slack ${{ count }} times`,
+              },
+            )}`,
           );
       break;
     }

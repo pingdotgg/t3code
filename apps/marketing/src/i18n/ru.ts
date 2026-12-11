@@ -5,17 +5,9 @@ export const ru: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. Открытый пульт управления ИИ-агентами для программирования.",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, Cursor, OpenCode, Grok и Antigravity.",
-    homeLabel: "Главная страница RuCode",
-||||||| 163c174803
-      "RuCode: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, Cursor, OpenCode, Grok и Antigravity.",
-    homeLabel: "Главная страница RuCode",
-=======
       "RuCode: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build, Muse Code и Antigravity.",
     homeLabel: "Главная страница RuCode",
     docs: "Документация",
->>>>>>> 48308f146c
     download: "Скачать",
     starsLabel: "Поставить звезду RuCode на GitHub, звёзд: {stars}",
     githubStars: "{stars} звёзд на GitHub",
@@ -47,13 +39,7 @@ export const ru: Messages = {
     readPost: "Читать пост {handle} в X",
     harnessTitle: "Со своей подпиской",
     harnessBody:
-<<<<<<< HEAD
-      "RuCode не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode, Cursor или Grok с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
-||||||| 163c174803
-      "RuCode не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode, Cursor или Grok с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
-=======
       "RuCode не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
->>>>>>> 48308f146c
     googleSignIn: "Вход через Google",
     harnessPoints: [
       "Никакой перепродажи ключей. Никаких лимитов.",

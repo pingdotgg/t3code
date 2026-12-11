@@ -5,17 +5,9 @@ export const fr: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. Le poste de pilotage open source pour agents de codage.",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, Cursor, OpenCode, Grok et Antigravity.",
-    homeLabel: "Accueil RuCode",
-||||||| 163c174803
-      "RuCode : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, Cursor, OpenCode, Grok et Antigravity.",
-    homeLabel: "Accueil RuCode",
-=======
       "RuCode : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build, Muse Code et Antigravity.",
     homeLabel: "Accueil RuCode",
     docs: "Docs",
->>>>>>> 48308f146c
     download: "Télécharger",
     starsLabel: "Mettre une étoile à RuCode sur GitHub, {stars} étoiles",
     githubStars: "{stars} étoiles sur GitHub",
@@ -48,13 +40,7 @@ export const fr: Messages = {
     readPost: "Lire le post de {handle} sur X",
     harnessTitle: "Apportez votre abonnement",
     harnessBody:
-<<<<<<< HEAD
-      "RuCode ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
-||||||| 163c174803
-      "RuCode ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
-=======
       "RuCode ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
->>>>>>> 48308f146c
     googleSignIn: "Connexion Google",
     harnessPoints: [
       "Aucune clé revendue. Aucun quota imposé.",

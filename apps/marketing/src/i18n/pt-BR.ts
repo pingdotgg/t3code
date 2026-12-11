@@ -5,17 +5,9 @@ export const ptBR: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. O painel de controle open source para agentes de programação.",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode: o painel de controle open source para agentes de programação, com Claude Code, Codex, Cursor, OpenCode, Grok e Antigravity.",
-    homeLabel: "Página inicial do RuCode",
-||||||| 163c174803
-      "RuCode: o painel de controle open source para agentes de programação, com Claude Code, Codex, Cursor, OpenCode, Grok e Antigravity.",
-    homeLabel: "Página inicial do RuCode",
-=======
       "RuCode: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
     homeLabel: "Página inicial do RuCode",
     docs: "Docs",
->>>>>>> 48308f146c
     download: "Baixar",
     starsLabel: "Dê uma estrela ao RuCode no GitHub, {stars} estrelas",
     githubStars: "{stars} estrelas no GitHub",
@@ -48,13 +40,7 @@ export const ptBR: Messages = {
     readPost: "Ler o post de {handle} no X",
     harnessTitle: "Traga sua própria assinatura",
     harnessBody:
-<<<<<<< HEAD
-      "O RuCode não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
-||||||| 163c174803
-      "O RuCode não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
-=======
       "O RuCode não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
->>>>>>> 48308f146c
     googleSignIn: "Login com Google",
     harnessPoints: [
       "Sem revenda de chaves. Sem limite de cota.",

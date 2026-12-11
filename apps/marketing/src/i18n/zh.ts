@@ -5,17 +5,9 @@ export const zh: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode：面向编程智能体的开源控制中心。",
     socialImageAlt:
-<<<<<<< HEAD
-      "RuCode：面向编程智能体的开源控制中心，支持 Claude Code、Codex、Cursor、OpenCode、Grok 和 Antigravity。",
-    homeLabel: "RuCode 首页",
-||||||| 163c174803
-      "RuCode：面向编程智能体的开源控制中心，支持 Claude Code、Codex、Cursor、OpenCode、Grok 和 Antigravity。",
-    homeLabel: "RuCode 首页",
-=======
       "RuCode：面向编程智能体的开源控制中心，支持 Claude Code、Codex、OpenCode、Grok Build、Muse Code 和 Antigravity。",
     homeLabel: "RuCode 首页",
     docs: "文档",
->>>>>>> 48308f146c
     download: "下载",
     starsLabel: "在 GitHub 上为 RuCode 加星标，已有 {stars} 个星标",
     githubStars: "{stars} GitHub 星标",
@@ -47,13 +39,7 @@ export const zh: Messages = {
     readPost: "在 X 上阅读 {handle} 的帖子",
     harnessTitle: "自带订阅",
     harnessBody:
-<<<<<<< HEAD
-      "RuCode 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Cursor 或 Grok。我们负责调度，你的套餐还是你的。",
-||||||| 163c174803
-      "RuCode 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Cursor 或 Grok。我们负责调度，你的套餐还是你的。",
-=======
       "RuCode 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。我们负责调度，你的套餐还是你的。",
->>>>>>> 48308f146c
     googleSignIn: "Google 登录",
     harnessPoints: [
       "不转售密钥，不设额度上限。",

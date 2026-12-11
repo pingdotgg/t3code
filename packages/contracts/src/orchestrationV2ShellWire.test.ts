@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   OrchestrationV2ArchivedShellSnapshot,
@@ -548,6 +548,49 @@ describe("compact shell wire codec", () => {
     expect(decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(syncMarker))))).toEqual(
       syncMarker,
     );
+  });
+
+  it("carries hand-off links through thread patches and compact snapshots", () => {
+    const handedOffFrom = {
+      environmentId: EnvironmentId.make("environment:source"),
+      threadId: ThreadId.make("thread:handoff-source"),
+      title: "Source thread",
+      file: ".t3/handoffs/source.md",
+    };
+    const handedOffTo = {
+      environmentId: EnvironmentId.make("environment:destination"),
+      threadId: ThreadId.make("thread:handoff-destination"),
+      title: "Destination thread",
+    };
+
+    for (const patch of [{ handedOffTo }, { handedOffFrom }, { handedOffFrom, handedOffTo }]) {
+      const patched: OrchestrationV2ShellStreamItem = {
+        kind: "thread.patched",
+        sequence: 21,
+        location: "active",
+        threadId: ThreadId.make("thread:handoff-source"),
+        patch,
+      };
+      const wire = JSON.parse(JSON.stringify(encodeStreamItem(patched)));
+      expect(wire.patch).toEqual(patch);
+      expect(decodeStreamItem(wire)).toEqual(patched);
+    }
+
+    const linked = makeFullThreadShell("thread:handoff-linked", { handedOffFrom, handedOffTo });
+    const unlinked = makeFullThreadShell("thread:handoff-unlinked");
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 22,
+      projects: [makeProjectShell(projectA)],
+      threads: [linked, unlinked],
+      archivedThreads: [],
+    };
+    const wire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { readonly threads: ReadonlyArray<Record<string, unknown>> };
+    expect("handedOffFrom" in wire.threads[1]!).toBe(false);
+    expect("handedOffTo" in wire.threads[1]!).toBe(false);
+    expect(decodeHttp(wire)).toEqual(snapshot);
   });
 
   it("preserves pullRequests (omitted, explicit [], and non-empty) across compact round-trips", () => {
