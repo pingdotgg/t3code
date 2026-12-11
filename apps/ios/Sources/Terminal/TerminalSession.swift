@@ -111,11 +111,10 @@ struct TerminalTab: Equatable {
     }
 
     func startingFolder(in checkout: String) -> String {
-        // UIKit cuts a menu subtitle at the end. Keep the part that identifies the tab.
         if let relative = CheckoutPath.clipboardPaths(cwd, in: checkout)?.relative {
             return "./" + relative
         }
-        return cwd.count > 36 ? "…/" + CheckoutPath.folderName(cwd) : cwd
+        return CheckoutPath.menuPath(cwd)
     }
 }
 

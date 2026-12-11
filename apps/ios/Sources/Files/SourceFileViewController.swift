@@ -753,6 +753,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         CheckoutPath.folderName(files.cwd)
     }
 
+    private var checkoutTitle: String {
+        (navigationController as? ThreadTools)?.checkoutName(rpc: files.rpc, directory: files.cwd) ?? checkoutName
+    }
+
     private var fileStatus: String? {
         if checkingForEdit { return String(localized: "Checking…") }
         if watchStopped { return String(localized: "Not live") }
@@ -764,7 +768,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if WorkspaceFiles.isAbsolute(path) {
             return path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
         }
-        return (navigationController as? ThreadTools)?.checkoutName(rpc: files.rpc, directory: files.cwd) ?? checkoutName
+        return checkoutTitle
     }
 
     var fileSubtitle: String {
@@ -857,7 +861,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             FileEdits.setSavePolicy(policy, environment: files.environment.id, cwd: files.cwd)
             navigation.popViewController(animated: true)
         }
-        let scope = "\(machine) · \(checkoutName)\n\(files.cwd)"
+        let scope = visibleApprovalText("\(machine) · \(checkoutTitle)\n\(files.cwd)")
         let checked = SettingsList.Row(String(localized: "Save checked edits"), symbol: current == .checked ? "checkmark" : "doc",
                                        color: .systemBlue) { choose(.checked) }
         let copies = SettingsList.Row(String(localized: "Save copies only"), symbol: current == .copies ? "checkmark" : "lock",
@@ -889,8 +893,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             UIPasteboard.general.string = path
         }
         let checkout = files.cwd
-        let copyRoot = UIAction(title: String(localized: "Copy checkout path"), subtitle: checkout,
+        let copyRoot = UIAction(title: String(localized: "Copy checkout path"), subtitle: visibleApprovalText(CheckoutPath.menuPath(checkout)),
                                 image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
+        copyRoot.accessibilityValue = visibleApprovalText(checkout)
         var items = [copy] + actions + [copyRoot]
         if files.environment.permissions.contains("filesystem:write") {
             let allowed = !offersCopy
@@ -928,7 +933,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let branch: String
         if case .git = document?.writes.checkout { branch = document?.writes.checkout.map { " · " + $0.name } ?? "" }
         else { branch = "" }
-        return UIMenu(title: "\(machine) · \(checkoutName)\(branch)", children: items)
+        return UIMenu(title: visibleApprovalText("\(machine) · \(fileLocation)\(branch)"), children: items)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
