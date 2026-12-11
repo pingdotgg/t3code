@@ -67,6 +67,7 @@ export interface DispatchLiveSourceOptions {
 }
 
 const LEDGER_FILE = "ledger.jsonl";
+const PAIR_RECORD_FILE = "record.json";
 const CHANGE_QUIET_PERIOD = Duration.millis(250);
 // Liveness expires with time or a process exit, neither of which touches a watched file.
 const RECHECK_INTERVAL = Duration.seconds(30);
@@ -392,15 +393,21 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
     );
 
   const feedName = path.basename(options.runFeedPath);
-  const ledgerWatches = SubscriptionRef.changes(openSlugs).pipe(
-    Stream.changesWith(sameSlugs),
-    Stream.switchMap((slugs) =>
-      Stream.mergeAll(
-        slugs.map((slug) =>
-          watchDirectory(path.join(options.initiativesRoot, slug), (name) => name === LEDGER_FILE),
-        ),
-        { concurrency: "unbounded" },
+  const watchOpenSlugs = (watchSlug: (slug: string) => Stream.Stream<unknown>) =>
+    SubscriptionRef.changes(openSlugs).pipe(
+      Stream.changesWith(sameSlugs),
+      Stream.switchMap((slugs) =>
+        Stream.mergeAll(slugs.map(watchSlug), { concurrency: "unbounded" }),
       ),
+    );
+  const ledgerWatches = watchOpenSlugs((slug) =>
+    watchDirectory(path.join(options.initiativesRoot, slug), (name) => name === LEDGER_FILE),
+  );
+  // Seats and the spend ceiling come from the pair record, which no ledger write accompanies.
+  const pairRecordWatches = watchOpenSlugs((slug) =>
+    watchDirectory(
+      path.join(options.initiativesRoot, ".pairs", slug),
+      (name) => name === PAIR_RECORD_FILE,
     ),
   );
 
@@ -422,6 +429,7 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
         isRunFeedFileName(name, feedName),
       ),
       ledgerWatches,
+      pairRecordWatches,
     ],
     { concurrency: "unbounded" },
   ).pipe(Stream.as(undefined), Stream.merge(rechecks), Stream.debounce(CHANGE_QUIET_PERIOD));

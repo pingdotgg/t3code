@@ -385,6 +385,16 @@ it.layer(NodeServices.layer)("wave live reader", (it) => {
       assert.deepStrictEqual(
         yield* read([a, b]),
         new Map([
+          [a, [old]],
+          [b, [other]],
+        ]),
+      );
+      assert.deepStrictEqual(calledWorktrees(), [a, a, b]);
+
+      yield* write(waveFile(a), '{"changed":"again"}');
+      assert.deepStrictEqual(
+        yield* read([a, b]),
+        new Map([
           [a, []],
           [b, [other]],
         ]),
@@ -401,7 +411,7 @@ it.layer(NodeServices.layer)("wave live reader", (it) => {
     }),
   );
 
-  it.effect("retries an initial runner failure until the first successful read", () =>
+  it.effect("does not re-run a failed read until the stamp changes, and warns once per stamp", () =>
     Effect.gen(function* () {
       const { a, calledWorktrees, outputs, read, setParts, warnings, waveFile, write } =
         yield* fixture;
@@ -418,17 +428,19 @@ it.layer(NodeServices.layer)("wave live reader", (it) => {
         ),
       );
       const warning = ["dp wave live is unreadable for a part worktree", { worktree: a }];
+      const unreadable = () =>
+        warnings.filter((message) => Array.isArray(message) && message[0] === warning[0]);
       assert.deepStrictEqual(yield* read([a]), new Map([[a, []]]));
       assert.deepStrictEqual(yield* read([a]), new Map([[a, []]]));
-      assert.deepStrictEqual(
-        warnings.filter((message) => Array.isArray(message) && message[0] === warning[0]),
-        [warning, warning],
-      );
+      assert.deepStrictEqual(calledWorktrees(), [a]);
+      assert.deepStrictEqual(unreadable(), [warning]);
 
       const recovered = livePart(a, "recovered");
       setParts(a, recovered);
+      yield* write(waveFile(a), '{"changed":true}');
       assert.deepStrictEqual(yield* read([a]), new Map([[a, [recovered]]]));
-      assert.deepStrictEqual(calledWorktrees(), [a, a, a]);
+      assert.deepStrictEqual(calledWorktrees(), [a, a]);
+      assert.deepStrictEqual(unreadable(), [warning]);
     }),
   );
 });

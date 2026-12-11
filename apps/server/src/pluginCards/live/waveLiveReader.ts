@@ -88,7 +88,10 @@ export const makeWaveLiveReader = Effect.fn("WaveLiveReader.make")(function* (op
     }).pipe(Effect.provideService(ProcessRunner.ProcessRunner, runner));
     if (snapshot === null) {
       yield* Effect.logWarning("dp wave live is unreadable for a part worktree", { worktree });
-      return cached?.parts ?? [];
+      const parts = cached?.parts ?? [];
+      // Cached under the failed stamp so an unchanged worktree is not re-read on every snapshot.
+      cache.set(worktree, { stamp, parts });
+      return parts;
     }
     cache.set(worktree, { stamp, parts: snapshot.parts });
     return snapshot.parts;

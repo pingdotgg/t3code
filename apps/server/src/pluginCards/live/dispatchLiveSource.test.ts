@@ -1028,6 +1028,31 @@ it.layer(NodeServices.layer)("dispatch live source", (it) => {
       }),
     ),
   );
+  it.effect("signals a change when an open initiative's pair record is rewritten", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* writeRegistry(fixture, "alpha.json", liveEntry("alpha", []));
+        yield* writePairRecord(fixture, "alpha", seatRecord("running", DRIVER_AND_SUPERVISOR, 600));
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        yield* source.snapshot;
+        const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
+        const realTime = (ms: number) =>
+          Effect.promise(
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the OS delivers a file-watch event on its own schedule; nothing in-process marks its arrival.
+            () => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+          );
+        yield* realTime(100);
+
+        yield* writePairRecord(fixture, "alpha", seatRecord("running", DRIVER_AND_SUPERVISOR, 900));
+        for (let attempt = 0; attempt < 50 && signal.pollUnsafe() === undefined; attempt += 1) {
+          yield* realTime(20);
+          yield* TestClock.adjust("250 millis");
+        }
+        yield* Fiber.join(signal);
+      }),
+    ),
+  );
+
   it.effect("lists the running agents of a running initiative and keeps its running count", () =>
     withSource((fixture, source) =>
       Effect.gen(function* () {
