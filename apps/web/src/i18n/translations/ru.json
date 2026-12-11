@@ -1371,8 +1371,10 @@
   "7d58eea9b7b3617b": "Не удалось синхронизировать данные окружения.",
   "9333b0820a073585": "Этот сервер не может добавлять блоки на страницу.",
   "29249c826bf7876d": "This server can't restore earlier versions.",
+  "34c563368cada27a": "Этот сервер не может проверять изменения агента.",
   "53c958e6c3ac14b7": "This server can't preview bookmarks.",
   "0b98a0ffafeee75e": "This server does not support form links.",
+  "94e2f36a2cc5d7fd": "Этот сервер не может запускать агентов для строк.",
   "1f18ce565b54190e": [
     [
       "count",

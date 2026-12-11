@@ -3055,6 +3055,7 @@
   "af1142fc512a3009": "Show comments",
   "6d053ca8bc63e37c": "이 페이지에 대해 에이전트에게 질문",
   "437ef66584b252ac": "Show version history",
+  "1f9a365aa4bb0cf0": "에이전트 변경 내용 검토",
   "ef1e46324a5c679b": "Open Spaces",
   "46c83c0a10e7b8c8": "Use T2 Code in another app (MCP)",
   "c4a57796810f295b": "워크플로 열기",
@@ -5534,6 +5535,7 @@
   "4a35a3b3f375094e": "Undo saved change",
   "e79956141848dda6": "Redo saved change",
   "bb02878e9aa509a3": "Version history…",
+  "89d0fa092c379346": "에이전트 변경 내용 검토…",
   "16b36a681ae79cea": "Open beside chat",
   "12a2dc9d4ad341c5": "Open as full page",
   "ec20cb62fbd915a6": "View trash",
@@ -19636,7 +19638,6 @@
   "eeb1387135b7fac1": "부트스트랩 후 인증된 세션을 기다리다 시간이 초과되었습니다.",
   "aee0d3fc14ca731a": "계속하려면 페어링 토큰을 입력하세요.",
   "819c3ca502415a0b": "로컬 환경이 꺼져 있습니다.",
-  "200bc85b084fd9c4": [["project"], "에서 새 세션"],
   "8fca727011aae9a4": [["session"], "(으)로 보냈습니다"],
   "475da7fe988f8b49": "댓글은 저장되었지만 보내지 못했습니다",
   "1a07514ec58e293b": "빠른 작업",
@@ -19651,6 +19652,7 @@
   "fb5b143ae38e7ab9": "댓글로 남기기",
   "8951fc74cc2eb122": "세션",
   "8536c096408c9e01": "변경",
+  "200bc85b084fd9c4": [["project"], "에서 새 세션"],
   "6a4be246f84d81e2": "Markdown으로 복사했습니다",
   "3a0e83a6c0edde53": "Markdown으로 복사하지 못했습니다",
   "8b8483b90dc163f4": "페이지를 내보내지 못했습니다",
@@ -19755,6 +19757,47 @@
   "bbc669602d7aa409": "In this version",
   "018497d919a1012d": "Added since",
   "040c4ff1f68297da": "Restore this version",
+  "fb046b3c7d18cef0": [["name"], " 작업 · ", ["when"]],
+  "ffd5fcb1157d9a0a": "이 페이지에는 검토할 에이전트 변경 내용이 없습니다.",
+  "93cf8e327919eca0": "변경 내용 불러오는 중…",
+  "714f8915de98d652": "이 변경 내용은 더 이상 버전 기록에 보관되지 않습니다.",
+  "05f0de3cacd55b15": "이 실행의 이전 편집 내용은 더 이상 보관되지 않습니다.",
+  "efd96af737584741": "한 번에 거부하기에는 변경 내용이 너무 많습니다. 버전 기록을 사용하세요.",
+  "43092066c15f3d4e": "세션 열기",
+  "d2aa5a87eefd569c": "모두 유지",
+  "a153730e91820e54": "모두 거부",
+  "24ae61827491a90c": "에이전트의 편집을 블록 단위로 되돌립니다. 거부하면 이전 내용이 내 편집으로 복원되며, 실행 취소할 수 있습니다.",
+  "c5e13446e748dc4f": "변경 전",
+  "2e17b58cd5d1a3c0": "변경 후",
+  "0303d1ad43acd791": "텍스트 없는 블록",
+  "956adcc722552806": "삭제됨",
+  "39dcfa5e354ee8e8": "다른 페이지로 이동됨",
+  "f19e9319e14f738a": "변경됨",
+  "6abef774960f35a2": "유지됨",
+  "da048c35113aca82": "거부됨",
+  "bd59152553d01c62": "이후 편집됨",
+  "56ceba3ad03c8ebd": "이 블록은 에이전트의 편집 이후 변경되었습니다",
+  "f81370897dcc6703": "유지",
+  "f510356291976f4f": "실행 취소",
+  "6a750979f0bc66b2": [
+    [
+      "skipped",
+      "plural",
+      {
+        "other": ["블록 ", ["skipped"], "개는 이후 변경되었거나 되돌릴 수 없어 유지되었습니다"]
+      }
+    ]
+  ],
+  "86317ecced0fc3de": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["변경 내용 ", ["count"], "개 거부됨"]
+      }
+    ]
+  ],
+  "4213e6670244d2d8": "거부를 실행 취소했습니다",
   "0e7d2e0eb5006a3f": "Couldn't copy the synced block",
   "e12bba59f43150ea": "Not copied to another page yet.",
   "a5c8f54c7bc4038e": "Synced to pages",
@@ -19909,6 +19952,14 @@
     },
     " rows."
   ],
+  "854a8a8053bd5a62": "버튼 레이블",
+  "3ec6cadf14399172": "에이전트가 이 행으로 무엇을 해야 하나요?",
+  "ad2274dd0f06815b": "버튼 레이블",
+  "3c6e7b02cb4c62de": "프롬프트",
+  "9cd65aab3435cb2d": "템플릿에서는 사용할 수 없습니다",
+  "fb935a217ff1ad91": "먼저 이 속성의 설정에서 프롬프트를 추가하세요.",
+  "460a2cd470f03be5": [["label"], "을(를) 시작했습니다"],
+  "4e87e902dffe3485": "실행",
   "c9a676bb7c7e367e": "Saving database...",
   "9b45d49ed6fcfaf7": "Databases need a newer T2 Code server.",
   "d03248b7537087ac": "The original database was deleted. Restore its page or undo the deletion to use this view.",
