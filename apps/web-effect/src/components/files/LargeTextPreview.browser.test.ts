@@ -7,8 +7,7 @@ import * as Schema from "effect/Schema";
 import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
-import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
+import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { LargeTextPreview } from "./LargeTextPreview.ts";
@@ -115,7 +114,5 @@ it.live("draws only the lines in view of a large file, and all of it once downlo
     expect(container.querySelector('[aria-label="File contents"]')).toBe(scroller);
     expect(container.querySelector("diffs-container")).toBe(file);
     expect(scroller?.scrollTop).toBe(top);
-  }).pipe(
-    Effect.provide(Layer.merge(ThreadApiFixtures.layerMemory, DesktopShell.layerFor(undefined))),
-  ),
+  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );

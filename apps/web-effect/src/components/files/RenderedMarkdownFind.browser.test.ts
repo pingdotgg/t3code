@@ -100,5 +100,5 @@ it.live(
           .element(page.getByRole("button", { name: "Show markdown source" }))
           .toHaveFocus(),
       );
-    }).pipe(Effect.provide(LayersFixtures.layerMemory)),
+    }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );

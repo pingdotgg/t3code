@@ -609,6 +609,20 @@ export const makeMemory = (environmentId: EnvironmentId) =>
               truncated: false,
             })),
           ),
+        pullRequestPreview: (ref) =>
+          findPr(ref, "pullRequestPreview").pipe(
+            Effect.map(({ detail }) => ({
+              projectId: ref.projectId,
+              repository: detail.repository,
+              number: detail.number,
+              title: detail.title,
+              url: detail.url,
+              author: detail.author,
+              state: detail.state,
+              isDraft: detail.isDraft,
+              createdAt: detail.createdAt,
+            })),
+          ),
         pullRequestDiffFileContents: (input) =>
           findPr(input, "pullRequestDiffFileContents").pipe(
             Effect.flatMap(() =>

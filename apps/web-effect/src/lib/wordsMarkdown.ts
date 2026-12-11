@@ -1678,7 +1678,30 @@ type DrawEvent =
   | { readonly _tag: "changeRequest"; readonly url: string }
   | { readonly _tag: "loopbackLink"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
-  | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string };
+  | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string }
+  | { readonly _tag: "linkHover"; readonly url: string; readonly anchorId: string }
+  | { readonly _tag: "linkLeave" };
+
+// apps/web's PullRequestLinkPreview trigger delays.
+const LINK_CARD_OPEN_DELAY_MS = 350;
+const LINK_CARD_CLOSE_DELAY = "120 millis";
+let linkCardAnchorSeq = 0;
+
+/** A link whose card shows a pull request; reference autolinks name it by `#123`. */
+const pullRequestLinkOf = (target: EventTarget | null) => {
+  const link =
+    target instanceof Element
+      ? target.closest<HTMLAnchorElement>("a[target='_blank'][href]")
+      : null;
+  if (link === null) return null;
+  const url =
+    link.dataset.pullRequestAutolink === "reference"
+      ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
+      : link.href;
+  return url !== null && sourceControlClients.parseChangeRequestUrl(url) !== null
+    ? { link, url }
+    : null;
+};
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
 const DrawChatMarkdown = Mount.makeStream(
@@ -1874,6 +1897,34 @@ const DrawChatMarkdown = Mount.makeStream(
             ...pointOf(event),
           });
         });
+        // apps/web's PullRequestLinkPreview: resting on a pull request link opens its card.
+        let hoveredLink: HTMLAnchorElement | null = null;
+        let openTimer: ReturnType<typeof setTimeout> | undefined;
+        const enterLink = (event: Event) => {
+          const found = pullRequestLinkOf(event.target);
+          if (found === null || found.link === hoveredLink) return;
+          if (hoveredLink !== null) offer({ _tag: "linkLeave" });
+          hoveredLink = found.link;
+          if (found.link.id === "") found.link.id = `t3-pull-request-link-${++linkCardAnchorSeq}`;
+          const anchorId = found.link.id;
+          clearTimeout(openTimer);
+          openTimer = setTimeout(
+            () => offer({ _tag: "linkHover", url: found.url, anchorId }),
+            LINK_CARD_OPEN_DELAY_MS,
+          );
+        };
+        const leaveLink = (event: Event) => {
+          if (hoveredLink === null) return;
+          const next = "relatedTarget" in event ? event.relatedTarget : null;
+          if (next instanceof Node && hoveredLink.contains(next)) return;
+          hoveredLink = null;
+          clearTimeout(openTimer);
+          offer({ _tag: "linkLeave" });
+        };
+        node.addEventListener("pointerover", enterLink);
+        node.addEventListener("pointerout", leaveLink);
+        node.addEventListener("focusin", enterLink);
+        node.addEventListener("focusout", leaveLink);
         node.addEventListener("change", (event) => {
           const input = event.target;
           if (!(input instanceof HTMLInputElement) || input.dataset.taskMarker === undefined)
@@ -1990,7 +2041,24 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery, hosts: Schema.Array(Schema.NullOr(HostImageSchema)) },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
+  HoveredPullRequestLink: { url: Schema.String, anchorId: Schema.String },
+  LeftPullRequestLink: {},
+  EnteredLinkCard: {},
+  LeftLinkCard: {},
+  ElapsedLinkCardClose: {},
+  ClosedLinkCard: {},
 });
+
+const WaitBeforeLinkCardClose = Command.make("t3/markdown/WaitBeforeLinkCardClose", {}, () =>
+  Effect.sleep(LINK_CARD_CLOSE_DELAY).pipe(Effect.as(ChatMarkdownMessage.ElapsedLinkCardClose())),
+);
+
+// The hover card's Query services load with the first pull request link rested on.
+const LazyPullRequestLinkCard = Component.lazy("PullRequestLinkCard", () =>
+  import("../components/pullRequest/PullRequestLinkCard.ts").then(
+    (module) => module.PullRequestLinkCard,
+  ),
+);
 
 const CopyTable = Command.make(
   "t3/markdown/CopyTable",
@@ -2342,6 +2410,10 @@ export const ChatMarkdown = Html.component({
     copied: Schema.NullOr(Schema.String),
     fileMenu: Schema.NullOr(FileChipTarget),
     images: ImageUrls,
+    /** The pull request link whose hover card shows, and whether the pointer is on it or the card. */
+    linkCard: Schema.NullOr(Schema.Struct({ url: Schema.String, anchorId: Schema.String })),
+    overLink: Schema.Boolean,
+    overLinkCard: Schema.Boolean,
   }),
   message: ChatMarkdownMessage,
   events: ChatMarkdownEvents,
@@ -2352,8 +2424,29 @@ export const ChatMarkdown = Html.component({
   },
 })
   .make({
-    init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
+    init: () => ({
+      menu: null,
+      copied: null,
+      fileMenu: null,
+      images: {},
+      linkCard: null,
+      overLink: false,
+      overLinkCard: false,
+    }),
     update: {
+      HoveredPullRequestLink: ($, { url, anchorId }) =>
+        $.props.environmentId === undefined
+          ? $
+          : $.evolve({ linkCard: () => ({ url, anchorId }), overLink: () => true }),
+      LeftPullRequestLink: ($) =>
+        $.evolve({ overLink: () => false }).run(WaitBeforeLinkCardClose.make({})),
+      EnteredLinkCard: ($) => $.evolve({ overLinkCard: () => true }),
+      LeftLinkCard: ($) =>
+        $.evolve({ overLinkCard: () => false }).run(WaitBeforeLinkCardClose.make({})),
+      ElapsedLinkCardClose: ($) =>
+        $.model.overLink || $.model.overLinkCard ? $ : $.evolve({ linkCard: () => null }),
+      ClosedLinkCard: ($) =>
+        $.evolve({ linkCard: () => null, overLink: () => false, overLinkCard: () => false }),
       ToggledTaskCheckbox: ($, task) =>
         $.props.editableTasks === true ? $.emit(ChatMarkdownEvents.ToggledTask(task)) : $,
       PressedTableCopy: ($, { copy }) => $.evolve({ menu: () => copy }),
@@ -2626,6 +2719,13 @@ export const ChatMarkdown = Html.component({
                     contextId: event.contextId,
                     anchorId: event.anchorId,
                   });
+                case "linkHover":
+                  return ChatMarkdownMessage.HoveredPullRequestLink({
+                    url: event.url,
+                    anchorId: event.anchorId,
+                  });
+                case "linkLeave":
+                  return ChatMarkdownMessage.LeftPullRequestLink();
                 case "task":
                   return ChatMarkdownMessage.ToggledTaskCheckbox({
                     markerOffset: event.markerOffset,
@@ -2648,8 +2748,30 @@ export const ChatMarkdown = Html.component({
             ];
       const fileItems = fileMenu === null ? [] : fileMenuItems(fileMenu, fileMenuContext(props, m));
       // One wrapper whether or not a menu shows, so opening it never remounts the markdown.
+      const linkCard = model.linkCard;
       return h.div.class("contents").children(
         body,
+        linkCard !== null &&
+          props.environmentId !== undefined &&
+          LazyPullRequestLinkCard(h, {
+            key: `link-card:${linkCard.anchorId}`,
+            props: {
+              url: linkCard.url,
+              anchorId: linkCard.anchorId,
+              environmentId: props.environmentId,
+              ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "EnteredCard":
+                  return ChatMarkdownMessage.EnteredLinkCard();
+                case "LeftCard":
+                  return ChatMarkdownMessage.LeftLinkCard();
+                case "RequestedClose":
+                  return ChatMarkdownMessage.ClosedLinkCard();
+              }
+            },
+          }),
         menu !== null &&
           Menu.Root(h, {
             key: menu.anchorId,

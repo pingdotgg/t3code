@@ -8,8 +8,7 @@ import { expect as expectElement } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
-import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
+import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { LargeTextPreview } from "./LargeTextPreview.ts";
@@ -100,7 +99,7 @@ const mountPreview = Effect.fnUntraced(function* (text: string) {
   return { container, paragraph };
 });
 
-const TestLayer = Layer.merge(ThreadApiFixtures.layerMemory, DesktopShell.layerFor(undefined));
+const TestLayer = LayersFixtures.makeBrowser();
 
 it.live("draws a large Markdown file in pieces, and finds a word in a piece not drawn", () =>
   Effect.gen(function* () {
