@@ -380,6 +380,13 @@ describe("BackgroundCompactions", () => {
       yield* compactions.dropWhere((candidate) => candidate.providerThreadId === providerThreadId);
       expect(yield* compactions.finish(source, compaction.prepared, {})).toBe(false);
       expect(yield* compactions.has(providerThreadId)).toBe(false);
+
+      // The native extension can release its own summary on a model change.
+      expect(yield* compactions.reserve(start)).toBe(true);
+      expect(yield* compactions.begin(start, source)).toBe(true);
+      yield* compactions.finish(source, { ...compaction.prepared, isInstalled: () => false }, {});
+      expect(yield* compactions.has(providerThreadId)).toBe(false);
+      expect(yield* compactions.reserve(start)).toBe(true);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 
