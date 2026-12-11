@@ -76,6 +76,7 @@ export function shortcutOf(
       usagePageOpen: model.route._tag === "Usage",
       rightPanelOpen: rightPanelOpen(model, stores),
       previewOpen: model.routeShortcuts["previewOpen"] === true,
+      draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
     },
   };
   // Capture, as apps/web: the terminal stops its keys from bubbling, and F6 must still leave it.

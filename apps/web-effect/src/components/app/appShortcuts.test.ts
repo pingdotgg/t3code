@@ -4,11 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { EnvironmentId, type ServerConfig, ThreadId } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { AppRoute, DraftId } from "../../routes.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import { AppNoDeps } from "../App.ts";
+import { paletteShortcut } from "../CommandPalette.ts";
 import { CheckAuth } from "./appCommands.ts";
 import { AppMessage, type AppModel } from "./appSchema.ts";
 import { stateOf } from "./appShells.ts";
@@ -145,6 +147,52 @@ describe("App shortcuts", () => {
       );
       const draft = yield* appStory(AppRoute.Draft({ params: { draftId: DraftId.make("d1") } }));
       assert.isUndefined(shortcut(draft.model, press("j", { meta: true }), "bubble"));
+    }),
+  );
+
+  it.effect("honors draftThreadRoute shortcuts from a draft, as apps/web (#51780, #51781)", () =>
+    Effect.gen(function* () {
+      const keybindings = compileResolvedKeybindingsConfig([
+        { key: "mod+shift+l", command: "chat.newLocal", when: "draftThreadRoute" },
+        { key: "mod+shift+p", command: "commandPalette.toggle", when: "draftThreadRoute" },
+      ]);
+      const pressOn = (model: AppModel, key: string) =>
+        onMac(() =>
+          shortcutOf(
+            stateOf(model, {
+              shells: noShells,
+              clientSettings: AsyncResult.initial(),
+              config: AsyncResult.initial(),
+              environmentConfigs: noShells,
+            }),
+            keybindings,
+            press(key, { meta: true, shift: true }),
+            "bubble",
+            { rightPanel: emptyStore("rightPanel"), terminal: emptyStore("terminal") },
+          ),
+        );
+      const draft = yield* appStory(AppRoute.Draft({ params: { draftId: DraftId.make("d1") } }));
+      assert.deepStrictEqual(
+        pressOn(draft.model, "l"),
+        AppMessage.PressedShortcut({ command: "chat.newLocal" }),
+      );
+      assert.deepStrictEqual(
+        pressOn(draft.model, "p"),
+        AppMessage.PressedShortcut({ command: "commandPalette.toggle" }),
+      );
+      const home = yield* appStory(AppRoute.Home());
+      assert.isUndefined(pressOn(home.model, "l"));
+
+      // The open palette's own keys read the page under it.
+      const pin = compileResolvedKeybindingsConfig([
+        { key: "mod+shift+i", command: "thread.pin", when: "draftThreadRoute" },
+      ]);
+      const inPalette = (draftThreadRoute: boolean) =>
+        onMac(() =>
+          paletteShortcut(press("i", { meta: true, shift: true }), pin, [], draftThreadRoute),
+        );
+      assert.strictEqual(inPalette(true), "thread.pin");
+      assert.isNull(inPalette(false));
     }),
   );
 });

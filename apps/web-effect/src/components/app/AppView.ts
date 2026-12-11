@@ -834,6 +834,7 @@ export function AppView(
                   }
                 : {}),
               activeThread,
+              draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
               primaryEnvironmentId: primaryId,
               palette: model.palette,
               projects: rows.projects,

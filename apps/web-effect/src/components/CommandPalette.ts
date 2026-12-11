@@ -242,6 +242,8 @@ const NO_SEARCH_OPTIONS = { caseSensitive: false, wholeWord: false, useRegex: fa
 export const CommandPaletteProps = Schema.Struct({
   open: Schema.Boolean,
   activeThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
+  /** The page under the palette is a draft, for shortcuts conditioned on `draftThreadRoute`. */
+  draftThreadRoute: Schema.optional(Schema.Boolean),
   /** The page origin's environment, the one agent sessions restart on. */
   primaryEnvironmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
   projects: Schema.Array(SidebarProject),
@@ -2570,15 +2572,16 @@ const PALETTE_SHORTCUTS: ReadonlySet<string> = new Set([
 ]);
 
 /** The palette's own keys, as apps/web's handleKeyDown; the page ignores them while it shows. */
-function paletteShortcut(
+export function paletteShortcut(
   press: KeyPressLike,
   keybindings: CommandPaletteKeybindings,
   items: ReadonlyArray<PaletteItem>,
+  draftThreadRoute: boolean,
 ): KeybindingCommand | null {
   if (!press.meta && !press.ctrl && !press.alt) return null;
   const command = resolveShortcutCommand(press, {
     keybindings,
-    context: { editableFocus: true, modelPickerOpen: false },
+    context: { editableFocus: true, modelPickerOpen: false, draftThreadRoute },
   });
   if (command === null) return null;
   if (threadJumpIndexFromCommand(command) !== null) return command;
@@ -3535,7 +3538,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       "keydown",
                       (press) => {
                         if (press.composing) return undefined;
-                        const command = paletteShortcut(press, keybindings, items);
+                        const command = paletteShortcut(
+                          press,
+                          keybindings,
+                          items,
+                          h.props.draftThreadRoute === true,
+                        );
                         if (command !== null)
                           return CommandPaletteMessage.PressedShortcut({ command });
                         switch (press.key) {
