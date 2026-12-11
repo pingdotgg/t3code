@@ -53,7 +53,8 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   task that ended meanwhile, or whose launch was refused when asked again, is never launched
   again. Stop therefore ends a task that is still launching in its own commit, not in the effect
   that stops its other tasks, which would leave the launch open to be asked again until it runs.
-  Asked again, an `orchestration_error` from this side or the route means no answer yet, and any
+  Asked again, an `orchestration_error` from this side or the route means no answer yet, as does a
+  JSON-RPC internal error from the receiving side, which can follow a launch that started. Any
   code the tool there returns is the receiving side's answer. Returned as `orchestration_error`,
   that answer does not say whether the launch started, since an older version repeats a refusal
   that way on every send: the launch is not sent again, and its task fails as unconfirmed if no

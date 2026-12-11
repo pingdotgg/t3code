@@ -9,6 +9,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2Run,
+  type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadReadInput,
   ProjectId,
   ProviderDriverKind,
@@ -816,7 +817,7 @@ const makeLaptop = (
       ),
     );
     const layerThreads = ThreadManagement.layer.pipe(
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
@@ -1121,6 +1122,26 @@ const captureThreadReads = (
   return { reads, fetch };
 };
 
+/** The laptop's stops sent to the box. While `losing`, the box runs each one and its reply is lost. */
+const captureStops = (nativeFetch: typeof globalThis.fetch) => {
+  const state = { losing: false, sent: [] as Array<OrchestratorMcpThreadInterruptInput> };
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
+    const rpc: {
+      params?: { name?: string; arguments?: OrchestratorMcpThreadInterruptInput };
+    } = body?.startsWith("{") ? JSON.parse(body) : {};
+    if (rpc.params?.name !== "t3_thread_interrupt" || rpc.params.arguments === undefined) {
+      return nativeFetch(input, init);
+    }
+    state.sent.push(rpc.params.arguments);
+    const response = await nativeFetch(input, init);
+    if (!state.losing) return response;
+    await response.text();
+    return new Response(null, { status: 503 });
+  };
+  return { state, fetch };
+};
+
 /** What an older box says with its bare error, which no task here may repeat. */
 const BOX_ERROR_DETAIL = "The operation could not be completed: box-detail-7c2e";
 
@@ -1134,6 +1155,8 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
   const state = {
     losing: !hang,
     truncated: false,
+    /** Loses each reply as the JSON-RPC internal error a defect in the box answers with. */
+    internalError: false,
     /** Answers each launch as an older box answers one it once refused: with a bare tool error. */
     erroring: false,
     arriving: true,
@@ -1184,6 +1207,13 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     }
     if (!state.losing) return response;
     await response.text();
+    if (state.internalError) {
+      return Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        error: { code: -32603, message: "Internal error" },
+      });
+    }
     return state.truncated
       ? new Response("{", { status: 200, headers: { "content-type": "application/json" } })
       : new Response(null, { status: 503 });
@@ -1221,6 +1251,8 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
       const launches = captureLaunches(yield* FetchHttpClient.Fetch);
       // A reply cut short on the way back says as little as one that never came.
       launches.state.truncated = key === "generated";
+      // So does an internal error, which the box can answer with after it started the thread.
+      launches.state.internalError = key === "another session";
       const anotherSession = {
         ...parentScope,
         requestNamespace: "provider-session:laptop-parent-2",
@@ -3147,13 +3179,17 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let statusUnavailable = false;
+      const stops = captureStops(yield* FetchHttpClient.Fetch);
       const { fetch } = captureThreadReads(
-        yield* FetchHttpClient.Fetch,
+        stops.fetch,
         (input) => statusUnavailable && input.limit === 1 && input.runLimit === 50,
       );
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const { a, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true);
+          const retries = yield* steppedRetries;
+          const { a, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true).pipe(
+            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          );
           const localMessageId = MessageId.make("message:box-local");
           yield* a.orchestrator.dispatch({
             type: "message.dispatch",
@@ -3180,6 +3216,24 @@ it.effect(
 
           const after = yield* a.orchestrator.getThreadProjection(remoteThreadId);
           expect(after.runs.find((run) => run.id === localRun?.id)?.queueHeld ?? false).toBe(false);
+
+          // The follower owes the stop and names the queued run alone. The box cancels that run
+          // and the answer is lost. Sent again, the stop still names only that run, though the
+          // run now reads as ended: a stop of the thread would end the work beside it.
+          yield* Queue.take(retries.failed);
+          statusUnavailable = false;
+          stops.state.losing = true;
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Queue.take(retries.failed);
+          stops.state.losing = false;
+          yield* Queue.offer(retries.retry, undefined);
+          yield* stoppedThere(a, queued!, null);
+          expect(stops.state.sent.map((stop) => [stop.runId, stop.stop])).toEqual([
+            [targetRunId, undefined],
+            [targetRunId, undefined],
+          ]);
+          const ended = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+          expect(ended.runs.find((run) => run.id === localRun?.id)?.queueHeld ?? false).toBe(false);
         }),
       ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
