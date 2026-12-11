@@ -1218,6 +1218,17 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
       }),
     ).check(Schema.isMaxLength(32)),
   ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  extensionWidgets: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        key: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+        lines: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))).check(
+          Schema.isMaxLength(32),
+        ),
+        placement: Schema.optionalKey(Schema.Literals(["aboveEditor", "belowEditor"])),
+      }),
+    ).check(Schema.isMaxLength(16)),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /**
    * The slow step a provider is in while it starts a turn, such as `plugins`. A string, because
    * clients already released reject a literal they do not know; they show the ones they do.
@@ -1288,6 +1299,20 @@ const PendingBackgroundTaskFields = {
   nativeItemId: Schema.optional(TrimmedNonEmptyString),
   /** The run that was executing when the work first appeared, stamped by the projection. */
   runId: Schema.optional(RunId),
+  pid: Schema.optional(Schema.Int),
+  cwd: Schema.optional(Schema.String),
+  startedAt: Schema.optional(IsoDateTime),
+  /** Whether interrupting the owning run can truthfully stop this work. Absent means yes. */
+  stoppable: Schema.optional(Schema.Boolean),
+  /** Bounded output excerpt supplied by the provider; never a complete log. */
+  outputTail: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        stream: Schema.Literals(["stdout", "stderr"]),
+        text: Schema.String,
+      }),
+    ),
+  ),
   /**
    * The agent declared it resumes when this work ends, so the thread holds like it does for a
    * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
@@ -1691,6 +1716,10 @@ export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
   status: Schema.Literals(["pending", "running", "completed"]),
+  /** Provider-native task identity when the step is projected from an external task store. */
+  nativeTaskId: Schema.optional(TrimmedNonEmptyString),
+  /** Bounded provider-native detail that has no native T3 plan field. */
+  detail: Schema.optional(Schema.String),
   durationAnchorAt: Schema.optional(IsoDateTime),
   durationMs: Schema.optional(NonNegativeInt),
 });

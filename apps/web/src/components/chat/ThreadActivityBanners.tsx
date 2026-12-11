@@ -32,6 +32,7 @@ import {
   TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
+  PuzzleIcon,
 } from "lucide-react";
 import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -44,16 +45,33 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function extensionStatusBannerItem(
-  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
-): ComposerBannerStackItem | null {
-  if (statuses.length === 0) return null;
-  return {
-    id: "pi-extension-status",
-    variant: "default",
-    icon: <span>▸</span>,
-    title: <output>{`Pi · ${statuses.map((status) => status.text).join(" · ")}`}</output>,
-  };
+const extensionKeyColumn = "me-2 w-32 flex-none truncate font-mono text-xs text-muted-foreground";
+
+export { extensionStatusBannerItems } from "./ExtensionStatusRows";
+
+export function extensionWidgetBannerItems(
+  widgets: NonNullable<OrchestrationV2ProviderSession["extensionWidgets"]>,
+): ComposerBannerStackItem[] {
+  return widgets.map((widget) => {
+    const [headline, ...rest] = widget.lines;
+    return {
+      id: `pi-extension-widget:${widget.key}`,
+      variant: "default",
+      icon: <PuzzleIcon />,
+      title: (
+        <>
+          <span className={extensionKeyColumn}>{widget.key}</span>
+          {headline ?? null}
+        </>
+      ),
+      children:
+        rest.length === 0 ? undefined : (
+          <div className="ps-8 pe-2 pb-1 text-xs whitespace-pre-wrap text-muted-foreground sm:ps-7">
+            {rest.join("\n")}
+          </div>
+        ),
+    };
+  });
 }
 
 /** Subagents and side chats waiting on the user, unless the parent is itself waiting on them. */
@@ -335,9 +353,15 @@ export function backgroundWorkNowItem(
           onOpenThread={onOpenThread}
           lineLabel={only?.task.label}
         />
-        <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-          {input.stopping ? <T>Stopping...</T> : <T context="verb, stops background work">Stop</T>}
-        </InlineButton>
+        {input.tasks.some((task) => task.stoppable !== false) ? (
+          <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
+            {input.stopping ? (
+              <T>Stopping...</T>
+            ) : (
+              <T context="verb, stops background work">Stop</T>
+            )}
+          </InlineButton>
+        ) : null}
       </>
     ),
   };

@@ -22,6 +22,9 @@ export const PI_ANTHROPIC_FAST_MODE_MODELS = [
   "claude-mythos-5-2",
   "claude-opus-5-5",
 ] as const;
+export const PI_PROCESSES_WIDGET_KEY = "t3.pi-processes";
+export const PI_PROCESSES_SNAPSHOT_PREFIX = "PI_PROCESSES_SNAPSHOT:";
+export const PI_PROCESS_PREFIX = "PI_PROCESS_JSON:";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -33,6 +36,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import * as NodeUtil from "node:util";
 import { Type } from "typebox";
 
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
@@ -48,6 +52,12 @@ const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MO
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\$((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
+const PROCESSES_WIDGET_KEY = ${JSON.stringify(PI_PROCESSES_WIDGET_KEY)};
+const PROCESSES_SNAPSHOT_PREFIX = ${JSON.stringify(PI_PROCESSES_SNAPSHOT_PREFIX)};
+const PROCESS_PREFIX = ${JSON.stringify(PI_PROCESS_PREFIX)};
+const PROCESS_SNAPSHOT_MAX_PROCESSES = 12;
+const PROCESS_SNAPSHOT_MAX_OUTPUT_LINES = 4;
+const PROCESS_SNAPSHOT_MAX_OUTPUT_CHARS = 700;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -342,6 +352,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
   let projectTrustChecked = false;
   pi.on("before_agent_start", (_event, ctx) => {
+    processCtx = ctx;
+    publishProcessesSnapshot();
     if (projectTrustChecked) return;
     projectTrustChecked = true;
     if (ctx.isProjectTrusted() || process.argv.some((arg) => arg === "--no-approve" || arg === "-na")) return;
@@ -388,11 +400,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Pi has no service tier setting, so T3 sets one through this command before each turn.
-  // Only a tier the active model offers is sent; Standard sends none.
+  // Only a tier the active model offers is sent; Standard sends none. When
+  // pi-service-tier is loaded it owns request mutation and session state instead.
+  const hasPiServiceTier = () => {
+    if (typeof pi.getCommands !== "function") return false;
+    const names = new Set(pi.getCommands().map((command) => command.name));
+    return ["fast", "ultrafast", "service-tier"].every((name) => names.has(name));
+  };
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier T3 Code sends with provider requests",
     handler: async (args) => {
+      if (hasPiServiceTier()) return;
       serviceTier = args.trim() || undefined;
     },
   });
@@ -430,6 +449,114 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (changed) return { messages };
   });
 
+  // pi-processes exposes its manager only through Pi's in-process event bus: request
+  // payloads contain reply callbacks, so the adapter cannot call it over RPC. Republish a
+  // small serializable snapshot through string widget lines, which RPC does support.
+  const processEvents = (pi as { events?: { emit: (channel: string, data: unknown) => void; on: (channel: string, handler: (data: unknown) => void) => () => void } }).events;
+  let processCtx: ExtensionContext | undefined;
+  let processOutputPublishPending = false;
+  const redactProcessText = (text: string) =>
+    text
+      .replace(/\\b(Bearer\\s+)[^\\s]+/gi, "$1[redacted]")
+      .replace(/\\b(api[_-]?key|authorization|token|secret|password|passwd)(\\s*[=:]\\s*)[^\\s]+/gi, "$1$2[redacted]")
+      .replace(/\\b(sk|xox[baprs]|gh[pousr]|github_pat|npm)_[A-Za-z0-9_-]{8,}\\b/g, "[redacted]");
+  const cleanProcessText = (text: unknown, maxLength: number) =>
+    typeof text === "string"
+      ? redactProcessText(NodeUtil.stripVTControlCharacters(text))
+          // eslint-disable-next-line no-control-regex -- terminal control bytes are not data T3 stores.
+          .replace(/[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]/g, " ")
+          .trim()
+          .slice(0, maxLength)
+      : "";
+  const publishProcessesSnapshot = () => {
+    const ctx = processCtx;
+    if (!ctx || !processEvents) return;
+    let listed: unknown;
+    try {
+      processEvents.emit("processes:request:list", {
+        reply: (processes: unknown) => {
+          listed = processes;
+        },
+      });
+    } catch {
+      return;
+    }
+    if (!Array.isArray(listed)) return;
+    const liveStatuses = new Set(["running", "terminating", "terminate_timeout"]);
+    const processes = listed
+      .filter((process) => {
+        if (!process || typeof process !== "object") return false;
+        const status = (process as { status?: unknown }).status;
+        return typeof status === "string" && liveStatuses.has(status);
+      })
+      .slice(0, PROCESS_SNAPSHOT_MAX_PROCESSES);
+    const lines = [
+      PROCESSES_SNAPSHOT_PREFIX +
+        JSON.stringify({ version: 1, count: processes.length, emittedAt: Date.now() }),
+    ];
+    for (const process of processes) {
+      const record = process as Record<string, unknown>;
+      let output: unknown;
+      try {
+        processEvents.emit("processes:request:combined_output", {
+          id: record.id,
+          tailLines: PROCESS_SNAPSHOT_MAX_OUTPUT_LINES,
+          reply: (lines: unknown) => {
+            output = lines;
+          },
+        });
+      } catch {
+        output = undefined;
+      }
+      let outputChars = 0;
+      const outputTail = (Array.isArray(output) ? output : []).flatMap((line) => {
+        if (!line || typeof line !== "object") return [];
+        const entry = line as { type?: unknown; text?: unknown };
+        if (entry.type !== "stdout" && entry.type !== "stderr") return [];
+        const text = cleanProcessText(entry.text, 240);
+        if (text.length === 0 || outputChars + text.length > PROCESS_SNAPSHOT_MAX_OUTPUT_CHARS) return [];
+        outputChars += text.length;
+        return [{ stream: entry.type, text }];
+      });
+      lines.push(
+        PROCESS_PREFIX +
+          JSON.stringify({
+            id: cleanProcessText(record.id, 128),
+            pid: typeof record.pid === "number" ? Math.trunc(record.pid) : undefined,
+            command: cleanProcessText(record.command, 400),
+            cwd: cleanProcessText(record.cwd, 240),
+            startTime: typeof record.startTime === "number" ? record.startTime : undefined,
+            status: cleanProcessText(record.status, 32),
+            outputTail,
+          }),
+      );
+    }
+    ctx.ui.setWidget(PROCESSES_WIDGET_KEY, lines);
+  };
+  const publishProcessesSoon = () => {
+    if (processOutputPublishPending) return;
+    processOutputPublishPending = true;
+    if (typeof setTimeout === "function") {
+      setTimeout(() => {
+        processOutputPublishPending = false;
+        publishProcessesSnapshot();
+      }, 250);
+    } else {
+      processOutputPublishPending = false;
+      publishProcessesSnapshot();
+    }
+  };
+  if (processEvents) {
+    for (const channel of ["processes:started", "processes:ended", "processes:changed"]) {
+      processEvents.on(channel, () => publishProcessesSnapshot());
+    }
+    processEvents.on("processes:output_changed", () => publishProcessesSoon());
+  }
+  pi.on("agent_end", (_event, ctx) => {
+    processCtx = ctx;
+    publishProcessesSnapshot();
+  });
+
   pi.on("before_provider_request", (event, ctx) => {
     const payload = event.payload;
     if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
@@ -450,12 +577,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       }
     }
     const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
+    const tierInjectionEnabled = !hasPiServiceTier();
     const advertised =
+      tierInjectionEnabled &&
       serviceTier !== undefined &&
       Array.isArray(tiers) &&
       tiers.some((tier) => tier?.id === serviceTier);
     // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
-    if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
+    if (
+      tierInjectionEnabled &&
+      serviceTier === "fast" &&
+      ctx.model?.api === "anthropic-messages"
+    ) {
       if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
         replacement.speed = "fast";
         changed = true;

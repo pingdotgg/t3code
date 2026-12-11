@@ -107,6 +107,7 @@ export function BackgroundWorkDetails(props: {
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
+    const outputTail = task.outputTail ?? [];
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
@@ -120,6 +121,7 @@ export function BackgroundWorkDetails(props: {
       outputItemId,
       childThreadId,
       remoteChild,
+      outputTail,
       addsToLine,
     };
   });
@@ -166,7 +168,16 @@ export function BackgroundWorkDetails(props: {
         <DialogPanel>
           <div className="space-y-5">
             {sections.map(
-              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
+              ({
+                task,
+                item,
+                command,
+                title,
+                outputItemId,
+                childThreadId,
+                remoteChild,
+                outputTail,
+              }) => (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-medium">{title}</h3>
@@ -179,6 +190,50 @@ export function BackgroundWorkDetails(props: {
                   {command ? (
                     <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
                       <ShellCommandBlock command={command} />
+                    </div>
+                  ) : null}
+                  {task.pid !== undefined ||
+                  task.cwd !== undefined ||
+                  task.startedAt !== undefined ? (
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                      {task.pid === undefined ? null : (
+                        <>
+                          <dt className="text-muted-foreground">
+                            <T>PID</T>
+                          </dt>
+                          <dd className="font-mono">{task.pid}</dd>
+                        </>
+                      )}
+                      {task.cwd === undefined ? null : (
+                        <>
+                          <dt className="text-muted-foreground">
+                            <T>Working directory</T>
+                          </dt>
+                          <dd className="break-all font-mono">{task.cwd}</dd>
+                        </>
+                      )}
+                      {task.startedAt === undefined ? null : (
+                        <>
+                          <dt className="text-muted-foreground">
+                            <T>Started</T>
+                          </dt>
+                          <dd>{new Date(task.startedAt).toLocaleString()}</dd>
+                        </>
+                      )}
+                    </dl>
+                  ) : null}
+                  {outputTail.length > 0 ? (
+                    <div className="space-y-1">
+                      <div className="text-muted-foreground text-xs">
+                        <T>Output</T>
+                      </div>
+                      <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+                        {outputTail
+                          .map((line) =>
+                            line.stream === "stderr" ? `[stderr] ${line.text}` : line.text,
+                          )
+                          .join("\n")}
+                      </pre>
                     </div>
                   ) : null}
                   {outputItemId ? (

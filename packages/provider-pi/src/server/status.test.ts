@@ -72,6 +72,7 @@ const piRpcProcess = (
   inventory: unknown,
   onModelRequest: Effect.Effect<void> = Effect.void,
   state: unknown = {},
+  commands: ReadonlyArray<unknown> = [],
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -94,7 +95,7 @@ const piRpcProcess = (
             request.type === "get_available_models"
               ? inventory
               : request.type === "get_commands"
-                ? { commands: [] }
+                ? { commands }
                 : request.type === "get_state"
                   ? state
                   : {};
@@ -133,6 +134,7 @@ const piDiscoverySpawner = (
     readonly startupDialog?: boolean;
     /** What `--no-approve` lists once project-local extensions are skipped. */
     readonly declinedProjectInventory?: unknown;
+    readonly commands?: ReadonlyArray<unknown>;
   } = {},
 ) =>
   Effect.succeed(
@@ -167,6 +169,7 @@ const piDiscoverySpawner = (
             : inventory,
         args.includes("--no-extensions") ? onExtensionFreeModelRequest : Effect.void,
         options.state,
+        options.commands ?? [],
       );
     }),
   );
@@ -406,6 +409,60 @@ describe("PiProvider", () => {
         ],
         currentValue: "default",
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("advertises pi-service-tier tiers for exact built-in account aliases", () =>
+    Effect.gen(function* () {
+      const aliasedCodex = {
+        provider: "columbia-codex",
+        id: "gpt-6.1-sol",
+        api: "openai-codex-responses",
+        baseUrl: "https://chatgpt.com/backend-api",
+        reasoning: true,
+      };
+      const spawner = yield* piDiscoverySpawner(
+        {
+          models: [
+            aliasedCodex,
+            {
+              provider: "other-codex",
+              id: "gpt-other",
+              api: "openai-codex-responses",
+              baseUrl: "https://example.invalid/backend-api",
+              reasoning: true,
+            },
+          ],
+        },
+        undefined,
+        Effect.void,
+        { commands: [{ name: "fast" }, { name: "ultrafast" }, { name: "service-tier" }] },
+      );
+      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const aliased = snapshot.models.find((model) => model.slug === "columbia-codex/gpt-6.1-sol");
+      const serviceTier = aliased?.capabilities?.optionDescriptors?.find(
+        (descriptor) => descriptor.id === "serviceTier",
+      );
+      assert.deepEqual(serviceTier, {
+        id: "serviceTier",
+        label: "Service Tier",
+        type: "select",
+        options: [
+          { id: "default", label: "Standard", isDefault: true },
+          { id: "flex", label: "Flex" },
+          { id: "priority", label: "Fast" },
+          { id: "ultrafast", label: "Ultrafast" },
+        ],
+        currentValue: "default",
+      });
+      const other = snapshot.models.find((model) => model.slug === "other-codex/gpt-other");
+      assert.isFalse(
+        other?.capabilities?.optionDescriptors?.some(
+          (descriptor) => descriptor.id === "serviceTier",
+        ) ?? false,
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

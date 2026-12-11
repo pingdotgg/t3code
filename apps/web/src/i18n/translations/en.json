@@ -16578,6 +16578,8 @@
   "ee028b4f46a2c336": "CPU",
   "09cc0b4b5cb9b64b": "Memory",
   "eb630eef24d5c30a": "PID",
+  "4b47996e2a4d35d1": "Working directory",
+  "8f34226efbd18a89": "Started",
   "6d1395f41c06e0c9": "Type",
   "a2d779b25fa4a143": "Kill",
   "dbe99ef5d6f0cbc0": "Process",
