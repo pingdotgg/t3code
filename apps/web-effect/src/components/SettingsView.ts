@@ -136,6 +136,8 @@ export const SettingsProps = Schema.Struct({
         environmentId: EnvironmentId,
         label: Schema.String,
         primary: Schema.Boolean,
+        /** This computer's own service, the default while Local is off. */
+        host: Schema.optional(Schema.Boolean),
         /** Host the environment is reached at, to tell same-named machines apart. */
         address: Schema.optional(Schema.NullOr(Schema.String)),
         /** Pinned on this device: first in the scope picker, under a separator from the rest. */
@@ -230,10 +232,18 @@ function scopedEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   );
 }
 
-// The app root's stand-in machine, by name: pinning reorders pickers, not this default.
-const standInEnvironment = <E extends { readonly environmentId: string; readonly label: string }>(
+// The app root's stand-in machine: this computer's service, else the first by name. Pinning
+// reorders pickers, not this default.
+const standInEnvironment = <
+  E extends {
+    readonly environmentId: string;
+    readonly label: string;
+    readonly host?: boolean | undefined;
+  },
+>(
   environments: ReadonlyArray<E>,
 ) =>
+  environments.find((env) => env.host === true) ??
   environments
     .toSorted(
       (a, b) => a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId),

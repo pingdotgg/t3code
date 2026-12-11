@@ -86,7 +86,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
 import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
-import { isElectron } from "../lib/desktop.ts";
+import { desktopBridge, isElectron } from "../lib/desktop.ts";
+import { hostEnvironmentId } from "./connection/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
 import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
@@ -137,6 +138,8 @@ export const EnvironmentEntry = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
   primary: Schema.Boolean,
+  /** This computer's own service, which stands in for the primary while Local is off. */
+  host: Schema.optional(Schema.Boolean),
   /** The supervisor's phase: available, offline, connecting, backoff, connected or blocked. */
   phase: Schema.String,
   error: Schema.NullOr(Schema.String),
@@ -629,26 +632,38 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // With no primary (the hosted app, or a desktop with its local environment off), the first
-  // saved machine fills the primary's place for the app root's services; the UI still knows it
-  // is not a primary.
+  // A desktop with its local environment off: this computer's own service, as apps/web's
+  // localEnvironmentIdAtom.
+  const hostId = yield* Effect.cached(
+    desktopBridge === undefined || expectsPrimaryEnvironment()
+      ? Effect.succeed(Option.none<EnvironmentId>())
+      : hostEnvironmentId(desktopBridge),
+  );
+
+  // With no primary (the hosted app, or a desktop with its local environment off), this
+  // computer's service, else the first saved machine, fills the primary's place for the app
+  // root's services; the UI still knows it is not a primary.
   const rootId: Effect.Effect<EnvironmentId> = expectsPrimaryEnvironment()
     ? primaryId
-    : catalog.pipe(
-        Stream.map((entries) =>
-          Option.fromUndefinedOr(
-            [...entries]
-              .toSorted(
-                ([idA, a], [idB, b]) =>
-                  a.target.label.localeCompare(b.target.label) || idA.localeCompare(idB),
-              )
-              .at(0)?.[0],
+    : Effect.flatMap(hostId, (host) =>
+        catalog.pipe(
+          Stream.map((entries) =>
+            Option.isSome(host) && entries.has(host.value)
+              ? host
+              : Option.fromUndefinedOr(
+                  [...entries]
+                    .toSorted(
+                      ([idA, a], [idB, b]) =>
+                        a.target.label.localeCompare(b.target.label) || idA.localeCompare(idB),
+                    )
+                    .at(0)?.[0],
+                ),
           ),
-        ),
-        values,
-        Stream.runHead,
-        Effect.flatMap(
-          Option.match({ onNone: () => Effect.never, onSome: (id) => Effect.succeed(id) }),
+          values,
+          Stream.runHead,
+          Effect.flatMap(
+            Option.match({ onNone: () => Effect.never, onSome: (id) => Effect.succeed(id) }),
+          ),
         ),
       );
 
@@ -656,48 +671,56 @@ const make = Effect.gen(function* () {
     environmentId === null ? rootId : Effect.succeed(environmentId);
 
   // One state stream per registered environment, re-paired only when the set of ids changes.
-  const entries: Stream.Stream<ReadonlyArray<EnvironmentEntry>> = catalog.pipe(
-    Stream.map((map) => [...map.keys()].toSorted()),
-    Stream.changesWith(sameIds),
-    Stream.switchMap((ids) =>
-      ids.length === 0
-        ? Stream.succeed([] as ReadonlyArray<EnvironmentEntry>)
-        : Stream.mergeAll(
-            ids.map((id) =>
-              Stream.zipLatest(
-                Stream.zipLatest(
-                  catalog.pipe(
-                    Stream.map((map) =>
-                      Option.map(Option.fromUndefinedOr(map.get(id)), (entry) => ({
-                        entry,
-                        catalogOrder: [...map.keys()].indexOf(id),
-                      })),
+  const entries: Stream.Stream<ReadonlyArray<EnvironmentEntry>> = Stream.unwrap(
+    Effect.map(hostId, (host) =>
+      catalog.pipe(
+        Stream.map((map) => [...map.keys()].toSorted()),
+        Stream.changesWith(sameIds),
+        Stream.switchMap((ids) =>
+          ids.length === 0
+            ? Stream.succeed([] as ReadonlyArray<EnvironmentEntry>)
+            : Stream.mergeAll(
+                ids.map((id) =>
+                  Stream.zipLatest(
+                    Stream.zipLatest(
+                      catalog.pipe(
+                        Stream.map((map) =>
+                          Option.map(Option.fromUndefinedOr(map.get(id)), (entry) => ({
+                            entry,
+                            catalogOrder: [...map.keys()].indexOf(id),
+                          })),
+                        ),
+                        values,
+                      ),
+                      // Removed between the id list and this read: the next id list drops it.
+                      registry
+                        .stateChanges(id)
+                        .pipe(Stream.catchTag("EnvironmentNotRegisteredError", () => Stream.empty)),
                     ),
-                    values,
+                    activeTargets(id),
+                  ).pipe(
+                    Stream.map(([[{ entry, catalogOrder }, state], active]) => ({
+                      ...presentEntry(id, entry, state, active),
+                      ...(Option.contains(host, id) ? { host: true } : {}),
+                      catalogOrder,
+                    })),
                   ),
-                  // Removed between the id list and this read: the next id list drops it.
-                  registry
-                    .stateChanges(id)
-                    .pipe(Stream.catchTag("EnvironmentNotRegisteredError", () => Stream.empty)),
                 ),
-                activeTargets(id),
+                { concurrency: "unbounded" },
               ).pipe(
-                Stream.map(([[{ entry, catalogOrder }, state], active]) => ({
-                  ...presentEntry(id, entry, state, active),
-                  catalogOrder,
-                })),
+                Stream.mapAccum(
+                  () => new Map<string, EnvironmentEntry>(),
+                  (byId, entry) => {
+                    const next = new Map(byId).set(entry.environmentId, entry);
+                    return [
+                      next,
+                      next.size === ids.length ? [sortEntries([...next.values()])] : [],
+                    ];
+                  },
+                ),
               ),
-            ),
-            { concurrency: "unbounded" },
-          ).pipe(
-            Stream.mapAccum(
-              () => new Map<string, EnvironmentEntry>(),
-              (byId, entry) => {
-                const next = new Map(byId).set(entry.environmentId, entry);
-                return [next, next.size === ids.length ? [sortEntries([...next.values()])] : []];
-              },
-            ),
-          ),
+        ),
+      ),
     ),
   );
 

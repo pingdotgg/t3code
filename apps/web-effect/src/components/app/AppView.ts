@@ -1333,6 +1333,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           environmentId: env.environmentId,
           label: env.label,
           primary: env.primary,
+          ...(env.host === true ? { host: true } : {}),
           address: env.address,
           ...(env.pinned === true ? { pinned: true } : {}),
           ...(env.phase === "connected" ? {} : { offline: true }),
