@@ -20,28 +20,7 @@ export function makeSpeechTextCorrector(
       .toLocaleLowerCase();
 
   const isAsciiKey = (value: string) => /^[a-z0-9]+$/i.test(value);
-
-  const soundex = (value: string) => {
-    const upper = value.toUpperCase();
-    const first = upper[0] ?? "";
-    const code = (character: string) => {
-      if ("BFPV".includes(character)) return "1";
-      if ("CGJKQSXZ".includes(character)) return "2";
-      if ("DT".includes(character)) return "3";
-      if (character === "L") return "4";
-      if ("MN".includes(character)) return "5";
-      if (character === "R") return "6";
-      return "0";
-    };
-    let previous = code(first);
-    let result = first;
-    for (const character of upper.slice(1)) {
-      const next = code(character);
-      if (next !== "0" && next !== previous) result += next;
-      previous = next;
-    }
-    return `${result}000`.slice(0, 4);
-  };
+  const digits = (value: string) => value.replace(/\D/g, "");
 
   const editDistance = (left: string, right: string) => {
     let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
@@ -110,10 +89,9 @@ export function makeSpeechTextCorrector(
       if (Math.min(candidate.length, custom.key.length) < 4 && candidate !== custom.key) continue;
       const longest = Math.max(candidate.length, custom.key.length);
       if (Math.abs(candidate.length - custom.key.length) > Math.max(longest * 0.25, 2)) continue;
-      const distance = editDistance(candidate, custom.key) / longest;
-      const phonetic = /^[a-z]+$/i.test(candidate) && /^[a-z]+$/i.test(custom.key);
-      const score =
-        phonetic && soundex(candidate) === soundex(custom.key) ? distance * 0.3 : distance;
+      // Digits are not misheard spellings: "to code" is not "T3 Code".
+      if (digits(candidate) !== digits(custom.key)) continue;
+      const score = editDistance(candidate, custom.key) / longest;
       if (score < MATCH_THRESHOLD && (!best || score < best.score))
         best = { word: custom.word, score, suffix: keepSuffix ? suffix : "" };
     }
@@ -186,6 +164,11 @@ export function makeSpeechTextCorrector(
     const key = foldApostrophes(spelling).toLocaleLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
   }
+  const lowercaseTerms = new Set(
+    dictionary
+      .map(({ term }) => foldApostrophes(term))
+      .filter((term) => term === term.toLocaleLowerCase()),
+  );
   const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
     `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
@@ -197,7 +180,9 @@ export function makeSpeechTextCorrector(
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
       const matched = match[0].toLocaleLowerCase();
-      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
+      const term = lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
+      // An all-lowercase term has no casing to impose, so the spoken capitals (KB for kb) stay.
+      output += lowercaseTerms.has(foldApostrophes(matched)) ? match[0] : term;
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));
