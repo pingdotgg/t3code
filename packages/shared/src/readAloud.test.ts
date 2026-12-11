@@ -73,6 +73,15 @@ it("reads file chips as they show, and bare addresses as a person would say them
   );
 });
 
+it("reads Codex citations and follow-ups as the chip and label they show, not their syntax", () => {
+  expect(
+    readAloudText(
+      'See :codex-file-citation{path="/repo/src/app.ts" line_range_start=12}, then :codex-followup[run the tests]{prompt="Run the tests"}.',
+      true,
+    ),
+  ).toBe("See app.ts line 12, then run the tests.");
+});
+
 it("reads shortcut symbols as key names, leaving arrows in prose to the voice", () => {
   expect(readAloudText("Press ⌘K or `⌥⇧↓`, then ⎋. A → B.", true)).toBe(
     "Press Command K or Option Shift Down, then Escape. A → B.",

@@ -456,6 +456,32 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
+it("highlights a Codex citation chip and follow-up label as they are read", async () => {
+  const markdown =
+    'See :codex-file-citation{path="/tmp/project/src/app.ts" line_range_start=12}, then :codex-followup[run the tests]{prompt="Run the tests"}.';
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd="/tmp/project" text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  expect(spoken).toBe("See app.ts line 12, then run the tests.");
+  const painted = async (word: string) => {
+    const at = spoken.indexOf(word);
+    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String);
+  };
+  expect(await painted("app.ts")).toEqual(["app.ts"]);
+  expect(await painted("tests")).toEqual(["tests"]);
+  readAloudController.stop();
+  await reading;
+});
+
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =
