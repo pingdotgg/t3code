@@ -71,7 +71,8 @@ export function parsePullRequestQuery(raw: string): {
   const text: string[] = [];
   const labels: string[][] = [];
   const excludedLabels: string[] = [];
-  // `null` once two different logins are named: GitHub ORs them, the contract carries one.
+  // `null` once two different logins are named: GitHub ORs them, the contract carries one, so
+  // the parse names no author but keeps the key to still outrank the menu's.
   let author: string | null | undefined;
   let draft: PullRequestListFilters["draft"];
   let review: PullRequestListFilters["review"];
@@ -154,7 +155,7 @@ export function parsePullRequestQuery(raw: string): {
       ...(excludedLabels.length === 0
         ? {}
         : { excludedLabels: uniqueBy(excludedLabels, labelKey).slice(0, MAX_QUALIFIER_VALUES) }),
-      ...(typeof author === "string" ? { author } : {}),
+      ...(author === undefined ? {} : { author: author ?? undefined }),
       ...(draft === undefined ? {} : { draft }),
       ...(review === undefined ? {} : { review }),
       ...(checks === undefined ? {} : { checks }),
@@ -185,9 +186,10 @@ export function combinePullRequestFilters(
     [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])],
     labelKey,
   );
+  const { author, ...rest } = { ...menuFilters, ...typed };
   return {
-    ...menuFilters,
-    ...typed,
+    ...rest,
+    ...(author === undefined ? {} : { author }),
     ...(labels.length === 0 ? {} : { labels }),
     ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
   };
@@ -218,7 +220,7 @@ export function pullRequestMenuFilters(
 ): PullRequestListFilters {
   return {
     ...menuFilters,
-    author: menuAuthor(typed.author ?? menuFilters.author),
+    author: menuAuthor("author" in typed ? typed.author : menuFilters.author),
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,

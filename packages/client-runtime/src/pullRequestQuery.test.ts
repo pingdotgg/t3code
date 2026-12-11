@@ -119,6 +119,13 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(
       applyPullRequestFilterChange("author:alice author:bob fix", {}, { author: "me" }),
     ).toEqual({ query: "fix", filters: { author: "me" } });
+    expect(
+      applyPullRequestFilterChange(
+        "author:alice author:bob fix",
+        { author: "me" },
+        { author: "me" },
+      ),
+    ).toEqual({ query: "fix", filters: { author: "me" } });
   });
 
   it("shows typed qualifiers in place of the stored menu values", () => {
@@ -140,6 +147,11 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
       "OctoCat",
     );
+    expect(
+      pullRequestMenuFilters(parsePullRequestQuery("author:alice author:bob").filters, {
+        author: "me",
+      }).author,
+    ).toBeUndefined();
   });
 });
 
@@ -156,5 +168,11 @@ describe("combining the menu filters with a typed query", () => {
       author: "alice",
     });
     expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
+    expect(
+      combinePullRequestFilters(
+        { author: "me" },
+        parsePullRequestQuery("author:alice author:bob").filters,
+      ),
+    ).toStrictEqual({});
   });
 });
