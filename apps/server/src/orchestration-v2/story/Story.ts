@@ -34,5 +34,6 @@ export const Provider = {
   steerError: ProviderOps.steerError,
   steerDeclined: ProviderOps.steerDeclined,
   startError: ProviderOps.startError,
+  interruptError: ProviderOps.interruptError,
   forkError: ProviderOps.forkError,
 };

@@ -1,14 +1,19 @@
 import {
-  type MessageId,
+  MessageId,
+  NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
   PlanId,
+  ProviderThreadId,
+  ProviderTurnId,
   RuntimeRequestId,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -25,8 +30,13 @@ export interface EventContext {
 
 export interface BuiltProviderEvents {
   readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
-  /** The committed domain event that shows the server finished ingesting `events`. */
-  readonly ingested: (event: OrchestrationV2DomainEvent) => boolean;
+  /**
+   * The committed domain event that shows the server finished ingesting `events`. Unset when
+   * the server may store nothing, such as for an event it ignores; the step then only settles.
+   */
+  readonly ingested?: (event: OrchestrationV2DomainEvent) => boolean;
+  /** Ends the session's event stream after `events`: at EOF, or failed as a process exit does. */
+  readonly end?: "eof" | ProviderAdapter.ProviderAdapterV2Error;
 }
 
 /** `build` receives the latest turn of the (alias-resolved) thread. */
@@ -73,7 +83,8 @@ const providerTurnIs =
     event.payload.status === status;
 
 const runIs =
-  (turn: StubTurn, status: "completed" | "interrupted") => (event: OrchestrationV2DomainEvent) =>
+  (turn: StubTurn, status: "completed" | "interrupted" | "failed") =>
+  (event: OrchestrationV2DomainEvent) =>
     event.type === "run.updated" &&
     event.threadId === turn.threadId &&
     event.payload.id === turn.runId &&
@@ -116,6 +127,12 @@ const runtimeRequest = (
     resolvedAt: null,
   },
 });
+
+type WorkflowAgent = NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number];
+
+const childProviderThreadId = (child: ThreadId) =>
+  ProviderThreadId.make(`provider-thread:native:${child}`);
+const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`);
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
@@ -436,5 +453,373 @@ export const ProviderEvents = {
             event.payload.status === status,
         };
       }),
+    ),
+  /** The root turn fails; `childTurnsContinue` leaves its native children running. */
+  turnFailed: (
+    threadId: ThreadId,
+    input: { readonly message: string; readonly childTurnsContinue?: boolean },
+  ) =>
+    builder(
+      threadId,
+      `turn failed${input.childTurnsContinue === true ? " (children continue)" : ""}`,
+      Effect.fn("Story.Provider.turnFailed")(function* (turn) {
+        const now = yield* DateTime.now;
+        return {
+          events: [
+            providerTurn(turn, "failed", now),
+            {
+              type: "turn.terminal",
+              driver: turn.driver,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              runOrdinal: turn.runOrdinal,
+              failureItemOrdinal: turn.runOrdinal * 100 + 99,
+              status: "failed",
+              failure: {
+                class: "provider_error",
+                message: input.message,
+                code: null,
+                retryable: false,
+              },
+              threadDisposition: "reusable",
+              ...(input.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
+            },
+          ],
+          ingested: runIs(turn, "failed"),
+        };
+      }),
+    ),
+
+  /**
+   * The event stream ends without a terminal for the turn. The run stops the provider turn
+   * before it settles, so the step waits for nothing.
+   */
+  streamEnded: (threadId: ThreadId) =>
+    builder(threadId, "event stream ended", () => Effect.succeed({ events: [], end: "eof" })),
+
+  /** The event stream fails; `raisedByT3` marks a release T3 started, not a dead process. */
+  streamFailed: (
+    threadId: ThreadId,
+    input: { readonly cause: string; readonly raisedByT3?: boolean },
+  ) =>
+    builder(
+      threadId,
+      `event stream failed (${input.raisedByT3 === true ? "released by T3" : input.cause})`,
+      (turn) =>
+        Effect.succeed({
+          events: [],
+          end: new ProviderAdapter.ProviderAdapterEventStreamError({
+            driver: turn.driver,
+            providerSessionId: turn.providerSessionId,
+            cause: input.cause,
+            ...(input.raisedByT3 === undefined ? {} : { raisedByT3: input.raisedByT3 }),
+          }),
+        }),
+    ),
+
+  /**
+   * A native child the provider runs for the thread's latest run, reported through the parent's
+   * stream. `members` enrolls workflow member threads the child may create later.
+   */
+  nativeChild: (
+    threadId: ThreadId,
+    input: {
+      readonly child: ThreadId;
+      readonly status: "running" | "completed" | "failed" | "interrupted";
+      readonly members?: ReadonlyArray<ThreadId>;
+      readonly result?: string;
+    },
+  ) =>
+    builder(
+      threadId,
+      `native child ${input.child} (${input.status})`,
+      Effect.fn("Story.Provider.nativeChild")(function* (turn, ctx) {
+        const { thread } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const now = yield* DateTime.now;
+        const subagentId = childSubagentId(input.child);
+        const settled = input.status !== "running";
+        return {
+          events: [
+            {
+              type: "app_thread.created",
+              driver: turn.driver,
+              createOnly: true,
+              appThread: {
+                ...thread,
+                id: input.child,
+                title: `native ${input.child}`,
+                activeProviderThreadId: null,
+                lineage: {
+                  parentThreadId: turn.threadId,
+                  relationshipToParent: "subagent",
+                  rootThreadId: thread.lineage.rootThreadId,
+                },
+                forkedFrom: null,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              type: "subagent.updated",
+              driver: turn.driver,
+              subagent: {
+                id: subagentId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                parentNodeId: turn.rootNodeId,
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: turn.driver,
+                providerInstanceId: turn.instanceId,
+                providerThreadId: childProviderThreadId(input.child),
+                childThreadId: input.child,
+                nativeTaskRef: null,
+                prompt: `work for ${input.child}`,
+                title: input.child,
+                model: null,
+                status: input.status,
+                result: input.result ?? null,
+                startedAt: now,
+                completedAt: settled ? now : null,
+                updatedAt: now,
+                ...(input.members === undefined
+                  ? {}
+                  : {
+                      workflow: {
+                        phases: [],
+                        agents: input.members.map((member, index): WorkflowAgent => ({
+                          index,
+                          label: `member ${index}`,
+                          state: "running",
+                          childThreadId: member,
+                        })),
+                      },
+                    }),
+              },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === subagentId &&
+            event.payload.status === input.status,
+        };
+      }),
+    ),
+
+  /** A thread a native child creates under itself, such as a workflow member. */
+  nativeGrandchild: (
+    threadId: ThreadId,
+    input: { readonly parent: ThreadId; readonly child: ThreadId },
+  ) =>
+    builder(
+      threadId,
+      `native thread ${input.child} under ${input.parent}`,
+      Effect.fn("Story.Provider.nativeGrandchild")(function* (turn, ctx) {
+        const { thread } = yield* projectionOf(ctx.orchestrator, input.parent);
+        const now = yield* DateTime.now;
+        return {
+          events: [
+            {
+              type: "app_thread.created",
+              driver: turn.driver,
+              createOnly: true,
+              appThread: {
+                ...thread,
+                id: input.child,
+                title: `native ${input.child}`,
+                activeProviderThreadId: null,
+                lineage: {
+                  parentThreadId: input.parent,
+                  relationshipToParent: "subagent",
+                  rootThreadId: thread.lineage.rootThreadId,
+                },
+                forkedFrom: null,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+          ingested: (event) => event.type === "thread.created" && event.threadId === input.child,
+        };
+      }),
+    ),
+
+  /** A turn on a native child's own provider thread, reported through the parent's stream. */
+  nativeChildTurn: (
+    threadId: ThreadId,
+    input: {
+      readonly child: ThreadId;
+      readonly ordinal: number;
+      readonly status: "running" | "completed";
+    },
+  ) =>
+    builder(
+      threadId,
+      `native child ${input.child} turn ${input.ordinal} (${input.status})`,
+      Effect.fn("Story.Provider.nativeChildTurn")(function* (turn) {
+        const now = yield* DateTime.now;
+        const id = ProviderTurnId.make(`provider-turn:native:${input.child}:${input.ordinal}`);
+        return {
+          events: [
+            {
+              type: "provider_turn.updated",
+              driver: turn.driver,
+              threadId: input.child,
+              providerTurn: {
+                id,
+                providerThreadId: childProviderThreadId(input.child),
+                nodeId: NodeId.make(`node:native:${input.child}:turn:${input.ordinal}`),
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: input.ordinal,
+                status: input.status,
+                startedAt: now,
+                completedAt: input.status === "running" ? null : now,
+              },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.id === id &&
+            event.payload.status === input.status,
+        };
+      }),
+    ),
+
+  /**
+   * An assistant message snapshot on `threadId`'s latest run, or on a native `child` thread.
+   * Streaming snapshots may be held back by paragraph streaming, so the step only settles.
+   */
+  assistantSnapshot: (
+    threadId: ThreadId,
+    input: {
+      readonly id: string;
+      readonly text: string;
+      readonly streaming: boolean;
+      readonly child?: ThreadId;
+    },
+  ) =>
+    builder(
+      threadId,
+      `assistant ${input.streaming ? "streaming" : "final"} ${JSON.stringify(clip(input.text, 24))}`,
+      Effect.fn("Story.Provider.assistantSnapshot")(function* (turn) {
+        const now = yield* DateTime.now;
+        const messageId = MessageId.make(input.id);
+        const itemId = TurnItemId.make(`item:${input.id}`);
+        const scope =
+          input.child === undefined
+            ? { threadId: turn.threadId, runId: turn.runId, nodeId: turn.rootNodeId }
+            : { threadId: input.child, runId: null, nodeId: null };
+        return {
+          events: [
+            {
+              type: "message.updated",
+              driver: turn.driver,
+              message: {
+                id: messageId,
+                ...scope,
+                role: "assistant",
+                text: input.text,
+                attachments: [],
+                streaming: input.streaming,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              type: "turn_item.updated",
+              driver: turn.driver,
+              turnItem: {
+                id: itemId,
+                ...scope,
+                providerThreadId:
+                  input.child === undefined
+                    ? turn.providerThreadId
+                    : childProviderThreadId(input.child),
+                providerTurnId: input.child === undefined ? turn.providerTurnId : null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: turn.runOrdinal * 100 + 10,
+                type: "assistant_message",
+                status: input.streaming ? "running" : "completed",
+                title: null,
+                messageId,
+                text: input.text,
+                streaming: input.streaming,
+                startedAt: now,
+                completedAt: input.streaming ? null : now,
+                updatedAt: now,
+              },
+            },
+          ],
+          ...(input.streaming
+            ? {}
+            : {
+                ingested: (event: OrchestrationV2DomainEvent) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.id === itemId &&
+                  event.payload.status === "completed",
+              }),
+        };
+      }),
+    ),
+
+  /** The provider thread's background task roster, as a snapshot after each change. */
+  backgroundTasks: (
+    threadId: ThreadId,
+    tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  ) =>
+    builder(
+      threadId,
+      `background tasks [${tasks.map((task) => task.taskId).join(", ")}]`,
+      Effect.fn("Story.Provider.backgroundTasks")(function* (turn, ctx) {
+        const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const providerThread = providerThreads.find((pt) => pt.id === turn.providerThreadId);
+        if (providerThread === undefined) {
+          return yield* new StepFailed({
+            message: `Provider.backgroundTasks: no provider thread ${turn.providerThreadId}`,
+          });
+        }
+        const now = yield* DateTime.now;
+        return {
+          events: [
+            {
+              type: "provider_thread.updated",
+              driver: turn.driver,
+              providerThread: { ...providerThread, pendingBackgroundTasks: tasks, updatedAt: now },
+              pendingBackgroundWork: tasks.length > 0,
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === turn.providerThreadId &&
+            (event.payload.pendingBackgroundTasks ?? []).length === tasks.length,
+        };
+      }),
+    ),
+
+  /** Emits `event` without waiting for what it stores, for events the server may ignore. */
+  noWait: (event: ProviderEventBuilder): ProviderEventBuilder =>
+    builder(event.threadId, `${event.label} (no wait)`, (turn, ctx) =>
+      event.build(turn, ctx).pipe(
+        Effect.map((built) => ({
+          events: built.events,
+          ...(built.end === undefined ? {} : { end: built.end }),
+        })),
+      ),
+    ),
+
+  /** Sends `event` from the thread's previous turn, as a superseded attempt's late output. */
+  fromPreviousTurn: (event: ProviderEventBuilder): ProviderEventBuilder =>
+    builder(event.threadId, `${event.label} (previous turn)`, (turn, ctx) =>
+      turn.previous === undefined
+        ? Effect.fail(new StepFailed({ message: `${turn.threadId} has no previous turn` }))
+        : event.build(turn.previous, ctx),
     ),
 };

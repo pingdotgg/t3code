@@ -43,6 +43,13 @@ export interface StartTurnCallView extends CallViewBase {
   readonly raw: ProviderAdapter.ProviderAdapterV2TurnInput;
 }
 
+/** A native compaction request; `text` is the `/compact` message that asked for it. */
+export interface CompactThreadCallView extends CallViewBase {
+  readonly runId: RunId;
+  readonly text: string;
+  readonly providerThreadId: ProviderThreadId;
+}
+
 export interface SteerTurnCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
@@ -105,6 +112,7 @@ export interface ProviderOpSpec {
   readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: never };
   readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
+  readonly compactThread: { readonly view: CompactThreadCallView; readonly reply: never };
   readonly steerTurn: { readonly view: SteerTurnCallView; readonly reply: never };
   readonly interruptTurn: { readonly view: InterruptTurnCallView; readonly reply: never };
   readonly respondToRuntimeRequest: {
@@ -165,6 +173,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     resumeThread: op("resumeThread"),
     resumeTurn: op("resumeTurn"),
     startTurn: op("startTurn"),
+    compactThread: op("compactThread"),
     steerTurn: op("steerTurn"),
     interruptTurn: op("interruptTurn"),
     respondToRuntimeRequest: op("respondToRuntimeRequest"),
@@ -199,8 +208,9 @@ export const steerDeclined =
       providerTurnId: call.providerTurnId,
     });
 
+/** `cause` may be the native error, such as a request the provider rejected. */
 export const startError =
-  (cause: string, options: { readonly refusedBeforePrompt?: boolean } = {}) =>
+  (cause: unknown, options: { readonly refusedBeforePrompt?: boolean } = {}) =>
   (call: StartTurnCallView): ProviderAdapter.ProviderAdapterTurnStartError =>
     new ProviderAdapter.ProviderAdapterTurnStartError({
       driver: call.driver,
@@ -211,6 +221,16 @@ export const startError =
       ...(options.refusedBeforePrompt === undefined
         ? {}
         : { refusedBeforePrompt: options.refusedBeforePrompt }),
+    });
+
+export const interruptError =
+  (cause: string) =>
+  (call: InterruptTurnCallView): ProviderAdapter.ProviderAdapterInterruptError =>
+    new ProviderAdapter.ProviderAdapterInterruptError({
+      driver: call.driver,
+      providerThreadId: call.providerThreadId,
+      providerTurnId: call.providerTurnId,
+      cause,
     });
 
 export const forkError =

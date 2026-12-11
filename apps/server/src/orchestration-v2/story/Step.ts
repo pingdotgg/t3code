@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 
 import type * as Scope from "effect/Scope";
 
+import type * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import type * as EventSink from "../EventSink.ts";
 import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type * as Orchestrator from "../Orchestrator.ts";
@@ -37,6 +38,8 @@ export interface ActionContext {
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly sessions: ProviderSessionManager.ProviderSessionManagerV2["Service"];
   readonly recovery: ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService["Service"];
+  /** Whether the server browser keeps an agent's tab focused for a thread. */
+  readonly previewActivity: PreviewAgentActivity.PreviewAgentActivity["Service"];
 }
 
 export type Step =

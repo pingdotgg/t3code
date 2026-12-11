@@ -79,7 +79,6 @@
   "src/orchestration-v2/ProviderSwitchService.test.ts": 0.6,
   "src/orchestration-v2/ProviderTurnControlService.test.ts": 1.3,
   "src/orchestration-v2/RunCompletionReads.test.ts": 0.5,
-  "src/orchestration-v2/RunExecutionService.test.ts": 1.4,
   "src/orchestration-v2/RunFinalizationService.test.ts": 1.1,
   "src/orchestration-v2/RuntimeRequestService.test.ts": 0.6,
   "src/orchestration-v2/SelectionRestart.integration.test.ts": 2.2,

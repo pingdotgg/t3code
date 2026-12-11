@@ -2,6 +2,7 @@ import {
   CommandId,
   MessageId,
   type ModelSelection,
+  type ResponseStreamingMode,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   ProjectId,
@@ -24,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -58,6 +60,7 @@ export interface StoryOptions {
   /** Defaults to true, so delegated wakes and restart continuations run like production. */
   readonly runContinuationWorker?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
+  readonly responseStreamingMode?: ResponseStreamingMode;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -111,6 +114,9 @@ const run = Effect.fn("Story.run")(function* (
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
+          ...(options.responseStreamingMode === undefined
+            ? {}
+            : { responseStreamingMode: options.responseStreamingMode }),
         },
       ),
     ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
@@ -124,6 +130,7 @@ const run = Effect.fn("Story.run")(function* (
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   );
   const sql = Context.get(runtime, SqlClient.SqlClient);
+  const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
 
   const recorded: Array<OrchestrationV2StoredEvent> = [];
   let recordedSignal = Deferred.makeUnsafe<void>();
@@ -287,7 +294,9 @@ const run = Effect.fn("Story.run")(function* (
         });
         const afterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
         yield* Queue.offerAll(turn.session, built.events);
-        yield* awaitRecorded(afterSequence, built.ingested);
+        if (built.end === "eof") yield* Queue.end(turn.session);
+        else if (built.end !== undefined) yield* Queue.fail(turn.session, built.end);
+        if (built.ingested !== undefined) yield* awaitRecorded(afterSequence, built.ingested);
         return yield* settle;
       }
       case "Projection": {
@@ -345,7 +354,7 @@ const run = Effect.fn("Story.run")(function* (
       }
       case "Action": {
         yield* step
-          .run({ orchestrator, recovery, eventSink, sessions })
+          .run({ orchestrator, recovery, eventSink, sessions, previewActivity })
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         return yield* settle;
       }

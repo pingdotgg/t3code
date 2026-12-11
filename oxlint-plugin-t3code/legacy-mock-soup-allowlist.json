@@ -263,7 +263,6 @@
   "apps/server/src/orchestration-v2/ProviderSwitchService.test.ts",
   "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts",
   "apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts",
-  "apps/server/src/orchestration-v2/RunExecutionService.test.ts",
   "apps/server/src/orchestration-v2/RunFinalizationQueue.test.ts",
   "apps/server/src/orchestration-v2/RunFinalizationService.test.ts",
   "apps/server/src/orchestration-v2/RuntimePolicy.test.ts",

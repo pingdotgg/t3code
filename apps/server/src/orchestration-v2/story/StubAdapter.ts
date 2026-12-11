@@ -11,6 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -48,7 +49,13 @@ export interface StubTurn {
   readonly ordinal: number;
   readonly runOrdinal: number;
   readonly startedAt: DateTime.Utc;
-  readonly session: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  /** Ending or failing it ends the session's event stream, as a provider process exit does. */
+  readonly session: Queue.Queue<
+    ProviderAdapter.ProviderAdapterV2Event,
+    ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+  >;
+  /** The turn this one replaced on the thread, so a story can replay its late events. */
+  readonly previous: StubTurn | undefined;
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
@@ -89,7 +96,10 @@ export const make = (input: {
         });
       }
       const now = yield* DateTime.now;
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const events = yield* Queue.unbounded<
+        ProviderAdapter.ProviderAdapterV2Event,
+        ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+      >();
       const threadOf = (providerThread: OrchestrationV2ProviderThread) => ({
         ...base,
         threadId: providerThread.appThreadId ?? session.threadId,
@@ -127,6 +137,7 @@ export const make = (input: {
           | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
         startedAt: DateTime.Utc,
       ) => {
+        const replaced = turns.get(turn.threadId);
         turns.set(turn.threadId, {
           threadId: turn.threadId,
           instanceId,
@@ -141,6 +152,7 @@ export const make = (input: {
           runOrdinal: turn.runOrdinal,
           startedAt,
           session: events,
+          previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
         });
       };
 
@@ -193,6 +205,17 @@ export const make = (input: {
             model: turn.modelSelection.model,
             providerThreadId: turn.providerThread.id,
             raw: turn,
+          });
+          rememberTurn(turn, startedAt);
+        }),
+        compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
+          const startedAt = yield* DateTime.now;
+          yield* calls.suspend("compactThread", {
+            ...base,
+            threadId: turn.threadId,
+            runId: turn.runId,
+            text: turn.message.text,
+            providerThreadId: turn.providerThread.id,
           });
           rememberTurn(turn, startedAt);
         }),
