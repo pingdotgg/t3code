@@ -1,25 +1,40 @@
 // GT validates every locale with Intl.Locale and English Intl.DisplayNames, and selects every plural
 // branch with Intl.PluralRules; Hermes has none of them, so plural messages would render as raw ICU.
-// gt-react-native's Babel plugin would inject these; plain imports keep the Metro and Babel config unchanged.
-import "@formatjs/intl-getcanonicallocales/polyfill";
-import "@formatjs/intl-locale/polyfill";
+// gt-react-native's Babel plugin would inject these; plain requires keep the Metro and Babel config unchanged.
+import { shouldPolyfill as shouldPolyfillCanonicalLocales } from "@formatjs/intl-getcanonicallocales/should-polyfill";
+import { shouldPolyfill as shouldPolyfillLocale } from "@formatjs/intl-locale/should-polyfill";
+import { Platform } from "react-native";
+
+// Required in order, since imports would hoist above the checks: DisplayNames' locale data builds an
+// Intl.Locale. The `polyfill` entry points load their implementation, CLDR likely-subtag and alias
+// tables included, before asking whether the platform needs it, so the checks come first here.
+if (shouldPolyfillCanonicalLocales()) require("@formatjs/intl-getcanonicallocales/polyfill-force");
+if (shouldPolyfillLocale()) require("@formatjs/intl-locale/polyfill-force");
 // Skip shouldPolyfill(): when native Intl.DisplayNames/PluralRules are missing, FormatJS runs
 // intl-localematcher across the full generated locale lists on every Hermes cold start.
-import "@formatjs/intl-displaynames/polyfill-force";
-import "@formatjs/intl-displaynames/locale-data/en";
-import "@formatjs/intl-pluralrules/polyfill-force";
-import "@formatjs/intl-pluralrules/locale-data/en";
-import "@formatjs/intl-pluralrules/locale-data/de";
-import "@formatjs/intl-pluralrules/locale-data/es";
-import "@formatjs/intl-pluralrules/locale-data/fr";
-import "@formatjs/intl-pluralrules/locale-data/ja";
-import "@formatjs/intl-pluralrules/locale-data/ko";
-import "@formatjs/intl-pluralrules/locale-data/pl";
-import "@formatjs/intl-pluralrules/locale-data/pt";
-import "@formatjs/intl-pluralrules/locale-data/ru";
-import "@formatjs/intl-pluralrules/locale-data/sv";
-import "@formatjs/intl-pluralrules/locale-data/zh";
-import { Platform } from "react-native";
+require("@formatjs/intl-displaynames/polyfill-force");
+require("@formatjs/intl-displaynames/locale-data/en");
+require("@formatjs/intl-pluralrules/polyfill-force");
+require("@formatjs/intl-pluralrules/locale-data/en");
+
+// English plural rules load with the app; a translated catalog's language loads with its catalog.
+const PLURAL_RULES_LOCALE_DATA: Readonly<Record<string, () => unknown>> = {
+  de: () => require("@formatjs/intl-pluralrules/locale-data/de"),
+  es: () => require("@formatjs/intl-pluralrules/locale-data/es"),
+  fr: () => require("@formatjs/intl-pluralrules/locale-data/fr"),
+  ja: () => require("@formatjs/intl-pluralrules/locale-data/ja"),
+  ko: () => require("@formatjs/intl-pluralrules/locale-data/ko"),
+  pl: () => require("@formatjs/intl-pluralrules/locale-data/pl"),
+  pt: () => require("@formatjs/intl-pluralrules/locale-data/pt"),
+  ru: () => require("@formatjs/intl-pluralrules/locale-data/ru"),
+  sv: () => require("@formatjs/intl-pluralrules/locale-data/sv"),
+  zh: () => require("@formatjs/intl-pluralrules/locale-data/zh"),
+};
+
+/** Adds plural rules for a catalog locale such as `pt-BR` before its messages are formatted. */
+export function loadPluralRulesLocaleData(locale: string): void {
+  PLURAL_RULES_LOCALE_DATA[locale.split("-")[0] ?? ""]?.();
+}
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
 // counts per message it mounts (~100 ms opening a long thread) and plural messages ask per render.
