@@ -2046,7 +2046,7 @@ export const SidebarNoDeps = SidebarDef.make({
             ),
 
           h.div.class("relative z-10 shrink-0 px-2 pt-2").children(
-            h.div.class("flex items-center gap-1").children(
+            h.div.class("isolate flex items-center gap-1").children(
               h.div
                 .class(
                   "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70",

@@ -130,7 +130,10 @@ export function SidebarIconButton(
     .attr("data-active", options.active ? "true" : undefined)
     .class(
       "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[var(--control-radius)] text-sidebar-muted-foreground/80 outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset data-[active=true]:bg-sidebar-row-selected data-[active=true]:text-sidebar-foreground [&>svg]:size-4",
-      options.size === 7 ? "size-7" : "size-8",
+      // apps/web's SidebarHeaderIconButton: touch gets a 3rem target past the 28px button.
+      options.size === 7
+        ? "size-7 before:absolute before:left-1/2 before:top-1/2 before:-z-10 before:size-[max(100%,3rem)] before:-translate-1/2 pointer-fine:before:hidden"
+        : "size-8",
     );
 }
 
