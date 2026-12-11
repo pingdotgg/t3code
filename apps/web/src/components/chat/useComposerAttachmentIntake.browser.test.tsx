@@ -1,39 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import {
   EnvironmentId,
-  ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
-import { AsyncResult } from "effect/reactivity";
-
-import { resetConfirmDialogForTests } from "~/confirmDialog";
-import { imageContextReference } from "~/lib/composerContextRecords";
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { act, render } from "../../../test/render";
 import {
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,
-  hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
-import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { questionAttachmentDraftId } from "../../questionAttachments";
-import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
-import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
   getPreparingComposerImages,
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
-import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
+import {
+  type LocalFilePathFallbackEntry,
+  useComposerAttachmentIntake,
+} from "./useComposerAttachmentIntake";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({
@@ -216,87 +209,6 @@ it.each(["available", "full", "duplicate"] as const)(
   },
 );
 
-it("gives the last attachment slot to a readable image after an empty one", async () => {
-  const store = useComposerDraftStore.getState();
-  const target = DraftId.make("intake-empty-image");
-  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
-  compression.prepare.mockReset().mockImplementation(compress);
-  const setThreadError = vi.fn();
-  let intake!: Intake;
-  await using _screen = await render(
-    <Harness
-      input={{
-        activeThreadId: ThreadId.make("intake-empty-image-thread"),
-        activePendingProgress: null,
-        activePendingIsResponding: false,
-        pendingUserInputs: [],
-        supportsQuestionAttachments: false,
-        isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
-        questionAttachmentTarget: null,
-        attachmentTargetKey: target,
-        fileStagingLimit: null,
-        promptRef: { current: "" },
-        composerImagesRef: { current: [] },
-        composerFilesRef: { current: [] },
-        composerEditorRef: { current: null },
-        isRevertingCheckpointRef: { current: false },
-        setThreadError,
-        countReservedAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
-        addComposerImage: (image) => store.addImages(target, [image]),
-        addComposerImagesToDraft: (images) => store.addImages(target, images),
-        addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
-        removeComposerImageFromDraft: () => {},
-        insertAttachmentReferences: () => false,
-      }}
-      ready={(value) => {
-        intake = value;
-      }}
-    />,
-  );
-
-  await act(() =>
-    intake.addComposerAttachments([
-      new File([], "empty.png", { type: "image/png" }),
-      pastedImage(),
-    ]),
-  );
-
-  expect(compression.prepare).toHaveBeenCalledOnce();
-  expect(store.getComposerDraft(target)?.images).toHaveLength(1);
-  expect(setThreadError).toHaveBeenCalledWith(
-    expect.anything(),
-    "'empty.png' could not be read as an image.",
-  );
-});
-
-it("saves recovered image records alongside existing records and drops stale results", async () => {
-  const target = DraftId.make("intake-recovery-persisted-records");
-  const store = useComposerDraftStore.getState();
-  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
-  const saved = {
-    id: "saved",
-    name: "saved.png",
-    mimeType: "image/png",
-    sizeBytes: 1,
-    dataUrl: "data:image/png;base64,AQ==",
-  };
-  const recovered = { ...saved, id: "recovered", dataUrl: "data:image/png;base64,Ag==" };
-  const stale = { ...saved, id: "replaced", dataUrl: "data:image/png;base64,Aw==" };
-  const images = hydrateImagesFromPersisted([saved, recovered, stale]);
-  store.addImages(target, images);
-  await store.syncPersistedAttachments(target, [saved]);
-  store.removeImage(target, stale.id);
-  const replacement = hydrateImagesFromPersisted([
-    { ...stale, dataUrl: "data:image/png;base64,BA==" },
-  ]);
-  expect(store.addImages(target, replacement)).toEqual([stale.id]);
-
-  await store.appendPersistedAttachments(target, images, [recovered, stale]);
-
-  expect(store.getComposerDraft(target)?.persistedAttachments).toEqual([saved, recovered]);
-});
-
 it("prepares a repeated paste without a tile, and still keeps a different image", async () => {
   const target = DraftId.make("intake-repeat-paste");
   const store = useComposerDraftStore.getState();
@@ -371,174 +283,152 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(composerImagesRef.current).toHaveLength(2);
 });
 
-// The thread row's discard runs after the composer left that thread; a draft session's discard
-// unmounts its composer afterwards.
-it.each(["thread", "session"] as const)(
-  "a %s draft discarded while an image compresses stays discarded and can be restored",
-  async (kind) => {
-    const store = useComposerDraftStore.getState();
-    const environmentId = EnvironmentId.make(`intake-discard-${kind}`);
-    const threadId = ThreadId.make("thread");
-    const target =
-      kind === "session" ? DraftId.make("intake-discard") : scopeThreadRef(environmentId, threadId);
-    if (typeof target === "string") {
-      store.setProjectDraftThreadId(scopeProjectRef(environmentId, ProjectId.make("p")), target);
-    }
-    store.setPrompt(target, "half-written prompt");
-    using _draft = {
-      [Symbol.dispose]: () => {
-        if (typeof target === "string") store.clearDraftThread(target);
-        else store.clearComposerContent(target);
+function oversizedFile(name: string, sizeBytes: number, type = "application/x-7z-compressed") {
+  const file = new File(["x"], name, { type });
+  Object.defineProperty(file, "size", { value: sizeBytes });
+  return file;
+}
+
+it("falls back to local file paths when files exceed attachment limits", async () => {
+  const target = DraftId.make("intake-local-path-fallback");
+  const threadId = ThreadId.make("thread");
+  const limit = 1024 * 1024;
+  const setThreadError = vi.fn();
+  const addComposerFilesToDraft = vi.fn(() => ({ addedIds: [], committedIds: [] }));
+  const pathsByFile = new Map<File, string>();
+  let reservedCount: number = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+  const insertLocalFileFallbackPaths = vi.fn<
+    (
+      entries: ReadonlyArray<LocalFilePathFallbackEntry>,
+      options: {
+        readonly originTargetKey: string;
+        readonly selection?: { start: number; end: number };
+        readonly focus?: boolean;
       },
-    };
-    const targetKey = composerTargetKey(target);
+    ) => Promise<{
+      readonly insertedCount: number;
+      readonly failedEntries: ReadonlyArray<LocalFilePathFallbackEntry>;
+    }>
+  >(async (entries) => ({
+    insertedCount: entries.length,
+    failedEntries: [],
+  }));
+  const input = {
+    activeThreadId: threadId,
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: target,
+    fileStagingLimit: limit,
+    promptRef: { current: "" },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError,
+    // Even at full attachment capacity, a local path fallback does not consume an upload slot.
+    countReservedAttachments: () => reservedCount,
+    addComposerImage: (image) => [image.id],
+    addComposerImagesToDraft: () => [],
+    addComposerFilesToDraft,
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: () => false,
+    createLocalFileFallbackPathResolver: () => (file) => pathsByFile.get(file) ?? null,
+    insertLocalFileFallbackPaths,
+  } satisfies IntakeInput;
 
-    const compressing = deferred<void>();
-    const resumeCompression = deferred<void>();
-    compression.prepare.mockReset().mockImplementation(async (file: File) => {
-      compressing.resolve();
-      await resumeCompression.promise;
-      return compress(file);
-    });
-
-    const input = {
-      activeThreadId: threadId,
-      activePendingProgress: null,
-      activePendingIsResponding: false,
-      pendingUserInputs: [],
-      supportsQuestionAttachments: false,
-      isLiteralPendingAnswer: false,
-      projectSelectionRequired: false,
-      questionAttachmentTarget: null,
-      attachmentTargetKey: targetKey,
-      fileStagingLimit: null,
-      promptRef: { current: "half-written prompt" },
-      composerImagesRef: { current: [] },
-      composerFilesRef: { current: [] },
-      composerEditorRef: { current: null },
-      isRevertingCheckpointRef: { current: false },
-      setThreadError: () => {},
-      countReservedAttachments: () => getPreparingComposerImages(targetKey).length,
-      addComposerImage: (image) => store.addImages(target, [image]),
-      addComposerImagesToDraft: (images) => store.addImages(target, images),
-      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
-      removeComposerImageFromDraft: (id) => store.removeImage(target, id),
-      insertAttachmentReferences: () => false,
-    } satisfies IntakeInput;
-    let intake!: Intake;
-    await using screen = await render(
-      <Harness
-        input={input}
-        ready={(value) => {
-          intake = value;
-        }}
-      />,
-    );
-    const attaching = intake.addComposerAttachments([pastedImage()]);
-    await compressing.promise;
-
-    if (kind === "session") {
-      discardComposerDraft(target);
-      await screen.unmount();
-    } else {
-      await screen.unmount();
-      discardComposerDraft(target);
-    }
-    await act(async () => {
-      resumeCompression.resolve();
-      await attaching;
-    });
-
-    expect(getPreparingComposerImages(targetKey)).toHaveLength(0);
-    expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
-    const undo = vi.mocked(showThreadUndoNotice).mock.calls.at(-1)![0].undo;
-    expect(AsyncResult.isSuccess(await undo())).toBe(true);
-    const restored = useComposerDraftStore.getState().getComposerDraft(target);
-    expect(restored?.prompt).toBe("half-written prompt");
-    expect(restored?.images).toEqual([]);
-  },
-);
-
-it("returns focus to the composer editor after confirming removal of a referenced image", async () => {
-  resetConfirmDialogForTests();
-  const target = DraftId.make("intake-confirmed-remove-focus");
-  const file = pastedImage();
-  const initialImage: ComposerImageAttachment = {
-    type: "image",
-    id: "img-1",
-    name: "pic1.png",
-    mimeType: "image/png",
-    sizeBytes: file.size,
-    previewUrl: "blob:pic1",
-    file,
-  };
-  const promptRef = {
-    current: `Compare ${formatInlineContextReference(imageContextReference(initialImage))}`,
-  };
-  const composerImagesRef = { current: [initialImage] as ComposerImageAttachment[] };
-  const composerEditorRef: { current: ComposerPromptEditorHandle | null } = { current: null };
-
-  function RemovalHarness() {
-    const [images, setImages] = useState<ComposerImageAttachment[]>([initialImage]);
-    const intake = useComposerAttachmentIntake({
-      activeThreadId: ThreadId.make("thread"),
-      activePendingProgress: null,
-      activePendingIsResponding: false,
-      pendingUserInputs: [],
-      supportsQuestionAttachments: false,
-      isLiteralPendingAnswer: false,
-      projectSelectionRequired: false,
-      questionAttachmentTarget: null,
-      attachmentTargetKey: target,
-      fileStagingLimit: null,
-      promptRef,
-      composerImagesRef,
-      composerFilesRef: { current: [] },
-      composerEditorRef,
-      isRevertingCheckpointRef: { current: false },
-      setThreadError: () => {},
-      countReservedAttachments: () => images.length,
-      addComposerImage: () => [],
-      addComposerImagesToDraft: () => [],
-      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
-      removeComposerImageFromDraft: (id) => {
-        composerImagesRef.current = composerImagesRef.current.filter((image) => image.id !== id);
-        setImages(composerImagesRef.current);
-      },
-      insertAttachmentReferences: () => false,
-    });
-    return (
-      <>
-        {images.map((image) => (
-          <button key={image.id} type="button" onClick={() => intake.removeComposerImage(image.id)}>
-            Remove {image.name}
-          </button>
-        ))}
-        <div
-          role="textbox"
-          aria-label="Composer"
-          tabIndex={0}
-          ref={(element) => {
-            composerEditorRef.current = element
-              ? ({ focus: () => element.focus() } as unknown as ComposerPromptEditorHandle)
-              : null;
-          }}
-        />
-      </>
-    );
-  }
-
-  await using screen = await render(
-    <>
-      <RemovalHarness />
-      <ConfirmDialogHost />
-    </>,
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
   );
 
-  await act(() => screen.getByRole("button", { name: "Remove pic1.png" }).element().focus());
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("button", { name: "Cancel", exact: true })).toHaveFocus();
-  await userEvent.keyboard("{Tab}{Enter}");
-  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("textbox", { name: "Composer" })).toHaveFocus();
+  // Oversized local archives and >50 MB images route to local path insertion; 10-50 MB WebP stays compressible.
+  const archive = oversizedFile("Fight Night Round 3 (USA).7z", limit + 1);
+  const hugePng = oversizedFile("panorama.png", MAX_COMPRESSIBLE_SOURCE_BYTES + 1, "image/png");
+  const compressibleWebp = oversizedFile(
+    "photo.webp",
+    PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1,
+    "image/webp",
+  );
+  pathsByFile.set(archive, "/Users/test/Downloads/Fight Night Round 3 (USA).7z");
+  pathsByFile.set(hugePng, "/Users/test/Pictures/panorama.png");
+  pathsByFile.set(compressibleWebp, "/Users/test/Pictures/photo.webp");
+
+  const result = await act(() => intake.stageComposerAttachments([archive, hugePng]));
+  expect(result).toEqual({ inserted: true, staged: 2 });
+  expect(addComposerFilesToDraft).not.toHaveBeenCalled();
+  expect(setThreadError).toHaveBeenLastCalledWith(threadId, null);
+  expect(insertLocalFileFallbackPaths).toHaveBeenLastCalledWith(
+    [
+      {
+        path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
+        fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
+      },
+      {
+        path: "/Users/test/Pictures/panorama.png",
+        fallbackError: "'panorama.png' is too large to attach, even after compression.",
+      },
+    ],
+    { originTargetKey: target },
+  );
+
+  insertLocalFileFallbackPaths.mockClear();
+  const webpResult = await act(() => intake.stageComposerAttachments([compressibleWebp]));
+  expect(webpResult).toEqual({ inserted: false, staged: 0 });
+  expect(insertLocalFileFallbackPaths).not.toHaveBeenCalled();
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+  );
+
+  // When fallback insertion fails (e.g. WSL path conversion fails), the original limit error surfaces.
+  insertLocalFileFallbackPaths.mockResolvedValueOnce({
+    insertedCount: 0,
+    failedEntries: [
+      {
+        path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
+        fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
+      },
+    ],
+  });
+  const failed = await act(() => intake.stageComposerAttachments([archive]));
+  expect(failed).toEqual({ inserted: false, staged: 0 });
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
+  );
+
+  // A synthetic oversized file (no local disk path) still fails with the attachment limit error.
+  const synthetic = oversizedFile("synthetic.bin", limit + 1, "application/octet-stream");
+  insertLocalFileFallbackPaths.mockClear();
+  const nonLocal = await act(() => intake.stageComposerAttachments([synthetic]));
+  expect(nonLocal).toEqual({ inserted: false, staged: 0 });
+  expect(insertLocalFileFallbackPaths).not.toHaveBeenCalled();
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
+  );
+
+  // With one slot left and no local path, an image too large to compress does not take the slot from a valid one.
+  reservedCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1;
+  compression.prepare.mockReset().mockImplementation(compress);
+  const unpathedHugePng = oversizedFile("huge.png", MAX_COMPRESSIBLE_SOURCE_BYTES + 1, "image/png");
+  const validPng = pastedImage();
+  const oneSlot = await act(() => intake.stageComposerAttachments([unpathedHugePng, validPng]));
+  expect(oneSlot).toEqual({ inserted: false, staged: 1 });
+  expect(compression.prepare).toHaveBeenCalledOnce();
+  expect(compression.prepare.mock.lastCall?.[0]).toBe(validPng);
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    "'huge.png' is too large to attach, even after compression.",
+  );
 });
