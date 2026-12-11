@@ -6,6 +6,7 @@ import {
   activeTrigger,
   buildMenuItems,
   editForEnter,
+  leadingBoundary,
   menuEmptyState,
   triggerKey,
   triggerStateAfterCaretMove,
@@ -175,4 +176,14 @@ it("keeps a ten-digit number literal instead of continuing it as a list, as apps
     text: "123456789. foo\n123456790. ",
     cursor: 26,
   });
+});
+
+it("a reference after a closing code fence starts a new line, as apps/web", () => {
+  const fenced = "```ts\nconst a = 1;\n```";
+  assert.strictEqual(leadingBoundary(fenced, fenced.length), "\n");
+  // Inside the block the fence opens, a space is all it needs.
+  assert.strictEqual(leadingBoundary("```", 3), " ");
+  assert.strictEqual(leadingBoundary("see", 3), " ");
+  assert.strictEqual(leadingBoundary("see ", 4), "");
+  assert.strictEqual(leadingBoundary("", 0), "");
 });

@@ -25,6 +25,7 @@ import type {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  isInsideMarkdownCode,
   parseComposerContextHref,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
@@ -743,13 +744,30 @@ export function insertAttachmentReferences(
   attachments: ReadonlyArray<AttachmentRef>,
 ): { readonly text: string; readonly cursor: number } {
   const at = Math.max(0, Math.min(text.length, cursor));
-  const before = text.slice(0, at);
-  const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
-  return replaceRange(text, at, at, `${lead}${attachments.map(attachmentReference).join(" ")} `);
+  return replaceRange(
+    text,
+    at,
+    at,
+    `${leadingBoundary(text, at)}${attachments.map(attachmentReference).join(" ")} `,
+  );
 }
 
-const isBoundary = (char: string | undefined) =>
-  char === undefined || char === " " || char === "\n" || char === "\t" || char === "\r";
+const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
+
+/**
+ * apps/web's leadingBoundary: what goes before a reference inserted at `start`. Text after a
+ * closing fence on its line keeps the code block open and would swallow the chip, so it starts a
+ * new line there; elsewhere it is a space unless whitespace is already there.
+ */
+export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
+  const line = prompt.slice(prompt.lastIndexOf("\n", start - 1) + 1, start);
+  if (FENCE_LINE.test(line)) {
+    // A closing fence's code range also covers its trailing whitespace.
+    const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
+    if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
+  }
+  return /\s/.test(prompt[start - 1] ?? " ") ? "" : " ";
+}
 
 /**
  * apps/web's insertInlineContextReference: the reference at the caret, after a space when the
@@ -762,7 +780,7 @@ export function insertContextReference(
 ): { readonly text: string; readonly cursor: number } {
   const start = Math.max(0, Math.min(text.length, Math.floor(cursor)));
   const end = text[start] === " " ? start + 1 : start;
-  const inserted = `${isBoundary(text[start - 1]) ? "" : " "}${formatComposerContextReference(reference)} `;
+  const inserted = `${leadingBoundary(text, start)}${formatComposerContextReference(reference)} `;
   return {
     text: `${text.slice(0, start)}${inserted}${text.slice(end)}`,
     cursor: start + inserted.length,
