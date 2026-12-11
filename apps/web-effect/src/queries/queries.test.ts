@@ -1,7 +1,9 @@
 import {
   EnvironmentId,
+  GitRefName,
   ProjectId,
   ProviderInstanceId,
+  SourceControlProviderKind,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -24,6 +26,7 @@ import { GetEntryDetail } from "./GetEntryDetail.ts";
 import { GetWorkflowRun } from "./GetWorkflowRun.ts";
 import { ListDirectory } from "./ListDirectory.ts";
 import { LiveClientSettings } from "./LiveClientSettings.ts";
+import { CachedPullRequestSummary, PullRequestFinals } from "./LivePullRequestSummary.ts";
 import { LiveDevicePreferences } from "./LiveDevicePreferences.ts";
 import { LivePreviewServers } from "./LivePreviewServers.ts";
 import { LiveServerConfig } from "./LiveServerConfig.ts";
@@ -91,6 +94,36 @@ it.effect("LiveShells follows the shell of the environment its args name", () =>
       ["build-box-repo"],
     );
   }).pipe(Effect.provide(withQueries(LiveShells.layer))),
+);
+
+it.effect("CachedPullRequestSummary answers what the app holds, never asking the host", () =>
+  Effect.gen(function* () {
+    const args = {
+      environmentId: primary,
+      projectId: ProjectId.make("proj-1"),
+      host: "github.com",
+      repository: "PingDotGG/T3Code",
+      number: 142,
+    };
+    assert.isNull(yield* CachedPullRequestSummary.get(args));
+    const finals = yield* PullRequestFinals;
+    const summary = {
+      provider: SourceControlProviderKind.make("github"),
+      projectId: ProjectId.make("proj-1"),
+      repository: "pingdotgg/t3code",
+      number: 142,
+      title: "Port the web app",
+      url: "https://github.com/pingdotgg/t3code/pull/142",
+      state: "merged" as const,
+      headBranch: GitRefName.make("port"),
+      baseBranch: GitRefName.make("main"),
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    };
+    // A row's read names the repository as its project does, which may differ in case.
+    finals.set({ [`${primary}\u0000proj-1\u0000\u0000pingdotgg/t3code\u0000142`]: summary });
+    yield* CachedPullRequestSummary.invalidate();
+    assert.strictEqual((yield* CachedPullRequestSummary.get(args))?.title, "Port the web app");
+  }).pipe(Effect.provide(withQueries(CachedPullRequestSummary.layer))),
 );
 
 it.effect("LiveThreadSnapshot projects the thread detail when there are no rich snapshots", () =>

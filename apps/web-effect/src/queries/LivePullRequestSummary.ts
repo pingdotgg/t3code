@@ -1,7 +1,10 @@
 import { EnvironmentId, PullRequestRef, PullRequestSummary } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Query } from "effect/ui";
 
 import { watchedValue } from "../lib/watchedValue.ts";
@@ -72,5 +75,47 @@ export class FinalPullRequestSummaries extends Query.StreamService<FinalPullRequ
 ) {
   static readonly layer = this.toLayer(
     Effect.map(PullRequestFinals, (finals) => () => finals.changes),
+  );
+}
+
+const samePullRequest = (
+  a: { readonly repository: string; readonly number: number },
+  b: { readonly repository: string; readonly number: number },
+) => a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase();
+
+/**
+ * apps/web's useSharedPullRequestSummary: what the app already holds for a pull request, from a
+ * sidebar row's live read or a final summary, without asking the host. Null when it holds nothing.
+ */
+export class CachedPullRequestSummary extends Query.StreamService<CachedPullRequestSummary>()(
+  "sidebar/CachedPullRequestSummary",
+  {
+    args: { environmentId: EnvironmentId, ...PullRequestRef.fields },
+    success: Schema.NullOr(PullRequestSummary),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      PullRequestFinals,
+      (finals) => (args: LivePullRequestArgs) =>
+        Stream.unwrap(
+          Effect.map(LivePullRequestSummary.peek(args), (live) => {
+            const held = Option.getOrNull(AsyncResult.value(live));
+            return finals.changes.pipe(
+              Stream.map(
+                (all) =>
+                  held ??
+                  all[livePullRequestKey(args)] ??
+                  Object.entries(all).find(
+                    ([key, summary]) =>
+                      key.startsWith(`${args.environmentId}\u0000`) &&
+                      samePullRequest(summary, args),
+                  )?.[1] ??
+                  null,
+              ),
+            );
+          }),
+        ),
+    ),
   );
 }

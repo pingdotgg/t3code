@@ -3,7 +3,12 @@ import { Html } from "effect/ui/html";
 import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { EnvironmentId, ThreadId, type PullRequestActor } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type PullRequestActor,
+  type PullRequestSummary,
+} from "@t3tools/contracts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -20,6 +25,7 @@ import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { GetPullRequestActivity } from "../../queries/GetPullRequestActivity.ts";
 import { GetPullRequestPreview } from "../../queries/GetPullRequestPreview.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
+import { CachedPullRequestSummary } from "../../queries/LivePullRequestSummary.ts";
 import { Badge, LucideIcon, PreviewCard } from "../../ui/index.ts";
 import { interleave, part as slot } from "../workflows/workflowUi.ts";
 import { ActorAvatar, PullRequestStateGlyph, pullRequestStateLabel } from "./presentation.ts";
@@ -173,6 +179,17 @@ const PullRequestLinkCardBase = Html.component({
           : { environmentId: target.environmentId, ...target.input };
       },
     },
+    // The summary the app already holds, which shows while the preview loads.
+    cached: {
+      query: CachedPullRequestSummary,
+      args: ({ props, queries }) => {
+        const target = targetOf(props, Option.getOrNull(AsyncResult.value(queries.shell)));
+        return target === null
+          ? undefined
+          : { environmentId: target.environmentId, ...target.input };
+      },
+      restore: false,
+    },
     activity: {
       query: GetPullRequestActivity,
       args: ({ props, queries }) => {
@@ -194,8 +211,16 @@ const PullRequestLinkCardBase = Html.component({
   },
   view: (h) => {
     const preview = Option.getOrNull(AsyncResult.value(h.queries.preview));
-    if (preview === null) {
-      const shell = Option.getOrNull(AsyncResult.value(h.queries.shell));
+    const shell = Option.getOrNull(AsyncResult.value(h.queries.shell));
+    const card =
+      preview === null
+        ? cachedFace(
+            Option.getOrNull(AsyncResult.value(h.queries.cached)),
+            shell,
+            targetOf(h.props, shell),
+          )
+        : { ...preview, createdAt: Option.some(preview.createdAt) };
+    if (card === null) {
       // apps/web: a link no project can read, or whose preview failed, shows its URL instead.
       const unreadable =
         AsyncResult.isFailure(h.queries.preview) ||
@@ -211,9 +236,9 @@ const PullRequestLinkCardBase = Html.component({
     const m = messagesFor(h.reads.i18n.locale);
     const activity = Option.getOrNull(AsyncResult.value(h.queries.activity));
     const subject = activity === null ? null : pullRequestLinkSubject(h.props.url, activity);
-    const author = preview.author;
+    const author = card.author;
     const authorLabel =
-      author === null
+      author == null
         ? "ghost"
         : author.name && author.name !== author.login
           ? `${author.name} (@${author.login})`
@@ -235,14 +260,14 @@ const PullRequestLinkCardBase = Html.component({
                   h.div
                     .class("flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground")
                     .children(
-                      h.span.class("min-w-0 truncate").children(preview.repository),
-                      h.span.class("shrink-0").children(`#${preview.number}`),
+                      h.span.class("min-w-0 truncate").children(card.repository),
+                      h.span.class("shrink-0").children(`#${card.number}`),
                       h.span.attr("aria-hidden", "true").children("·"),
                       h.span
                         .class("inline-flex shrink-0 items-center gap-1")
                         .children(
-                          PullRequestStateGlyph(h, preview, m, 12),
-                          pullRequestStateLabel(preview.state, preview.isDraft, m),
+                          PullRequestStateGlyph(h, card, m, 12),
+                          pullRequestStateLabel(card.state, card.isDraft, m),
                         ),
                     ),
                   subject?.kind === "comment"
@@ -253,8 +278,8 @@ const PullRequestLinkCardBase = Html.component({
                           .class(
                             "mt-1 text-sm font-medium leading-snug text-foreground text-pretty",
                           )
-                          .children(preview.title),
-                  subject !== null
+                          .children(card.title),
+                  subject !== null || author === undefined
                     ? null
                     : h.div
                         .class(
@@ -263,14 +288,19 @@ const PullRequestLinkCardBase = Html.component({
                         .children(
                           ActorAvatar(h, author, 16),
                           h.span.class("min-w-0 truncate").children(authorLabel),
-                          h.span.attr("aria-hidden", "true").children("·"),
-                          h.span
-                            .class("shrink-0")
-                            .children(
-                              m(
-                                msg`opened ${{ time: formatRelativeTimeLabel(preview.createdAt, Date.now(), m) }}`,
-                              ),
-                            ),
+                          Option.match(card.createdAt, {
+                            onNone: () => null,
+                            onSome: (createdAt) => [
+                              h.span.attr("aria-hidden", "true").children("·"),
+                              h.span
+                                .class("shrink-0")
+                                .children(
+                                  m(
+                                    msg`opened ${{ time: formatRelativeTimeLabel(createdAt, Date.now(), m) }}`,
+                                  ),
+                                ),
+                            ],
+                          }),
                         ),
                 ),
             ],
@@ -279,6 +309,50 @@ const PullRequestLinkCardBase = Html.component({
     });
   },
 });
+
+/**
+ * apps/web's shared summary as the card shows it: a summary the app holds, or a thread's synced
+ * snapshot of a pull request it links. Neither says when the pull request was opened.
+ */
+function cachedFace(
+  summary: PullRequestSummary | null,
+  shell: ShellState | null,
+  target: ReturnType<typeof targetOf>,
+) {
+  if (summary !== null) {
+    return {
+      repository: summary.repository,
+      number: summary.number,
+      state: summary.state,
+      isDraft: summary.isDraft ?? false,
+      title: summary.title,
+      author: summary.author,
+      createdAt: Option.none<string>(),
+    };
+  }
+  if (shell === null || target === null) return null;
+  const { repository, number } = target.input;
+  for (const thread of shell.threads) {
+    const link = thread.pullRequests?.find(
+      (candidate) =>
+        candidate.snapshot !== null &&
+        candidate.number === number &&
+        candidate.repository.toLowerCase() === repository.toLowerCase(),
+    );
+    if (link?.snapshot) {
+      return {
+        repository: link.repository,
+        number: link.number,
+        state: link.snapshot.state,
+        isDraft: link.snapshot.isDraft,
+        title: link.snapshot.title,
+        author: link.snapshot.author,
+        createdAt: Option.none<string>(),
+      };
+    }
+  }
+  return null;
+}
 
 function targetOf(props: typeof Props.Type, state: ShellState | null) {
   if (state === null) return null;
@@ -294,6 +368,11 @@ function targetOf(props: typeof Props.Type, state: ShellState | null) {
 
 export const PullRequestLinkCard = PullRequestLinkCardBase.pipe(
   Component.provide(
-    Layer.mergeAll(GetPullRequestPreview.layer, GetPullRequestActivity.layer, LiveShells.layer),
+    Layer.mergeAll(
+      GetPullRequestPreview.layer,
+      GetPullRequestActivity.layer,
+      LiveShells.layer,
+      CachedPullRequestSummary.layer,
+    ),
   ),
 );
