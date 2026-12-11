@@ -80,6 +80,8 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 - **Web and desktop**: Select text in an assistant message and click **Cite in composer**. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
 - **Mobile**: Long-press an assistant response, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source message.
 
+On web and desktop, select **Ask** to add the quote to a `/btw` draft. Type your question and send it to open a Side Chat.
+
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
 
 ## Recall a sent prompt

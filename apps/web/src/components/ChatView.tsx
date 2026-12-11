@@ -715,6 +715,9 @@ export default function ChatView(props: ChatViewProps) {
     return inserted;
   };
   const citeAssistantTextStable = useStableCallback(citeAssistantText);
+  const askAboutAssistantTextStable = useStableCallback(
+    (citation: AssistantCitation) => composerRef.current?.askAboutAssistantText(citation) ?? false,
+  );
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
     if (!accepted) {
@@ -3703,6 +3706,14 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  onAskAboutAssistantText={
+                    sideChat.available &&
+                    sideChatDisabledReason === null &&
+                    !queuedRunEdit.isEditing &&
+                    pendingUserInputs.length === 0
+                      ? askAboutAssistantTextStable
+                      : undefined
+                  }
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }

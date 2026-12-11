@@ -347,6 +347,7 @@ export interface ChatComposerHandle {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  askAboutAssistantText: (citation: AssistantCitation) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
@@ -3469,6 +3470,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           "cursor",
           { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
         ),
+      askAboutAssistantText: (citation) => {
+        if (
+          !canInsertComposerText ||
+          !composerEditorRef.current ||
+          isEditingQueuedMessage ||
+          pendingUserInputs.length > 0
+        ) {
+          return false;
+        }
+        const prompt = promptRef.current;
+        const commandEnd = /^\s*\/(?:side|btw)(?=\s|$)[ \t]*/i.exec(prompt)?.[0].length ?? 0;
+        const question = `/btw ${formatAssistantCitationForComposer(citation, citation.comment)}`;
+        const rest = prompt.slice(commandEnd);
+        const separator = rest && !rest.startsWith("\n") ? "\n" : "";
+        return applyPromptReplacementStable(0, commandEnd, question + separator, {
+          expandedCursorAfterReplace: question.length,
+        });
+      },
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
