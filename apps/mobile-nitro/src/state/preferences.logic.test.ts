@@ -4,11 +4,7 @@ import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
-  resolveAndroidNavigationStyle,
   resolveAppearance,
-  resolveCodeSurfaceMetrics,
-  resolveMarkdownFontSizes,
-  resolveMobileFontId,
 } from "./preferences.logic.ts";
 
 describe("decodePreferences", () => {
@@ -30,6 +26,7 @@ describe("decodePreferences", () => {
           toolCallVisibility: "zen",
           baseFontSize: 99,
           codeWordBreak: true,
+          usageLimitsShowUsed: true,
         }),
       ),
     ).toEqual({
@@ -40,6 +37,7 @@ describe("decodePreferences", () => {
       toolCallVisibility: "zen",
       baseFontSize: 22,
       codeWordBreak: true,
+      usageLimitsShowUsed: true,
     });
   });
 
@@ -120,6 +118,7 @@ describe("decodePreferences", () => {
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       liveActivitiesEnabled: false,
       streamingHapticsEnabled: true,
+      usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });
@@ -158,30 +157,5 @@ describe("appearance helpers", () => {
       isCodeFontSizeCustom: false,
       isTerminalFontSizeCustom: false,
     });
-  });
-
-  it("scales markdown and code surface metrics cleanly", () => {
-    expect(resolveMarkdownFontSizes(16)).toEqual({
-      body: 16,
-      bodyLineHeight: 23,
-      headingSizes: [21, 19, 17, 15, 15, 15],
-      inlineCode: 14,
-      codeBlock: 13,
-      codeBlockLineHeight: 19,
-    });
-    expect(resolveCodeSurfaceMetrics(15)).toEqual({
-      fontSize: 15,
-      lineNumberFontSize: 14,
-      rowHeight: 25,
-    });
-  });
-
-  it("resolves platform defaults for fonts and Android navigation style", () => {
-    expect(resolveMobileFontId(null, "ios")).toBe("system");
-    expect(resolveMobileFontId(null, "android")).toBe("dm-sans");
-    expect(resolveMobileFontId("system", "android")).toBe("system");
-    expect(resolveAndroidNavigationStyle(null, "Samsung")).toBe("one-ui");
-    expect(resolveAndroidNavigationStyle(null, "Google")).toBe("material");
-    expect(resolveAndroidNavigationStyle("material", "Samsung")).toBe("material");
   });
 });

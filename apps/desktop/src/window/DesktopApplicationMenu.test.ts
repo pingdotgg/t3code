@@ -77,6 +77,7 @@ const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
         Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
       ),
+    showMessageBoxSync: (options) => Effect.succeed(options.cancelId ?? 0),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 

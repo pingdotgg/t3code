@@ -1,7 +1,11 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import {
+  resolveChatShortcutCommand,
+  resolveShortcutCommand,
+  type ShortcutMatchContext,
+} from "../../keybindings";
 import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
@@ -33,9 +37,10 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.close",
   "rightPanel.toggleMaximized",
 ]);
-/** A side chat's own commands, run from anywhere in its pane: its find and its queue. */
+/** A side chat's own commands, run from anywhere in its pane: its find, copy, and queue. */
 const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "chat.find",
+  "thread.copyReference",
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
 ]);
@@ -157,7 +162,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
+      const claimsCiteSelection =
+        (event.view?.document ?? document).querySelector(
+          '[data-assistant-cite-action="enabled"]',
+        ) !== null &&
+        resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
+          "chat.citeSelection";
       if (
+        !claimsCiteSelection &&
         !shortcutContext.terminalFocus &&
         !shortcutContext.modelPickerOpen &&
         input.composerRef.current?.insertTextAtEnd(event.key) === true
@@ -169,16 +181,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
-      ...(input.scriptKeybindings.length === 0
-        ? {
-            matchCommand: (candidate) =>
-              inSideChatPane
-                ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
-                : input.commands[candidate] !== undefined ||
-                  COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
-                  input.fallback(candidate) !== undefined,
-          }
-        : {}),
+      matchCommand: (candidate) =>
+        inSideChatPane
+          ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
+          : input.commands[candidate] !== undefined ||
+            COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
+            input.fallback(candidate) !== undefined,
       readContext: getShortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
@@ -238,12 +246,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     )
       return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
-      ...(input.scriptKeybindings.length === 0
-        ? {
-            matchCommand: (candidate) =>
-              SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
-          }
-        : {}),
+      matchCommand: (candidate) =>
+        SIDE_CHAT_OWN_COMMANDS.has(candidate) ||
+        COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
+        (candidate === "thread.stop" && pane.ownerDocument !== document),
       readContext: () => input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;

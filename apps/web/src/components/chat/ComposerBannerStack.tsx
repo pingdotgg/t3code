@@ -95,7 +95,7 @@ function NoticeText({
       const recoveredWidth = detailsRef.current ? detailsRef.current.offsetWidth + 4 : 0;
       const overflowing = texts.some(
         (text) =>
-          getComputedStyle(text).position === "absolute" ||
+          (getComputedStyle(text).position === "absolute" && Boolean(text.textContent?.trim())) ||
           [text, ...text.querySelectorAll("*")].some((element) => {
             // A range spans laid-out content only; scrollWidth also counts positioned layers
             // such as a link's touch hit area, which overflow without cutting any text.
