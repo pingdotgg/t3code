@@ -14104,5 +14104,9 @@
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento."
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "fe50b273069d5d9e": ["Adiada até ", ["time"]],
+  "29f20243c84c27e3": ["Adiada até amanhã, ", ["time"]],
+  "e8ae623b4634dd56": ["Adiada até ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Adiada indefinidamente"
 }

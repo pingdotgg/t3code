@@ -23132,5 +23132,9 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "fe50b273069d5d9e": ["Snoozad till ", ["time"]],
+  "29f20243c84c27e3": ["Snoozad till i morgon, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozad till ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozad tills vidare"
 }

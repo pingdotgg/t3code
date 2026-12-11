@@ -14128,5 +14128,9 @@
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
   "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento."
+  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "fe50b273069d5d9e": ["Pospuesto hasta ", ["time"]],
+  "29f20243c84c27e3": ["Pospuesto hasta mañana, ", ["time"]],
+  "e8ae623b4634dd56": ["Pospuesto hasta el ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Pospuesto indefinidamente"
 }

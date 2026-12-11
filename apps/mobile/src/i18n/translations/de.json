@@ -14158,5 +14158,9 @@
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
-  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen."
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "fe50b273069d5d9e": ["Zurückgestellt bis ", ["time"]],
+  "29f20243c84c27e3": ["Zurückgestellt bis morgen, ", ["time"]],
+  "e8ae623b4634dd56": ["Zurückgestellt bis ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Unbegrenzt zurückgestellt"
 }

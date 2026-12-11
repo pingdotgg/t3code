@@ -22991,5 +22991,9 @@
     },
     " cannot create pairing codes."
   ],
-  "906ff163a619191c": "Use a pairing code instead"
+  "906ff163a619191c": "Use a pairing code instead",
+  "fe50b273069d5d9e": ["Snoozed until ", ["time"]],
+  "29f20243c84c27e3": ["Snoozed until tomorrow, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozed until ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozed indefinitely"
 }

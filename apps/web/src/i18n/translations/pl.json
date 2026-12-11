@@ -24925,5 +24925,9 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "fe50b273069d5d9e": ["Uśpiono do ", ["time"]],
+  "29f20243c84c27e3": ["Uśpiono do jutra, ", ["time"]],
+  "e8ae623b4634dd56": ["Uśpiono do: ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Uśpiono bezterminowo"
 }

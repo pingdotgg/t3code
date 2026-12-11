@@ -46,6 +46,7 @@ vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
 }));
+vi.mock("../../i18n/formattingLocale", () => ({ useFormattingLocale: () => "en-US" }));
 vi.mock("../../lib/useStableCallback", () => ({
   useStableCallback: (callback: unknown) => callback,
 }));
@@ -407,7 +408,7 @@ describe("thread action undo", () => {
   it("wakes a snoozed thread through the undo action", async () => {
     const thread = makeThread();
     await useThreadListActions().snoozeThread(thread, "2099-01-01T09:00:00.000Z");
-    expect(readThreadUndoNotice()?.action).toBe("Snoozed");
+    expect(readThreadUndoNotice()?.message).toMatch(/^Snoozed until /);
     await readThreadUndoNotice()!.undo();
     expect(state.requests.at(-1)).toMatchObject({
       action: "unsnooze",

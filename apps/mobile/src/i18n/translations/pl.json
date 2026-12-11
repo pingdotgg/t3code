@@ -15212,5 +15212,9 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "fe50b273069d5d9e": ["Uśpiono do ", ["time"]],
+  "29f20243c84c27e3": ["Uśpiono do jutra, ", ["time"]],
+  "e8ae623b4634dd56": ["Uśpiono do: ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Uśpiono bezterminowo"
 }

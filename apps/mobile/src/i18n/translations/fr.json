@@ -14165,5 +14165,9 @@
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage."
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "fe50b273069d5d9e": ["Reporté jusqu’à ", ["time"]],
+  "29f20243c84c27e3": ["Reporté jusqu’à demain, ", ["time"]],
+  "e8ae623b4634dd56": ["Reporté jusqu’à ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Reporté indéfiniment"
 }

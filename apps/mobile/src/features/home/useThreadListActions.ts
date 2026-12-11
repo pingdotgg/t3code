@@ -3,7 +3,7 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, snoozedUntilNotice } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
@@ -12,6 +12,7 @@ import { useRef } from "react";
 
 import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
@@ -308,6 +309,7 @@ export function useThreadListActions(): {
     onSettled?: (deletedKeys: ReadonlySet<string>) => void,
   ) => void;
 } {
+  const locale = useFormattingLocale();
   const executeAction = useThreadActionExecutor();
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -412,10 +414,12 @@ export function useThreadListActions(): {
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
     sequence: number,
+    message?: string,
   ) =>
     showThreadUndoNotice({
       action,
       sequence,
+      ...(message === undefined ? {} : { message }),
       claim,
       undo: async () => {
         try {
@@ -556,7 +560,14 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, plan, sequence);
+      offerUndo(
+        thread,
+        "Snoozed",
+        claim,
+        plan,
+        sequence,
+        snoozedUntilNotice(snoozedUntil, new Date(), { locale }, m),
+      );
       return true;
     })().finally(() => {
       snoozeInFlightThreadKeys.current.delete(key);

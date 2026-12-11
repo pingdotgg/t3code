@@ -12,6 +12,7 @@ export interface ThreadUndoClaim {
 type UndoNotice = {
   readonly action: "Settled" | "Snoozed" | "Unpinned";
   readonly count?: number;
+  readonly message?: string;
   readonly sequence?: number;
   readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
@@ -23,8 +24,8 @@ const MESSAGES: Record<UndoNotice["action"], string> = {
   Unpinned: msg("Unpinned thread"),
 };
 
-function noticeMessage(action: UndoNotice["action"], count: number): string {
-  if (count <= 1) return m(MESSAGES[action]);
+function noticeMessage(action: UndoNotice["action"], count: number, message?: string): string {
+  if (count <= 1) return message ?? m(MESSAGES[action]);
   if (action === "Settled") {
     return m(
       msg`${plural(
@@ -88,7 +89,7 @@ export function showThreadUndoNotice(options: UndoNotice) {
   dismiss();
   notice = options;
   hideNoticeToast = showToast({
-    message: noticeMessage(options.action, options.count ?? 1),
+    message: noticeMessage(options.action, options.count ?? 1, options.message),
     actionTitle: m(msg("Undo")),
     onAction: () => {
       if (notice !== options || !options.claim.isCurrent()) return;

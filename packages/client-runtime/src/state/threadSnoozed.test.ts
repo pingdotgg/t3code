@@ -11,6 +11,7 @@ import {
   effectiveSnoozed,
   hasUnseenRunFailure,
   resolveSnoozePresets,
+  snoozedUntilNotice,
   threadWokeAt,
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
@@ -273,6 +274,26 @@ describe("resolveSnoozePresets", () => {
     });
     expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00", "indefinite"]);
     expect(new Date(presets[0]!.snoozedUntil)).toEqual(localDate(2026, 4, 20, 9));
+  });
+});
+
+describe("snoozedUntilNotice", () => {
+  const options = {
+    locale: "en-US",
+    formatTime: (date: Date) => `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`,
+  };
+
+  it("names the wake by calendar day from the snooze moment", () => {
+    const now = localDate(2026, 4, 8, 23, 30);
+    const notice = (wake: Date) => snoozedUntilNotice(wake.toISOString(), now, options);
+    expect(notice(localDate(2026, 4, 8, 23, 45))).toBe("Snoozed until 23:45");
+    expect(notice(localDate(2026, 4, 9, 0, 15))).toBe("Snoozed until tomorrow, 0:15");
+    expect(notice(localDate(2026, 4, 14, 9))).toBe("Snoozed until Tuesday, 9:00");
+    expect(notice(localDate(2026, 4, 15, 9))).toBe("Snoozed until Apr 15, 9:00");
+    expect(notice(localDate(2027, 1, 2, 9))).toBe("Snoozed until Jan 2, 2027, 9:00");
+    expect(snoozedUntilNotice("9999-12-31T23:59:59.000Z", now, options)).toBe(
+      "Snoozed indefinitely",
+    );
   });
 });
 

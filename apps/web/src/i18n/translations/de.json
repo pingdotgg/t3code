@@ -23361,5 +23361,9 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "fe50b273069d5d9e": ["Zurückgestellt bis ", ["time"]],
+  "29f20243c84c27e3": ["Zurückgestellt bis morgen, ", ["time"]],
+  "e8ae623b4634dd56": ["Zurückgestellt bis ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Unbegrenzt zurückgestellt"
 }

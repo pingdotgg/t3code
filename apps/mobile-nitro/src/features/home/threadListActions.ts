@@ -9,7 +9,11 @@ import {
   threadDropLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
-import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  resolveCustomSnooze,
+  snoozedUntilNotice,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -17,7 +21,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m } from "../../i18n/messages.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -276,10 +280,12 @@ function offerUndo(
   claim: ReturnType<typeof ThreadUndo.begin>,
   plan: ThreadUndo.ThreadUndoPlan,
   sequence: number,
+  message?: string,
 ) {
   showThreadUndoNotice({
     action,
     sequence,
+    ...(message === undefined ? {} : { message }),
     claim,
     undo: async () => {
       try {
@@ -486,7 +492,14 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, plan, sequence);
+    offerUndo(
+      thread,
+      "Snoozed",
+      claim,
+      plan,
+      sequence,
+      snoozedUntilNotice(snoozedUntil, new Date(), { locale: currentFormattingLocale() }, m),
+    );
     return true;
   } finally {
     snoozesInFlight.delete(key);
