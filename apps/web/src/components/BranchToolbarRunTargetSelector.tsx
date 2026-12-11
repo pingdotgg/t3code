@@ -1319,22 +1319,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
             type="button"
             data-sandbox-default-profile-hint
             onClick={openNewSandboxPopover}
-            className="inline-flex min-w-0 max-w-44 cursor-pointer items-center gap-1 rounded px-1.25 py-0.5 text-2xs text-muted-foreground/80 transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex h-7 min-w-0 max-w-44 cursor-pointer items-center gap-1 rounded px-1.5 text-sm text-muted-foreground/80 transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:h-6 sm:text-xs"
           >
             <BoxIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
-            <span className="truncate">
-              {newSandboxShortcutLabel ? (
-                <>
-                  <span className="font-mono text-3xs opacity-75">{newSandboxShortcutLabel}</span>
-                  <span className="mx-1 opacity-50" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-foreground/75">{defaultSandboxProfileForShortcut}</span>
-                </>
-              ) : (
-                <span className="text-foreground/75">{defaultSandboxProfileForShortcut}</span>
-              )}
-            </span>
+            <span className="truncate text-foreground/80">{defaultSandboxProfileForShortcut}</span>
           </button>
         </SharedTooltipTrigger>
       ) : null}
