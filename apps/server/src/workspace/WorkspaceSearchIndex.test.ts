@@ -519,10 +519,12 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       `${"Überall\n".repeat(150)}Über\n`,
     );
 
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (query: string, wholeWord = false) =>
+    const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive: false, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
@@ -537,6 +539,10 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     ];
     expect(yield* search("Über")).toEqual(ueber);
     expect(yield* search("ÜBER")).toEqual(ueber);
+    expect(yield* search("über")).toEqual(ueber);
+    expect(yield* search("café")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
+    expect(yield* search("uber")).toEqual([]);
+    expect(yield* search("über", false, true)).toEqual([]);
     // A lowered capital still finds the lowercase letter, final sigma included, as before.
     expect(yield* search("CAFÉ")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("ΟΔΟΣ")).toEqual([["notes.md", 4, [{ start: 2, end: 6 }]]]);
@@ -545,6 +551,22 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ...ueber,
       ["words.md", 151, [{ start: 0, end: 4 }]],
     ]);
+    expect(yield* search("über", true)).toEqual([
+      ...ueber,
+      ["words.md", 151, [{ start: 0, end: 4 }]],
+    ]);
+    for (const query of ["src/ café", "café src/", "*.rs café"]) {
+      const result = yield* searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual([
+        ["src/notes.rs", 1],
+      ]);
+    }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
