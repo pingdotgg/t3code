@@ -10,6 +10,7 @@ import { getMessages, msg } from "gt-react";
 
 import {
   finishRelayClientInstall,
+  onRelayClientInstallCancel,
   reportRelayClientInstallProgress,
   requestRelayClientInstallConfirmation,
 } from "./relayClientInstallDialog";
@@ -18,6 +19,20 @@ const relayClientRpcError = (message: string) => (cause: unknown) =>
   new CloudEnvironmentLinkError({
     message,
     cause,
+  });
+
+const relayClientInstallCancelled = (message: string) =>
+  new CloudEnvironmentLinkError({
+    message,
+  });
+
+const waitForRelayClientInstallCancel = (message: string) =>
+  Effect.callback<never, CloudEnvironmentLinkError>((resume) => {
+    const unsubscribe = onRelayClientInstallCancel(() => {
+      unsubscribe();
+      resume(Effect.fail(relayClientInstallCancelled(message)));
+    });
+    return Effect.sync(unsubscribe);
   });
 
 /** Installs the relay client on an environment that has none, once the user agrees. */
@@ -45,10 +60,9 @@ export const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelay
       try: () => requestRelayClientInstallConfirmation(status.version),
       catch: relayClientRpcError(m(msg("Could not confirm relay client installation."))),
     });
+    const cancelledMessage = m(msg("Relay client installation was cancelled."));
     if (!confirmed) {
-      return yield* new CloudEnvironmentLinkError({
-        message: m(msg("Relay client installation was cancelled.")),
-      });
+      return yield* relayClientInstallCancelled(cancelledMessage);
     }
 
     const installed = yield* registry
@@ -61,6 +75,8 @@ export const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelay
       .pipe(
         Stream.runLast,
         Effect.mapError(relayClientRpcError(m(msg("Could not install the relay client.")))),
+        // Interrupting the stream stops the install on the server too.
+        Effect.raceFirst(waitForRelayClientInstallCancel(cancelledMessage)),
         Effect.ensuring(Effect.sync(finishRelayClientInstall)),
       );
     if (Option.isNone(installed) || installed.value.type !== "complete") {
