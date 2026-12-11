@@ -19,6 +19,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import {
   DEV_REPLAY_PROVIDER,
   LINK_HERE,
+  type ProjectItem,
   projectRefOf,
   sameProjectRef,
   sameThreadRef,
@@ -65,7 +66,11 @@ import {
   threadContextOf,
 } from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
-import { historyProjectKeyOf, projectDisplayTitle } from "../../lib/projectGroups.ts";
+import {
+  historyProjectKeyOf,
+  projectDisplayTitle,
+  showsProjectMachine,
+} from "../../lib/projectGroups.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
@@ -434,13 +439,17 @@ export function AppView(
   const request = model.request;
   const listFind = (page: "PullRequests" | "Issues") =>
     request?.ask._tag === "FindInList" && request.ask.page === page ? request.seq : null;
-  // apps/web's shouldShowEnvironmentIndicator: another machine could run the thread, or it runs
-  // on one other than this.
-  const stripMachineOf = (environmentId: EnvironmentId) => {
-    const own = draftEnvironments.find((env) => env.environmentId === environmentId);
-    return own === undefined || (draftEnvironments.length < 2 && environmentId === primaryId)
-      ? null
-      : { label: own.label, ...(own.machine === undefined ? {} : { kind: own.machine }) };
+  const stripMachineOf = (project: ProjectItem) => {
+    if (!showsProjectMachine(project, model.projects, model.projectGrouping, primaryId)) {
+      return null;
+    }
+    const kind = model.environmentMachines.get(project.environmentId);
+    return {
+      label:
+        model.environments.find((env) => env.environmentId === project.environmentId)?.label ??
+        project.environmentId,
+      ...(kind === undefined ? {} : { kind }),
+    };
   };
   const threadViewPropsOf = (ref: ScopedThreadRef): ThreadViewProps => {
     const key = scopedThreadKey(ref);
@@ -476,7 +485,7 @@ export function AppView(
         ? {}
         : { historyProjectKey: historyProjectKeyOf(project, model.projectGrouping) }),
       environmentLabel: environment?.label ?? model.serverSummary?.environmentLabel,
-      ...(project === null ? {} : { contextStrip: { machine: stripMachineOf(ref.environmentId) } }),
+      ...(project === null ? {} : { contextStrip: { machine: stripMachineOf(project) } }),
       cwd: project?.workspaceRoot ?? (resolved ? (model.serverSummary?.cwd ?? "") : ""),
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
       scripts: project?.scripts,

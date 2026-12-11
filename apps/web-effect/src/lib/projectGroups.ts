@@ -196,6 +196,24 @@ export const firstInProjectOrder = <P extends ProjectItem>(
 export const historyProjectKeyOf = (project: ProjectItem, settings: ProjectGroupingSettings) =>
   logicalKeyOf(project, settings);
 
+/**
+ * apps/web's shouldShowEnvironmentIndicator over useLogicalProjectEnvironments: a thread in
+ * `project` names its machine when the project is on another machine too, or is not on the primary.
+ */
+export const showsProjectMachine = (
+  project: ProjectItem,
+  projects: ReadonlyArray<ProjectItem>,
+  settings: ProjectGroupingSettings,
+  primaryId: EnvironmentId | null,
+) => {
+  if (project.environmentId !== primaryId) return true;
+  const key = logicalKeyOf(project, settings);
+  return projects.some(
+    (other) =>
+      other.environmentId !== project.environmentId && logicalKeyOf(other, settings) === key,
+  );
+};
+
 const logicalKeyOf = (project: ProjectItem, settings: ProjectGroupingSettings) =>
   deriveLogicalProjectKeyFromSettings(
     {
