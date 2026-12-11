@@ -394,24 +394,32 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
-  // One transaction per migration: an index build on a large database can take minutes, and a
-  // restart then resumes after the last finished migration instead of rolling all of them back.
+  // One transaction per migration on existing databases so an interrupted upgrade resumes after
+  // the last finished migration. A fresh empty database batches all initial migrations into one.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
+    if (latestRecordedId === 0) {
+      if (pending.length === 0) return;
+      if (Option.isSome(progress)) {
+        yield* Ref.set(progress.value.current, { current: 1, total: pending.length });
+      }
+      executedMigrations.push(
+        ...(yield* run({ loader: makeMigrationLoader(toMigrationInclusive) })),
+      );
+      return;
+    }
     for (const [index, [id, name]] of pending.entries()) {
       if (Option.isSome(progress)) {
         yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
       }
-      if (latestRecordedId > 0) {
-        yield* Effect.log(
-          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
-        ).pipe(
-          Effect.annotateLogs({
-            migration: `${id}_${name}`,
-            progress: `${index + 1} of ${pending.length}`,
-          }),
-        );
-      }
+      yield* Effect.log(
+        `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
+      ).pipe(
+        Effect.annotateLogs({
+          migration: `${id}_${name}`,
+          progress: `${index + 1} of ${pending.length}`,
+        }),
+      );
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
     }
   }).pipe(
