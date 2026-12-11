@@ -2138,6 +2138,8 @@ interface ActiveAcpTurn {
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
+  /** Subagents this turn launched; an earlier one waking up is not the agent moving on. */
+  readonly launchedSubagentIds: Set<string>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
   readonly toolCallIdsByBackgroundTaskId: Map<string, string>;
   /** Command ACKs register null; terminal results wait here for prompt settlement. */
@@ -5463,6 +5465,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (isHydrationOnly || update.suppressNormalTool === false) {
               return;
             }
+            context.launchedSubagentIds.add(update.nativeTaskId);
           }
           const now = yield* DateTime.now;
           const nativeTaskId = existing?.task.nativeTaskRef?.nativeId ?? update.nativeTaskId;
@@ -11422,13 +11425,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             `${context.nativeTurnId}:assistant:`,
             `${context.nativeTurnId}:reasoning:`,
           ];
-          // A subagent launch takes its row from the native task id, not a tool prefix.
+          // A subagent launch keys its row by the native task id, not a tool prefix.
           return context.itemOrdinals
             .entries()
             .some(
               ([nativeItemId, later]) =>
                 later > ordinal &&
-                (context.subagents.has(nativeItemId) ||
+                (context.launchedSubagentIds.has(nativeItemId) ||
                   laterPrefixes.some((prefix) => nativeItemId.startsWith(prefix))),
             );
         };
@@ -12352,6 +12355,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               toolStartedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
+              launchedSubagentIds: new Set(),
               pendingSubagentNotifications: new Map(),
               toolCallIdsByBackgroundTaskId: new Map(),
               backgroundCommands: new Map(),
