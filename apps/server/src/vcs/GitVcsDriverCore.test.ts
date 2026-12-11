@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
+// oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -1363,6 +1363,31 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("pulls projects in subfolders of one checkout at the same time", () =>
+    Effect.gen(function* () {
+      const { cwd, remoteHead } = yield* cloneBehindRemote;
+      const driver = yield* makeGitVcsDriverCore();
+      const subfolders = ["a", "b", "c", "d"].map((name) => {
+        NodeFS.mkdirSync(`${cwd}/${name}`);
+        return `${cwd}/${name}`;
+      });
+
+      // Concurrent `git pull`s in one checkout share FETCH_HEAD and fail with
+      // "Cannot fast-forward to multiple branches".
+      const results = yield* Effect.forEach(subfolders, driver.pullCurrentBranch, {
+        concurrency: "unbounded",
+      });
+
+      assert.deepEqual(results.map((result) => result.status).toSorted(), [
+        "pulled",
+        "skipped_up_to_date",
+        "skipped_up_to_date",
+        "skipped_up_to_date",
+      ]);
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([false])(
     "pulls past an unrelated lock with custom fetch mapping=%s",
     (customMapping) =>
@@ -2532,6 +2557,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("cuts a long commit subject before a flag that straddles the limit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "feature/flag-subject"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", `${"a".repeat(298)}🇺🇸 tail`]);
+
+        const result = yield* driver.getReviewBranchCommits({ cwd, baseRef: initialBranch });
+        assert.strictEqual(result.commits[0]?.subject, "a".repeat(298));
+      }),
+    );
+
     it.effect("previews one selected commit, a merge against its first parent", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -2659,6 +2697,89 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }
         }
       }),
+    );
+
+    // POSIX fails the exit code on the signal; Windows' taskkill /F exits 1.
+    it.effect.each(["signal", "taskkill"] as const)(
+      "reads only a stopped bounded patch when untracked files are over budget (%s)",
+      (killedExit) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+          const untracked = Array.from({ length: 5001 }, (_, index) => `u-${index}.txt\0`).join("");
+          const chunk = new TextEncoder().encode(`+${"x".repeat(1023)}`);
+          const patchChunks = 1024;
+          let emittedPatchChunks = 0;
+          let patchKilled = false;
+          let numstatReads = 0;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("--numstat")) numstatReads += 1;
+              if (command.args.includes("ls-files") && command.args.includes("--others")) {
+                return Effect.succeed(makeSuccessfulHandle(untracked));
+              }
+              if (command.args.includes("--patch")) {
+                return Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    ...makeSuccessfulHandle(""),
+                    exitCode: Effect.suspend(() =>
+                      patchKilled && killedExit === "taskkill"
+                        ? Effect.succeed(ChildProcessSpawner.ExitCode(1))
+                        : patchKilled
+                          ? Effect.fail(
+                              PlatformError.systemError({
+                                _tag: "Unknown",
+                                module: "ChildProcess",
+                                method: "exitCode",
+                              }),
+                            )
+                          : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                    ),
+                    kill: () =>
+                      Effect.sync(() => {
+                        patchKilled = true;
+                      }),
+                    // One chunk per pull, like a pipe, until killed or out of output.
+                    stdout: Stream.fromEffectRepeat(
+                      Effect.sync(() => {
+                        emittedPatchChunks += 1;
+                        return chunk;
+                      }),
+                    ).pipe(
+                      Stream.takeWhile(() => !patchKilled && emittedPatchChunks <= patchChunks),
+                    ),
+                  }),
+                );
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            metadataOnly: true,
+            sourceKind: "working-tree",
+          });
+
+          // The file list stays honestly unknown, with the bounded patch in its place.
+          const source = preview.sources.find((source) => source.kind === "working-tree")!;
+          assert.isUndefined(source.files);
+          assert.isUndefined(source.patchesDeferred);
+          assert.isTrue(source.truncated);
+          assert.isUndefined(preview.incomplete);
+          assert.isAbove(source.diff.length, 0);
+          assert.isAtMost(source.diff.length, 120_000 + 64);
+          // Statistics the partial preview drops are not read, and Git stops at the cap.
+          assert.equal(numstatReads, 0);
+          assert.isTrue(patchKilled);
+          assert.isBelow(emittedPatchChunks, patchChunks);
+        }),
     );
 
     it.effect(
@@ -4360,6 +4481,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 3,
           deletions: 1,
         });
+      }),
+    );
+
+    it.effect("counts no lines in a PDF whose first 8 KB has no NUL byte", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const header = "%PDF-1.4\n" + "1 0 obj << /Type /Catalog >> endobj\n".repeat(250);
+        const body = new Uint8Array(4000).map((_, index) => (index % 40 === 39 ? 10 : index % 7));
+        yield* (yield* FileSystem.FileSystem).writeFile(
+          NodePath.join(cwd, "Watch Later.pdf"),
+          new Uint8Array([...new TextEncoder().encode(header), ...body]),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(
+          source.files?.map((file) => [file.path, file.additions, file.deletions]),
+          [["Watch Later.pdf", 0, 0]],
+        );
+        assert.include(source.diff, "Binary files /dev/null and b/Watch Later.pdf differ");
+        assert.notInclude(source.diff, "%PDF-1.4");
+
+        yield* git(cwd, ["add", "Watch Later.pdf"]);
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(
+          [status.workingTree.insertions, status.workingTree.deletions, status.branchChanges],
+          [0, 0, { baseRef: null, insertions: 0, deletions: 0 }],
+        );
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.notInclude(context?.stagedPatch, "%PDF-1.4");
+        assert.include(context?.stagedPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
+        yield* git(cwd, ["commit", "-m", "add pdf"]);
+        const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+        assert.notInclude(range.diffPatch, "%PDF-1.4");
+        assert.include(range.diffPatch, "Binary files /dev/null and b/Watch Later.pdf differ");
       }),
     );
 
@@ -7724,6 +7882,56 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isTrue(NodeFS.lstatSync(link).isSymbolicLink());
         assert.deepEqual(NodeFS.readdirSync(pathService.dirname(worktreePath)), ["linked"]);
       }),
+    );
+
+    // A read-only folder stops the delete partway, as a dev server writing into it does.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "loses nothing in a worktree whose folder cannot be fully deleted",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, ".gitignore", ".env.local\nnode_modules/\nbuild/\n");
+          yield* git(cwd, ["add", ".gitignore"]);
+          yield* git(cwd, ["commit", "-m", "ignore local data"]);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/busy",
+          });
+          yield* writeTextFile(worktreePath, ".env.local", "SECRET=1\n");
+          yield* writeTextFile(worktreePath, "node_modules/pkg/index.js", "x\n");
+          // Many siblings, so some are listed before the blocked folder whatever the order.
+          for (let index = 0; index < 32; index++)
+            yield* writeTextFile(worktreePath, `node_modules/pkg${index}/index.js`, "x\n");
+          const blocked = pathService.join(worktreePath, "build");
+          yield* writeTextFile(worktreePath, "build/out.txt", "output\n");
+          NodeFS.chmodSync(blocked, 0o555);
+          const before = NodeFS.readdirSync(worktreePath).toSorted();
+          const nodeModulesBefore = NodeFS.readdirSync(
+            pathService.join(worktreePath, "node_modules"),
+          ).toSorted();
+
+          // Storage cleanup's default: ignored files do not count as local changes.
+          const result = yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath }));
+          NodeFS.chmodSync(blocked, 0o755);
+
+          assert.isTrue(Result.isFailure(result));
+          assert.deepEqual(NodeFS.readdirSync(worktreePath).toSorted(), before);
+          assert.deepEqual(
+            NodeFS.readdirSync(pathService.join(worktreePath, "node_modules")).toSorted(),
+            nodeModulesBefore,
+          );
+          assert.equal(
+            NodeFS.readFileSync(pathService.join(worktreePath, ".env.local"), "utf8"),
+            "SECRET=1\n",
+          );
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>

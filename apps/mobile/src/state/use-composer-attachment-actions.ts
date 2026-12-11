@@ -180,10 +180,13 @@ export function useComposerAttachmentActions(props: {
     if (!key || props.locked) return;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     if (maxBytes === undefined) return;
+    // Names still being written are reserved until the draft holds them (or drops them).
     const names = reservedNames.current.get(key) ?? new Set<string>();
     reservedNames.current.set(key, names);
-    for (const attachment of getComposerDraftSnapshot(key).attachments) names.add(attachment.name);
-    const name = nextPastedTextFileName([...names]);
+    const name = nextPastedTextFileName([
+      ...names,
+      ...getComposerDraftSnapshot(key).attachments.map((attachment) => attachment.name),
+    ]);
     names.add(name);
     await withDraftOperation(key, async (signal) => {
       try {
@@ -204,7 +207,7 @@ export function useComposerAttachmentActions(props: {
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );
       }
-    });
+    }).finally(() => names.delete(name));
   };
   return {
     onPickDraftMedia,
