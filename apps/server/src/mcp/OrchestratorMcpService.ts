@@ -61,6 +61,7 @@ import {
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
+  scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
@@ -334,7 +335,8 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
-    sendMode: task.sendMode,
+    // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
+    sendMode: scheduledTaskEffectiveSendMode(task),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
     lastRunStatus: reportedScheduledRunStatus(task),

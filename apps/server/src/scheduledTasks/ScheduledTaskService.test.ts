@@ -559,6 +559,16 @@ it.effect.each([
     heldWarning: false,
     movedTo: { runId: "run:3", status: "interrupted" },
   },
+  // The turn completes before the steer lands; its fallback moves the message to run:3 only
+  // once the steer settles.
+  {
+    status: "completed",
+    error: "The run was stopped.",
+    mode: "auto",
+    heldWarning: false,
+    movedTo: { runId: "run:3", status: "interrupted" },
+    lateFallback: true,
+  },
   { status: "interrupted", error: "The run was stopped.", mode: "queue", heldWarning: false },
   { status: "completed", error: null, mode: "queue", heldWarning: true },
   // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
@@ -586,6 +596,8 @@ it.effect.each([
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getThreadEventSequence: () => Effect.succeed(0),
             streamStoredEventsFrom: () => Stream.never,
+            awaitActiveSteerDelivery: () =>
+              "lateFallback" in outcome ? Ref.set(messageRun, "run:3") : Effect.void,
             getProjectThreadRecords: (_thread, _kinds, filter) =>
               Effect.map(
                 Effect.all([Ref.get(sent), Ref.get(messageRun)]),
@@ -620,7 +632,9 @@ it.effect.each([
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
                 Effect.andThen(
-                  Ref.set(messageRun, "movedTo" in outcome ? outcome.movedTo.runId : "run:2"),
+                  "lateFallback" in outcome
+                    ? Effect.void
+                    : Ref.set(messageRun, "movedTo" in outcome ? outcome.movedTo.runId : "run:2"),
                 ),
                 Effect.as({
                   threadId: input.threadId,

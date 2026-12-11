@@ -25,6 +25,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   managedPolicyDeniedMessage,
+  scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
@@ -1102,10 +1103,8 @@ export const layer = Layer.effect(
           runs: [current],
         } = yield* threadManagement.getProjectThreadRecords(thread, ["runs"], { runIds: [runId] });
         if (current === undefined) return yield* finished;
-        const queued = current.status === "queued";
-        const changed = yield* markQueued(queued);
-        if ((!queued && (yield* clearHeldWarning)) || changed) yield* notifyChanged;
-        // A declined steer requeues the message as its own run while the steered turn runs on.
+        // A declined steer, or one the turn ended without reading, requeues the message as its
+        // own run; Send now moves it into the running turn.
         const movedToNewRun = Stream.merge(
           threadManagement.streamStoredEventsFrom({
             threadId,
@@ -1127,6 +1126,13 @@ export const layer = Layer.effect(
           Stream.runHead,
           Effect.as(null),
         );
+        const queued = current.status === "queued";
+        // A run that already ended is recorded below in one write, so it never reads as
+        // succeeded with Queued cleared in between.
+        if (!ThreadManagementService.isTerminalRunStatus(current.status)) {
+          const changed = yield* markQueued(queued);
+          if ((!queued && (yield* clearHeldWarning)) || changed) yield* notifyChanged;
+        }
         const run = yield* Effect.raceFirst(
           threadManagement
             .waitForThread({
@@ -1141,11 +1147,44 @@ export const layer = Layer.effect(
         if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
           continue;
         }
-        // Send now or a declined steer moved the message on; follow it.
-        const currentRunId = yield* readMessageRunId;
-        if (currentRunId != null && currentRunId !== runId) continue;
+        if ((yield* readMessageRunId) !== runId) continue;
+        // A message steered into another run's turn is settled only once its delivery is. A
+        // late fallback moves it to its own run, which this watch then follows.
+        if (current.userMessageId !== messageId) {
+          yield* threadManagement.awaitActiveSteerDelivery(threadId, messageId);
+          if ((yield* readMessageRunId) !== runId) continue;
+          const { turnItems: unread } = yield* threadManagement.getProjectThreadRecords(
+            thread,
+            ["turnItems"],
+            {
+              turnItemRunId: run.id,
+              turnItemTypes: ["user_message"],
+              turnItemStatuses: ["pending"],
+            },
+          );
+          if (unread.some((item) => item.type === "user_message" && item.messageId === messageId)) {
+            const unreadSettled = threadManagement
+              .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
+              .pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "turn-item.updated" &&
+                    event.payload.type === "user_message" &&
+                    event.payload.messageId === messageId &&
+                    event.payload.status !== "pending",
+                ),
+                Stream.runHead,
+                Effect.as(null),
+              );
+            yield* Effect.raceFirst(movedToNewRun, unreadSettled).pipe(
+              Effect.timeoutOption(Duration.millis(RUN_OUTCOME_WAIT_MS)),
+            );
+            continue;
+          }
+        }
         if (run.status === "completed") {
           const cleared = yield* clearHeldWarning;
+          const unqueued = yield* markQueued(false);
           const removed = yield* sql`
             DELETE FROM scheduled_tasks
             WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -1154,7 +1193,7 @@ export const layer = Layer.effect(
               AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
             RETURNING task_id
           `;
-          if (cleared || removed.length > 0) yield* notifyChanged;
+          if (cleared || unqueued || removed.length > 0) yield* notifyChanged;
           return yield* finished;
         }
         // A cancelled queued run never delivered its message, so it fails like any other end.
@@ -1167,15 +1206,16 @@ export const layer = Layer.effect(
         );
         const error =
           latestRootProviderFailure(run, turnItems)?.message ?? UNSUCCESSFUL_RUN_ERRORS[run.status];
+        // Clears Queued in the same write, so no read sees the run as succeeded meanwhile.
         const updated = yield* sql`
           UPDATE scheduled_tasks
-          SET last_run_status = 'failed', last_run_error = ${error}
+          SET last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND (last_run_status = 'succeeded'
               OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
           RETURNING task_id
         `;
-        if (updated.length > 0) yield* notifyChanged;
+        if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
         return yield* finished;
       }
     });
@@ -1315,11 +1355,17 @@ export const layer = Layer.effect(
             scheduledTaskThreadMode(active) === "fresh_session",
           ).pipe(Effect.orElseSucceed(() => null));
           if (occurrence !== null) {
-            // A steering task sends the waiting copy now instead of adding a second one.
-            const steered =
+            const promotes =
               occurrence.state === "queued" &&
               scheduledTaskThreadMode(active) === "continue" &&
-              (active.sendMode === "auto" || active.sendMode === "steer") &&
+              (active.sendMode === "auto" || active.sendMode === "steer");
+            // A pause or edit during the lookup wins over promoting the waiting copy.
+            if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+            // A steering task sends the waiting copy now instead of adding a second one.
+            const steered =
+              promotes &&
               (yield* threadManagement
                 .steerQueuedRun({
                   threadId: ThreadId.make(active.threadId),
@@ -1405,9 +1451,8 @@ export const layer = Layer.effect(
         const threadMode = scheduledTaskThreadMode(active);
 
         const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
-        // Only a continuing conversation has a turn worth joining. The orchestrator queues a
-        // steer-or-start prompt that would not join the running turn as is.
-        const boundMode = threadMode === "continue" ? active.sendMode : "queue";
+        // The orchestrator queues a steer-or-start prompt that would not join the running turn as is.
+        const boundMode = scheduledTaskEffectiveSendMode(active);
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.

@@ -114,7 +114,7 @@ describe("Regressions: Steering & Stop Safety", () => {
 
         // Send now from a person still steers it.
         Story.when(Thread.promoteQueued(t1, 0)),
-        Story.call(Provider.steerTurn, { threadId: t1, text: "check on the subagents" }),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
         Story.succeed(Provider.steerTurn),
       );
     },

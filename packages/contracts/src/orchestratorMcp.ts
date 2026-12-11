@@ -925,8 +925,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   ),
   sendMode: Schema.optional(
     Schema.Literals(["queue", "auto"]).annotate({
-      description:
-        "`auto` steers the bound thread's running turn. Use it when its agent waits in one long turn.",
+      description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

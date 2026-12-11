@@ -255,6 +255,13 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+/** The mode a run sends with. Only a continuing conversation has a turn to join; the rest queue. */
+export function scheduledTaskEffectiveSendMode(
+  task: Pick<ScheduledTask, "threadId" | "threadMode" | "sendMode">,
+): ScheduledTaskSendMode {
+  return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
+}
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
