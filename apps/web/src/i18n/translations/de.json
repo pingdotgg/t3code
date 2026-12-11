@@ -10863,6 +10863,11 @@
   "5c22704c8f35eb62": "Auf einem anderen Rechner fortsetzen",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "619892264737e0aa": "Verknüpfte Rechner werden gefragt…",
+  "71d6b85f86f3fc7f": ["Auf ", ["machine"], " fortsetzen…"],
+  "539eb895fa7e7f0f": [
+    ["machine"],
+    " kann diesen Thread gerade nicht übernehmen. Wähle einen anderen Rechner."
+  ],
   "560be3ec0622a04c": "läuft",
   "f854bef94bef8739": "fehlgeschlagen",
   "5eec9a47686ed263": "gestoppt",

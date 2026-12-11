@@ -10728,6 +10728,8 @@
   "5c22704c8f35eb62": "Continuar en otra máquina",
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "619892264737e0aa": "Consultando las máquinas vinculadas…",
+  "71d6b85f86f3fc7f": ["Continuar en ", ["machine"], "…"],
+  "539eb895fa7e7f0f": [["machine"], " no puede recibir este hilo ahora. Elige otra máquina."],
   "560be3ec0622a04c": "en curso",
   "f854bef94bef8739": "fallida",
   "5eec9a47686ed263": "detenida",

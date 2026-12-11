@@ -10571,6 +10571,8 @@
   "5c22704c8f35eb62": "Continue on another machine",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "619892264737e0aa": "Asking linked machines…",
+  "71d6b85f86f3fc7f": ["Continue on ", ["machine"], "…"],
+  "539eb895fa7e7f0f": [["machine"], " can't take this thread now. Pick another machine."],
   "560be3ec0622a04c": "running",
   "f854bef94bef8739": "failed",
   "5eec9a47686ed263": "stopped",

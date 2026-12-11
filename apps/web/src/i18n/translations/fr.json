@@ -10805,6 +10805,11 @@
   "5c22704c8f35eb62": "Continuer sur une autre machine",
   "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "619892264737e0aa": "Interrogation des machines associées…",
+  "71d6b85f86f3fc7f": ["Continuer sur ", ["machine"], "…"],
+  "539eb895fa7e7f0f": [
+    ["machine"],
+    " ne peut pas reprendre ce fil pour le moment. Choisissez une autre machine."
+  ],
   "560be3ec0622a04c": "en cours",
   "f854bef94bef8739": "en échec",
   "5eec9a47686ed263": "arrêtée",

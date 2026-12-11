@@ -11727,6 +11727,8 @@
   "5c22704c8f35eb62": "Kontynuuj na innym komputerze",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
+  "71d6b85f86f3fc7f": ["Kontynuuj na ", ["machine"], "…"],
+  "539eb895fa7e7f0f": [["machine"], " nie może teraz przejąć tego wątku. Wybierz inny komputer."],
   "560be3ec0622a04c": "w toku",
   "f854bef94bef8739": "zakończone niepowodzeniem",
   "5eec9a47686ed263": "zatrzymane",

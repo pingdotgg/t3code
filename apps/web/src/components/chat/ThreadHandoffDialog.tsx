@@ -12,7 +12,11 @@ import { useState } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
+import {
+  type HandoffTarget,
+  threadHandoffDialogAtom,
+  threadHandoffEnvironment,
+} from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
@@ -31,22 +35,30 @@ import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
-  const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
-  if (threadRef === null) return null;
+  const request = useAtomValue(threadHandoffDialogAtom);
+  if (request === null) return null;
+  const { threadRef, target, askedAt } = request;
   return (
     <ThreadHandoffDialog
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
+      key={`${threadRef.environmentId}:${threadRef.threadId}:${target?.environmentId ?? ""}`}
       threadRef={threadRef}
-      onClose={() => appAtomRegistry.set(threadHandoffDialogThreadAtom, null)}
+      target={target}
+      askedAt={askedAt}
+      onClose={() => appAtomRegistry.set(threadHandoffDialogAtom, null)}
     />
   );
 }
 
 function ThreadHandoffDialog({
   threadRef,
+  target,
+  askedAt,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
+  /** The machine a menu named. Only the user picks another, so a stale one leaves none chosen. */
+  readonly target: HandoffTarget | null;
+  readonly askedAt: number;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -58,9 +70,23 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const options = targets.data?.options ?? [];
-  const chosen = defaultHandoffTarget(options, picked);
+  const [picked, setPicked] = useState<EnvironmentId | null>(target?.environmentId ?? null);
+  // A named machine waits for the answer its opening asked for, never an older cached one.
+  const answered =
+    target === null ||
+    (targets.isSuccess && !targets.isPending && targets.dataUpdatedAt >= askedAt);
+  const data = answered ? targets.data : null;
+  const options = data?.options ?? [];
+  const chosen =
+    picked === null
+      ? defaultHandoffTarget(options, null)
+      : options.find(
+          (option) =>
+            option.environmentId === picked &&
+            (option.reason === null || option.projectSelectionRequired),
+        );
+  const targetUnavailable =
+    target !== null && data !== null && picked === target.environmentId && chosen === undefined;
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,
@@ -114,12 +140,12 @@ function ThreadHandoffDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {targets.data === null && targets.error === null ? (
+          {data === null && targets.error === null ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />
               <T>Asking linked machines…</T>
             </p>
-          ) : targets.data === null ? (
+          ) : data === null ? (
             <p role="alert" className="text-destructive text-sm">
               {targets.error}
             </p>
@@ -164,6 +190,11 @@ function ThreadHandoffDialog({
               ))}
             </RadioGroup>
           )}
+          {targetUnavailable ? (
+            <p role="alert" className="mt-3 text-muted-foreground text-sm">
+              {gt`${{ machine: target.label }} can't take this thread now. Pick another machine.`}
+            </p>
+          ) : null}
           {project.picker}
         </DialogPanel>
         <DialogFooter>
