@@ -63,3 +63,28 @@ it("puts group actions first under Organize while Thread groups is on, as apps/w
   expect(organize(false)).toEqual(["group", "move-workspace", "turn-into-project"]);
   expect(organize(true)).toEqual(["group", "ungroup", "move-workspace", "turn-into-project"]);
 });
+
+it("offers a thread its own window before Hand off while pop-outs are on, as apps/web", () => {
+  const ids = (items: ReadonlyArray<SidebarMenuItem>) => items.map((item) => item.id);
+  expect(ids(buildSidebarThreadMenuItems(state))).not.toContain("popout");
+  const items = buildSidebarThreadMenuItems({ ...state, canPopout: true });
+  expect(ids(items).slice(ids(items).indexOf("popout"))).toEqual([
+    "popout",
+    "hand-off",
+    "copy",
+    "archive",
+    "delete",
+  ]);
+  expect(items.find((item) => item.id === "popout")).toMatchObject({
+    label: "Pop out into window",
+    separatorBefore: true,
+  });
+  const back = buildSidebarThreadMenuItems({
+    ...state,
+    canPopout: true,
+    isPoppedOut: true,
+    canOperate: false,
+  }).find((item) => item.id === "popout");
+  expect(back).toMatchObject({ label: "Return to main window" });
+  expect(back?.disabled).toBeFalsy();
+});

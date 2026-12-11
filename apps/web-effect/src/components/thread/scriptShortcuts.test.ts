@@ -163,7 +163,10 @@ it("a thread runs a shortcut's script and remembers it for the scripts row", () 
         ask: ThreadAsk.RunProjectScript({ scriptId: "test" }),
       }),
     )
-    .emitted(ThreadViewEvents.RequestedOpenTerminal(), ThreadViewEvents.HandledRequest({ seq: 1 }));
+    .emitted(
+      ThreadViewEvents.RequestedOpenTerminal({}),
+      ThreadViewEvents.HandledRequest({ seq: 1 }),
+    );
   assert.deepStrictEqual(
     s.current.pending.map((pending) => [pending.command.name, pending.command.args]),
     [

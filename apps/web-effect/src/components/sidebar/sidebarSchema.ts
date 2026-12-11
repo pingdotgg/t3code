@@ -53,6 +53,11 @@ export const SidebarProps = Schema.Struct({
   confirmThreadDelete: Schema.optional(Schema.Boolean),
   /** Asks before archiving threads; follows client settings when absent. */
   confirmThreadArchive: Schema.optional(Schema.Boolean),
+  /**
+   * Labs pop-out windows, on and available: thread menus offer them, and `poppedOut` names the
+   * threads (`threadKey`) that are in their own window.
+   */
+  threadPopouts: Schema.optional(Schema.Struct({ poppedOut: Schema.Array(Schema.String) })),
   /** Turns off the sidebar's own thread shortcuts, such as while a dialog owns the keyboard. */
   shortcutsDisabled: Schema.optional(Schema.Boolean),
   /** The sidebar is collapsed: its undo notice is out of sight, so fields keep their own Mod+Z. */
@@ -657,6 +662,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
   /** "Continue on another machine…": App's handoff dialog for the thread. */
   RequestedThreadHandoff: { thread: ScopedThreadRef },
+  /** "Pop out into window", or with `open` false "Return to main window". */
+  RequestedThreadPopout: { thread: ScopedThreadRef, open: Schema.Boolean },
   RequestedToggleTheme: {},
   RequestedToggleSidebar: {},
   /** Dragging the edge past the minimum width closes the sidebar. */

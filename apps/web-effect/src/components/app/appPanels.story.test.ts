@@ -16,7 +16,10 @@ import {
   SidebarOpenPreference,
   TerminalStore,
 } from "./appCommands.ts";
-import { AppMessage } from "./appSchema.ts";
+import { AppMessage, PageAsk } from "./appSchema.ts";
+import { RevealDesktopWindow } from "./threadPopout.ts";
+import { ThreadAsk } from "../thread/messages.ts";
+import { PanelAsk } from "../panel/panelRequest.ts";
 import { emptyStore, withRightPanelOpen } from "./appState.ts";
 import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
 
@@ -254,6 +257,49 @@ describe("App kept thread views", () => {
       assert.isFalse(
         s.model.keptThreadViews.some((ref) => scopedThreadKey(ref) === scopedThreadKey(thread)),
       );
+    }),
+  );
+});
+
+describe("App thread pop-outs", () => {
+  it.effect("pops a thread out, raises its window again, and takes it back, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* appStory({ rightPanel, terminal });
+      s.send(AppMessage.RequestedThreadPopout({ thread, open: true }));
+      assert.deepStrictEqual(s.model.threadPopouts, [{ thread, name: null }]);
+      s.send(AppMessage.OpenedThreadPopout({ thread, name: "t3-thread-popout:1" }));
+      const raise = RevealDesktopWindow.make({ name: "t3-thread-popout:1" });
+      // Popping it out again, or "Show window", raises the window it has.
+      s.send(AppMessage.RequestedThreadPopout({ thread, open: true }))
+        .expectExact(raise)
+        .resolve(raise, Component.noop);
+      s.send(AppMessage.PressedShowThreadPopout({ thread }))
+        .expectExact(raise)
+        .resolve(raise, Component.noop);
+      s.send(AppMessage.RequestedThreadPopout({ thread, open: false }));
+      assert.deepStrictEqual(s.model.threadPopouts, []);
+    }),
+  );
+
+  it.effect("a panel opened in the pop-out returns the thread to the main window with it", () =>
+    Effect.gen(function* () {
+      const s = yield* appStory({
+        rightPanel: emptyStore("rightPanel"),
+        terminal: emptyStore("terminal"),
+      });
+      s.send(AppMessage.RequestedThreadPopout({ thread, open: true }));
+      const ask = ThreadAsk.Panel({ ask: PanelAsk.OpenChanges() });
+      s.send(AppMessage.ReturnedThreadFromPopout({ thread, open: "panel", ask }));
+      assert.deepStrictEqual(s.model.threadPopouts, []);
+      assert.deepStrictEqual(s.model.request?.ask, PageAsk.Thread({ threadKey: key, ask }));
+      const opened = RightPanelStore.set(withRightPanelOpen(emptyStore("rightPanel"), key, true));
+      const main = RevealDesktopWindow.make({ name: null });
+      s.resolve(opened, Component.noop).resolve(main, Component.noop);
+      const pushed = s.pending.find(({ command }) => command.name === "effect/ui/Router/Push");
+      assert.deepStrictEqual(pushed?.command.args, {
+        route: AppRoute.EnvironmentThread({ params: thread }),
+      });
+      s.resolve(Router.Push, "navigated");
     }),
   );
 });

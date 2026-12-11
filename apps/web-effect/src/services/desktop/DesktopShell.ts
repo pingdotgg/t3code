@@ -55,6 +55,13 @@ export class DesktopShell extends Context.Service<
       source?: ContextMenuSource,
     ) => Effect.Effect<T | null>;
     readonly revealWindow: Effect.Effect<void>;
+    /**
+     * A thread pop-out is an empty window this page draws into. The desktop refuses
+     * `window.open`, so this lets the next `window.open("about:blank", name)` through.
+     */
+    readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
+    /** Raises the pop-out window named `name`; a page cannot raise an Electron window itself. */
+    readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     readonly setTheme: (theme: DesktopTheme) => Effect.Effect<void>;
     readonly pasteAsText: Effect.Effect<void>;
     /** Asks for a custom frontend, or with `restore` goes back to the bundled one; both reload. */
@@ -152,6 +159,12 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
       );
     }),
     revealWindow: call("window reveal", (b) => b.revealWindow(), undefined),
+    allowThreadPopout: Effect.fn("DesktopShell.allowThreadPopout")(function* (name) {
+      yield* call("thread pop-out", (b) => b.allowThreadPopout(name), undefined);
+    }),
+    revealThreadPopout: Effect.fn("DesktopShell.revealThreadPopout")(function* (name) {
+      yield* call("thread pop-out reveal", (b) => b.revealThreadPopout(name), undefined);
+    }),
     setTheme: Effect.fn("DesktopShell.setTheme")(function* (theme) {
       yield* call("theme sync", (b) => b.setTheme(theme), undefined);
     }),

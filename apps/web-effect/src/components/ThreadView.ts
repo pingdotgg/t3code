@@ -302,6 +302,7 @@ import {
 } from "../lib/keybindings.ts";
 import { openEscapeLayer, openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 import { writeTerminalInput } from "./terminal/terminalInput.ts";
+import { focusedActiveElement } from "../lib/ownerWindow.ts";
 
 export { ThreadViewMessage };
 
@@ -623,9 +624,17 @@ export const ThreadViewModel = Schema.Struct({
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
 export const ThreadViewEvents = UiSchema.TaggedEnum({
-  RequestedToggleDiffPanel: {},
+  /**
+   * `ask` is what the closed panel opens for, which a thread pop-out hands to the main window;
+   * `proactive` marks a panel the thread offers on its own rather than one the user opened.
+   */
+  RequestedToggleDiffPanel: {
+    ask: Schema.optional(PanelAsk),
+    proactive: Schema.optional(Schema.Boolean),
+  },
   RequestedToggleTerminal: {},
-  RequestedOpenTerminal: {},
+  /** `terminalId`: the terminal the drawer opens on. */
+  RequestedOpenTerminal: { terminalId: Schema.optional(Schema.String) },
   RequestedNewThreadInProject: {},
   /** The header menu's "New thread on <branch>": a new thread in this project on that branch. */
   RequestedNewThreadOnBranch: { branch: Schema.String },
@@ -2393,7 +2402,7 @@ const ThreadViewBase = Html.component({
             const projectId = $.props.fallbackThread?.projectId;
             if (script === undefined) return $;
             const step = $.evolve({ actionError: null })
-              .emit(ThreadViewEvents.RequestedOpenTerminal())
+              .emit(ThreadViewEvents.RequestedOpenTerminal({}))
               .run(RunProjectScript.make({ threadId: $.props.threadId, command: script.command }));
             return projectId === undefined || $.reads.lastInvokedScripts[projectId] === script.id
               ? step
@@ -2461,7 +2470,7 @@ const ThreadViewBase = Html.component({
         }),
       PressedRunScript: ($, { command }) =>
         $.evolve({ actionError: null })
-          .emit(ThreadViewEvents.RequestedOpenTerminal())
+          .emit(ThreadViewEvents.RequestedOpenTerminal({}))
           .run(RunProjectScript.make({ threadId: $.props.threadId, command })),
       ToggledDetailsCard: ($) =>
         $.model.detailsFits && $.model.detailsTall
@@ -3389,13 +3398,13 @@ const ThreadViewBase = Html.component({
         ),
       PressedToggleDiffPanel: ($) =>
         $.props.diffPanelOpen
-          ? $.emit(ThreadViewEvents.RequestedToggleDiffPanel())
+          ? $.emit(ThreadViewEvents.RequestedToggleDiffPanel({}))
           : askPanel($, PanelAsk.Focus(), false),
       // One player floats per thread, as apps/web's: a browser takes a device's place.
       RequestedFloatPreview: ($, { tabId }) =>
         $.evolve({ floatingPreviewTabId: tabId })
           .run(...closingFloatingDevice($.props, $.model))
-          .emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+          .emit(ThreadViewEvents.RequestedToggleDiffPanel({})),
       RevealedPreviewTab: ($, { tabId, force, known }) => {
         const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
         const action = revealAction({
@@ -3434,7 +3443,7 @@ const ThreadViewBase = Html.component({
         );
         return $.props.diffPanelOpen
           ? step
-          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel({}));
       },
       ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
       // A closed popup's opener, still open, floats in its place, as in apps/web, unless the
@@ -3454,7 +3463,7 @@ const ThreadViewBase = Html.component({
         const step = $.evolve({ floatingPreviewTabId: null });
         return $.props.diffPanelOpen
           ? step
-          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel({}));
       },
       PressedToggleTerminal: ($) =>
         $.evolve({ revealTerminalId: null }).emit(ThreadViewEvents.RequestedToggleTerminal()),
@@ -5185,10 +5194,19 @@ function openSideThread<R, L>(
     : step.emit(ThreadViewEvents.RequestedOpenThread({ threadId }));
 }
 
-function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: boolean) {
+function askPanel<R, L>(
+  step: ThreadViewStep<R, L>,
+  ask: PanelAsk,
+  panelOpen: boolean,
+  proactive?: true,
+) {
   const seq = step.model.requestSeq + 1;
   const asked = step.evolve({ requestSeq: seq, panelRequest: { seq, ask } });
-  return panelOpen ? asked : asked.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+  return panelOpen
+    ? asked
+    : asked.emit(
+        ThreadViewEvents.RequestedToggleDiffPanel({ ask, ...(proactive ? { proactive } : {}) }),
+      );
 }
 
 const NO_PROACTIVE_SUBAGENTS = { active: false, deferredRunId: null, deferredPullRequests: null };
@@ -5227,7 +5245,7 @@ function offerTurnDiff<R, L>(step: ThreadViewStep<R, L>, props: ThreadViewProps,
   );
   return userChanged || reviewing
     ? recorded
-    : askPanel(recorded, PanelAsk.OpenChanges(), props.diffPanelOpen);
+    : askPanel(recorded, PanelAsk.OpenChanges(), props.diffPanelOpen, true);
 }
 
 /** apps/web useProactivePanels: the thread's visible pull requests, once per set; after subagents. */
@@ -5267,6 +5285,7 @@ function offerPullRequests<R, L>(
         })
       : PanelAsk.OpenSurface({ kind: "pullRequests" }),
     props.diffPanelOpen,
+    true,
   );
 }
 
@@ -5334,7 +5353,7 @@ function offerSubagents<R, L>(
   const next =
     alreadySeen || offered === observed || shown || (userChanged && !newActiveWhileClosed)
       ? offered
-      : askPanel(offered, PanelAsk.OpenSurface({ kind: "subagents" }), props.diffPanelOpen);
+      : askPanel(offered, PanelAsk.OpenSurface({ kind: "subagents" }), props.diffPanelOpen, true);
   if (active) return next;
   if (previous.deferredPullRequests !== null) {
     return offerPullRequests(
@@ -5356,7 +5375,9 @@ function revealTerminal<R, L>(
   terminalOpen: boolean,
 ) {
   const revealed = step.evolve({ revealTerminalId: terminalId });
-  return terminalOpen ? revealed : revealed.emit(ThreadViewEvents.RequestedOpenTerminal());
+  return terminalOpen
+    ? revealed
+    : revealed.emit(ThreadViewEvents.RequestedOpenTerminal({ terminalId }));
 }
 
 /**
@@ -5599,7 +5620,7 @@ function startRename<R, L>(step: ThreadViewStep<R, L>, title: string) {
  * the prompt) has no field to go into, so the composer takes it.
  */
 const pasteGoesToComposer = () => {
-  const active = typeof document === "undefined" ? null : document.activeElement;
+  const active = typeof document === "undefined" ? null : focusedActiveElement();
   return (
     active === null ||
     (active.closest(PASTE_TARGETS) === null &&

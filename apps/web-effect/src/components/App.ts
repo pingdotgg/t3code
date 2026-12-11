@@ -180,6 +180,7 @@ import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
 import { HoverGroup } from "../ui/HoverGroup.ts";
+import { RevealDesktopWindow } from "./app/threadPopout.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import {
@@ -655,6 +656,7 @@ export const AppNoDeps = Html.component({
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
         voiceOwnerThread: null,
+        threadPopouts: [],
         draftThread: null,
         theme: stored.appearance,
         palette: stored.paletteId,
@@ -907,8 +909,16 @@ export const AppNoDeps = Html.component({
           ? step.run(OpenWelcomeOnFirstRun.make({}))
           : step;
       },
-      ReceivedShells: ($) => {
-        const state = stateOf($.model, $.queries);
+      ReceivedShells: (current) => {
+        const state = stateOf(current.model, current.queries);
+        // apps/web closes a pop-out once its thread is archived or deleted.
+        const popouts = current.model.threadPopouts.filter(
+          (item) => !threadLeftShells(state, current.queries.shells, item.thread),
+        );
+        const $ =
+          popouts.length === current.model.threadPopouts.length
+            ? current
+            : current.evolve({ threadPopouts: popouts });
         const currentRoute = $.model.route;
         // apps/web's index starts a draft in the project with the latest thread activity.
         const landing =
@@ -1153,6 +1163,54 @@ export const AppNoDeps = Html.component({
           : $.evolve({ threadWorkspaceDialog: { thread, mode } }),
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
       RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
+      RequestedThreadPopout: ($, { thread, open }) => {
+        const entry = threadPopoutOf($.model, thread);
+        if (!open) {
+          return entry === undefined
+            ? $.model
+            : $.evolve({ threadPopouts: (list) => list.filter((item) => item !== entry) });
+        }
+        if (entry === undefined) {
+          return $.evolve({ threadPopouts: (list) => [...list, { thread, name: null }] });
+        }
+        return entry.name === null
+          ? $.model
+          : $.run(RevealDesktopWindow.make({ name: entry.name }));
+      },
+      PressedShowThreadPopout: ($, { thread }) => {
+        const name = threadPopoutOf($.model, thread)?.name ?? null;
+        return name === null ? $.model : $.run(RevealDesktopWindow.make({ name }));
+      },
+      OpenedThreadPopout: ($, { thread, name }) =>
+        $.evolve({
+          threadPopouts: (list) =>
+            list.map((item) => (sameThreadRef(item.thread, thread) ? { ...item, name } : item)),
+        }),
+      ClosedThreadPopout: ($, { thread }) =>
+        threadPopoutOf($.model, thread) === undefined
+          ? $.model
+          : $.evolve({
+              threadPopouts: (list) => list.filter((item) => !sameThreadRef(item.thread, thread)),
+            }),
+      // apps/web's returnToMainWindow: the right panel and the terminal drawer belong to the main
+      // window's view of the thread.
+      ReturnedThreadFromPopout: ($, { thread, open, ask: threadAsk }) => {
+        const key = scopedThreadKey(thread);
+        return $.evolve({
+          threadPopouts: (list) => list.filter((item) => !sameThreadRef(item.thread, thread)),
+          commandPaletteOpen: false,
+          lastActiveThread: thread,
+          ...(threadAsk === undefined
+            ? {}
+            : ask($.model, PageAsk.Thread({ threadKey: key, ask: threadAsk }))),
+        }).run(
+          open === "panel"
+            ? RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true))
+            : TerminalStore.set(withTerminalOpen($.reads.terminalStore, key, true)),
+          RevealDesktopWindow.make({ name: null }),
+          Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
+        );
+      },
       RequestedAddThreadToGroup: ($, { thread }) =>
         $.evolve({
           groupRequest: { seq: ($.model.groupRequest?.seq ?? 0) + 1, threads: [thread] },
@@ -2279,7 +2337,7 @@ export const AppNoDeps = Html.component({
       PairFromWebLink.layer,
       OpenWebLinkInBrowser.layer,
     ]),
-    Component.provide([RunThreadAction.layer, DeleteThread.layer]),
+    Component.provide([RunThreadAction.layer, DeleteThread.layer, RevealDesktopWindow.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),
     Component.provide(LaunchCheckoutThread.layer),
@@ -2313,6 +2371,22 @@ export const AppNoDeps = Html.component({
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
     ),
   );
+
+const threadPopoutOf = (model: Pick<AppModel, "threadPopouts">, thread: ScopedThreadRef) =>
+  model.threadPopouts.find((item) => sameThreadRef(item.thread, thread));
+
+/** Archived, or deleted: no longer listed by its environment's loaded thread list. */
+const threadLeftShells = (
+  state: AppState,
+  shells: Component.KeyedResults<typeof LiveShells>,
+  thread: ScopedThreadRef,
+) =>
+  state.archivedThreads.some((item) => sameThreadRef(threadRefOf(item), thread)) ||
+  (shells.some(
+    (entry) =>
+      entry.args.environmentId === thread.environmentId && AsyncResult.isSuccess(entry.result),
+  ) &&
+    !state.threads.some((item) => sameThreadRef(threadRefOf(item), thread)));
 
 const sameOwnerThread = (a: ScopedThreadRef | null, b: ScopedThreadRef | null) =>
   a === b || sameThreadRef(a, b);

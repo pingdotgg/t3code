@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { Component } from "effect/ui";
 
 import { expectsPrimaryEnvironment } from "../../cloud/hostedApp.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { DEFAULT_PROJECT_GROUPING, groupProjects } from "../../lib/projectGroups.ts";
 import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -61,6 +62,8 @@ export interface AppSettings {
   readonly screenReaderWindowTitle: boolean;
   /** The Labs folder sidebar, whose New always opens the picker. */
   readonly folderSidebar: boolean;
+  /** Labs thread pop-out windows, on in a desktop app, where the windows can open. */
+  readonly threadPopoutsEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -70,6 +73,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notificationMode: "off",
   screenReaderWindowTitle: false,
   folderSidebar: false,
+  threadPopoutsEnabled: false,
 };
 
 const settingsCache = new WeakMap<ClientSettings, AppSettings>();
@@ -90,6 +94,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     notificationMode: settings.notificationMode,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
     folderSidebar: settings.boringSidebarEnabled,
+    threadPopoutsEnabled: isElectron && settings.threadPopoutWindowsEnabled,
   };
   settingsCache.set(settings, value);
   return value;

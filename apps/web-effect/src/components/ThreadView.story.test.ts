@@ -629,7 +629,12 @@ describe("ThreadView", () => {
               activeKey: "task-1|thread:child-1",
             }),
           )
-          .emitted(ThreadViewEvents.RequestedToggleDiffPanel())
+          .emitted(
+            ThreadViewEvents.RequestedToggleDiffPanel({
+              ask: PanelAsk.OpenSurface({ kind: "subagents" }),
+              proactive: true,
+            }),
+          )
           .resolve(recorded, Component.noop);
         assert.deepStrictEqual(
           s.model.panelRequest?.ask,
@@ -678,7 +683,12 @@ describe("ThreadView", () => {
               activeKey: "task-2",
             }),
           )
-          .emitted(ThreadViewEvents.RequestedToggleDiffPanel())
+          .emitted(
+            ThreadViewEvents.RequestedToggleDiffPanel({
+              ask: PanelAsk.OpenSurface({ kind: "subagents" }),
+              proactive: true,
+            }),
+          )
           .resolve(
             RightPanelStore.set(
               withProactiveOffer(store, threadKey, "proactiveSubagentsKey", "task-1,task-2"),
@@ -703,7 +713,11 @@ describe("ThreadView", () => {
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.StartedSideChat({ threadId: sideChat }))
-        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        .emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.OpenSideChat({ threadId: sideChat }),
+          }),
+        );
       assert.deepStrictEqual(
         s.model.panelRequest?.ask,
         PanelAsk.OpenSideChat({ threadId: sideChat }),
@@ -760,7 +774,11 @@ describe("ThreadView", () => {
         s.resolve(
           StartSideChatDraft,
           ThreadViewMessage.StartedSideChat({ threadId: ThreadId.make("thread-side-1") }),
-        ).emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        ).emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.OpenSideChat({ threadId: ThreadId.make("thread-side-1") }),
+          }),
+        );
         assert.deepStrictEqual(
           s.model.panelRequest?.ask,
           PanelAsk.OpenSideChat({ threadId: ThreadId.make("thread-side-1") }),
@@ -785,7 +803,11 @@ describe("ThreadView", () => {
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child }))
-        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        .emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.OpenSideChat({ threadId: child }),
+          }),
+        );
       assert.deepStrictEqual(s.model.panelRequest?.ask, PanelAsk.OpenSideChat({ threadId: child }));
 
       const main = yield* Story.make(ThreadView, props);
@@ -823,7 +845,11 @@ describe("ThreadView", () => {
       s.resolve(
         ResolveRelatedThread,
         ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "side" }),
-      ).emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      ).emitted(
+        ThreadViewEvents.RequestedToggleDiffPanel({
+          ask: PanelAsk.OpenSideChat({ threadId: child }),
+        }),
+      );
       assert.deepStrictEqual(s.model.panelRequest?.ask, PanelAsk.OpenSideChat({ threadId: child }));
 
       const main = yield* start({ ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" });
@@ -918,7 +944,11 @@ describe("ThreadView", () => {
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
         .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child, intent: "alternate" }))
-        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        .emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.OpenSideChat({ threadId: child }),
+          }),
+        );
       assert.deepStrictEqual(
         main.model.panelRequest?.ask,
         PanelAsk.OpenSideChat({ threadId: child }),
@@ -954,7 +984,9 @@ describe("ThreadView", () => {
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "primary" }))
-        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        .emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({ ask: PanelAsk.OpenLinkedThread({ target }) }),
+        );
       assert.deepStrictEqual(panel.model.panelRequest?.ask, PanelAsk.OpenLinkedThread({ target }));
       panel
         .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "alternate" }))
@@ -971,7 +1003,9 @@ describe("ThreadView", () => {
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
         .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "alternate" }))
-        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        .emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({ ask: PanelAsk.OpenLinkedThread({ target }) }),
+        );
       assert.deepStrictEqual(main.model.panelRequest?.ask, PanelAsk.OpenLinkedThread({ target }));
       main
         .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "primary" }))
@@ -1111,7 +1145,11 @@ describe("ThreadView floating browser", () => {
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
         const s = yield* floating(false);
         s.send(ThreadViewMessage.RevealedPreviewTab({ tabId: "tab-1", force: true, known: true }));
-        s.emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        s.emitted(
+          ThreadViewEvents.RequestedToggleDiffPanel({
+            ask: PanelAsk.ShowPreviewTab({ tabId: "tab-1" }),
+          }),
+        );
         assert.deepStrictEqual(
           s.model.panelRequest?.ask,
           PanelAsk.ShowPreviewTab({ tabId: "tab-1" }),

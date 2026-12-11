@@ -225,6 +225,7 @@ export function currentSnoozePresets(
 /** apps/web's `threadActionRequiresOperate`: navigation, read markers and copying stay open. */
 const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "new-thread-on-branch",
+  "popout",
   "project-settings",
   "mark-unread",
   "share-guest",
@@ -332,6 +333,9 @@ export interface SidebarThreadMenuState extends Omit<
 > {
   /** The delete asks first, so its label ends in an ellipsis. */
   readonly confirmsDelete: boolean;
+  /** Labs pop-out windows are on and this app can open one. */
+  readonly canPopout?: boolean;
+  readonly isPoppedOut?: boolean;
 }
 
 /** apps/web's buildSidebarThreadMenuItems: the sidebar's trimmed menu, in four groups. */
@@ -425,6 +429,16 @@ export function buildSidebarThreadMenuItems(
       ),
     ],
     [
+      ...(state.canPopout
+        ? [
+            {
+              id: "popout",
+              label: state.isPoppedOut
+                ? resolve(msg("Return to main window"))
+                : resolve(msg("Pop out into window")),
+            },
+          ]
+        : []),
       ...submenuOrSingle(
         {
           id: "hand-off",

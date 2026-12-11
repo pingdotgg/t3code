@@ -1,4 +1,4 @@
-import { Component } from "effect/ui";
+import { Component, Mount } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -57,6 +57,12 @@ import { issueCopyTarget, pullRequestCopyTarget } from "../../lib/copyReference.
 import { panelSurfaceCopy, rightPanelFrontSurface } from "../panel/panelCopy.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
+import {
+  PoppedOutThreadState,
+  ThreadPopoutWindow,
+  type ThreadPopoutResult,
+} from "./threadPopout.ts";
+import { ThreadAsk } from "../thread/messages.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
   activeThreadOf,
@@ -456,18 +462,24 @@ export function AppView(
     });
   };
 
+  // One view per thread: a thread in its own window has its chat there.
+  const poppedOut = (ref: ScopedThreadRef) =>
+    model.threadPopouts.some((item) => sameThreadRef(item.thread, ref));
+  const shownPoppedOut = shownThread !== null && poppedOut(shownThread);
   // The shown thread first, then the recent ones App keeps bound.
   // A thread the tag filter hides is never mounted, shown or kept.
   const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
     ...(shownThread === null ||
     unreachable ||
     loadFailure !== null ||
+    shownPoppedOut ||
     tagFilterRoute(model, shownThread) !== "open"
       ? []
       : [shownThread]),
     ...model.keptThreadViews.filter(
       (ref) =>
         (shownThread === null || !sameThreadRef(ref, shownThread)) &&
+        !poppedOut(ref) &&
         (model.tagFilter === null || tagFilterRoute(model, ref) === "open"),
     ),
   ];
@@ -619,6 +631,41 @@ export function AppView(
     }
   };
 
+  const threadPopoutMessageOf = (ref: ScopedThreadRef, result: ThreadPopoutResult) => {
+    switch (result._tag) {
+      case "Opened":
+        return AppMessage.OpenedThreadPopout({ thread: ref, name: result.name });
+      case "Closed":
+        return AppMessage.ClosedThreadPopout({ thread: ref });
+      case "Emitted": {
+        const event = result.event;
+        switch (event._tag) {
+          // A panel the thread offers on its own waits for the main window.
+          case "RequestedToggleDiffPanel":
+            return event.proactive === true
+              ? Component.noop
+              : AppMessage.ReturnedThreadFromPopout({
+                  thread: ref,
+                  open: "panel",
+                  ...(event.ask === undefined ? {} : { ask: ThreadAsk.Panel({ ask: event.ask }) }),
+                });
+          case "RequestedToggleTerminal":
+            return AppMessage.ReturnedThreadFromPopout({ thread: ref, open: "terminal" });
+          case "RequestedOpenTerminal":
+            return AppMessage.ReturnedThreadFromPopout({
+              thread: ref,
+              open: "terminal",
+              ...(event.terminalId === undefined
+                ? {}
+                : { ask: ThreadAsk.RevealTerminal({ terminalId: event.terminalId }) }),
+            });
+          default:
+            return threadViewMessageOf(ref, event) ?? Component.noop;
+        }
+      }
+    }
+  };
+
   const page: PageContext = {
     m,
     primaryId,
@@ -669,6 +716,13 @@ export function AppView(
                 collapsed: !model.sidebarOpen,
                 advanceRequest: model.advanceRequest,
                 groupRequest: model.groupRequest,
+                ...(model.threadPopoutsEnabled
+                  ? {
+                      threadPopouts: {
+                        poppedOut: model.threadPopouts.map((item) => threadKey(item.thread)),
+                      },
+                    }
+                  : {}),
               },
               onEmit: (event) => {
                 switch (event._tag) {
@@ -773,6 +827,11 @@ export function AppView(
                     });
                   case "RequestedThreadHandoff":
                     return AppMessage.RequestedThreadHandoff({ thread: event.thread });
+                  case "RequestedThreadPopout":
+                    return AppMessage.RequestedThreadPopout({
+                      thread: event.thread,
+                      open: event.open,
+                    });
                   case "RequestedHistory":
                     return AppMessage.PressedShortcut({
                       command:
@@ -851,13 +910,21 @@ export function AppView(
                     .class("text-sm text-muted-foreground")
                     .children(threadErrorText(loadFailure, m)),
                 ),
+            activeThread !== null &&
+              !unreachable &&
+              loadFailure === null &&
+              poppedOut(activeThread) &&
+              PoppedOutThreadState(h, m, {
+                bringBack: AppMessage.RequestedThreadPopout({ thread: activeThread, open: false }),
+                show: AppMessage.PressedShowThreadPopout({ thread: activeThread }),
+              }),
             ThreadViews(h, {
               props: {
                 views: Object.fromEntries(
                   threadViewRefs.map((ref) => [threadKey(ref), threadViewPropsOf(ref)]),
                 ),
                 shown:
-                  shownThread !== null && !unreachable && loadFailure === null
+                  shownThread !== null && !unreachable && loadFailure === null && !shownPoppedOut
                     ? threadKey(shownThread)
                     : null,
                 ...(primaryId !== null ? { primaryEnvironmentId: primaryId } : {}),
@@ -869,6 +936,26 @@ export function AppView(
             }),
             pageOf(h, model, page),
           ),
+        // The pop-outs' own windows: each lives as long as its element.
+        ...model.threadPopouts.map((item) =>
+          h.div
+            .key(`thread-popout:${threadKey(item.thread)}`)
+            .attr("hidden", "")
+            .onMount(
+              ThreadPopoutWindow({
+                // The right panel and the terminal drawer stay in the main window.
+                view: {
+                  ...threadViewPropsOf(item.thread),
+                  diffPanelOpen: false,
+                  diffPanelMounted: false,
+                  terminalOpen: false,
+                  terminalMounted: false,
+                },
+                primary: item.thread.environmentId === primaryId,
+                locale: model.locale,
+              }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
+            ),
+        ),
         // Electron builds drag regions in document order, ignoring z-index: this no-drag box must
         // come after the page header's drag region or the window takes its clicks.
         !model.sidebarOpen &&

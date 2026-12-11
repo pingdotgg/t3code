@@ -1181,6 +1181,12 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
         !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       canTurnIntoProject: canTurnIntoProject(ctx, thread),
       confirmsDelete: ctx.props.confirmThreadDelete !== false,
+      ...(ctx.props.threadPopouts === undefined
+        ? {}
+        : {
+            canPopout: true,
+            isPoppedOut: ctx.props.threadPopouts.poppedOut.includes(threadKey(thread.ref)),
+          }),
       ...(ctx.threadGroupEnvironments.includes(thread.ref.environmentId)
         ? { grouped: thread.group !== undefined }
         : {}),
@@ -1405,6 +1411,15 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
         return $.combine(closeAndEmit(SidebarEvents.RequestedMoveThreadWorkspace({ thread: ref })));
       case "continue-elsewhere":
         return $.combine(closeAndEmit(SidebarEvents.RequestedThreadHandoff({ thread: ref })));
+      case "popout":
+        return $.combine(
+          closeAndEmit(
+            SidebarEvents.RequestedThreadPopout({
+              thread: ref,
+              open: !(ctx.props.threadPopouts?.poppedOut.includes(threadKey(ref)) ?? false),
+            }),
+          ),
+        );
       case "delete":
         return $.combine(deleteThreads([ref]));
       default:

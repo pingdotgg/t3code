@@ -54,6 +54,13 @@ export const PageAsk = UiSchema.TaggedEnum({
 export type PageAsk = typeof PageAsk.Type;
 
 export const AppRequest = Schema.Struct({ seq: Schema.Number, ask: PageAsk });
+
+/** A thread in its own desktop window, and the window's name once it opened. */
+export const ThreadPopoutEntry = Schema.Struct({
+  thread: ScopedThreadRef,
+  name: Schema.NullOr(Schema.String),
+});
+export type ThreadPopoutEntry = typeof ThreadPopoutEntry.Type;
 export type AppRequest = typeof AppRequest.Type;
 
 export const AppModel = Schema.Struct({
@@ -92,6 +99,8 @@ export const AppModel = Schema.Struct({
   draftThread: Schema.NullOr(Schema.Struct({ draftId: Schema.String, thread: ScopedThreadRef })),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
   keptThreadViews: Schema.Array(ScopedThreadRef),
+  /** apps/web's thread pop-outs: these threads show in their own window, not in this one. */
+  threadPopouts: Schema.Array(ThreadPopoutEntry),
   /** The thread whose draft a dictation records into, kept mounted until it lands. */
   voiceOwnerThread: Schema.NullOr(ScopedThreadRef),
   theme: Schema.Literals(["dark", "light"]),
@@ -258,6 +267,22 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedThreadWorkspaceDialog: {},
   /** apps/web openThreadHandoffDialog. */
   RequestedThreadHandoff: { thread: ScopedThreadRef },
+  /** "Pop out into window", or with `open` false "Return to main window" and "Bring back here". */
+  RequestedThreadPopout: { thread: ScopedThreadRef, open: Schema.Boolean },
+  /** The main window's "Show window" for a popped-out thread. */
+  PressedShowThreadPopout: { thread: ScopedThreadRef },
+  OpenedThreadPopout: { thread: ScopedThreadRef, name: Schema.String },
+  /** The user closed the thread's window, or it never opened. */
+  ClosedThreadPopout: { thread: ScopedThreadRef },
+  /**
+   * The pop-out opened its right panel (`ask` says for what) or terminal drawer, which only the main
+   * window draws: the thread returns there with it open.
+   */
+  ReturnedThreadFromPopout: {
+    thread: ScopedThreadRef,
+    open: Schema.Literals(["panel", "terminal"]),
+    ask: Schema.optional(ThreadAsk),
+  },
   /** The palette's "New group…": the sidebar's group dialog opens for the thread. */
   RequestedAddThreadToGroup: { thread: ScopedThreadRef },
   ClosedThreadHandoffDialog: {},
