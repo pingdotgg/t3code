@@ -666,6 +666,7 @@ final class TerminalViewController: UIViewController {
         surface.isWritable = writer != nil && acceptsInput
         keyboard.isEnabled = surface.isWritable
         navigationItem.title = tabLabel
+        (navigationController as? ThreadTools)?.updateMachineSubtitle(self)
         var choices = sessions.tabs.map { tab in
             let result = delivery?.id == tab.id ? delivery?.state : nil
             return UIAction(
@@ -686,7 +687,7 @@ final class TerminalViewController: UIViewController {
         navigationItem.titleMenuProvider = { [weak self] _ in
             var items: [UIMenuElement] = choices
             if let self, let scripts = activeChat?.projectScriptsMenu(in: self) { items.append(scripts) }
-            return items.isEmpty ? nil : UIMenu(children: items)
+            return items.isEmpty ? nil : UIMenu(title: self?.projectTitle ?? "", children: items)
         }
 
         let range = ReadingPreferences.terminalRange
@@ -818,10 +819,18 @@ final class TerminalViewController: UIViewController {
     }
 
     private var terminalChat: ChatController? {
-        guard view.window != nil, let chat = activeChat, let attached, attached.tab.id == selection,
+        guard viewIfLoaded?.window != nil, let chat = activeChat, let attached, attached.tab.id == selection,
               attached.tab.cwd.utf8.elementsEqual(cwd.utf8), attached.tab.worktreePath == worktreePath,
               chat.workspace?.socketID == attached.subscription.socketID else { return nil }
         return chat
+    }
+
+    // The tab can predate a move to another checkout. Its shell can also change
+    // directory, so identify the owning project without promising the current path.
+    var projectTitle: String? {
+        guard let chat = terminalChat, chat.thread?.projectId == chat.project.id,
+              !chat.project.title.isEmpty else { return nil }
+        return chat.project.title
     }
 
     private func attachAction(for text: String) -> UIAction? {

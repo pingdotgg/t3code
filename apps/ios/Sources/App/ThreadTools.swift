@@ -68,7 +68,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (tools: ThreadTools, _) in
-            if let page = tools.topViewController { tools.updateMachineSubtitle(page) }
+            tools.refreshLocation()
         }
     }
 
@@ -338,9 +338,15 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     func updateMachineSubtitle(_ page: UIViewController) {
         if #available(iOS 26, *), let workspace {
             let machine = machineName(for: workspace.environment)
-            let detail = (page as? SourceFileViewController)?.fileSubtitle ?? (page as? TimelineToolController)?.statusText
+            let detail = (page as? SourceFileViewController)?.fileSubtitle
+                ?? (page as? TerminalViewController)?.projectTitle
+                ?? (page as? TimelineToolController)?.statusText
             page.navigationItem.setMachineSubtitle(machine, in: detail.map { "\(machine) · \($0)" } ?? machine)
         }
+    }
+
+    func refreshLocation() {
+        if let page = topViewController { updateMachineSubtitle(page) }
     }
 
     private func configureNavigation(_ page: UIViewController, root: Bool) {
