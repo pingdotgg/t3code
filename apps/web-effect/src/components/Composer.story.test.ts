@@ -156,6 +156,37 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
   }),
 );
 
+it.effect("Edit from here puts a message's terminal excerpt back under its chip, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const terminal: TerminalContextRecord = {
+      version: 1,
+      kind: "terminal",
+      contextId: ComposerContextId.make("terminal_t-1"),
+      label: "Terminal 1 line 3",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 3,
+      lineEnd: 3,
+      text: "npm ERR!",
+    };
+    s.send(
+      ComposerMessage.ReceivedInsert({
+        seq: 1,
+        text: `Why ${formatComposerContextReference(terminal)}`,
+        context: [terminal],
+      }),
+    ).emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    assert.deepStrictEqual(s.current.model.annotations, [terminal]);
+  }),
+);
+
 it.effect("a template's Use template adds its prompt once at the draft's end, as apps/web", () =>
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)

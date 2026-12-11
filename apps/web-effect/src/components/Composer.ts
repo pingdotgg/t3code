@@ -1600,13 +1600,14 @@ export class DisconnectServer extends Command.Service<DisconnectServer>()(
 /** The message that acts on a parent's pending ask. */
 const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
   ComposerAsk.match(ask, {
-    Insert: ({ text, thread, attachments, restore }) =>
+    Insert: ({ text, thread, attachments, restore, context }) =>
       ComposerMessage.ReceivedInsert({
         seq,
         text,
         ...(thread ? { thread } : {}),
         ...(attachments ? { attachments } : {}),
         ...(restore ? { restore: [...restore] } : {}),
+        ...(context ? { context } : {}),
       }),
     Replace: ({ id, text, attachments, previews }) =>
       ComposerMessage.ReceivedReplaceRequest({
@@ -7517,7 +7518,7 @@ export const ComposerNoDeps = ComposerDef.make({
     );
   },
   update: {
-    ReceivedInsert: ($, { seq, text, thread, attachments, restore }) => {
+    ReceivedInsert: ($, { seq, text, thread, attachments, restore, context }) => {
       const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
       const current = $.model.draft;
       const next =
@@ -7542,7 +7543,19 @@ export const ComposerNoDeps = ComposerDef.make({
         })
         .emit(ComposerEvents.HandledRequest({ seq }));
       if (thread !== undefined) return step.evolve({ threadMentions: withMention(thread) });
-      if (restore === undefined || restore.length === 0) return step;
+      // apps/web's rewind: terminal excerpts and diff comments go back under their chips; one
+      // the draft already holds keeps it.
+      const cited = new Set(collectComposerContextReferences(next).map((ref) => ref.contextId));
+      const restoredContext = (context ?? []).filter(
+        (record) =>
+          cited.has(record.contextId) &&
+          !$.model.annotations.some((held) => held.contextId === record.contextId),
+      );
+      const withContext =
+        restoredContext.length === 0
+          ? step
+          : step.evolve({ annotations: (held) => [...held, ...restoredContext] });
+      if (restore === undefined || restore.length === 0) return withContext;
       // apps/web's rewind: the message's files go back in the draft, under their old chips.
       const { fields, uploads } = intake(
         $,
@@ -7553,7 +7566,7 @@ export const ComposerNoDeps = ComposerDef.make({
           replaces: restore.map((entry) => entry.replaces),
         },
       );
-      return step.evolve(fields).run(...uploads);
+      return withContext.evolve(fields).run(...uploads);
     },
     ReceivedRoomCheck: ($, { seq, count }) => {
       const m = messagesFor($.reads.i18n.locale);

@@ -155,7 +155,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   CountedRewindAttachments: { count: Schema.Number },
   /** The composer's answer to the rewind's room check. */
   CheckedRewindRoom: { error: Schema.NullOr(Schema.String) },
-  SucceededRewind: { text: Schema.String, restore: Schema.Array(RestoredFile) },
+  SucceededRewind: {
+    text: Schema.String,
+    restore: Schema.Array(RestoredFile),
+    /** The message's terminal excerpts and diff comments, which its chips cite. */
+    context: Schema.Array(CitedContextRecord),
+  },
   PressedLoadEarlier: {},
   PressedLoadGap: { seamItemId: Schema.String },
   OpenedDeferredFold: { anchorIds: Schema.Array(TurnItemId) },

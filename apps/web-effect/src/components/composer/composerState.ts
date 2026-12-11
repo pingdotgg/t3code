@@ -75,6 +75,8 @@ export const ComposerAsk = UiSchema.TaggedEnum({
     thread: Schema.optional(ThreadMention),
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
     restore: Schema.optional(Schema.Array(RestoredFile)),
+    /** A sent message's terminal excerpts and diff comments, back under the chips in `text`. */
+    context: Schema.optional(Schema.Array(CitedContextRecord)),
   },
   /**
    * Load `text` to replace something, such as a queued message; sending emits `SubmittedReplacement`.
@@ -770,6 +772,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     thread: Schema.optional(ThreadMention),
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
     restore: Schema.optional(Schema.Array(RestoredFile)),
+    context: Schema.optional(Schema.Array(CitedContextRecord)),
   },
   ReceivedRoomCheck: { seq: Schema.Number, count: Schema.Number },
   /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */

@@ -1132,6 +1132,8 @@ const restoreAttachment = Effect.fn("ThreadView.restoreAttachment")(function* (
   };
 });
 
+const isCitedContextRecord = Schema.is(CitedContextRecord);
+
 /**
  * apps/web's rewindToMessage: the message's attachments are read back first, so a failure leaves
  * the thread as it was; then the thread rewinds and the draft takes the text and the files.
@@ -1163,9 +1165,15 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
           const restore = yield* Effect.forEach(source?.attachments ?? [], (attachment) =>
             restoreAttachment(api, client, attachment, source?.context),
           );
+          const context = (source?.context?.records ?? []).filter(
+            (record): record is CitedContextRecord =>
+              (record.kind === "terminal" || record.kind === "review-comment") &&
+              isCitedContextRecord(record),
+          );
           return yield* api.rewind(args).pipe(
             Effect.match({
-              onSuccess: () => ThreadViewMessage.SucceededRewind({ text: restoredText, restore }),
+              onSuccess: () =>
+                ThreadViewMessage.SucceededRewind({ text: restoredText, restore, context }),
               onFailure: (error) =>
                 ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
             }),
@@ -2823,12 +2831,16 @@ const ThreadViewBase = Html.component({
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
       SelectedMinimapTurn: ($, { rowId }) =>
         $.evolve({ scrollRequest: ({ nonce }) => ({ rowId, nonce: nonce + 1 }) }),
-      SucceededRewind: ($, { text, restore }) =>
+      SucceededRewind: ($, { text, restore, context }) =>
         text.length === 0 && restore.length === 0
           ? $
           : askComposer(
               $,
-              ComposerAsk.Insert({ text, ...(restore.length > 0 ? { restore } : {}) }),
+              ComposerAsk.Insert({
+                text,
+                ...(restore.length > 0 ? { restore } : {}),
+                ...(context.length > 0 ? { context } : {}),
+              }),
             ),
       RequestedOpenFileInPanel: ($, { path, line, directory, lookup }) =>
         lookup !== undefined && $.props.cwd.length > 0
