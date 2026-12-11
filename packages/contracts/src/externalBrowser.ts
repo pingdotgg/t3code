@@ -119,6 +119,49 @@ export class ExternalBrowserHostNotConnectedError extends Schema.TaggedError<Ext
   }
 }
 
+/** The browser families the extension is built for. Brave, Edge and Arc are Chromium; Zen is Firefox. */
+export const ExternalBrowserTarget = Schema.Literals(["chromium", "firefox", "safari"]);
+export type ExternalBrowserTarget = typeof ExternalBrowserTarget.Type;
+
+const EXTERNAL_BROWSER_EXTENSION_ROUTE = "/api/preview/external/extension";
+
+/** Where an environment serves the extension as a zip. It is public: fetching it needs no session. */
+export const externalBrowserExtensionArchivePath = (target: ExternalBrowserTarget) =>
+  `${EXTERNAL_BROWSER_EXTENSION_ROUTE}/${target}.zip` as const;
+
+/**
+ * Where an environment serves a shell script that downloads and unpacks the extension on the
+ * machine that runs it: `curl -fsSL <origin><path> | sh`. For a browser on another machine.
+ */
+export const externalBrowserInstallScriptPath = (target: ExternalBrowserTarget) =>
+  `${EXTERNAL_BROWSER_EXTENSION_ROUTE}/install-${target}.sh` as const;
+
+export const ExternalBrowserInstallInput = Schema.Struct({ target: ExternalBrowserTarget });
+export type ExternalBrowserInstallInput = typeof ExternalBrowserInstallInput.Type;
+
+export const ExternalBrowserInstallResult = Schema.Struct({
+  target: ExternalBrowserTarget,
+  /** The unpacked extension on the environment's machine, for the browser to load. */
+  directory: TrimmedNonEmptyString,
+});
+export type ExternalBrowserInstallResult = typeof ExternalBrowserInstallResult.Type;
+
+export class ExternalBrowserInstallError extends Schema.TaggedError<ExternalBrowserInstallError>()(
+  "ExternalBrowserInstallError",
+  {
+    target: ExternalBrowserTarget,
+    /** `notBundled`: this build of the server was made without the extension. */
+    reason: Schema.Literals(["notBundled", "writeFailed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "notBundled"
+      ? `This build of T3 Code does not include the ${this.target} extension.`
+      : `The ${this.target} extension could not be written to disk.`;
+  }
+}
+
 export const ExternalBrowserWsHelloMessage = Schema.Struct({
   type: Schema.Literal("hello"),
   protocolVersion: Schema.Int,
