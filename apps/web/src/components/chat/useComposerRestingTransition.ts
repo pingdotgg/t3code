@@ -6,6 +6,15 @@ const COMPOSER_RESTING_TRANSITION_CLEANUP_BUFFER_MS = 50;
 const COMPOSER_RESTING_TRANSITION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX = 4;
 
+// The expanded row fills the tray, but its controls align to the end.
+function controlsAnchor(row: HTMLElement | null) {
+  return (
+    row?.querySelector<HTMLElement>(
+      "[data-chat-provider-model-picker], [data-chat-provider-unavailable]",
+    ) ?? row
+  );
+}
+
 export function useComposerRestingTransition(
   isCollapsed: boolean,
   restingControlsRef: React.RefObject<HTMLDivElement | null>,
@@ -85,9 +94,7 @@ export function useComposerRestingTransition(
       Array.from(element.querySelectorAll<HTMLElement>(selector)).find(
         (candidate) => candidate.getClientRects().length > 0,
       ) ?? null;
-    const prompt = visibleTransitionElement(
-      '[data-composer-prompt-surface="true"], [data-chat-composer-transition-prompt="true"]',
-    );
+    const prompt = visibleTransitionElement('[data-chat-composer-transition-prompt="true"]');
     const action = visibleTransitionElement('[data-chat-composer-transition-actions="true"]');
     const footer = element.querySelector<HTMLElement>('[data-chat-composer-footer="true"]');
     const continuousControls = element.dataset.inlineRestingControls === "true";
@@ -103,10 +110,10 @@ export function useComposerRestingTransition(
       ? (action?.getBoundingClientRect().top ?? null)
       : null;
     const interruptedControlsLeft = interruptedAnimation
-      ? (controls?.getBoundingClientRect().left ?? null)
+      ? (controlsAnchor(controls)?.getBoundingClientRect().left ?? null)
       : null;
     const interruptedControlsTop = interruptedAnimation
-      ? (controls?.getBoundingClientRect().top ?? null)
+      ? (controlsAnchor(controls)?.getBoundingClientRect().top ?? null)
       : null;
     const interruptedHeight = interruptedAnimation ? element.getBoundingClientRect().height : null;
     const interruptedTargetHeight = animationTargetHeightRef.current;
@@ -144,9 +151,12 @@ export function useComposerRestingTransition(
     const nextPromptRect = prompt?.getBoundingClientRect() ?? null;
     const nextPromptTop = nextPromptRect?.top ?? null;
     const nextActionTop = action?.getBoundingClientRect().top ?? null;
-    const nextControlsRect = controls?.getBoundingClientRect() ?? null;
+    const nextControlsRect = controlsAnchor(controls)?.getBoundingClientRect() ?? null;
     const nextControlsTop = nextControlsRect?.top ?? null;
-    const footerBottom = footer ? nextRect.bottom - footer.getBoundingClientRect().bottom : 1;
+    const footerBottom = footer
+      ? (surface.parentElement ?? surface).getBoundingClientRect().bottom -
+        footer.getBoundingClientRect().bottom
+      : 1;
     const previousHeight = interruptedHeight ?? previousHeightRef.current;
     const targetChanged =
       interruptedTargetHeight === null || Math.abs(interruptedTargetHeight - nextHeight) >= 0.5;
@@ -227,7 +237,9 @@ export function useComposerRestingTransition(
         previousLeft: number | null = null,
       ) => {
         if (!content || previousTop === null) return;
-        const rect = content.getBoundingClientRect();
+        const rect = (
+          content === controls ? (controlsAnchor(content) ?? content) : content
+        ).getBoundingClientRect();
         const offset = previousTop - rect.top;
         const offsetX = previousLeft === null ? 0 : previousLeft - rect.left;
         if (Math.abs(offset) < 0.5 && Math.abs(offsetX) < 0.5) return;
@@ -411,15 +423,15 @@ export function useComposerRestingTransition(
           (candidate) => candidate.getClientRects().length > 0,
         ) ?? null;
       const promptRect = visibleTransitionElement(
-        '[data-composer-prompt-surface="true"], [data-chat-composer-transition-prompt="true"]',
+        '[data-chat-composer-transition-prompt="true"]',
       )?.getBoundingClientRect();
       const actionTop = visibleTransitionElement(
         '[data-chat-composer-transition-actions="true"]',
       )?.getBoundingClientRect().top;
-      const controlsRect = (
+      const controlsRect = controlsAnchor(
         isCollapsedRef.current
           ? restingControlsRef.current
-          : visibleTransitionElement('[data-chat-composer-controls="footer"]')
+          : visibleTransitionElement('[data-chat-composer-controls="footer"]'),
       )?.getBoundingClientRect();
       previousHeightRef.current = elementRect.height;
       previousContentOffsetsRef.current = {
