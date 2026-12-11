@@ -125,6 +125,13 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const actionState = useAtomValue(
     vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd }),
   );
+  // Promotion binds the new worktree before its setup script ends; its action stays under the root.
+  const rootActionState = useAtomValue(
+    vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd: workspaceRoot }),
+  );
+  const promoting =
+    rootActionState.isRunning &&
+    rootActionState.actionId === promotionActionId(threadRef.threadId);
   const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
@@ -151,13 +158,17 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     status,
     statusError,
     refreshStatusQuery,
-    operationLabel: vcsActionLabelText(actionState, m),
+    operationLabel: vcsActionLabelText(promoting ? rootActionState : actionState, m),
     canWrite,
     canChangeBranch: canWrite && canOperate,
     supportsWorktreePromotion,
     canPromoteToWorktree,
     hasTrackedFolders: (project?.trackedFolders?.length ?? 0) > 0,
   };
+}
+
+function promotionActionId(threadId: string) {
+  return `promote-to-worktree:${threadId}`;
 }
 
 const RESULT_DISMISS_MS = 5_000;
@@ -227,6 +238,7 @@ async function mutate<T>(
     readonly managedExternally?: boolean;
     readonly changesThreadBranch?: boolean;
     readonly requiresSourceControlWrite?: boolean;
+    readonly actionId?: string;
   },
 ): Promise<T | null> {
   if (
@@ -243,7 +255,7 @@ async function mutate<T>(
       : await vcsActionManager.track(
           appAtomRegistry,
           { environmentId: target.environmentId, cwd: target.cwd },
-          { operation, label },
+          { operation, label, ...(options?.actionId ? { actionId: options.actionId } : {}) },
           execute,
         );
   if (AsyncResult.isFailure(result)) {
@@ -385,7 +397,11 @@ export function promoteThreadToWorktree(
         },
       });
     },
-    { changesThreadBranch: true, requiresSourceControlWrite: false },
+    {
+      changesThreadBranch: true,
+      requiresSourceControlWrite: false,
+      actionId: promotionActionId(target.threadId),
+    },
   );
 }
 
