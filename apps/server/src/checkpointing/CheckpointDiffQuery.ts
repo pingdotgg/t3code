@@ -33,12 +33,8 @@ import {
   type CheckpointServiceError,
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
-import {
-  collapseBinaryFormatPatches,
-  isGitImport,
-  parseTurnDiffFilesFromNumstat,
-  type TurnDiffFileSummary,
-} from "./Diffs.ts";
+import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
+import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
