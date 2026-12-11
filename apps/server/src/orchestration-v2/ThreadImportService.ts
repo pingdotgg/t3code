@@ -122,6 +122,7 @@ export type ThreadImportError =
 export interface ImportedWorkspace {
   readonly worktreePath: string;
   readonly branch: string | null;
+  readonly leftOut?: ReadonlyArray<string>;
   readonly undo: Effect.Effect<void>;
 }
 
@@ -657,6 +658,7 @@ const make = Effect.gen(function* () {
                       }),
                       Effect.mapError(refusedBeforeWrite),
                     );
+          const leftOut = workspace?.leftOut;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
@@ -676,6 +678,11 @@ const make = Effect.gen(function* () {
             activeProviderThreadId: null,
             historyOrigin: "v1_import",
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+            ...(leftOut === undefined || leftOut.length === 0
+              ? {}
+              : {
+                  handoffLeftOut: { paths: leftOut.toSorted().slice(0, 20), total: leftOut.length },
+                }),
             lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,
             createdAt: now,
