@@ -158,6 +158,16 @@ describe("KeybindingsSettings.logic", () => {
         expected: "mod+alt+e",
         defaultInput: "mod+alt+e",
       },
+      // With Cmd held, Safari reports the dead key's spacing accent instead of "Dead".
+      {
+        key: "´",
+        code: "KeyE",
+        metaKey: true,
+        altKey: true,
+        shiftKey: false,
+        expected: "mod+alt+e",
+        defaultInput: "mod+alt+e",
+      },
     ]) {
       const pressed = {
         key,
