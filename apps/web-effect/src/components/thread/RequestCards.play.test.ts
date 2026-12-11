@@ -24,6 +24,7 @@ const Hosted = Html.component({
       view: () =>
         FeedbackRequestCard(h, {
           props: {
+            _tag: "FeedbackRequest",
             id: TurnItemId.make("feedback-1"),
             threadId: ThreadId.make("thread-1"),
             fields: [{ label: "Subject", value: "Sample subject" }],

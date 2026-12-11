@@ -449,6 +449,7 @@ describe("ThreadView", () => {
 
       s.send(ThreadViewMessage.PickedCustomSnooze({ snoozedUntil: "2026-12-04T09:00:00.000Z" }))
         .expectExact(RunThreadMenuOp)
+        .emitted(ThreadViewEvents.SnoozedThread())
         .resolve(RunThreadMenuOp, Component.noop);
       assert.isFalse(s.model.customSnoozeOpen);
 
