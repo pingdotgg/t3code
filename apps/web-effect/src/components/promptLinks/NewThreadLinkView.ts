@@ -66,6 +66,8 @@ export const NewThreadLinkProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   threads: Schema.Array(ThreadItem),
   scratchEnvironmentId: Schema.NullOr(EnvironmentId),
+  /** The connected environments that can clone: each has a folder for new projects. */
+  cloneEnvironmentIds: Schema.Array(EnvironmentId),
   /** Each environment's first model, for a thread whose project names none, as App's checkout. */
   fallbackModels: Schema.Array(
     Schema.Struct({
@@ -333,7 +335,7 @@ class CheckOutLinkedPullRequest extends Command.Service<CheckOutLinkedPullReques
 }
 
 /** apps/web's link clone: the repository's URL, into the machine's clone layout. */
-class CloneLinkedRepository extends Command.Service<CloneLinkedRepository>()(
+export class CloneLinkedRepository extends Command.Service<CloneLinkedRepository>()(
   "t3/PromptLinkCloneRepository",
   {
     args: { environmentId: EnvironmentId, repository: Repository },
@@ -411,6 +413,17 @@ const lastActiveEnvironment = (props: NewThreadLinkProps): EnvironmentId | null 
     if (latest === undefined || thread.updatedAt > latest.updatedAt) latest = thread;
   }
   return latest?.environmentId ?? props.projects[0]?.environmentId ?? null;
+};
+
+/**
+ * apps/web's clone target: the last active machine when it can clone; without thread history or a
+ * local server, the only machine that can is the clear choice.
+ */
+const cloneEnvironment = (props: NewThreadLinkProps): EnvironmentId | null => {
+  const last = lastActiveEnvironment(props);
+  const able = props.cloneEnvironmentIds;
+  if (last !== null && able.includes(last)) return last;
+  return able.length === 1 ? (able[0] ?? null) : null;
 };
 
 const replaceRoute = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop);
@@ -599,7 +612,7 @@ const NewThreadLinkViewBase = Html.component({
       PressedUseWithoutProject: () => follow(scratchPlan($.props, link)),
       PressedClone: () => {
         const repository = $.model.repository;
-        const environmentId = lastActiveEnvironment($.props);
+        const environmentId = cloneEnvironment($.props);
         if (repository === null) return $.model;
         if (environmentId === null) return $.evolve({ stage: "no-clone" });
         return $.evolve({ stage: "opening" }).run(

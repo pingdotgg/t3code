@@ -1307,6 +1307,12 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           projects: model.projects,
           threads: model.threads,
           scratchEnvironmentId: model.scratchEnvironmentId,
+          cloneEnvironmentIds: model.environments.flatMap((entry) =>
+            (entry.connectionPhase ?? entry.phase) === "connected" &&
+            model.newProjectEnvironments.has(entry.environmentId)
+              ? [entry.environmentId]
+              : [],
+          ),
           fallbackModels: model.environments.flatMap(({ environmentId }) => {
             const first =
               environmentId === primaryId

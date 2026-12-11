@@ -106,6 +106,8 @@ export interface ServerConfigs {
   readonly scratchEnvironmentId: EnvironmentId | null;
   /** Each loaded environment's scratch folder, whose project reads as "No project". */
   readonly scratchRoots: ReadonlyMap<EnvironmentId, string>;
+  /** The loaded environments with a folder new projects (and clones) go in. */
+  readonly newProjectEnvironments: ReadonlySet<EnvironmentId>;
 }
 
 const projected = new WeakMap<
@@ -164,6 +166,13 @@ export function serverConfigsOf(
           AsyncResult.isSuccess(result) && result.value.scratchWorkspaceRoot != null
             ? [[result.value.environment.environmentId, result.value.scratchWorkspaceRoot]]
             : [],
+      ),
+    ),
+    newProjectEnvironments: new Set(
+      [primary, ...others.map((entry) => entry.result)].flatMap((result) =>
+        AsyncResult.isSuccess(result) && result.value.newProjectsRoot != null
+          ? [result.value.environment.environmentId]
+          : [],
       ),
     ),
     modelOptions: own?.models ?? NO_MODELS,
