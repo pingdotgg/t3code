@@ -481,6 +481,57 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("a dragged group heading moves its members together past the row it lands on, as apps/web (#51000)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const row = (id: string, key: string) => ({
+      ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
+      activeOrderKey: key,
+    });
+    const [lone, a, b] = [row("lone", "b0"), row("a", "c0"), row("b", "c1")];
+    const s = story({
+      ...props,
+      threads: [lone!, { ...a!, group }, { ...b!, group }],
+    }).send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: lone!.ref }));
+    s.expectExact(RunSidebarOperations);
+    const args = s.current.pending[0]?.command.args;
+    const ops = isOperations(args) ? args.operations : [];
+    assert.deepStrictEqual(
+      ops.map((op) => (op._tag === "ReorderActive" ? op.thread.threadId : op._tag)),
+      ["a", "b"],
+    );
+    const keys = ops.flatMap((op) => (op._tag === "ReorderActive" ? [op.orderKey] : []));
+    // In order, above the row it was dropped on.
+    assert.isTrue(keys[0]! < keys[1]! && keys[1]! < "b0");
+    s.resolve(RunSidebarOperations, Component.noop);
+    // Its own members are no target.
+    s.send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: b!.ref }));
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("an unpinned member dragged inside a pinned group is pinned where it lands, as apps/web (#51687)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const keyed = { ...first!, group, pinned: true, pinOrderKey: "m" };
+    const loose = { ...second!, group };
+    const s = story({ ...props, threads: [keyed, loose] });
+    const drop = (y: number) =>
+      SidebarMessage.DroppedOnThread({ thread: keyed.ref, dragged: loose.ref, y, height: 40 });
+    // Back on its own place: nothing changes, so nothing pins it.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: loose.ref, section: "pinned" })).send(
+      drop(30),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+    s.send(SidebarMessage.StartedThreadDrag({ thread: loose.ref, section: "pinned" }))
+      .send(drop(5))
+      .expectExact(RunSidebarOperations);
+    const args = s.current.pending[0]?.command.args;
+    const ops = isOperations(args) ? args.operations : [];
+    assert.deepStrictEqual(
+      ops.map((op) => `${op._tag}:${"thread" in op ? op.thread.threadId : ""}`),
+      ["PinAt:thread-2"],
+    );
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
   it("settles a row dropped among the settled ones, as apps/web", () => {
     const s = story()
       .props((current) => ({ ...current, threads: settled(current.threads, [first!]) }))

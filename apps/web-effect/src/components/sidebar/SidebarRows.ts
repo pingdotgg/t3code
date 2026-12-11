@@ -254,6 +254,13 @@ type H = Html.H<SidebarMessage>;
 
 /** Drag data carries the row's `threadKey`. */
 export const THREAD_DRAG_TYPE = "application/x-t3-thread";
+/** Drag data carries the heading's id, `group:<section>:<group id>`; it moves within its section. */
+const GROUP_DRAG_TYPE = "application/x-t3-thread-group";
+const draggedGroupIn = (section: SidebarSection, data: Readonly<Record<string, string>>) => {
+  const prefix = `group:${section}:`;
+  const id = data[GROUP_DRAG_TYPE];
+  return id?.startsWith(prefix) ? id.slice(prefix.length) : undefined;
+};
 /** The one hover card the sidebar draws; every row's title link points at it. */
 export const THREAD_PREVIEW_ID = "sidebar-thread-preview";
 const PREVIEW_TRIGGER_PREFIX = "sidebar-thread-link-";
@@ -624,7 +631,10 @@ function rowSurface(
   const sortable = section === "pinned" || section === "active";
   // The open thread's composer takes its own drops; other rows add files to their draft.
   const acceptsFiles = !view.isActive;
-  const accepts = [...(sortable ? [THREAD_DRAG_TYPE] : []), ...(acceptsFiles ? ["Files"] : [])];
+  const accepts = [
+    ...(sortable ? [THREAD_DRAG_TYPE, GROUP_DRAG_TYPE] : []),
+    ...(acceptsFiles ? ["Files"] : []),
+  ];
   const withDrag =
     view.renameTitle !== null || !view.draggable
       ? base
@@ -641,6 +651,10 @@ function rowSurface(
             return acceptsFiles
               ? SidebarMessage.DroppedFilesOnThread({ thread: thread.ref, files: [...files] })
               : undefined;
+          }
+          const group = sortable ? draggedGroupIn(section, data) : undefined;
+          if (group !== undefined) {
+            return SidebarMessage.DroppedGroup({ groupId: group, section, onThread: thread.ref });
           }
           const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
           return dragged && sortable
@@ -1552,12 +1566,28 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
     ctx.model.menu?.target === "group" &&
     ctx.model.menu.groupId === group.id &&
     ctx.model.menu.section === section;
+  // apps/web: a heading drags its members with it, within Pinned or Active.
+  const sortable = section === "pinned" || section === "active";
+  const li = h.li
+    .key(`heading:${heading.id}`)
+    .class("group/heading flex h-9 shrink-0 list-none items-center gap-1 pt-1");
   return (
-    h.li
-      .key(`heading:${heading.id}`)
-      .class("group/heading flex h-9 shrink-0 list-none items-center gap-1 pt-1")
-      .dropTarget({ accepts: [THREAD_DRAG_TYPE], dropEffect: "move" })
+    (
+      sortable && ctx.props.shortcutsDisabled !== true
+        ? li.draggable({ [GROUP_DRAG_TYPE]: heading.id }, { effectAllowed: "move" })
+        : li
+    )
+      .dropTarget({
+        accepts: sortable ? [THREAD_DRAG_TYPE, GROUP_DRAG_TYPE] : [THREAD_DRAG_TYPE],
+        dropEffect: "move",
+      })
       .on("drop", ({ data }) => {
+        const moved = sortable ? draggedGroupIn(section, data) : undefined;
+        if (moved !== undefined) {
+          return moved === group.id
+            ? undefined
+            : SidebarMessage.DroppedGroup({ groupId: moved, section, onGroup: group.id });
+        }
         const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
         return dragged
           ? SidebarMessage.DroppedOnGroupHeading({ groupId: group.id, section, dragged })

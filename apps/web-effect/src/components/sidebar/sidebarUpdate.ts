@@ -8,7 +8,11 @@ import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { activeOrderKeyAt, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeOrderKeyAt,
+  pinOrderKeyBetween,
+  planPinnedReorder,
+} from "@t3tools/client-runtime/state/thread-sort";
 import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-history";
@@ -1877,6 +1881,89 @@ export const droppedOnGroupHeading = (
     );
   });
 
+/** A section's rows as units that move whole: an ungrouped thread, or a group with its members. */
+interface SectionUnit {
+  readonly group: string | null;
+  readonly threads: ReadonlyArray<SidebarThread>;
+}
+
+const sectionUnits = (entries: ReadonlyArray<SectionEntry>) =>
+  entries.flatMap((entry): ReadonlyArray<SectionUnit> =>
+    entry._tag === "heading"
+      ? [{ group: entry.group.id, threads: entry.members }]
+      : entry.outline === null
+        ? [{ group: null, threads: [entry.thread] }]
+        : [],
+  );
+
+/**
+ * apps/web's planSidebarGroupMove: a dragged heading carries its members past the unit it is
+ * dropped on, within its section, and never into another group. The members take new keys in a
+ * row, so the group stays one block. In Pinned, unpinned members follow the pinned ones.
+ */
+export const droppedGroup = (input: {
+  readonly groupId: string;
+  readonly section: SidebarSection;
+  readonly onThread?: ScopedThreadRef | undefined;
+  readonly onGroup?: string | undefined;
+}) =>
+  SidebarDef.update(($) => {
+    const { section } = input;
+    if (section !== "pinned" && section !== "active") return $.model;
+    const ctx = ctxFor($);
+    const units = sectionUnits(ctx.derived.entries[section]);
+    const from = units.findIndex((unit) => unit.group === input.groupId);
+    const onThread = input.onThread;
+    const to = units.findIndex((unit) =>
+      input.onGroup !== undefined
+        ? unit.group === input.onGroup
+        : onThread !== undefined &&
+          unit.threads.some((thread) => sameThreadRef(thread.ref, onThread)),
+    );
+    const moving = units[from];
+    if (moving === undefined || to === -1 || to === from) return $.model;
+    // Up, the group lands above the unit it was dropped on; down, below it.
+    const rest = units.filter((unit) => unit !== moving);
+    const pinned = section === "pinned";
+    const workingShelf = ctx.props.workingShelf === true;
+    const keyOf = (thread: SidebarThread) =>
+      pinned
+        ? thread.pinned === true
+          ? (thread.pinOrderKey ?? null)
+          : null
+        : activeSortKeyOf(thread, workingShelf);
+    // A unit sits at its first member's key; a neighbour with no key leaves no room to write.
+    const lead = (unit: SectionUnit | undefined) => {
+      const first = unit?.threads[0];
+      return unit === undefined
+        ? null
+        : first === undefined
+          ? undefined
+          : (keyOf(first) ?? undefined);
+    };
+    const before = lead(rest[to - 1]);
+    const after = lead(rest[to]);
+    const members = moving.threads.filter((thread) => !pinned || thread.pinned === true);
+    if (before === undefined || after === undefined || members.length === 0) return $.model;
+    const taken = new Set(units.flatMap((unit) => unit.threads.map(keyOf)));
+    const topKey = pinned ? null : activeOrderKeyAt(Date.parse(ctx.derived.now));
+    let lower =
+      before === null && topKey !== null && (after === null || topKey < after) ? topKey : before;
+    const writes: Array<SidebarOperation> = [];
+    for (const thread of members) {
+      let key = pinOrderKeyBetween(lower, after);
+      while (key !== null && taken.has(key)) key = pinOrderKeyBetween(key, after);
+      if (key === null) return $.model;
+      writes.push(
+        pinned
+          ? SidebarOperation.ReorderPinned({ thread: thread.ref, orderKey: key })
+          : SidebarOperation.ReorderActive({ thread: thread.ref, orderKey: key }),
+      );
+      lower = key;
+    }
+    return $.evolve({ dragging: null }).run(...operationsRun(writes));
+  });
+
 export const droppedOnThread = (input: {
   readonly thread: ScopedThreadRef;
   readonly dragged: ScopedThreadRef;
@@ -1901,6 +1988,16 @@ export const droppedOnThread = (input: {
         : $.combine(settleThreads([dragged.ref]), endDrag);
     }
     if (targetSection === "pinned") {
+      const grouping = groupDropOperations(ctx, "pinned", dragged, target, position);
+      const listed = ctx.derived.partition.pinned.map((thread) => threadKey(thread.ref));
+      const stays =
+        fromSection === "pinned" &&
+        grouping.length === 0 &&
+        moveId(listed, threadKey(dragged.ref), threadKey(target.ref), position).every(
+          (key, index) => key === listed[index],
+        );
+      // apps/web: a row dropped back on its own place changes nothing, so it is not pinned.
+      if (stays) return $.combine(endDrag);
       const writes = planReorder(
         ctx.derived.partition.pinned,
         dragged,
@@ -1908,13 +2005,15 @@ export const droppedOnThread = (input: {
         position,
         (thread) => thread.pinOrderKey ?? null,
       );
+      // apps/web: an unpinned member of a pinned group has no key to reorder. The key pins it.
       const reorders = writes
         .filter((write) => fromSection === "pinned" || !write.dragged)
         .map((write) =>
-          SidebarOperation.ReorderPinned({ thread: write.thread, orderKey: write.orderKey }),
+          threadOf(ctx.derived, write.thread)?.pinned === true
+            ? SidebarOperation.ReorderPinned({ thread: write.thread, orderKey: write.orderKey })
+            : SidebarOperation.PinAt({ thread: write.thread, orderKey: write.orderKey }),
         );
       const own = writes.find((write) => write.dragged);
-      const grouping = groupDropOperations(ctx, "pinned", dragged, target, position);
       return $.evolve({ dragging: null }).run(
         ...operationsRun(
           fromSection === "pinned"
