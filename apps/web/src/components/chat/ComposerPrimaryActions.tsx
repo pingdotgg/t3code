@@ -26,6 +26,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ComposerFilledPillContext } from "./ComposerSpeechButton";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
@@ -118,19 +119,43 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 function ComposerJoinedActions(props: {
   speechAction: ReactNode;
   expanded: boolean;
+  /** Send's own fill, spread behind the mic too. Absent for Stop, which stays a separate button. */
+  fill?: { readonly art: ReactNode } | undefined;
   children: ReactNode;
 }) {
   if (!props.speechAction) return props.children;
+  // A model download reports in a wide neutral capsule; a filled one that long would shout.
+  if (props.expanded) {
+    return (
+      <span
+        data-composer-joined-actions="true"
+        className="flex max-w-fit min-w-0 grow-[1.5] basis-0 items-center gap-0.5 rounded-full bg-muted/48 ps-0.5 ring-1 ring-border ring-inset"
+      >
+        {props.speechAction}
+        {props.children}
+      </span>
+    );
+  }
+  if (!props.fill) {
+    return (
+      <span data-composer-joined-actions="true" className="flex shrink-0 items-center gap-2">
+        {props.speechAction}
+        {props.children}
+      </span>
+    );
+  }
   return (
     <span
       data-composer-joined-actions="true"
       className={cn(
-        // No fixed height: the capsule hugs whichever primary button it holds (Send is taller than Stop on phones).
-        "flex min-w-0 items-center gap-0.5 rounded-full bg-muted/48 ps-0.5 ring-1 ring-inset ring-border",
-        props.expanded ? "max-w-fit grow-[1.5] basis-0" : "shrink-0",
+        "relative isolate flex shrink-0 items-center overflow-hidden rounded-full shadow-xs",
+        props.fill.art
+          ? "text-white shadow-black/24"
+          : "bg-message-action text-message-action-foreground shadow-message-action/24",
       )}
     >
-      {props.speechAction}
+      {props.fill.art}
+      <ComposerFilledPillContext value={true}>{props.speechAction}</ComposerFilledPillContext>
       {props.children}
     </span>
   );
@@ -474,15 +499,26 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+  const sendButtonArt = stageBackdropVariant ? (
+    <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
+      <StageBackdropButtonArt variant={stageBackdropVariant} />
+    </span>
+  ) : null;
+  // Inside the filled pill the pill carries the fill, so Send is only its glyph and hover.
+  const sendSharesPill = Boolean(speechAction) && !speechActionExpanded;
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
-      className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-      )}
+      className={
+        sendSharesPill
+          ? "relative flex h-9 w-9 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
+          : cn(
+              "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+              stageBackdropVariant
+                ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+            )
+      }
       {...pointerFocusProps}
       onClick={(event) => {
         if (stopPhase === "landed") {
@@ -501,11 +537,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       aria-label={submitStatus ?? submitLabel}
       aria-busy={isBusyOrHeld || undefined}
     >
-      {stageBackdropVariant ? (
-        <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-          <StageBackdropButtonArt variant={stageBackdropVariant} />
-        </span>
-      ) : null}
+      {sendSharesPill ? null : sendButtonArt}
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
@@ -531,7 +563,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   const submit = (
-    <ComposerJoinedActions key="submit" speechAction={speechAction} expanded={speechActionExpanded}>
+    <ComposerJoinedActions
+      key="submit"
+      speechAction={speechAction}
+      expanded={speechActionExpanded}
+      fill={{ art: sendButtonArt }}
+    >
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
         <TooltipPopup>{submitTooltip}</TooltipPopup>
