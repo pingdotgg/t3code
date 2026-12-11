@@ -714,6 +714,9 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* git(own, ["commit", "--quiet", "-m", "Add LFS asset"]);
       yield* git(own, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
       yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# first bad commit\n");
+      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
+        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
+      )).subagents;
       yield* a.orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("command:delegate:laptop-login:checkout"),
@@ -721,9 +724,6 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         branch: "sub/bisect",
         worktreePath: own,
       });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
-        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
-      )).subagents;
       // Nothing here delivers the stop note to the thread, which is what clears the task.
       yield* a.orchestrator.dispatch({
         type: "delegated_task.completion-delivery.dispose",

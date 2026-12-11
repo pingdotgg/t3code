@@ -1,6 +1,10 @@
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  resolveT3McpToolDefinition,
+  type T3McpToolSummaryAction,
+} from "@t3tools/shared/t3McpToolPresentation";
+import { t3ToolSentence } from "./work-log/t3ToolSentences.ts";
 
 export interface T3ToolSummaryCall {
   readonly input: unknown;
@@ -234,26 +238,57 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "task-cancel": {
-      const count = countEntities(entityIds("taskId"));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Requested cancellation of ${{ count }} task`,
-                other: part`Requested cancellation of ${{ count }} tasks`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to cancel ${{ count }} task`,
-                other: part`Tried to cancel ${{ count }} tasks`,
-              },
-            )}`,
-          );
+      let refused = 0;
+      let bulk = 0;
+      let unknownCount = false;
+      const ids: Array<string | undefined> = [];
+      for (const { input, output } of selected) {
+        const failed = Array.isArray(output?.failed) ? output.failed.length : 0;
+        refused += failed;
+        if (typeof output?.cancelRequested === "number") {
+          bulk +=
+            output.cancelRequested + (typeof output.cancelled === "number" ? output.cancelled : 0);
+        } else if (typeof output?.matched === "number") {
+          const finished = typeof output.alreadyFinished === "number" ? output.alreadyFinished : 0;
+          bulk += Math.max(0, output.matched - failed - finished);
+        } else if (input?.all === true || Array.isArray(input?.taskIds)) {
+          // Compact history drops the result counts. Selected ids include finished and refused tasks.
+          unknownCount = true;
+        } else {
+          ids.push(id(output?.taskId) ?? id(input?.taskId));
+        }
+      }
+      failedCount += refused;
+      if (unknownCount) {
+        const definition = resolveT3McpToolDefinition("task_cancel", { all: true })!;
+        label = resolve(
+          t3ToolSentence(definition.labels)!.detail({ status: done ? "completed" : "failed" }),
+        );
+        break;
+      }
+      const stopped = bulk + countEntities(ids);
+      const allRefused = stopped === 0 && refused > 0;
+      const count = allRefused ? refused : stopped;
+      label =
+        done && !allRefused
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Requested cancellation of ${{ count }} task`,
+                  other: part`Requested cancellation of ${{ count }} tasks`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to cancel ${{ count }} task`,
+                  other: part`Tried to cancel ${{ count }} tasks`,
+                },
+              )}`,
+            );
       break;
     }
     case "schedule-create": {
@@ -1183,6 +1218,13 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "task-status": {
+      if (selected.length === 1 && selected[0]?.input?.list === true) {
+        const definition = resolveT3McpToolDefinition("task_cancel", selected[0].input)!;
+        label = resolve(
+          t3ToolSentence(definition.labels)!.detail({ status: done ? "completed" : "failed" }),
+        );
+        break;
+      }
       const count = selected.length;
       label = done
         ? resolve(
