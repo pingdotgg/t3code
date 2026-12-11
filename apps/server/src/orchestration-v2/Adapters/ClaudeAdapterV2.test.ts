@@ -44,6 +44,7 @@ import {
   OrchestrationV2ProviderThread,
   ProjectId,
   ProviderInstanceId,
+  ProviderMcpSignInError,
   type ResolvedProviderInstanceEnvironment,
   ProviderDriverKind,
   ProviderSessionId,
@@ -3472,7 +3473,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
     > &
-      Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
+      Partial<
+        Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules" | "mcpAuthenticate">
+      >;
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
     readonly subagentLaunchToolUseId?: string;
@@ -3658,7 +3661,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   (() => Effect.die("unexpected MCP resource read")),
                 callMcpTool:
                   options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+                mcpAuthenticate:
+                  options?.mcp?.mcpAuthenticate ?? (() => Effect.die("unexpected MCP sign-in")),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
@@ -6148,6 +6152,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect("asks to sign in to a configured MCP server, but not to a claude.ai connector", () =>
     Effect.gen(function* () {
+      const authorizationUrl = "https://linear.example/authorize";
+      const authenticated: Array<string> = [];
       const harness = yield* makeWakeHarnessWithOptions({
         mcp: {
           mcpServerStatus: Effect.succeed([
@@ -6157,6 +6163,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ]),
           readMcpResource: () => Effect.die("unexpected MCP resource read"),
           callMcpTool: () => Effect.die("unexpected MCP tool call"),
+          mcpAuthenticate: (server) =>
+            Effect.sync(() => {
+              authenticated.push(server);
+              return authorizationUrl;
+            }),
         },
       });
       yield* harness.runtime.startTurn(
@@ -6196,6 +6207,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : [],
       );
       assert.deepEqual(signIns, ["linear"]);
+      const mcpSignIn = harness.runtime.mcpSignIn;
+      assert.isDefined(mcpSignIn);
+      const providerThread = harness.providerThread;
+      // A server saved after the process started; Claude would answer "Server not found".
+      const unloaded = yield* Effect.flip(mcpSignIn.start({ providerThread, server: "marked" }));
+      assert.deepEqual(
+        unloaded,
+        new ProviderMcpSignInError({
+          server: "marked",
+          detail:
+            "Claude hasn't loaded marked in this thread. Start a new thread to sign in to it.",
+        }),
+      );
+      assert.deepEqual(yield* mcpSignIn.start({ providerThread, server: "linear" }), {
+        authorizationUrl,
+      });
+      assert.deepEqual(authenticated, ["linear"]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

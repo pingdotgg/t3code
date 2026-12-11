@@ -16785,16 +16785,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               providerThread,
               server,
             }) {
+              const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
+              const couldNotStart = () => fail(`Claude couldn't start the sign-in to ${server}.`);
               const liveQuery = yield* liveQueryForThread(providerThread);
-              const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
-                Effect.mapError(
-                  () =>
-                    new ProviderMcpSignInError({
-                      server,
-                      detail: `Claude couldn't start the sign-in to ${server}.`,
-                    }),
-                ),
+              // Claude answers "Server not found" for a server saved after this session opened.
+              // An attached thread keeps its MCP snapshot across turns; only a new session reads it.
+              const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+                Effect.mapError(couldNotStart),
               );
+              if (!statuses.some((status) => status.name === server)) {
+                return yield* fail(
+                  `Claude hasn't loaded ${server} in this thread. Start a new thread to sign in to it.`,
+                );
+              }
+              const authorizationUrl = yield* liveQuery.query
+                .mcpAuthenticate(server)
+                .pipe(Effect.mapError(couldNotStart));
               return { authorizationUrl };
             }),
             reconnect: Effect.fn("ClaudeAdapterV2.mcpSignIn.reconnect")(function* ({
