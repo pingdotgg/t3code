@@ -202,10 +202,10 @@ function WindowBar({
     >
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}
       <div className="absolute inset-0" style={paceMark?.gap}>
-        <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
+        <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted forced-colors:border" />
         {displayed > 0 ? (
           <div
-            className="absolute inset-y-1.5 left-0 rounded-full"
+            className="absolute inset-y-1.5 left-0 rounded-full forced-colors:bg-[Highlight]!"
             style={{ width: `${displayed}%`, backgroundColor: color }}
           />
         ) : null}
