@@ -612,20 +612,27 @@ export const layer: Layer.Layer<
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them.
       const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
-      if (staleScopeCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Edit from here kept stale checkpoint refs", {
-              threadId: input.threadId,
-              cause,
-            }),
-          ),
-        );
+      const rolledBackOrdinals = runsToRollback.map((run) => run.ordinal);
+      if (staleScopeCheckpoints.length > 0 || rolledBackOrdinals.length > 0) {
+        yield* checkpoints
+          .deleteStaleRefs({
+            scope,
+            checkpoints: staleScopeCheckpoints,
+            staleOrdinals: rolledBackOrdinals,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
       }
       yield* checkpoints.discardRepositorySnapshots({
         rootScope: scope,
         thread: context.thread,
-        ordinals: runsToRollback.map((run) => run.ordinal),
+        ordinals: rolledBackOrdinals,
       });
     }, Effect.scoped);
 

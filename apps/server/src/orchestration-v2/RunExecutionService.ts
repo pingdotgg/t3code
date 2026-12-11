@@ -1117,6 +1117,7 @@ export const layer: Layer.Layer<
         .captureBaseline({
           scope: input.checkpointScope,
           ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
+          startOrdinalWithinScope: input.run.ordinal,
           sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
           thread: input.appThread,
         })

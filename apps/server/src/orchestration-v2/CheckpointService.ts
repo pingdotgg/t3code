@@ -197,6 +197,11 @@ export interface CheckpointServiceV2Shape {
   readonly captureBaseline: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly ordinalWithinScope: number;
+    /**
+     * Captures a fresh turn-start snapshot for this run ordinal, separate from the previous turn's
+     * completion checkpoint so changes made between turns are not attributed to this turn.
+     */
+    readonly startOrdinalWithinScope?: number | undefined;
     /** An earlier checkpoint that still holds this baseline: no run since it has run. */
     readonly sourceOrdinalWithinScope?: number | undefined;
     /**
@@ -267,6 +272,8 @@ export interface CheckpointServiceV2Shape {
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
+    /** Rolled-back run ordinals whose turn-start snapshots should be pruned even without a checkpoint record. */
+    readonly staleOrdinals?: ReadonlyArray<number>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**
    * Drops the snapshots the thread's tracked repositories took at these run ordinals. A rollback
@@ -297,6 +304,11 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
 export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
+);
+
+export const checkpointStartRefForScopeOrdinal = Effect.fn("checkpointStartRefForScopeOrdinal")(
+  (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
+    scopeRef(input.scopeId, `ordinal/start-${input.ordinalWithinScope}`),
 );
 
 function checkpointIdForScopeOrdinal(
@@ -388,6 +400,10 @@ export const layer: Layer.Layer<
     const crypto = yield* Digest.Digest;
     const checkpointRefFor = (input: Parameters<typeof checkpointRefForScopeOrdinal>[0]) =>
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
+    const checkpointStartRefFor = (
+      input: Parameters<typeof checkpointStartRefForScopeOrdinal>[0],
+    ) =>
+      checkpointStartRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -463,6 +479,7 @@ export const layer: Layer.Layer<
     const repositoryStates = new Map<
       CheckpointScopeId,
       {
+        readonly cwd: string;
         readonly ordinal: number;
         readonly cleanHead: string | null;
         /** Epoch seconds. */
@@ -470,12 +487,20 @@ export const layer: Layer.Layer<
       }
     >();
     const noteRepositoryState = Effect.fnUntraced(function* (
-      scopeId: CheckpointScopeId,
+      scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">,
       state: { readonly ordinal: number; readonly cleanHead: string | null },
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-      repositoryStates.set(scopeId, { ...state, seenAt });
+      repositoryStates.set(scope.id, { cwd: path.resolve(scope.cwd), ...state, seenAt });
     });
+    const invalidateRepositoryStatesForCwd = (cwd: string, exceptScopeId?: CheckpointScopeId) => {
+      const resolvedCwd = path.resolve(cwd);
+      for (const [scopeId, state] of repositoryStates) {
+        if (state.cwd === resolvedCwd && scopeId !== exceptScopeId) {
+          repositoryStates.delete(scopeId);
+        }
+      }
+    };
 
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
@@ -493,6 +518,7 @@ export const layer: Layer.Layer<
     const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
+      readonly startOrdinalWithinScope?: number | undefined;
       readonly sourceOrdinalWithinScope?: number | undefined;
       readonly excludePaths: ReadonlyArray<string> | undefined;
     }) =>
@@ -511,32 +537,100 @@ export const layer: Layer.Layer<
             cwd: input.scope.cwd,
             checkpointRef,
           });
-          if (exists) {
+          let capturedBaselineNow = false;
+          let baselineReady = exists;
+          if (!exists) {
+            const copied =
+              input.sourceOrdinalWithinScope !== undefined &&
+              (yield* checkpointStore
+                .copyCheckpointRef({
+                  cwd: input.scope.cwd,
+                  fromCheckpointRef: yield* checkpointRefFor({
+                    scopeId: input.scope.id,
+                    ordinalWithinScope: input.sourceOrdinalWithinScope,
+                  }),
+                  toCheckpointRef: checkpointRef,
+                })
+                .pipe(
+                  Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                  Effect.orElseSucceed(() => false),
+                ));
+            if (copied) {
+              baselineReady = true;
+            } else {
+              if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
+
+              const captured = yield* captureWorkspaceCheckpoint(
+                {
+                  cwd: input.scope.cwd,
+                  checkpointRef,
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                },
+                true,
+              ).pipe(
+                Effect.as(true),
+                Effect.catchTags({
+                  VcsUnsupportedOperationError: () => Effect.succeed(false),
+                }),
+              );
+              if (!captured) return;
+              capturedBaselineNow = true;
+              baselineReady = true;
+            }
+          }
+
+          if (input.startOrdinalWithinScope === undefined) {
             return;
           }
-          const copied =
-            input.sourceOrdinalWithinScope !== undefined &&
-            (yield* checkpointStore
+
+          const startRef = yield* checkpointStartRefFor({
+            scopeId: input.scope.id,
+            ordinalWithinScope: input.startOrdinalWithinScope,
+          });
+          if (
+            yield* checkpointStore.hasCheckpointRef({
+              cwd: input.scope.cwd,
+              checkpointRef: startRef,
+            })
+          ) {
+            return;
+          }
+
+          if (capturedBaselineNow) {
+            yield* checkpointStore
               .copyCheckpointRef({
                 cwd: input.scope.cwd,
-                fromCheckpointRef: yield* checkpointRefFor({
-                  scopeId: input.scope.id,
-                  ordinalWithinScope: input.sourceOrdinalWithinScope,
-                }),
-                toCheckpointRef: checkpointRef,
+                fromCheckpointRef: checkpointRef,
+                toCheckpointRef: startRef,
               })
               .pipe(
                 Effect.timeout(BASELINE_CAPTURE_BUDGET),
                 Effect.orElseSucceed(() => false),
-              ));
-          if (copied) return;
+              );
+            return;
+          }
+
+          if (baselineReady) {
+            const copied = yield* checkpointStore
+              .copyCheckpointRefIfUnchanged({
+                cwd: input.scope.cwd,
+                fromCheckpointRef: checkpointRef,
+                toCheckpointRef: startRef,
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              })
+              .pipe(
+                Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                Effect.orElseSucceed(() => false),
+              );
+            if (copied) return;
+          }
 
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
           yield* captureWorkspaceCheckpoint(
             {
               cwd: input.scope.cwd,
-              checkpointRef,
+              checkpointRef: startRef,
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             },
             true,
@@ -576,29 +670,75 @@ export const layer: Layer.Layer<
     const noteRepositoryBaseline = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
+      readonly startOrdinalWithinScope?: number | undefined;
       readonly excludePaths: ReadonlyArray<string> | undefined;
     }) =>
       withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
           const { cwd, id } = input.scope;
-          // Usually the state its last run ended with, so most turns start without asking Git.
-          if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
+          // The state the last run ended with says nothing of edits made since, so a turn start
+          // always asks Git.
+          if (
+            input.startOrdinalWithinScope === undefined &&
+            repositoryStates.get(id)?.ordinal === input.ordinalWithinScope
+          ) {
+            return;
+          }
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
           if (cleanHead === null) {
             const checkpointRef = yield* checkpointRefFor({
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
-            if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
+            const baselineExists = yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef });
+            if (!baselineExists) {
               yield* checkpointStore.captureCheckpoint({
                 cwd,
                 checkpointRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               });
             }
+            if (input.startOrdinalWithinScope !== undefined) {
+              const startRef = yield* checkpointStartRefFor({
+                scopeId: id,
+                ordinalWithinScope: input.startOrdinalWithinScope,
+              });
+              if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: startRef }))) {
+                const copied = !baselineExists
+                  ? yield* checkpointStore
+                      .copyCheckpointRef({
+                        cwd,
+                        fromCheckpointRef: checkpointRef,
+                        toCheckpointRef: startRef,
+                      })
+                      .pipe(Effect.orElseSucceed(() => false))
+                  : yield* checkpointStore
+                      .copyCheckpointRefIfUnchanged({
+                        cwd,
+                        fromCheckpointRef: checkpointRef,
+                        toCheckpointRef: startRef,
+                        ...(input.excludePaths === undefined
+                          ? {}
+                          : { excludePaths: input.excludePaths }),
+                      })
+                      .pipe(Effect.orElseSucceed(() => false));
+                if (!copied && baselineExists) {
+                  yield* checkpointStore.captureCheckpoint({
+                    cwd,
+                    checkpointRef: startRef,
+                    ...(input.excludePaths === undefined
+                      ? {}
+                      : { excludePaths: input.excludePaths }),
+                  });
+                }
+              }
+            }
           }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          yield* noteRepositoryState(input.scope, {
+            ordinal: input.ordinalWithinScope,
+            cleanHead,
+          });
         }),
       );
 
@@ -663,6 +803,8 @@ export const layer: Layer.Layer<
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
         readonly cleanHead?: string;
+        /** Explicit diff base when the caller already resolved the turn's start ref. */
+        readonly fromCheckpointRef?: CheckpointRef;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -686,6 +828,13 @@ export const layer: Layer.Layer<
             scopeId: input.scope.id,
             ordinalWithinScope: Math.max(0, input.ordinalWithinScope - 1),
           });
+          const startCheckpointRef =
+            input.ordinalWithinScope > 0
+              ? yield* checkpointStartRefFor({
+                  scopeId: input.scope.id,
+                  ordinalWithinScope: input.ordinalWithinScope,
+                })
+              : undefined;
 
           const repository =
             input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
@@ -726,7 +875,14 @@ export const layer: Layer.Layer<
               ? captureWorkspaceCheckpoint({
                   cwd: input.scope.cwd,
                   checkpointRef,
-                  ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(input.fromCheckpointRef !== undefined
+                    ? { previousCheckpointRef: input.fromCheckpointRef }
+                    : startCheckpointRef !== undefined
+                      ? {
+                          previousCheckpointRef: startCheckpointRef,
+                          fallbackPreviousCheckpointRef: previousCheckpointRef,
+                        }
+                      : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -775,26 +931,43 @@ export const layer: Layer.Layer<
           }
 
           const { range } = captured;
+          if (range?.unchanged !== true) {
+            invalidateRepositoryStatesForCwd(input.scope.cwd, input.scope.id);
+          }
+          const checkedStartRef =
+            input.fromCheckpointRef === undefined &&
+            range === undefined &&
+            startCheckpointRef !== undefined &&
+            (yield* checkpointStore
+              .hasCheckpointRef({
+                cwd: input.scope.cwd,
+                checkpointRef: startCheckpointRef,
+              })
+              .pipe(Effect.orElseSucceed(() => false)));
+          const resolvedFromRef =
+            input.fromCheckpointRef ??
+            (checkedStartRef ? startCheckpointRef : previousCheckpointRef);
           const previousExists =
             range !== undefined
               ? range !== null
-              : yield* checkpointStore
+              : checkedStartRef ||
+                (yield* checkpointStore
                   .hasCheckpointRef({
                     cwd: input.scope.cwd,
-                    checkpointRef: previousCheckpointRef,
+                    checkpointRef: resolvedFromRef,
                   })
                   .pipe(
                     Effect.catch((cause) =>
                       Effect.logWarning("orchestration V2 previous checkpoint ref lookup failed", {
                         scopeId: input.scope.id,
-                        checkpointRef: previousCheckpointRef,
+                        checkpointRef: resolvedFromRef,
                         cause: String(cause),
                       }).pipe(Effect.as(false)),
                     ),
-                  );
+                  ));
           const refs = {
             cwd: input.scope.cwd,
-            fromCheckpointRef: previousCheckpointRef,
+            fromCheckpointRef: resolvedFromRef,
             toCheckpointRef: checkpointRef,
             ...(range === undefined || range === null ? {} : { range }),
           };
@@ -934,7 +1107,7 @@ export const layer: Layer.Layer<
                 }
                 snapshots.push({ ...folder, checkpointRef: preRewindRef });
                 // What this process knew of the folder no longer holds.
-                repositoryStates.delete(target.scope.id);
+                invalidateRepositoryStatesForCwd(target.scope.cwd);
                 const restored = yield* checkpointStore.restoreCheckpoint({
                   ...folder,
                   checkpointRef: target.checkpoint.ref,
@@ -1048,6 +1221,7 @@ export const layer: Layer.Layer<
       function* (input: {
         readonly scopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
         readonly ordinalWithinScope: number;
+        readonly startOrdinalWithinScope?: number | undefined;
         readonly nested: NestedScopePaths;
       }) {
         const captured = yield* Effect.forEach(
@@ -1056,6 +1230,7 @@ export const layer: Layer.Layer<
             noteRepositoryBaseline({
               scope,
               ordinalWithinScope: input.ordinalWithinScope,
+              startOrdinalWithinScope: input.startOrdinalWithinScope,
               excludePaths: input.nested.get(scope.id),
             }).pipe(
               Effect.catchTags({
@@ -1085,6 +1260,10 @@ export const layer: Layer.Layer<
       const { cwd, id } = input.scope;
       const baselineOrdinal = input.ordinalWithinScope - 1;
       const capturesBeforeLock = capturesSoFar(cwd);
+      const startRef = yield* checkpointStartRefFor({
+        scopeId: id,
+        ordinalWithinScope: input.ordinalWithinScope,
+      });
       const start = yield* withWorkspaceLock(
         cwd,
         Effect.gen(function* () {
@@ -1094,12 +1273,20 @@ export const layer: Layer.Layer<
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const unchanged = { changed: false as const, cleanHead };
+          const unchanged = {
+            changed: false as const,
+            cleanHead,
+            fromRef: undefined as CheckpointRef | undefined,
+          };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
           });
+          const startExists = yield* checkpointStore
+            .hasCheckpointRef({ cwd, checkpointRef: startRef })
+            .pipe(Effect.orElseSucceed(() => false));
+          const dirtyFromRef = startExists ? startRef : baselineRef;
           // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
           // copied instead of every file being staged: most repositories of a turn are untouched.
           if (
@@ -1108,7 +1295,7 @@ export const layer: Layer.Layer<
             (yield* checkpointStore
               .copyCheckpointRefIfUnchanged({
                 cwd,
-                fromCheckpointRef: baselineRef,
+                fromCheckpointRef: dirtyFromRef,
                 toCheckpointRef: yield* checkpointRefFor({
                   scopeId: id,
                   ordinalWithinScope: input.ordinalWithinScope,
@@ -1122,6 +1309,7 @@ export const layer: Layer.Layer<
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
             .pipe(Effect.orElseSucceed(() => false));
+          let fromRef = dirtyFromRef;
           if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
             if (known !== undefined && cleanAtStart !== null) {
@@ -1133,17 +1321,29 @@ export const layer: Layer.Layer<
                   seenAt: known.seenAt,
                 })
                 .pipe(Effect.ignore);
-            } else if (cleanHead !== null) {
+              fromRef = baselineRef;
+            } else if (cleanHead !== null && !startExists) {
               // How the turn started is unknown and nothing is uncommitted: nothing to show.
               return unchanged;
             }
+          } else if (!startExists && known !== undefined && cleanAtStart !== null) {
+            // Turn started clean on a newer commit than the prior checkpoint; keep the prior ref for rewind.
+            yield* checkpointStore
+              .captureHeadCheckpoint({
+                cwd,
+                checkpointRef: startRef,
+                head: cleanAtStart,
+                seenAt: known.seenAt,
+              })
+              .pipe(Effect.ignore);
+            fromRef = startRef;
           }
-          return { changed: true as const, cleanHead };
+          return { changed: true as const, cleanHead, fromRef };
         }),
       );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
       if (!start.changed) {
-        yield* noteRepositoryState(id, settled);
+        yield* noteRepositoryState(input.scope, settled);
         return Option.none();
       }
       const baseline = input.baselineRecorded
@@ -1162,6 +1362,7 @@ export const layer: Layer.Layer<
         appRunOrdinal: null,
         capturedAt: input.capturedAt,
         capturesBeforeLock,
+        fromCheckpointRef: start.fromRef,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
       });
@@ -1169,7 +1370,7 @@ export const layer: Layer.Layer<
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
-      yield* noteRepositoryState(id, settled);
+      yield* noteRepositoryState(input.scope, settled);
       // A pull or a commit of what was already there moves the snapshot and lists no file.
       return !summaryFailed &&
         checkpoint.files.length === 0 &&
@@ -1194,9 +1395,12 @@ export const layer: Layer.Layer<
                 repositoryStates.delete(scope.id);
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
-                  checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
-                    checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
-                  ),
+                  checkpointRefs: (yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
+                    Effect.all([
+                      checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
+                      checkpointStartRefFor({ scopeId: scope.id, ordinalWithinScope }),
+                    ]),
+                  )).flat(),
                 });
               }),
             ).pipe(
@@ -1230,6 +1434,7 @@ export const layer: Layer.Layer<
           captureRepositoryBaselines({
             scopes: repositories,
             ordinalWithinScope: input.ordinalWithinScope,
+            startOrdinalWithinScope: input.startOrdinalWithinScope,
             nested,
           }),
         ],
@@ -1241,9 +1446,29 @@ export const layer: Layer.Layer<
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
-        checkpointStore.deleteCheckpointRefs({
-          cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
+        Effect.gen(function* () {
+          const ordinals = [
+            ...new Set([
+              ...input.checkpoints.map((checkpoint) => checkpoint.ordinalWithinScope),
+              ...(input.staleOrdinals ?? []),
+            ]),
+          ];
+          const startRefs = yield* Effect.forEach(
+            ordinals,
+            (ordinalWithinScope) =>
+              checkpointStartRefFor({
+                scopeId: input.scope.id,
+                ordinalWithinScope,
+              }),
+            { concurrency: "unbounded" },
+          );
+          yield* checkpointStore.deleteCheckpointRefs({
+            cwd: input.scope.cwd,
+            checkpointRefs: [
+              ...input.checkpoints.map((checkpoint) => checkpoint.ref),
+              ...startRefs,
+            ],
+          });
         }),
       ).pipe(
         Effect.mapError(

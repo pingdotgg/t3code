@@ -12,6 +12,8 @@ export interface CaptureCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
+  /** Fallback when `previousCheckpointRef` is absent (for example, a turn without a start snapshot). */
+  readonly fallbackPreviousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
   readonly excludePaths?: ReadonlyArray<string>;
 }

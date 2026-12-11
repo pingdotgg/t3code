@@ -2352,7 +2352,7 @@ const make = Effect.gen(function* () {
           const ordinalStart = ref.lastIndexOf("/") + 1;
           return (
             prefixes.has(ref.slice(0, ordinalStart)) &&
-            /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
+            /^(?:start-)?(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
           );
         });
         if (refs.length === 0) return;

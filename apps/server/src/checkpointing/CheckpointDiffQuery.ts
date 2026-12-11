@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
+  checkpointStartRefForScopeOrdinal,
   nestedScopePaths,
 } from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
@@ -190,6 +191,20 @@ export const make = Effect.gen(function* () {
     return diff;
   });
 
+  // A single-turn diff starts where the turn started, so work done between turns is not its own.
+  // Turns captured before start snapshots existed have none and fall back to the previous turn's end.
+  const turnStartRef = Effect.fnUntraced(function* (
+    input: Parameters<typeof checkpointStartRefForScopeOrdinal>[0] & { readonly cwd: string },
+  ) {
+    const checkpointRef = yield* checkpointStartRefForScopeOrdinal(input).pipe(
+      Effect.provideService(Digest.Digest, digest),
+    );
+    const exists = yield* checkpointStore
+      .hasCheckpointRef({ cwd: input.cwd, checkpointRef })
+      .pipe(Effect.orElseSucceed(() => false));
+    return exists ? checkpointRef : undefined;
+  });
+
   // Most tracked repositories are untouched in a turn. A numstat finds the few that changed
   // before any patch is built, and those patches then share what the thread's own patch left.
   const repositoryDiffs = Effect.fn("CheckpointDiffQuery.repositoryDiffs")(function* (input: {
@@ -201,33 +216,42 @@ export const make = Effect.gen(function* () {
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
     readonly maxBytes: number;
   }) {
+    const isSingleTurn = input.fromTurnCount === input.toTurnCount - 1;
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
-      (scope) => {
-        const range = repositoryDiffRange(
-          input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
-          input,
-        );
-        if (range === undefined) return Effect.succeed([]);
-        const excludePaths = input.nested.get(scope.id);
-        const comparison: Comparison = {
-          cwd: scope.cwd,
-          fromCheckpointRef: range.from.ref,
-          toCheckpointRef: range.to.ref,
-          fallbackFromToHead: false,
-          ignoreWhitespace: input.ignoreWhitespace,
-          ...(excludePaths === undefined ? {} : { excludePaths }),
-        };
-        return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
-          Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
-          Effect.catch((cause) =>
-            Effect.logWarning("checkpoint repository diff unavailable", {
-              scopeId: scope.id,
-              cause: String(cause),
-            }).pipe(Effect.as([])),
-          ),
-        );
-      },
+      (scope) =>
+        Effect.gen(function* () {
+          const range = repositoryDiffRange(
+            input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
+            input,
+          );
+          if (range === undefined) return [];
+          const excludePaths = input.nested.get(scope.id);
+          const startRef = isSingleTurn
+            ? yield* turnStartRef({
+                cwd: scope.cwd,
+                scopeId: scope.id,
+                ordinalWithinScope: range.to.ordinalWithinScope,
+              })
+            : undefined;
+          const comparison: Comparison = {
+            cwd: scope.cwd,
+            fromCheckpointRef: startRef ?? range.from.ref,
+            toCheckpointRef: range.to.ref,
+            fallbackFromToHead: false,
+            ignoreWhitespace: input.ignoreWhitespace,
+            ...(excludePaths === undefined ? {} : { excludePaths }),
+          };
+          return yield* checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
+            Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
+            Effect.catch((cause) =>
+              Effect.logWarning("checkpoint repository diff unavailable", {
+                scopeId: scope.id,
+                cause: String(cause),
+              }).pipe(Effect.as([])),
+            ),
+          );
+        }),
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
     const repositories: Array<ThreadTurnRepositoryDiff> = [];
@@ -402,12 +426,22 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
 
+      const startRef =
+        input.fromTurnCount === input.toTurnCount - 1
+          ? yield* turnStartRef({
+              cwd: toScope.cwd,
+              scopeId: toCheckpoint.scopeId,
+              ordinalWithinScope: toCheckpoint.ordinalWithinScope,
+            })
+          : undefined;
+
       const firstScope =
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
       const fromCheckpointRef =
-        input.fromTurnCount === 0
+        startRef ??
+        (input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
             : yield* checkpointRefForScopeOrdinal({
@@ -419,7 +453,7 @@ export const make = Effect.gen(function* () {
               readyCheckpoints.find(
                 (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
               )
-            )?.ref;
+            )?.ref);
       if (fromCheckpointRef === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,
