@@ -129,8 +129,9 @@ function FirstAgentNotice(props: {
   const prerequisites = useAtomValue(
     serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
   );
-  const [pending, setPending] = useState(false);
+  const [attempt, setAttempt] = useState<ServerProvider["instanceId"]>();
   const [error, setError] = useState<string | null>(null);
+  const pending = attempt !== undefined && error === null;
   const navigation = useNavigation();
   const missing = AsyncResult.getOrElse(prerequisites, () => null)?.missing ?? [];
   const canOpenThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -138,11 +139,12 @@ function FirstAgentNotice(props: {
     providers,
     missing,
     canOpenThread,
+    attempt,
   );
-  if (!noAgentReady && !tools && !error) return null;
+  if (!noAgentReady && !tools && !attempt) return null;
 
   const startFree = async (provider: ServerProvider) => {
-    setPending(true);
+    setAttempt(provider.instanceId);
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -150,8 +152,10 @@ function FirstAgentNotice(props: {
       { environmentId, provider },
       { reportFailure: false, reportDefect: false },
     );
-    setPending(false);
-    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) return;
+    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) {
+      setAttempt(undefined);
+      return;
+    }
     if (result._tag === "Failure" || !result.value) {
       const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
       setError(
@@ -161,6 +165,7 @@ function FirstAgentNotice(props: {
       );
       return;
     }
+    setAttempt(undefined);
     const { project, modelSelection } = result.value;
     beginNewChat();
     selectNewChatProject(environmentId, project.id);

@@ -147,12 +147,14 @@ export function useWelcomeSetup({
   environmentId,
   setupModeLocked,
   turnOn,
+  canInstall,
   finished,
   onCancel,
 }: {
   readonly environmentId: EnvironmentId;
   readonly setupModeLocked: (provider: ServerProvider) => boolean;
   readonly turnOn: (provider: ServerProvider) => Promise<boolean>;
+  readonly canInstall: (provider: ServerProvider) => boolean;
   // Whether the agent's setup is done, which drops it from the queue.
   readonly finished: (instanceId: ProviderInstanceId) => boolean;
   readonly onCancel: (instanceId: ProviderInstanceId) => void;
@@ -328,6 +330,7 @@ export function useWelcomeSetup({
       if (step === "turnOn") {
         if (!(await turnOn(provider))) return false;
       } else if (step === "install") {
+        if (!canInstall(provider)) return false;
         // The server picks an install stream when it is subscribed, and Set up can have moved
         // Codex from its ChatGPT account installer to the CLI's since then.
         appAtomRegistry.refresh(installAtom(instanceId));

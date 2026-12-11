@@ -17,6 +17,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   freeModelsUnavailable,
+  freeStartChecked,
   freeStartModel,
   freeStartProvider,
   HOST_PREREQUISITE_NAMES,
@@ -909,6 +910,7 @@ function AgentsSection({
     environmentId,
     setupModeLocked,
     turnOn: (provider) => turnOn(provider, true),
+    canInstall: (provider) => installBlockedBy(provider, prerequisites.all) === null,
     finished: (instanceId) =>
       firstClass.some(
         (provider) => provider.instanceId === instanceId && stepOf(provider) === "done",
@@ -943,8 +945,9 @@ function AgentsSection({
       : null;
   const freeShown = freeStart !== null || freeProvider !== null;
   const freeEmpty = freeProvider !== null && freeModelsUnavailable(freeProvider);
-  const startFree = async (instanceId: ProviderInstanceId) => {
+  const startFree = async (previous: ServerProvider) => {
     if (freeAttempt.current) return;
+    const { instanceId } = previous;
     const controller = new AbortController();
     freeAttempt.current = controller;
     const { signal } = controller;
@@ -953,9 +956,12 @@ function AgentsSection({
     if (signal.aborted) return;
     if (installed) {
       setFreeStart({ instanceId, phase: "starting" });
+      if (previous.enabled && previous.installed && !previous.auth.type) {
+        void refreshProviders({ environmentId, input: { instanceId } });
+      }
       const ready = await setup.waitFor(
         instanceId,
-        ({ provider }) => isProviderReadyForPrompt(provider) || freeModelsUnavailable(provider),
+        ({ provider }) => freeStartChecked(provider, previous),
         AbortSignal.any([signal, AbortSignal.timeout(FREE_START_READY_TIMEOUT_MS)]),
       );
       if (signal.aborted) return;
@@ -1081,10 +1087,14 @@ function AgentsSection({
               phase={freeStart?.phase}
               empty={freeEmpty}
               disabled={
-                !canSetUp || freeProvider === null || blockedBy(freeProvider) !== null || importing
+                !canSetUp ||
+                !canOpenThread ||
+                freeProvider === null ||
+                blockedBy(freeProvider) !== null ||
+                importing
               }
               onStart={() => {
-                if (freeProvider !== null) void startFree(freeProvider.instanceId);
+                if (freeProvider !== null) void startFree(freeProvider);
               }}
             />
           ) : null}

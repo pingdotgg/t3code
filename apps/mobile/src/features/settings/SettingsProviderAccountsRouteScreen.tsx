@@ -159,8 +159,9 @@ function FirstAgentNotice({
   const prerequisites = useEnvironmentQuery(
     serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
   );
-  const [pending, setPending] = useState(false);
+  const [attempt, setAttempt] = useState<ServerProvider["instanceId"]>();
   const [error, setError] = useState<string | null>(null);
+  const pending = attempt !== undefined && error === null;
   const navigation = useNavigation();
   const missing = prerequisites.data?.missing ?? [];
   const canOpenThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -168,15 +169,18 @@ function FirstAgentNotice({
     providers,
     missing,
     canOpenThread,
+    attempt,
   );
-  if (!noAgentReady && !tools && !error) return null;
+  if (!noAgentReady && !tools && !attempt) return null;
 
   const startFree = async (provider: ServerProvider) => {
-    setPending(true);
+    setAttempt(provider.instanceId);
     setError(null);
     const result = await runStart({ environmentId, provider });
-    setPending(false);
-    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) return;
+    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) {
+      setAttempt(undefined);
+      return;
+    }
     if (result._tag === "Failure" || !result.value) {
       const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
       setError(
@@ -186,6 +190,7 @@ function FirstAgentNotice({
       );
       return;
     }
+    setAttempt(undefined);
     const { project, modelSelection } = result.value;
     const draftId = createNewTaskDraft({ environmentId, projectId: project.id });
     updateComposerDraftSettings(draftId, { modelSelection });

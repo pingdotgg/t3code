@@ -494,15 +494,15 @@ const openCodeOff: ServerProvider = {
   instanceId: ProviderInstanceId.make("opencode"),
   driver: ProviderDriverKind.make("opencode"),
   enabled: false,
-  installed: true,
-  version: "2.0.0",
+  installed: false,
+  version: null,
   status: "disabled",
   auth: { status: "unknown" },
   checkedAt: "2026-01-01T00:00:00.000Z",
   models: [],
   slashCommands: [],
   skills: [],
-  setup: { canInstall: true, canAuthenticate: true },
+  setup: { canInstall: true, canAuthenticate: false },
 };
 const freeModel = {
   slug: "opencode/big-pickle",
@@ -537,7 +537,15 @@ function setupFreeStart() {
 async function openCodeReady(provider: Partial<ServerProvider>) {
   await act(async () => {
     appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-      { ...openCodeOff, enabled: true, status: "ready", ...provider },
+      {
+        ...openCodeOff,
+        enabled: true,
+        installed: true,
+        version: "2.0.0",
+        status: "ready",
+        setup: { canInstall: true, canAuthenticate: true },
+        ...provider,
+      },
     ]);
     appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
       cwd: "/Users/dev",
@@ -582,6 +590,16 @@ it("Start free never opens a thread on an OpenCode account's paid models", async
   await using _screen = await mountWelcome({ findProjects: false });
 
   await click("Start free");
+  // An auth timeout leaves a catalog with no indication of who pays for it.
+  await openCodeReady({ models: [freeModel] });
+  await vi.waitFor(() => expect(button("Try again").disabled).toBe(false));
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+  state.refreshProviders.mockClear();
+  await click("Try again");
+  expect(state.refreshProviders).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: { instanceId: openCodeOff.instanceId },
+  });
   await openCodeReady({
     auth: { status: "authenticated", type: "opencode", label: "Anthropic" },
     models: [
@@ -670,7 +688,7 @@ it("runs one missing tool's install at a time", async () => {
     ),
   );
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-    { ...openCodeOff, installed: false },
+    openCodeOff,
   ]);
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     cwd: "/Users/dev",
@@ -689,7 +707,9 @@ it("runs one missing tool's install at a time", async () => {
   ).pipe(Atom.keepAlive);
   await using _screen = await mountWelcome({ findProjects: false });
 
-  expect(button("Start free").disabled).toBe(true);
+  await click("Start free");
+  await openCodeReady({ installed: false, version: null, status: "error" });
+  await vi.waitFor(() => expect(button("Try again").disabled).toBe(true));
   expect(pageText()).toContain("Needs curl to install");
   await click("Install");
   expect(button("Installing…").disabled).toBe(true);

@@ -32,13 +32,18 @@ export function isProviderReadyForPrompt(provider: ServerProvider): boolean {
   );
 }
 
-export function freeStartProvider(providers: ReadonlyArray<ServerProvider>): ServerProvider | null {
+export function freeStartProvider(
+  providers: ReadonlyArray<ServerProvider>,
+  attempt?: ServerProvider["instanceId"],
+): ServerProvider | null {
   return (
     providers.find((provider) => {
+      if (attempt && provider.instanceId !== attempt) return false;
       if (provider.driver !== "opencode" || provider.auth.status === "authenticated") return false;
       if (!provider.installed) return provider.setup?.canInstall === true;
       if (provider.status === "error") return false;
-      if (provider.enabled) return provider.auth.type === "opencode-free";
+      if (provider.enabled && (!attempt || provider.auth.type))
+        return provider.auth.type === "opencode-free";
       return (parseSemver(provider.version ?? "")?.major ?? 0) >= 2;
     }) ?? null
   );
@@ -56,16 +61,25 @@ export function freeStartModel(provider: ServerProvider): string | null {
   return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? null;
 }
 
-// Enabling a disabled instance can reveal OpenCode 1 or an empty free catalog.
+// A ready catalog can outlive a timed-out account check. Only a known account
+// type distinguishes OpenCode 1, a paid account, and an empty anonymous catalog.
 export function freeModelsUnavailable(provider: ServerProvider): boolean {
   return (
-    (isProviderReadyForPrompt(provider) ||
-      (provider.enabled &&
-        provider.installed &&
-        provider.status === "warning" &&
-        (provider.auth.type === "opencode-free" || provider.auth.type === "opencode"))) &&
-    freeStartModel(provider) === null
+    provider.enabled &&
+    provider.installed &&
+    (provider.status === "ready" || provider.status === "warning") &&
+    (provider.auth.status === "authenticated" ||
+      provider.auth.type === "opencode" ||
+      (provider.auth.type === "opencode-free" && freeStartModel(provider) === null))
   );
+}
+
+export function freeStartChecked(provider: ServerProvider, previous: ServerProvider): boolean {
+  // A retry must wait for a new account check even if the old catalog was ready.
+  if (provider.enabled && provider.installed && !provider.auth.type) {
+    return !previous.installed || provider.checkedAt !== previous.checkedAt;
+  }
+  return isProviderReadyForPrompt(provider) || freeModelsUnavailable(provider);
 }
 
 export function installBlockedBy(
@@ -73,6 +87,9 @@ export function installBlockedBy(
   missing: ReadonlyArray<HostPrerequisite>,
 ): HostPrerequisiteKind | null {
   if (provider.installed || !isVendorCliInstallDriver(provider.driver)) return null;
+  // OpenCode only probes the CLI once enabled.
+  if (provider.driver === "opencode" && (!provider.enabled || provider.status === "warning"))
+    return null;
   return (
     missing.find(
       ({ kind }) => kind === "curl" || (kind === "npm" && provider.driver === "opencode"),
@@ -84,13 +101,15 @@ export function firstAgentOffer(
   providers: ReadonlyArray<ServerProvider>,
   missing: ReadonlyArray<HostPrerequisite>,
   canOpenThread: boolean,
+  attempt?: ServerProvider["instanceId"],
 ) {
   const noAgentReady = !providers.some(
     (provider) =>
       isProviderReadyForPrompt(provider) &&
       (provider.auth.type !== "opencode-free" || freeStartModel(provider) !== null),
   );
-  const candidate = noAgentReady && canOpenThread ? freeStartProvider(providers) : null;
+  const candidate =
+    canOpenThread && (noAgentReady || attempt) ? freeStartProvider(providers, attempt) : null;
   const free = candidate && !installBlockedBy(candidate, missing) ? candidate : null;
   return {
     noAgentReady,
@@ -105,6 +124,7 @@ export function createFreeStartCommand<E>(
   server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms<never, E>>,
     | "mutateProviderInstance"
+    | "hostPrerequisites"
     | "startProviderInstall"
     | "providerInstallState"
     | "refreshProviders"
@@ -143,7 +163,10 @@ export function createFreeStartCommand<E>(
       );
       if (Option.isNone(checked)) return null;
       if (!checked.value.installed) {
-        if (!checked.value.setup?.canInstall) return null;
+        const tools = registry.get(server.hostPrerequisites({ environmentId, input: {} }));
+        const missing = AsyncResult.getOrElse(tools, () => null)?.missing ?? [];
+        if (!checked.value.setup?.canInstall || installBlockedBy(checked.value, missing))
+          return null;
         const terminal = ["succeeded", "failed", "cancelled"];
         let install = yield* server.startProviderInstall.run(registry, target);
         if (install.operationId && !terminal.includes(install.phase)) {
@@ -162,7 +185,7 @@ export function createFreeStartCommand<E>(
         yield* server.refreshProviders.run(registry, target);
       }
       const ready = yield* instance.pipe(
-        Stream.filter((item) => isProviderReadyForPrompt(item) || freeModelsUnavailable(item)),
+        Stream.filter((item) => freeStartChecked(item, provider)),
         Stream.runHead,
       );
       const agent = Option.getOrNull(ready);
