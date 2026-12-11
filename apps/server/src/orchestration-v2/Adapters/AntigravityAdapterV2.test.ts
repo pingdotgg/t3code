@@ -5128,6 +5128,222 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #53466 agy 1.5.15+ holds session/prompt open behind a running non-daemon
+  // run_command even after PLANNER_RESPONSE DONE; detach the command as awaited background work
+  // so queued turns run without cancelling or restarting agy, and wake when it finishes.
+  it.effect(
+    "detaches a running background command after reply end so queued turns run and its completion wakes",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-detach-" });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const turn2UsageSent = yield* Deferred.make<void>();
+        const {
+          session,
+          command,
+          usage,
+          offers,
+          send,
+          startTurn,
+          until,
+          throughTerminal,
+          cancels,
+          prompts,
+        } = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          {
+            profileDirectory: profile,
+            skipInitialUsage: true,
+            onSteerPrompt: ({ send: sendUpdate }) =>
+              Effect.gen(function* () {
+                yield* sendUpdate({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Queued check-in answered." },
+                });
+                writePlannerStep(databasePath, 1, { status: 3 });
+                yield* sendUpdate({
+                  sessionUpdate: "usage_update",
+                  used: 9000,
+                  size: 1048576,
+                });
+                yield* Deferred.succeed(turn2UsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+        assert.isTrue(session.backgroundTasksEndWithProcess);
+
+        // Turn 1 replies while the background command keeps running and emitting progress.
+        yield* startTurn(1, false);
+        const beforeDetach = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        const originalCommandItem = beforeDetach.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.isDefined(originalCommandItem);
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("5 seconds");
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "in_progress",
+          rawOutput: { output: "step 10/100" },
+        });
+        yield* TestClock.adjust("6 seconds");
+        const turn1Events = [...beforeDetach, ...(yield* throughTerminal)];
+        const turn1Terminal = turn1Events.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        assert.equal(cancels(), 0, "detaching a running command must not send session/cancel");
+        assert.isTrue(
+          yield* Deferred.isDone(prompts[0]!.released!),
+          "turn 1 must release foregroundIdle so queued turns can send",
+        );
+        const commandAtTurn1End = turn1Events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.equal(
+          commandAtTurn1End?.type === "turn_item.updated" && commandAtTurn1End.turnItem.status,
+          "running",
+          "the detached command must stay running, not be marked completed",
+        );
+        const threadAtTurn1End = turn1Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(
+          threadAtTurn1End?.type === "provider_thread.updated"
+            ? threadAtTurn1End.providerThread.pendingBackgroundTasks
+            : undefined,
+          [
+            {
+              taskId: command.toolCallId,
+              kind: "command",
+              description: command.title,
+              awaited: true,
+            },
+          ],
+        );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Follow-up Turn 2 (queued user message) runs on the same agy session and also settles
+        // without restarting agy while Turn 1's detached command is still running.
+        yield* startTurn(2, false);
+        yield* Deferred.await(turn2UsageSent);
+        yield* TestClock.adjust("10 seconds");
+        const turn2Events = yield* throughTerminal;
+        const turn2Terminal = turn2Events.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "completed");
+        assert.equal(cancels(), 0);
+        assert.lengthOf(prompts, 2);
+        assert.isTrue(yield* Deferred.isDone(prompts[1]!.released!));
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        const threadAtTurn2End = turn2Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(
+          threadAtTurn2End?.type === "provider_thread.updated"
+            ? threadAtTurn2End.providerThread.pendingBackgroundTasks
+            : undefined,
+          [
+            {
+              taskId: command.toolCallId,
+              kind: "command",
+              description: command.title,
+              awaited: true,
+            },
+          ],
+        );
+
+        // When Turn 1's detached command finally finishes, it updates Turn 1's row and wakes Turn 3.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        const completedCommand = (yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "completed",
+        )).at(-1);
+        assert.equal(
+          completedCommand?.type === "turn_item.updated" && completedCommand.turnItem.id,
+          originalCommandItem?.type === "turn_item.updated" && originalCommandItem.turnItem.id,
+        );
+        assert.lengthOf(offers, 1);
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(3, true);
+        // Model takes 8 s before streaming its wake reply; continuation must wait past the 3 s debounce.
+        yield* TestClock.adjust("8 seconds");
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Background fetch succeeded." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn3Events = yield* throughTerminal;
+        const turn3Terminal = turn3Events.at(-1);
+        assert.equal(turn3Terminal?.type === "turn.terminal" && turn3Terminal.status, "completed");
+        assert.include(JSON.stringify(turn3Events), "Background fetch succeeded.");
+        const threadAtTurn3End = turn3Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(
+          threadAtTurn3End?.type === "provider_thread.updated"
+            ? threadAtTurn3End.providerThread.pendingBackgroundTasks
+            : undefined,
+          [],
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Guard: do not detach a running command when the native log still records pending tool calls.
+  it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-toolcall-" });
+      const conversations = path.join(profile, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const databasePath = path.join(conversations, "mock-session-1.db");
+
+      const { events, send, usage, startTurn, until } = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.29", holdsFirstPrompt: true },
+        { profileDirectory: profile, skipInitialUsage: true },
+      );
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      writePlannerStep(databasePath, 0, {
+        status: 3,
+        withToolCall: true,
+      });
+      yield* send(usage);
+      yield* TestClock.adjust("2 minutes");
+      const later = yield* Queue.clear(events);
+      assert.isFalse(later.some((event) => event.type === "turn.terminal"));
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #47620 Stop on an unsettled prompt must recycle the desynchronized agy process.
   it.effect("recycles the Antigravity runtime after Stop on an unsettled prompt", () =>
     Effect.gen(function* () {
