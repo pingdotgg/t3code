@@ -640,6 +640,15 @@ export const layer = Layer.effect(
         }),
       );
       const { browserTabId } = tab;
+      // A new tab may still be committing its blank page, and a load sent before that races it.
+      yield* call("tabs.get", () => api.tabs.get(browserTabId)).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("50 millis"),
+          until: (created) => created.status !== "loading",
+        }),
+        Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.void }),
+        Effect.ignore,
+      );
       if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
       yield* unlessStopped(tabId);
       return tab;
