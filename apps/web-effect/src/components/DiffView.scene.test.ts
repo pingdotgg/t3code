@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -219,56 +219,26 @@ describe("DiffView browser tab favicon", () => {
 });
 
 describe("DiffView Subagents tab", () => {
-  it.effect(
-    "lists the thread's subagents, running first, with how many and how they stand, as apps/web (#49751)",
-    () =>
-      Effect.gen(function* () {
-        const row = {
-          kind: "subagent" as const,
-          workflow: null,
-          remote: null,
-          stop: null,
-        };
-        const s = yield* HtmlScene.make(DiffViewNoDeps, { ...props, subagents: true });
-        s.shared(RightPanelStore, emptyStore("rightPanel"))
-          .given((model) => ({
-            ...model,
-            surfaces: [{ id: "subagents", kind: "subagents", path: "", revealLine: 0 }],
-            activeId: "subagents",
-            relations: {
-              projectId: ProjectId.make("project-1"),
-              current: null,
-              others: [],
-              issues: [],
-              runningCount: 1,
-              lineage: [
-                {
-                  ...row,
-                  threadId: ThreadId.make("thread-done"),
-                  title: "Review the diff",
-                  status: "completed",
-                  group: "previous",
-                  agent: null,
-                },
-                {
-                  ...row,
-                  threadId: ThreadId.make("thread-running"),
-                  title: "Write the tests",
-                  status: "running",
-                  group: "active",
-                  agent: null,
-                },
-              ],
-            },
-          }))
-          .keepPending("config")
-          .keepPending("diffContext")
-          .expectMount(resizeDrag)
-          .expectMount(TrackFullscreen({}))
-          .expect(HtmlLocator.role("list", { name: "Subagents" }))
-          .toHaveText(/Write the tests[\s\S]*Running[\s\S]*Review the diff[\s\S]*Done/)
-          .expect(Locator.attr("data-testid", "thread-subagents-panel"))
-          .toHaveText(/1 working · 1 done · 2 subagents/);
-      }),
+  it.effect("marks the tab while a subagent asks for approval, as apps/web (#49751)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(DiffViewNoDeps, { ...props, subagents: true });
+      s.shared(RightPanelStore, emptyStore("rightPanel"))
+        .given((model) => ({
+          ...model,
+          surfaces: [
+            { id: "subagents", kind: "subagents", path: "", revealLine: 0 },
+            { id: "diff", kind: "diff", path: "", revealLine: 0 },
+          ],
+          activeId: "diff",
+          subagents: { available: true, tab: "approval", key: null, activeKey: null },
+        }))
+        .keepPending("config")
+        .keepPending("diffContext")
+        .expectMount(resizeDrag)
+        .expectMount(TrackFullscreen({}))
+        // The tab's icon carries the dot, beside its button.
+        .expect(Locator.className("bg-info"))
+        .toHaveCount(1);
+    }),
   );
 });

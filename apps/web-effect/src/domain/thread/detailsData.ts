@@ -166,7 +166,10 @@ const workflowMember = (member: RuntimeSubagent): WorkflowMember => ({
 });
 
 /** apps/web ThreadLineageWorkflowRow `phaseElapsed`: from its first start to its last finish. */
-function phaseTiming(members: ReadonlyArray<RuntimeSubagent>, running: boolean): AgentTiming {
+export function phaseTiming(
+  members: ReadonlyArray<RuntimeSubagent>,
+  running: boolean,
+): AgentTiming {
   const instants = (key: "startedAt" | "completedAt") =>
     members
       .map((member) => member[key])
@@ -365,21 +368,25 @@ export function deriveThreadRelations(
  * apps/web RemoteSubagentRow: tasks delegated to linked environments, which have no thread here.
  * A follow-up reopens a finished task when its thread there, on a live shell, is at work again.
  */
-function remoteLineage(
-  projection: OrchestrationV2ThreadProjection,
+/**
+ * apps/web useReopenedRemoteTasks: a follow-up reopens a finished remote task when its thread
+ * there, on a live shell, is at work again. Only a child's newest task counts.
+ */
+export function reopenedRemoteTasks(
+  projection: Pick<OrchestrationV2ThreadProjection, "subagents">,
   remoteShells: ReadonlyMap<string, RemoteShell>,
-) {
+): ReadonlySet<NodeId> {
   const seen = new Set<string>();
-  const reopened = new Set<string>();
-  const childOf = (child: { readonly environmentId: string; readonly threadId: string }) =>
-    remoteShells.get(child.environmentId)?.threads.find((thread) => thread.id === child.threadId);
+  const reopened = new Set<NodeId>();
   for (const task of projection.subagents.toReversed()) {
     const child = task.remoteChild;
     if (child === undefined) continue;
     const key = `${child.environmentId}:${child.threadId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const shell = childOf(child);
+    const shell = remoteShells
+      .get(child.environmentId)
+      ?.threads.find((thread) => thread.id === child.threadId);
     if (
       task.completedAt !== null &&
       remoteShells.get(child.environmentId)?.live === true &&
@@ -389,6 +396,16 @@ function remoteLineage(
       reopened.add(task.id);
     }
   }
+  return reopened;
+}
+
+function remoteLineage(
+  projection: OrchestrationV2ThreadProjection,
+  remoteShells: ReadonlyMap<string, RemoteShell>,
+) {
+  const reopened = reopenedRemoteTasks(projection, remoteShells);
+  const childOf = (child: { readonly environmentId: string; readonly threadId: string }) =>
+    remoteShells.get(child.environmentId)?.threads.find((thread) => thread.id === child.threadId);
   return projection.subagents.flatMap((task) => {
     const child = task.remoteChild;
     if (child === undefined) return [];
@@ -545,7 +562,12 @@ export type LineageAction =
       readonly runId: RunId;
     }
   | { readonly _tag: "stopSession"; readonly threadId: ThreadId }
-  | { readonly _tag: "stopSubagent"; readonly threadId: ThreadId; readonly subagentId: NodeId }
+  | {
+      readonly _tag: "stopSubagent";
+      readonly threadId: ThreadId;
+      /** Null for an app-owned child known only from its thread: that thread's turn stops. */
+      readonly subagentId: NodeId | null;
+    }
   | { readonly _tag: "stopWorkflow"; readonly threadId: ThreadId; readonly subagentId: NodeId };
 
 const DETAILS_ACTION_FAILURES = {

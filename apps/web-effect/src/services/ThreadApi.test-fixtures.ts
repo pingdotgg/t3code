@@ -10,6 +10,11 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import { type ThreadRelations } from "../domain/thread/detailsData.ts";
+import {
+  EMPTY_SUBAGENTS_SUMMARY,
+  type SubagentsPanelData,
+  type SubagentsSummary,
+} from "../domain/thread/subagentsOverview.ts";
 import { type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import * as Environments from "./Environments.ts";
 import {
@@ -27,6 +32,9 @@ export const makeMemory = (options?: {
   /** A folder's git status; without it git is unavailable. */
   readonly vcs?: { readonly status: VcsStatusResult };
   readonly relations?: Readonly<Record<string, ThreadRelations>>;
+  readonly subagentsSummary?: Readonly<Record<string, SubagentsSummary>>;
+  /** The Subagents tab's rows, by thread; each family read answers the next one. */
+  readonly subagentsPanel?: Readonly<Record<string, ReadonlyArray<SubagentsPanelData>>>;
   /** What the server's find answers; without it the search fails. */
   readonly search?: OrchestrationV2SearchThreadResult;
   /** What the server's progressive find streams; without it the search fails. */
@@ -55,6 +63,7 @@ export const makeMemory = (options?: {
     Effect.gen(function* () {
       const calls = options?.calls ?? (yield* Ref.make<ReadonlyArray<ThreadApiCall>>([]));
       const mintCounts = new Map<string, number>();
+      const panelReads = new Map<string, number>();
       const nextMint = (path: string) => {
         const mints = options?.mediaFileMints?.[path];
         if (mints === undefined) return undefined;
@@ -121,6 +130,16 @@ export const makeMemory = (options?: {
           // A live query entry: a thread with no relations yet waits rather than ending.
           return relations ? Stream.succeed(relations) : Stream.never;
         },
+        subagentsSummary: (threadId) =>
+          Stream.succeed(options?.subagentsSummary?.[threadId] ?? EMPTY_SUBAGENTS_SUMMARY),
+        subagentsPanel: ({ threadId }) =>
+          Stream.suspend(() => {
+            const reads = options?.subagentsPanel?.[threadId] ?? [];
+            const count = panelReads.get(threadId) ?? 0;
+            panelReads.set(threadId, count + 1);
+            const read = reads[Math.min(count, reads.length - 1)];
+            return read === undefined ? Stream.never : Stream.succeed(read);
+          }),
         vcsBranches: () => Effect.succeed([]),
         prefetch: () => Effect.void,
         projectFavicon: () => Stream.succeed(null),

@@ -223,7 +223,7 @@ import {
   type SubagentBrand,
   SubagentHoverCard,
   subagentBrand,
-  subagentMark,
+  subagentAvatar,
   subagentStatusText,
 } from "./SubagentHoverCard.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
@@ -3322,22 +3322,6 @@ function renderApproval(
 }
 
 // apps/web V2LifecycleRow STATUS_VISUALS.
-function subagentStatusDot(status: OrchestrationV2TurnItemStatus) {
-  switch (status) {
-    case "pending":
-    case "running":
-    case "waiting":
-      return "bg-info";
-    case "idle":
-      return "bg-muted-foreground/50";
-    case "completed":
-      return "bg-success";
-    case "failed":
-      return "bg-destructive";
-    default:
-      return "bg-muted-foreground/60";
-  }
-}
 
 function subagentStatusLabel(m: M, status: OrchestrationV2TurnItemStatus) {
   switch (status) {
@@ -3356,33 +3340,6 @@ function subagentStatusLabel(m: M, status: OrchestrationV2TurnItemStatus) {
     default:
       return m(msg({ context: "subagent status" })`Stopped`);
   }
-}
-
-/**
- * apps/web SubagentAvatar: the provider instance's mark in a ring, branded as its machine names
- * it, with a status dot when given (at the top when some instance there shows a badge).
- */
-function subagentAvatar(
-  h: H,
-  member: Pick<SubagentMember, "id" | "status">,
-  brand: SubagentBrand,
-  withStatus: boolean,
-) {
-  return h.span
-    .key(member.id)
-    .attr("aria-hidden", "true")
-    .class(
-      "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",
-    )
-    .children(
-      subagentMark(h, brand, { size: 14, badge: "initials" }),
-      withStatus &&
-        h.span.class(
-          "absolute -right-px size-2 rounded-full ring-2 ring-background",
-          brand.anyInstanceBadge ? "-top-px" : "-bottom-px",
-          subagentStatusDot(member.status),
-        ),
-    );
 }
 
 /** A member's brand, from its machine's providers once they arrive. */

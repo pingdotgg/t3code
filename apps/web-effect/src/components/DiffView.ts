@@ -18,7 +18,6 @@ import {
   ThreadId,
   EnvironmentId,
   IssueTrackerKind,
-  NodeId,
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -66,7 +65,6 @@ import {
 } from "lucide";
 
 import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip, Tooltip } from "../ui/index.ts";
-import { SubagentsPanel, subagentRows, subagentsRunning } from "./panel/SubagentsPanel.ts";
 import { SideThreadIntent } from "./thread/sideThreadOpen.ts";
 import { TabStripScroller } from "../ui/TabStrip.ts";
 import { isElectron } from "../lib/desktop.ts";
@@ -119,6 +117,7 @@ import { DetailTab } from "./pullRequest/pullRequestRef.ts";
 import { AskDraft, PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
+import { EMPTY_SUBAGENTS_SUMMARY, SubagentsSummary } from "../domain/thread/subagentsOverview.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
@@ -144,6 +143,10 @@ import { previewTabTitle } from "./preview/previewUrl.ts";
 import { discardUnusedSideChat, sideChatsSupported } from "./sideChat/sideChatApi.ts";
 import { SideChatPane, SideChatTabState } from "./sideChat/SideChatPane.ts";
 
+// The Subagents tab loads on first use.
+const LazySubagentsPanel = Component.lazy("SubagentsPanel", () =>
+  import("./panel/SubagentsPanel.ts").then((module) => module.SubagentsPanel),
+);
 // The linked items tab loads on first use.
 const LinkedItemsPanel = Component.lazy("LinkedItemsPanel", () =>
   import("./panel/LinkedItemsPanel.ts").then((module) => module.LinkedItemsPanel),
@@ -333,8 +336,8 @@ export const DiffViewModel = Schema.Struct({
   /** Whether the server can fork side chats. */
   sideChatsSupported: Schema.Boolean,
   sideChatStarting: Schema.Boolean,
-  /** The Subagents tab's row whose Stop is in flight. */
-  subagentStopping: Schema.NullOr(Schema.String),
+  /** apps/web ChatView's subagent facts: whether the tab is offered, and its dot. */
+  subagents: SubagentsSummary,
   /** What each side chat tab shows, as its pane last reported. */
   sideChatTabs: Schema.Record(
     Schema.String,
@@ -377,8 +380,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ChangedShortcutContext: { values: ShortcutValues },
   /** A Subagents tab row: its thread, where `intent` and the Main view setting say. */
   PressedSubagentRow: { threadId: ThreadId, intent: SideThreadIntent },
-  PressedStopSubagentRow: { threadId: ThreadId },
-  SettledStopSubagent: { message: Schema.NullOr(Schema.String) },
+  ReceivedSubagentsSummary: { summary: SubagentsSummary },
+  /** A remote task on a machine this client is connected to opens there. */
+  PressedRemoteSubagentRow: { thread: ScopedThreadRef },
   PressedTab: { id: Schema.String },
   PressedCloseTab: { id: Schema.String },
   ReorderedTab: { id: Schema.String, toIndex: Schema.Number },
@@ -804,34 +808,6 @@ class StartSideChat extends Command.Service<StartSideChat>()("t3/panel/StartSide
               }),
           }),
         );
-    }),
-  );
-}
-
-/** apps/web ThreadSubagentsPanel's stop: the subagent, or its whole workflow. */
-export class StopPanelSubagent extends Command.Service<StopPanelSubagent>()(
-  "t3/panel/StopSubagent",
-  {
-    args: { threadId: ThreadId, subagentId: NodeId, workflow: Schema.Boolean },
-    success: DiffViewMessage,
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, subagentId, workflow }) =>
-        api
-          .runLineageAction({
-            _tag: workflow ? "stopWorkflow" : "stopSubagent",
-            threadId,
-            subagentId,
-          })
-          .pipe(
-            Effect.match({
-              onSuccess: () => DiffViewMessage.SettledStopSubagent({ message: null }),
-              onFailure: (error) => DiffViewMessage.SettledStopSubagent({ message: error.message }),
-            }),
-          );
     }),
   );
 }
@@ -1318,8 +1294,7 @@ const surfaceAvailability = (props: DiffViewProps, model: DiffViewModel) => {
 /** A thread's panel offers its Subagents tab; the new-thread draft's does not. */
 const offersSubagents = (props: DiffViewProps) =>
   props.subagents === true && props.threadId.length > 0;
-const hasSubagents = (model: Pick<DiffViewModel, "relations">) =>
-  subagentRows(model.relations?.lineage ?? []).length > 0;
+const hasSubagents = (model: Pick<DiffViewModel, "subagents">) => model.subagents.available;
 
 const offersSideChats = (props: DiffViewProps, model: DiffViewModel) =>
   props.sideChats !== undefined && model.sideChatsSupported && props.threadId.length > 0;
@@ -1471,7 +1446,7 @@ export const DiffViewNoDeps = Html.component({
       tooltip: null,
       sideChatsSupported: false,
       sideChatStarting: false,
-      subagentStopping: null,
+      subagents: EMPTY_SUBAGENTS_SUMMARY,
       sideChatTabs: {},
       deviceDetails: {},
       tabFavicons: {},
@@ -1638,17 +1613,9 @@ export const DiffViewNoDeps = Html.component({
     ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
     PressedSubagentRow: ($, { threadId, intent }) =>
       $.emit(DiffViewEvents.RequestedOpenSideThread({ threadId, intent })),
-    PressedStopSubagentRow: ($, { threadId }) => {
-      const row = $.model.relations?.lineage.find((entry) => entry.threadId === threadId);
-      const workflow = row?.workflow?.stop ?? null;
-      const stop = workflow ?? row?.stop ?? null;
-      if (stop === null || $.model.subagentStopping !== null) return $;
-      return $.evolve({ subagentStopping: threadId }).run(
-        StopPanelSubagent.make({ workflow: workflow !== null, ...stop }),
-      );
-    },
-    SettledStopSubagent: ($, { message }) =>
-      $.evolve({ subagentStopping: null, ...(message === null ? {} : { panelError: message }) }),
+    ReceivedSubagentsSummary: ($, { summary }) => $.evolve({ subagents: summary }),
+    PressedRemoteSubagentRow: ($, { thread }) =>
+      $.emit(DiffViewEvents.RequestedOpenThread({ thread })),
     ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
     ChangedTabFavicon: ($, { tabId, favicon }) => {
       const { [tabId]: _previous, ...others } = $.model.tabFavicons;
@@ -2205,6 +2172,24 @@ export const DiffViewNoDeps = Html.component({
             ),
           ),
         ),
+      // apps/web ChatView reads its subagents only for the thread on screen.
+      offersSubagents(props) &&
+        props.onScreen !== false &&
+        Subscription.make(
+          `subagents-summary-${threadId}`,
+          Stream.unwrap(
+            Effect.map(Effect.serviceOption(ThreadApi.ThreadApi), (api) =>
+              Option.match(api, {
+                onNone: () => Stream.empty,
+                onSome: (service) =>
+                  service.subagentsSummary(ThreadId.make(threadId)).pipe(
+                    Stream.map((summary) => DiffViewMessage.ReceivedSubagentsSummary({ summary })),
+                    Stream.catch(() => Stream.empty),
+                  ),
+              }),
+            ),
+          ),
+        ),
       HtmlSubscription.onMediaQuery("(max-width: 980px)", (sheet) =>
         DiffViewMessage.ChangedSheetLayout({ sheet }),
       ),
@@ -2436,10 +2421,13 @@ export const DiffViewNoDeps = Html.component({
             .class("relative inline-flex shrink-0")
             .children(
               icon(Bot),
-              subagentsRunning(model.relations?.lineage ?? []) &&
+              model.subagents.tab !== null &&
                 h.span
                   .attr("aria-hidden", "true")
-                  .class("absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-muted-foreground"),
+                  .class(
+                    "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+                    model.subagents.tab === "running" ? "bg-muted-foreground" : "bg-info",
+                  ),
             );
         case "pull-request":
           return icon(GitPullRequestArrow);
@@ -3025,24 +3013,31 @@ export const DiffViewNoDeps = Html.component({
                   : { description: m(msg("Devices are only available from a thread.")) }),
               });
         case "subagents":
-          return SubagentsPanel(h, {
-            m,
-            lineage: model.relations?.lineage ?? [],
-            stopping: model.subagentStopping,
-            onOpen: (row, intent) =>
-              row.remote === null
-                ? DiffViewMessage.PressedSubagentRow({ threadId: row.threadId, intent })
-                : // A linked environment's task, read through the link.
-                  DiffViewMessage.RequestedOpenLinkedThread({
-                    target: {
-                      viaEnvironmentId: props.environmentId,
-                      environmentId: row.remote.environmentId,
-                      threadId: row.threadId,
-                      label: row.remote.label,
-                      title: row.title,
-                    },
-                  }),
-            onStop: (row) => DiffViewMessage.PressedStopSubagentRow({ threadId: row.threadId }),
+          return LazySubagentsPanel(h, {
+            key: `subagents:${threadId}`,
+            props: {
+              environmentId: props.environmentId,
+              threadId,
+              locale: h.reads.i18n.locale,
+              openThreadIds: model.surfaces.flatMap((entry) =>
+                entry.kind === "thread" ? [ThreadId.make(entry.path)] : [],
+              ),
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedOpenThread":
+                  return DiffViewMessage.PressedSubagentRow({
+                    threadId: event.threadId,
+                    intent: event.intent,
+                  });
+                case "RequestedOpenRemoteThread":
+                  return DiffViewMessage.PressedRemoteSubagentRow({
+                    thread: { environmentId: event.environmentId, threadId: event.threadId },
+                  });
+                case "RequestedOpenLinkedThread":
+                  return DiffViewMessage.RequestedOpenLinkedThread({ target: event.target });
+              }
+            },
           });
         case "linked-items":
           return LinkedItemsPanel(h, {
@@ -3397,7 +3392,6 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(ClearPanelRestores.layer),
   Component.provide(ClearAgentDevices.layer),
   Component.provide(StartSideChat.layer),
-  Component.provide(StopPanelSubagent.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),
 );

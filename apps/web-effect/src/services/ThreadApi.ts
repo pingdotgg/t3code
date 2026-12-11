@@ -61,8 +61,10 @@ import {
   type OrchestrationV2ThreadHandoff,
   type EnvironmentId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type VcsStatusResult,
 } from "@t3tools/contracts";
+import type { M } from "gt-i18n";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -94,6 +96,15 @@ import {
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
+import {
+  deriveSubagentsPanel,
+  deriveSubagentsSummary,
+  descendantSubagentShells,
+  type FamilyRead,
+  sameSubagentsSummary,
+  type SubagentsPanelData,
+  type SubagentsSummary,
+} from "../domain/thread/subagentsOverview.ts";
 import { findLatestTaskList, type TaskList } from "../components/thread/details/taskList.ts";
 import type {
   EditorId,
@@ -446,6 +457,19 @@ export class ThreadApi extends Context.Service<
     readonly threadRelations: (
       threadId: ThreadId,
     ) => Stream.Stream<ThreadRelations, Environments.ClientError>;
+    /** apps/web ChatView's subagent facts: the Subagents tab's availability, dot and offer keys. */
+    readonly subagentsSummary: (
+      threadId: ThreadId,
+    ) => Stream.Stream<SubagentsSummary, Environments.ClientError>;
+    /**
+     * apps/web ThreadSubagentsPanel's rows. `family` is the server's `shellThreadFamilies`: its
+     * shell leaves idle subagents out, so the thread's family is read for each shell generation.
+     */
+    readonly subagentsPanel: (input: {
+      readonly threadId: ThreadId;
+      readonly family: boolean;
+      readonly m: M;
+    }) => Stream.Stream<SubagentsPanelData, Environments.ClientError>;
     /** A thread's title from the environment's shell, or looked up once when the shell omits it. */
     readonly threadTitle: (threadId: ThreadId) => Stream.Stream<string>;
     /**
@@ -1050,6 +1074,130 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  // The parent's structure without its streamed tokens, as the relations read it.
+  const subagentStructure = (ref: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) =>
+    threads.changes(ref).pipe(
+      Stream.filterMap((state) => Result.fromOption(state.data, () => undefined)),
+      Stream.changesWith(
+        (a, b) =>
+          a.thread === b.thread &&
+          a.runs === b.runs &&
+          a.subagents === b.subagents &&
+          a.contextTransfers === b.contextTransfers,
+      ),
+    );
+
+  const subagentsSummary = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.map(refOf(threadId), (ref) =>
+        subagentStructure(ref).pipe(
+          Stream.switchMap((projection) =>
+            Stream.zipLatest(shells.changes(ref.environmentId), remoteShellsOf(projection)).pipe(
+              Stream.map(([state, remote]) => {
+                const list = Option.match(state.snapshot, {
+                  onNone: () => [],
+                  onSome: (snapshot) => snapshot.threads,
+                });
+                return deriveSubagentsSummary({
+                  projection,
+                  shell: list.find((thread) => thread.id === threadId) ?? null,
+                  descendants: descendantSubagentShells(list, threadId),
+                  reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
+                });
+              }),
+            ),
+          ),
+          Stream.changesWith(sameSubagentsSummary),
+        ),
+      ),
+    );
+
+  const familyRows = (
+    environment: EnvironmentId,
+    threadId: ThreadId,
+    family: boolean,
+  ): Stream.Stream<{
+    readonly read: FamilyRead;
+    readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly sequence: number;
+  }> =>
+    family
+      ? shells.changes(environment).pipe(
+          Stream.map((state) => state.generation),
+          Stream.changes,
+          // Generation 0 is the cached shell; a read for it would be thrown away.
+          Stream.switchMap((generation) =>
+            Stream.concat(
+              Stream.succeed({ read: "pending" as const, threads: [], sequence: 0 }),
+              generation === 0
+                ? Stream.empty
+                : Stream.fromEffect(
+                    Effect.flatMap(rpc.client, (client) =>
+                      client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({ threadId }),
+                    ).pipe(
+                      Effect.match({
+                        onFailure: () => ({ read: "failed" as const, threads: [], sequence: 0 }),
+                        onSuccess: (read) => ({
+                          read: "settled" as const,
+                          threads: read.threads,
+                          sequence: read.snapshotSequence,
+                        }),
+                      }),
+                    ),
+                  ),
+            ),
+          ),
+        )
+      : Stream.succeed({ read: "settled" as const, threads: [], sequence: 0 });
+
+  const subagentsPanel = (input: {
+    readonly threadId: ThreadId;
+    readonly family: boolean;
+    readonly m: M;
+  }) =>
+    Stream.unwrap(
+      Effect.map(refOf(input.threadId), (ref) =>
+        subagentStructure(ref).pipe(
+          Stream.switchMap((projection) =>
+            Stream.zipLatestAll(
+              shells.changes(ref.environmentId),
+              familyRows(ref.environmentId, input.threadId, input.family),
+              remoteShellsOf(projection),
+            ).pipe(
+              Stream.map(([state, family, remote]) => {
+                const list = Option.match(state.snapshot, {
+                  onNone: () => [],
+                  onSome: (snapshot) => snapshot.threads,
+                });
+                // Shell rows win: deltas carry every change, and a family copy from before the
+                // shell removed a thread is stale.
+                const present = new Set(list.map((thread) => thread.id));
+                const merged = [
+                  ...list,
+                  ...family.threads.filter(
+                    (thread) =>
+                      !present.has(thread.id) &&
+                      (state.removedAt.get(thread.id) ?? -1) <= family.sequence,
+                  ),
+                ];
+                return deriveSubagentsPanel({
+                  projection,
+                  shell: list.find((thread) => thread.id === input.threadId) ?? null,
+                  descendants: descendantSubagentShells(merged, input.threadId),
+                  reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
+                  read: family.read,
+                  m: input.m,
+                });
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
   const rpcCall = <A, E, F>(
     call: (client: Effect.Success<typeof rpc.client>) => Effect.Effect<A, E>,
     wrap: (cause: E) => F,
@@ -1395,6 +1543,8 @@ const make = Effect.gen(function* () {
         threadId,
       )(Operations.watchThreadPullRequest({ threadId, host, repository, number, watching: false })),
     threadRelations,
+    subagentsSummary,
+    subagentsPanel,
     prefetch,
     threadTitle: (threadId) =>
       shellThreads.pipe(
@@ -1688,10 +1838,11 @@ const make = Effect.gen(function* () {
             : action._tag === "stopSubagent"
               ? settle(
                   rpc.run(
-                    Operations.interruptThreadTurn({
-                      threadId: action.threadId,
-                      subagentId: action.subagentId,
-                    }),
+                    Operations.interruptThreadTurn(
+                      action.subagentId === null
+                        ? { threadId: action.threadId }
+                        : { threadId: action.threadId, subagentId: action.subagentId },
+                    ),
                   ),
                 )
               : settle(
