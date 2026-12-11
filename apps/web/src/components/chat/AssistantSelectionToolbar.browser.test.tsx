@@ -16,7 +16,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 
 const THREAD_REF = scopeThreadRef(EnvironmentId.make("env-test"), ThreadId.make("thread-test"));
@@ -114,10 +114,13 @@ it("keeps Citation mode on assistant messages only", async () => {
     { router: false },
   );
 
+  using _timers = fakeTimers();
   await selectNodeContents(screen.getByTestId("user-paragraph").element());
+  await act(() => vi.advanceTimersByTime(50));
   expect(page.getByRole("toolbar", { name: "Selection actions" }).query()).toBeNull();
 
   await selectNodeContents(screen.getByTestId("assistant-paragraph").element());
+  await act(() => vi.advanceTimersByTime(50));
   const citeButton = page.getByRole("button", { name: "Cite selection in composer" });
   await expect.element(citeButton).toBeVisible();
   await expect.element(citeButton).toHaveTextContent("Cite");
