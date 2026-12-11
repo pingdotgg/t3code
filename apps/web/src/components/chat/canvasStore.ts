@@ -240,11 +240,14 @@ export function resolveChatCanvasModel({
     topInset: detailsCardTopInset,
   });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
+  // A card the preview pushed into a popover takes no room, so chat stays centered on the canvas.
+  const popoverLayout =
+    detailsCardInlineOpen && detailsCard && !detailsCardPlacement ? resolveLayout(null) : null;
   return {
     container,
     lane,
-    layout,
-    chatLaneInsetEnd,
+    layout: popoverLayout ?? layout,
+    chatLaneInsetEnd: popoverLayout ? `${popoverLayout.chat.insetEnd}px` : chatLaneInsetEnd,
     detailsCardTopInset,
     preferredDetailsCard,
     detailsCardPlacement,
