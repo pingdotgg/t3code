@@ -122,6 +122,7 @@ export function SpacesMarkdownActions(props: {
           {
             newId: uuidv4,
             canAppend: true,
+            tables: capability.features?.tables === true,
             limits: capability.limits,
             createPage: () => Promise.reject(new Error("A page already exists.")),
             getPage: (input) => settled(spacesEnvironment.page({ environmentId, input })),

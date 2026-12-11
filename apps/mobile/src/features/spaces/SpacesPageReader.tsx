@@ -39,7 +39,9 @@ import { Notice, AccessNotice } from "./spacesScreenSupport";
 import { SpacesSyncedRef } from "./SpacesSyncedRef";
 import {
   isMobileReadOnlyBlock,
+  isMobileSelfExplainingBlock,
   syncedRefSource,
+  tocTargets,
   visibleSpaceBlocks,
   type VisibleSpaceBlock,
 } from "./blockVisibility";
@@ -47,6 +49,8 @@ import { SpacesDatabaseBlock } from "./databases/SpacesDatabaseBlock";
 import { SpacesRowProperties } from "./databases/SpacesRowProperties";
 import { SpacesCommentsButton } from "./comments/SpacesCommentsButton";
 import { SpacesPageActivity, useSpacePageActivity } from "./SpacesPageActivity";
+import { SpacesBacklinksRow } from "./SpacesBacklinksSheet";
+import { SpacesHistoryButton } from "./SpacesHistorySheet";
 
 type PageLease = Awaited<ReturnType<typeof acquireSpacesPageReader>>;
 
@@ -281,6 +285,14 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
                 reader={reader}
                 activity={activity}
               />
+            ) : null}
+            {location ? (
+              <View className="flex-row">
+                <SpacesHistoryButton
+                  environmentId={target.environmentId}
+                  pageId={location.page.id}
+                />
+              </View>
             ) : null}
             {location?.page.row ? (
               <SpacesRowProperties environmentId={target.environmentId} pageId={location.page.id} />
@@ -555,6 +567,11 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
             </View>
           </View>
         }
+        ListFooterComponent={
+          location ? (
+            <SpacesBacklinksRow environmentId={target.environmentId} pageId={location.page.id} />
+          ) : undefined
+        }
         ListEmptyComponent={
           !snapshot.loading && location ? (
             <Notice>
@@ -590,7 +607,18 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
                 () => reader.getSnapshot().location === source && source.current() !== null,
               );
           };
-          return sourceBlockId ? (
+          const jumpTo = (index: number) => {
+            const handle = list.current;
+            if (!handle) return;
+            try {
+              handle.scrollToIndex({ index, animated: false });
+            } catch {
+              setActionError(
+                gt`Could not reveal the linked row. Scroll this loaded window manually.`,
+              );
+            }
+          };
+          const content = sourceBlockId ? (
             <SpacesSyncedRef
               environmentId={target.environmentId}
               sourceBlockId={sourceBlockId}
@@ -621,6 +649,8 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
               <SpaceBlockReader
                 block={item}
                 tabs={row.tabs}
+                headings={item.type === "table_of_contents" ? tocTargets(rows, blocks) : undefined}
+                onJump={jumpTo}
                 onSelectPane={(paneId) =>
                   setActivePanes((held) => new Map(held).set(item.id, paneId))
                 }
@@ -678,7 +708,7 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
                       />
                     ) : null}
                   </>
-                ) : item.type === "tabs" || item.type === "synced_block" ? null : (
+                ) : isMobileSelfExplainingBlock(item) ? null : (
                   <Text className="text-sm text-foreground-muted">
                     {readOnly
                       ? gt`Read-only on mobile · edit on desktop`
@@ -687,6 +717,12 @@ function DocumentReader({ lease, access }: { lease: PageLease; access: SpacesRea
                 )}
               </View>
             </View>
+          );
+          return (
+            <>
+              {row.columnStart ? <View className="mx-4 border-t border-border" /> : null}
+              {content}
+            </>
           );
         }}
       />

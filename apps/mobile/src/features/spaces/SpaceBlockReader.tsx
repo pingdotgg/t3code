@@ -2,7 +2,12 @@ import { useGT, T, Var } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { isKnownSpaceBlock, isSafeSpaceLink } from "@t2code/client-runtime/spaces";
+import {
+  isKnownSpaceBlock,
+  isSafeSpaceLink,
+  isSpaceBookmarkBlock,
+  isSpaceTableBlock,
+} from "@t2code/client-runtime/spaces";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { SpaceKnownMark, type SpaceBlock, type SpaceRichText } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
@@ -11,7 +16,10 @@ import { ScrollView, View, useColorScheme } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
-import type { VisibleSpaceBlock } from "./blockVisibility";
+import type { VisibleSpaceBlock, TocTarget } from "./blockVisibility";
+import { SpacesBookmarkBlock } from "./SpacesBookmarkBlock";
+import { SpacesTableBlock } from "./SpacesTableBlock";
+import { SpacesTocBlock } from "./SpacesTocBlock";
 import type { MobileSpaceReference } from "./references";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -154,6 +162,8 @@ export function SpaceBlockReader(props: {
   agentChanged?: boolean;
   tabs?: VisibleSpaceBlock["tabs"];
   onSelectPane?: (paneId: string) => void;
+  headings?: readonly TocTarget[];
+  onJump?: (index: number) => void;
   onImage: (block: SpaceBlock) => void;
   onOpen: (target: MobileSpaceReference) => void;
 }) {
@@ -199,6 +209,16 @@ export function SpaceBlockReader(props: {
           <T>Synced block</T>
         </Text>
       </View>
+    );
+  if (isSpaceTableBlock(block)) return <SpacesTableBlock block={block} depth={props.depth} />;
+  if (isSpaceBookmarkBlock(block)) return <SpacesBookmarkBlock block={block} depth={props.depth} />;
+  if (block.type === "table_of_contents")
+    return (
+      <SpacesTocBlock
+        headings={props.headings ?? []}
+        depth={props.depth}
+        onJump={(index) => props.onJump?.(index)}
+      />
     );
   return (
     <View

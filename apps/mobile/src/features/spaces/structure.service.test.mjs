@@ -126,6 +126,14 @@ vi.mock("../../features/spaces/SpaceBlockReader.tsx", () => ({
   SpaceBlockReader: () => null,
 }));
 
+vi.mock("../../features/spaces/SpacesBacklinksSheet.tsx", () => ({
+  SpacesBacklinksRow: () => null,
+}));
+
+vi.mock("../../features/spaces/SpacesHistorySheet.tsx", () => ({
+  SpacesHistoryButton: () => null,
+}));
+
 vi.mock("../../features/spaces/databases/SpacesDatabaseBlock.tsx", () => ({
   SpacesDatabaseBlock: () => null,
 }));

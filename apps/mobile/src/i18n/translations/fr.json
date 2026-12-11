@@ -7257,6 +7257,8 @@
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "9333b0820a073585": "Ce serveur ne peut pas ajouter de blocs à une page.",
+  "29249c826bf7876d": "This server can't restore earlier versions.",
+  "53c958e6c3ac14b7": "This server can't preview bookmarks.",
   "0b98a0ffafeee75e": "Ce serveur ne prend pas en charge les liens de formulaire.",
   "1f18ce565b54190e": [
     [
@@ -10935,6 +10937,28 @@
   "3272e546aa65ce7f": "Ajoutez un projet pour démarrer une session.",
   "e3ab2e2511c53475": "Sending",
   "b49050ab2461b353": "Interroger l’agent",
+  "2a3265cd92b4bb6d": ["Linked from ", ["count"], " pages"],
+  "a7c35c829a9ade69": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Linked from ", ["count"], " page"],
+        "other": ["Linked from ", ["count"], " pages"]
+      }
+    ]
+  ],
+  "f6cdc2e60a9a77b7": "Linked from",
+  "9895d8cba044ed5c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " mentions"]
+      }
+    ]
+  ],
+  "cc42f4fb89c939a3": "Showing the most recently edited pages.",
   "4351a7b19142bfc7": "Add paragraph",
   "585b367baa4825fb": "Add heading 1",
   "afb9345a7812f3ca": "Add heading 2",
@@ -11172,6 +11196,7 @@
   "10328280c2056c7c": "Impossible de créer la page.",
   "15b80a0b362df948": "Nouvelle page à partir d’un modèle",
   "8d835de810181e54": "À partir d’un modèle",
+  "f1cc8aa4a640740d": "Headings you add appear here.",
   "2d57431fcd618869": "The original synced block was deleted.",
   "51ba106966f01aea": "The original is unavailable (it may be in Trash).",
   "cdb991183d0b6df8": "Core block actions are unavailable",

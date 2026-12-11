@@ -5,6 +5,7 @@ import {
   isMobileReadOnlyBlock,
   syncedRefNotice,
   syncedRefSource,
+  tocTargets,
   visibleSpaceBlocks,
 } from "./blockVisibility";
 
@@ -64,6 +65,78 @@ describe("visibleSpaceBlocks", () => {
     const rows = visibleSpaceBlocks([tabs, after], new Map());
     expect(rows[0]?.tabs).toEqual({ panes: [], active: "" });
     expect(ids(rows)).toEqual(["tabs", "after"]);
+  });
+});
+
+describe("columns, tables and contents", () => {
+  const list = block("list", "column_list", null);
+  const left = block("left", "column", "list");
+  const right = block("right", "column", "list");
+  const inLeft = block("in-left", "paragraph", "left", { runs: [] });
+  const inLeftToo = block("in-left-too", "paragraph", "left", { runs: [] });
+  const inRight = block("in-right", "paragraph", "right", { runs: [] });
+  const bullet = block("bullet", "bulleted_item", "right", { runs: [] });
+  const inBullet = block("in-bullet", "paragraph", "bullet", { runs: [] });
+  const columns = [list, left, inLeft, inLeftToo, right, inRight, bullet, inBullet, after];
+
+  it("adds no rows and no depth for columns, and marks where each later column starts", () => {
+    const rows = visibleSpaceBlocks(columns, new Map());
+    expect(ids(rows)).toEqual([
+      "in-left",
+      "in-left-too",
+      "in-right",
+      "bullet",
+      "in-bullet",
+      "after",
+    ]);
+    expect(rows.map((row) => row.depth)).toEqual([0, 0, 0, 0, 1, 0]);
+    expect(rows.map((row) => row.columnStart === true)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("keeps a column that is not loaded yet from breaking the rows", () => {
+    expect(ids(visibleSpaceBlocks([list, after], new Map()))).toEqual(["after"]);
+  });
+
+  it("treats the new kinds, and everything inside columns, as read-only", () => {
+    const table = block("table", "table", null, { headerRow: true, rows: [[[]]] });
+    const all = [...columns, table];
+    for (const shown of [
+      list,
+      left,
+      inLeft,
+      inBullet,
+      table,
+      block("t", "table_of_contents", null),
+      block("b", "bookmark", null),
+    ])
+      expect(isMobileReadOnlyBlock(all, shown)).toBe(true);
+    expect(isMobileReadOnlyBlock(all, after)).toBe(false);
+  });
+
+  it("lists loaded headings that have a row, with the row to scroll to", () => {
+    const heading = (id: string, level: number, text: string, parent: string | null = null) =>
+      block(id, "heading", parent, { level, runs: [{ text, marks: [] }] });
+    const hidden = heading("hidden", 2, "In the other tab", "two");
+    const blocks = [
+      tabs,
+      one,
+      two,
+      heading("h1", 1, "Intro"),
+      heading("h2", 2, "Part", "one"),
+      hidden,
+    ];
+    const rows = visibleSpaceBlocks(blocks, new Map());
+    expect(tocTargets(rows, blocks).map((item) => [item.text, item.level, item.index])).toEqual([
+      ["Intro", 1, 1],
+      ["Part", 2, 2],
+    ]);
   });
 });
 

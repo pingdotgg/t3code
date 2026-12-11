@@ -5100,6 +5100,11 @@
   "ae2e6b2251728da0": "Diese Seite oder dieser Block existiert nicht mehr.",
   "4e079d711b826b58": "Diese Anfrage ist zu lang oder ungültig.",
   "8a86013386cd239a": "Dieser Server kann Agenten nicht zu Seiten befragen.",
+  "8d2344a8b79aa342": "The page changed. Open the version again.",
+  "f13b4d0bee94cf33": "This version changes too many blocks to restore at once.",
+  "5e5dd86db81018e9": "This version is no longer kept.",
+  "e750e547631247ca": "Restore the page from Trash first.",
+  "7e5b1676143fc823": "Couldn't restore this version.",
   "52d048efb5f567be": "Die Seite hat sich beim Exportieren geändert. Versuche es erneut.",
   "f50a4b33ee56224c": [
     ["saved"],
@@ -5364,6 +5369,8 @@
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "9333b0820a073585": "Dieser Server kann einer Seite keine Blöcke hinzufügen.",
+  "29249c826bf7876d": "This server can't restore earlier versions.",
+  "53c958e6c3ac14b7": "This server can't preview bookmarks.",
   "0b98a0ffafeee75e": "Dieser Server unterstützt keine Formularlinks.",
   "1f18ce565b54190e": [
     [
@@ -8633,6 +8640,28 @@
   "3272e546aa65ce7f": "Füge ein Projekt hinzu, um eine Sitzung zu starten.",
   "e3ab2e2511c53475": "Sending",
   "b49050ab2461b353": "Agent fragen",
+  "2a3265cd92b4bb6d": ["Linked from ", ["count"], " pages"],
+  "a7c35c829a9ade69": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Linked from ", ["count"], " page"],
+        "other": ["Linked from ", ["count"], " pages"]
+      }
+    ]
+  ],
+  "f6cdc2e60a9a77b7": "Linked from",
+  "9895d8cba044ed5c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " mentions"]
+      }
+    ]
+  ],
+  "cc42f4fb89c939a3": "Showing the most recently edited pages.",
   "4351a7b19142bfc7": "Add paragraph",
   "585b367baa4825fb": "Add heading 1",
   "afb9345a7812f3ca": "Add heading 2",
@@ -8688,6 +8717,36 @@
   "3c825d221e4d2503": "PDF uses a temporary whole-file download, up to 25 MiB and 2,000 pages. Renewal retains the last reported page.",
   "ba8e1a12c04d8a8b": "Video uses the native player, up to 50 MiB. Explicit renewal retains seek position and play intent when the player reports them.",
   "c4aef37f9d470115": "This installed app could not open the media viewer. Close it or save/share the original; update the app if it remains unavailable.",
+  "b96899bfaaf151ed": "Loading this version…",
+  "1a54993105e076b7": [
+    ["changed"],
+    " changed, ",
+    ["added"],
+    " added, ",
+    ["removed"],
+    " removed since this version."
+  ],
+  "27baee7f6e7b4b69": "Only the first changes are shown.",
+  "3ae68c7825d72325": "In this version",
+  "0705262d80c6a0b9": "Nothing from this version has changed or been removed since.",
+  "8670885b9801c9c0": "Version history",
+  "2980c013e7bd5717": "Back to versions",
+  "a2b39cc330e30399": "Loading versions…",
+  "3db80de243abdebd": "No earlier versions are kept.",
+  "525fab0d679b81f4": "Older changes are no longer kept",
+  "a88a5f313dac798f": "Saved",
+  "2f277879a3a96334": ["Saved by ", ["who"]],
+  "32968d2eb392df92": "Current version",
+  "430265ce94c894c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " block changed"],
+        "other": [["count"], " blocks changed"]
+      }
+    ]
+  ],
   "8f6f28a940583dff": "Media operation failed; original retained",
   "cb57ffefa9460b53": "Choose image file",
   "09872ac17b92695e": "Choose PDF file",
@@ -9070,6 +9129,7 @@
   "10328280c2056c7c": "Die Seite konnte nicht erstellt werden.",
   "15b80a0b362df948": "Neue Seite aus Vorlage",
   "8d835de810181e54": "Aus Vorlage",
+  "f1cc8aa4a640740d": "Headings you add appear here.",
   "2d57431fcd618869": "The original synced block was deleted.",
   "51ba106966f01aea": "The original is unavailable (it may be in Trash).",
   "cdb991183d0b6df8": "Core block actions are unavailable",
