@@ -2075,6 +2075,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
+  let outgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
@@ -2089,6 +2090,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
       terminate = input.onTermination;
+      outgoingResponse = input.onOutgoingResponse;
       return makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
@@ -2357,6 +2359,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       requestPermission === undefined
         ? Effect.die("the adapter must handle permission requests")
         : requestPermission(...args),
+    /** The transport has written the adapter's reply to this agent request. */
+    responseSent: (requestId: string) =>
+      Effect.suspend(() => outgoingResponse?.(requestId) ?? Effect.void),
     cancels: () => cancels,
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
@@ -2953,6 +2958,65 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
       assert.notInclude(subagentStatuses, "failed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // agy refuses a prompt while one of its permission requests still waits for the reply.
+  it.effect("sends a steer only after the auto-approved permission reply", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.28", holdsFirstPrompt: true },
+        {},
+      );
+      const { session, providerThread, command, startTurn, until, requestPermission } = opened;
+      yield* startTurn(1, false);
+      const started = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      const permission = yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: { toolCallId: "call_read", kind: "read", title: "Read notes.md" },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        },
+        { requestId: "permission-steer-1", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+
+      const steer = yield* session
+        .steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-ordered-steer"),
+            text: "Skip the build",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      assert.deepEqual(yield* Fiber.join(permission), {
+        outcome: { outcome: "selected", optionId: "allow" },
+      });
+      yield* TestClock.adjust("5 seconds");
+      assert.lengthOf(opened.prompts, 1, "the steer must wait for the permission reply");
+
+      yield* opened.responseSent("permission-steer-1");
+      yield* Fiber.join(steer);
+      assert.lengthOf(opened.prompts, 2);
+      assert.deepEqual(opened.prompts[1]!.prompt, [{ type: "text", text: "Skip the build" }]);
     }).pipe(Effect.provide(layerSession)),
   );
 

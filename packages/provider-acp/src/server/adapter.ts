@@ -3324,6 +3324,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
           ),
         );
+        // Agents may refuse a prompt while one of their permission requests waits for its reply,
+        // so a steer waits until every reply T3 Code answers on its own has been sent.
+        const unsentPermissionReplies = new Map<string, Deferred.Deferred<void>>();
+        const releasePermissionReply = (key: string) =>
+          Effect.suspend(() => {
+            const replied = unsentPermissionReplies.get(key);
+            unsentPermissionReplies.delete(key);
+            return replied === undefined ? Effect.void : Deferred.succeed(replied, undefined);
+          }).pipe(Effect.asVoid);
+        const holdingSteersUntilReplied =
+          (key: string) =>
+          <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            Effect.acquireUseRelease(
+              Deferred.make<void>().pipe(
+                Effect.tap((replied) =>
+                  Effect.sync(() => unsentPermissionReplies.set(key, replied)),
+                ),
+              ),
+              () => effect,
+              () => releasePermissionReply(key),
+            );
+        const awaitPermissionRepliesSent = Effect.gen(function* () {
+          yield* Effect.forEach([...unsentPermissionReplies.values()], Deferred.await, {
+            discard: true,
+          });
+          const acknowledgements = yield* Ref.get(nativeResponseAcknowledgements);
+          yield* Effect.forEach(
+            [...acknowledgements.values()],
+            (entry) => Effect.exit(Deferred.await(entry.acknowledgement)),
+            { discard: true },
+          );
+        });
         const quarantineNativeTransportAtGeneration = Effect.fnUntraced(function* (
           generation: number,
         ) {
@@ -9342,6 +9374,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const transportRequestId = requestContext.requestId;
               const permissionQuestion = flavor.extractPermissionQuestion?.(params);
               if (permissionQuestion !== undefined) {
+                // The user answers this one; a steer does not wait for them.
+                yield* releasePermissionReply(`${handlerGeneration}:${transportRequestId}`);
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
                   (context) =>
@@ -9469,6 +9503,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
                 return Option.isSome(checked) ? checked.value : yield* Effect.never;
               }
+              yield* releasePermissionReply(`${handlerGeneration}:${transportRequestId}`);
               const {
                 context,
                 decision: pendingDecision,
@@ -9530,6 +9565,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
               ),
               holdingAgentRequest(handlerGeneration),
+              holdingSteersUntilReplied(`${handlerGeneration}:${requestContext.requestId}`),
             ),
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
@@ -12518,6 +12554,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
+                    yield* Effect.raceFirst(
+                      awaitPermissionRepliesSent,
+                      Deferred.await(context.completed),
+                    );
                     if (trackedSteer === undefined) {
                       return yield* runtime.prompt(payload, {
                         dispatched,
