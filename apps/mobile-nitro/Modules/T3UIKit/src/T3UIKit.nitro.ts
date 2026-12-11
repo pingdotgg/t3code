@@ -204,14 +204,13 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
-   * apps/mobile's undo toast: a glass capsule with a checkmark, `message` and an `actionTitle`
-   * button, above the top screen's bottom bars. Swiping it away calls `onDismiss`; one at a
-   * time, so showing another replaces it without calling the old `onDismiss`. An empty
-   * `actionTitle` leaves out the button.
+   * apps/mobile's toast: `message`, an optional `actionTitle` button, swipe to dismiss. Showing
+   * another replaces it without its `onDismiss`. `inSidebar` keeps it in a visible sidebar column.
    */
   showToast(
     message: string,
     actionTitle: string,
+    inSidebar: boolean,
     onAction: () => void,
     onDismiss: () => void,
   ): void;
