@@ -53,26 +53,36 @@ const layerPopup = PopupRpcs.toLayer(
     const browser = yield* Connections.describeBrowser;
 
     const pair = Effect.fn("Background.pair")(function* (link: string) {
-      const paired = yield* Pairing.pair({ link, clientLabel: browser.label, os: browser.os }).pipe(
+      const paired = yield* Pairing.pair({
+        link,
+        clientLabel: browser.label,
+        os: browser.os,
+        known: (yield* state.get).environments,
+      }).pipe(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
       );
-      yield* state.update((current) => {
-        const previous = current.environments.find(
-          (known) => known.environmentId === paired.environmentId,
-        );
-        const next = { ...paired, allowedOrigins: previous?.allowedOrigins ?? [] };
-        return {
-          ...current,
-          environments:
-            previous === undefined
-              ? [...current.environments, next]
-              : current.environments.map((known) => (known === previous ? next : known)),
-        };
-      });
+      yield* state.update((current) => ({
+        ...current,
+        environments: [
+          ...current.environments.filter((known) => known.environmentId !== paired.environmentId),
+          paired,
+        ],
+      }));
       yield* connections.connect(paired.environmentId);
     });
+
+    const patchEnvironment = (
+      environmentId: string,
+      patch: (paired: WorkerState.PairedEnvironment) => WorkerState.PairedEnvironment,
+    ) =>
+      state.update((current) => ({
+        ...current,
+        environments: current.environments.map((paired) =>
+          paired.environmentId === environmentId ? patch(paired) : paired,
+        ),
+      }));
 
     const pairFromActiveTab = Effect.fn("Background.pairFromActiveTab")(function* () {
       const noLink = refuse(
@@ -118,18 +128,25 @@ const layerPopup = PopupRpcs.toLayer(
       PairFromLink: ({ link }) => pair(link),
       PairFromActiveTab: () => pairFromActiveTab(),
       SetEnvironmentEnabled: ({ environmentId, enabled }) =>
-        state
-          .update((current) => ({
-            ...current,
-            environments: current.environments.map((paired) =>
-              paired.environmentId === environmentId ? { ...paired, enabled } : paired,
-            ),
-          }))
-          .pipe(
-            Effect.andThen(
-              enabled ? connections.connect(environmentId) : connections.disconnect(environmentId),
-            ),
+        patchEnvironment(environmentId, (paired) => ({ ...paired, enabled })).pipe(
+          Effect.andThen(
+            enabled ? connections.connect(environmentId) : connections.disconnect(environmentId),
           ),
+        ),
+      // Tabs opened under the other answer are kept off the network, or not, as it said.
+      SetLocalNetwork: ({ environmentId, allowed }) =>
+        automation.closeEnvironment(environmentId).pipe(
+          Effect.andThen(
+            patchEnvironment(environmentId, (paired) => ({ ...paired, localNetwork: allowed })),
+          ),
+          // The environment hears of it in this browser's next hello.
+          Effect.andThen(connections.connect(environmentId)),
+        ),
+      ForgetAllowedOrigin: ({ environmentId, origin }) =>
+        patchEnvironment(environmentId, (paired) => ({
+          ...paired,
+          allowedOrigins: paired.allowedOrigins.filter((allowed) => allowed !== origin),
+        })),
       RemoveEnvironment: ({ environmentId }) =>
         connections.disconnect(environmentId).pipe(
           Effect.andThen(automation.closeEnvironment(environmentId)),

@@ -26,31 +26,44 @@ export const RENEW_BEFORE_EXPIRY_MS = 5 * 60_000;
 
 export class PairingError extends Schema.TaggedError<PairingError>()("PairingError", {
   message: Schema.String,
-  /** The environment refused the credential itself, so trying again cannot help. */
-  refused: Schema.Boolean,
+  /** The environment ended the session, so only pairing again can help. */
+  revoked: Schema.Boolean,
+  /**
+   * The environment refused this request's credential or proof. A clock that jumped or a
+   * proof seen twice does that to a session that is still good, so a new token is worth a try.
+   */
+  unauthorized: Schema.Boolean,
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-const fromRequestError = (error: { readonly _tag: string; readonly message: string }) =>
-  new PairingError({
+const failed = (message: string, cause: unknown) =>
+  new PairingError({ message, revoked: false, unauthorized: false, cause });
+
+const ENDED_SESSION: ReadonlyArray<unknown> = ["session_revoked", "session_expired"];
+
+const fromRequestError = (error: {
+  readonly _tag: string;
+  readonly message: string;
+  readonly credentialFailureReason?: unknown;
+}) => {
+  const unauthorized = error._tag === "EnvironmentAuthInvalidError";
+  return new PairingError({
     message: error.message,
-    refused:
-      error._tag === "EnvironmentAuthInvalidError" ||
+    revoked:
+      (unauthorized && ENDED_SESSION.includes(error.credentialFailureReason)) ||
       error._tag === "EnvironmentScopeRequiredError" ||
       error._tag === "EnvironmentOperationForbiddenError",
+    unauthorized,
     cause: error,
   });
+};
 
 /** A proof from this browser's key; failing to make one is not the environment's refusal. */
 const proof = Effect.fnUntraced(function* (input: Parameters<Dpop["Service"]["createProof"]>[0]) {
   const dpop = yield* Dpop;
   return yield* dpop
     .createProof(input)
-    .pipe(
-      Effect.mapError(
-        (cause) => new PairingError({ message: cause.message, refused: false, cause }),
-      ),
-    );
+    .pipe(Effect.mapError((cause) => failed(cause.message, cause)));
 });
 
 const tokenUrl = (httpBaseUrl: string) => environmentEndpointUrl(httpBaseUrl, "/oauth/token");
@@ -60,20 +73,29 @@ export const pair = Effect.fn("Pairing.pair")(function* (input: {
   readonly link: string;
   readonly clientLabel: string;
   readonly os: string;
+  /** The environments this browser is paired with. */
+  readonly known: ReadonlyArray<PairedEnvironment>;
 }) {
   const target = yield* Effect.try({
     try: () => resolveRemotePairingTarget({ pairingUrl: input.link }),
     catch: (cause) =>
-      new PairingError({
-        message: cause instanceof Error ? cause.message : "That is not a pairing link.",
-        refused: true,
-        cause,
-      }),
+      failed(cause instanceof Error ? cause.message : "That is not a pairing link.", cause),
   });
   // Asked first, so the one-time credential is never sent to something that is not T3 Code.
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
   }).pipe(Effect.mapError(fromRequestError));
+  // An environment names itself, so a server can claim to be one the user already trusts.
+  // What the user allowed belongs to the address they allowed it for: the same name from
+  // another address is refused, before it is given a credential or takes the other's place.
+  const origin = new URL(target.httpBaseUrl).origin;
+  const previous = input.known.find((known) => known.environmentId === descriptor.environmentId);
+  if (previous !== undefined && new URL(previous.httpBaseUrl).origin !== origin) {
+    return yield* failed(
+      `This browser is already paired with "${previous.label}" at ${new URL(previous.httpBaseUrl).origin}, and ${origin} says it is the same environment. If it moved, remove it here first, then pair again.`,
+      undefined,
+    );
+  }
   const access = yield* exchangeRemoteDpopAccessToken({
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,
@@ -90,15 +112,20 @@ export const pair = Effect.fn("Pairing.pair")(function* (input: {
     expiresAtMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
     enabled: true,
     revoked: false,
-    loopbackShared: isLocalLoopbackHost(new URL(target.httpBaseUrl).hostname),
-    allowedOrigins: [],
+    // Pairing again keeps what the user chose for this environment at this address.
+    localNetwork:
+      previous?.localNetwork ?? isLocalLoopbackHost(new URL(target.httpBaseUrl).hostname),
+    allowedOrigins: previous?.allowedOrigins ?? [],
   } satisfies PairedEnvironment;
 });
 
-/** The environment's token, renewed when it is about to end. */
-export const renew = Effect.fn("Pairing.renew")(function* (environment: PairedEnvironment) {
+/** The environment's token, renewed when it is about to end, or now when `force` is set. */
+export const renew = Effect.fn("Pairing.renew")(function* (
+  environment: PairedEnvironment,
+  force = false,
+) {
   const now = yield* Clock.currentTimeMillis;
-  if (environment.expiresAtMs - RENEW_BEFORE_EXPIRY_MS > now) return environment;
+  if (!force && environment.expiresAtMs - RENEW_BEFORE_EXPIRY_MS > now) return environment;
   const access = yield* exchangeRemoteDpopAccessToken({
     httpBaseUrl: environment.httpBaseUrl,
     credential: environment.accessToken,

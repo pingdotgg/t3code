@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html";
-import { Button as KitButton, Input as KitInput } from "effect/ui/kit";
+import { Button as KitButton, Input as KitInput, Switch as KitSwitch } from "effect/ui/kit";
 
-// The popup's two controls on `effect/ui/kit`, styled by popup.css.
+// The popup's controls on `effect/ui/kit`, styled by popup.css.
 
 export const Button = <M>(
   h: Html.H<M>,
@@ -30,4 +30,20 @@ export const TextInput = <M>(
     element: h.input.class("input"),
     props: { value: options.value, disabled: options.disabled === true },
     onUpdate: ({ value }) => options.onUpdate(value),
+  });
+
+/** A labelled on/off setting; its children are the label. */
+export const Toggle = <M>(
+  h: Html.H<M>,
+  options: { readonly checked: boolean; readonly onToggle: (checked: boolean) => M },
+) =>
+  KitSwitch(h, {
+    props: { checked: options.checked },
+    onToggle: ({ checked }) => options.onToggle(checked),
+    view: (parts) =>
+      h.label
+        .class("setting")
+        .children(
+          parts.root(h.button.class("switch")).children(parts.thumb(h.span.class("switch-thumb"))),
+        ),
   });

@@ -32,11 +32,13 @@ const manifest = (target: Target) => ({
     "scripting",
     "storage",
     "tabs",
-    ...(target === "safari" ? [] : ["declarativeNetRequest"]),
+    // Safari has neither: it serves only an environment allowed on the local network.
+    ...(target === "safari" ? [] : ["declarativeNetRequest", "webRequest"]),
     ...(target === "chromium" ? ["debugger"] : []),
   ],
-  // Capturing a tab without `debugger` takes access to every page, by this exact name.
-  ...(target === "chromium" ? {} : { host_permissions: ["<all_urls>"] }),
+  // Scripting a page, and hearing from `webRequest` which address answered a tab, take access
+  // to every page. Chromium's `debugger` already asks the user for as much.
+  host_permissions: ["<all_urls>"],
   background:
     target === "firefox"
       ? { scripts: ["background.js"], type: "module" }

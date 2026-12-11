@@ -1,10 +1,7 @@
-import {
-  isLocalLoopbackHost,
-  isPrivateNetworkHost,
-  isTailnetHost,
-} from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 
+import { LOCAL_NETWORK_SETTING } from "../shared/PopupRpc.ts";
 import type { NetRequestRule, WebExtensionApi } from "./WebExtension.ts";
 
 // What an agent may load in the user's browser, decided here and never by the environment.
@@ -38,7 +35,7 @@ export const judgePage = (
   options: {
     /** Every paired environment's own address. */
     readonly controlBaseUrls: ReadonlyArray<string>;
-    readonly loopbackShared: boolean;
+    readonly localNetwork: boolean;
   },
 ): PageVerdict => {
   if (rawUrl === BLANK_PAGE) return { allowed: true, url: BLANK_PAGE, origin: null };
@@ -52,37 +49,35 @@ export const judgePage = (
   if (isControlPage(page, options.controlBaseUrls)) {
     return refuse("An agent may not open T3 Code itself.");
   }
-  // A tailnet name is a machine the user put on their own network on purpose, often the
-  // environment's own, so a dev server there stays reachable.
-  if (
-    !options.loopbackShared &&
-    isPrivateNetworkHost(page.hostname) &&
-    !isTailnetHost(page.hostname)
-  ) {
-    return refuse(
-      "This environment runs on another machine, so it may not reach this browser's local network.",
-    );
+  // A tailnet is a private network like any other: the same names and ranges are refused
+  // here, blocked by `privateNetworkRules` and caught by `isPrivateAddress`.
+  if (!options.localNetwork && isPrivateNetworkHost(page.hostname)) {
+    return refuse(LOCAL_NETWORK_REFUSED);
   }
   return { allowed: true, url: page.href, origin: page.origin };
 };
 
-// Loopback, link-local and private ranges, as `declarativeNetRequest` URL filters.
+const LOCAL_NETWORK_REFUSED = `This environment may not reach this browser's local network. The user can allow it in the T3 Code extension: "${LOCAL_NETWORK_SETTING}".`;
+
+// A request's host, as `declarativeNetRequest` regular expressions over its URL. The browser
+// matches the URL's text and never the address it resolves to, which `isPrivateAddress` reads
+// once a response says where it came from.
+const BEFORE_HOST = "^[a-z][a-z0-9+.-]*://(?:[^/?#@]*@)?";
+const AFTER_HOST = "(?::[0-9]*)?(?:[/?#]|$)";
 const PRIVATE_NETWORK_FILTERS = [
-  "||localhost^",
-  "||127.*",
-  "||0.0.0.0^",
-  "||10.*",
-  "||192.168.*",
-  "||169.254.*",
-  ...Array.from({ length: 16 }, (_, index) => `||172.${16 + index}.*`),
-  "||[::1]^",
-  "||[::ffff:*",
-  "||[fe80:*",
-  "||[fc*",
-  "||[fd*",
+  // Names that never leave this machine or its network, and a tailnet's.
+  `${BEFORE_HOST}(?:[^/?#:@\\[\\]]*\\.)?(?:localhost|local|home\\.arpa|ts\\.net)\\.?${AFTER_HOST}`,
+  // A name of one label is the local network's own.
+  `${BEFORE_HOST}[^/?#:@.\\[\\]]+\\.?${AFTER_HOST}`,
+  // 0/8, 10/8, 127/8, 169.254/16, 192.168/16, 172.16/12, 100.64/10 and 198.18/15.
+  `${BEFORE_HOST}(?:0|10|127|169\\.254|192\\.168|172\\.(?:1[6-9]|2[0-9]|3[01])|100\\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|198\\.1[89])\\.[0-9.]+${AFTER_HOST}`,
+  // `::`, `::1`, IPv4 written as IPv6, fc00::/7 and fe80::/10.
+  `${BEFORE_HOST}\\[(?:::1?|::ffff:[^\\]]*|f[cd][0-9a-f]*:[^\\]]*|fe[89ab][0-9a-f]:[^\\]]*)\\]${AFTER_HOST}`,
 ];
-const RULES_PER_TAB = 64;
-const firstRuleId = (browserTabId: number) => 10_000 + (browserTabId % 30_000) * RULES_PER_TAB;
+const FIRST_RULE_ID = 10_000;
+
+/** The address a response came from, when it is this machine's or its network's. */
+export const isPrivateAddress = (ip: string) => isPrivateNetworkHost(ip);
 
 // A rule that names no kinds of request skips `main_frame`, the tab's own navigation, so a
 // page could send its tab to the router. These are the kinds every browser knows.
@@ -111,32 +106,45 @@ export const networkResourceTypes = (
 };
 
 /**
- * Whether this browser can serve the environment. Without `declarativeNetRequest`, as in
- * Safari, nothing keeps a page off this machine's network, and only an environment that is
- * already on this machine loses nothing by that.
+ * Whether this browser can serve the environment. Keeping a page off this machine's network
+ * takes `declarativeNetRequest` rules and `webRequest`'s word on where a response came from.
+ * Safari has neither, so there an environment is served only once the user lets its agents
+ * reach that network anyway.
  */
 export const canServe = (
-  environment: { readonly loopbackShared: boolean },
-  api: Pick<WebExtensionApi, "declarativeNetRequest">,
-) => environment.loopbackShared || api.declarativeNetRequest !== undefined;
+  environment: { readonly localNetwork: boolean },
+  api: Pick<WebExtensionApi, "declarativeNetRequest" | "webRequest">,
+) =>
+  environment.localNetwork ||
+  (api.declarativeNetRequest !== undefined && api.webRequest !== undefined);
 
-export const CANNOT_SERVE =
-  "This browser cannot keep an agent's tab off your local network, so it only works with T3 Code running on this computer.";
+export const CANNOT_SERVE = `This browser cannot keep an agent's tab off your local network, so it serves an environment only with "${LOCAL_NETWORK_SETTING}" turned on in the T3 Code extension.`;
 
-export const privateNetworkRuleIds = (browserTabId: number) =>
-  PRIVATE_NETWORK_FILTERS.map((_, index) => firstRuleId(browserTabId) + index);
+export const PRIVATE_NETWORK_RULE_IDS = PRIVATE_NETWORK_FILTERS.map(
+  (_, index) => FIRST_RULE_ID + index,
+);
+
+/** The tabs the rules now in place cover. */
+export const protectedTabIds = (rules: ReadonlyArray<NetRequestRule>): ReadonlyArray<number> => [
+  ...new Set(
+    rules
+      .filter((rule) => PRIVATE_NETWORK_RULE_IDS.includes(rule.id))
+      .flatMap((rule) => rule.condition.tabIds ?? []),
+  ),
+];
 
 /**
- * Blocks one tab's requests to this machine and its network, whatever the page there asks
- * for. `judgePage` only sees the address the agent names, not what the page then loads.
+ * Blocks these tabs' requests to this machine and its network, whatever the pages there ask
+ * for. `judgePage` only sees the address the agent names, not what the page then loads. One
+ * set of rules names every tab, so no two tabs ever contend for a rule id.
  */
 export const privateNetworkRules = (
-  browserTabId: number,
+  browserTabIds: ReadonlyArray<number>,
   resourceTypes: ReadonlyArray<string> = RESOURCE_TYPES,
 ): ReadonlyArray<NetRequestRule> =>
-  PRIVATE_NETWORK_FILTERS.map((urlFilter, index) => ({
-    id: firstRuleId(browserTabId) + index,
+  PRIVATE_NETWORK_FILTERS.map((regexFilter, index) => ({
+    id: FIRST_RULE_ID + index,
     priority: 1,
     action: { type: "block" },
-    condition: { tabIds: [browserTabId], urlFilter, resourceTypes },
+    condition: { tabIds: browserTabIds, regexFilter, resourceTypes },
   }));
