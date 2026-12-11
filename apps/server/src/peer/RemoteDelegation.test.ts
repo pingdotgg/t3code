@@ -1121,6 +1121,9 @@ const captureThreadReads = (
   return { reads, fetch };
 };
 
+/** What an older box says with its bare error, which no task here may repeat. */
+const BOX_ERROR_DETAIL = "The operation could not be completed: box-detail-7c2e";
+
 /**
  * The laptop's launch requests to the box. While `losing`, the box runs each one and its reply
  * becomes a gateway error, or is cut short when `truncated`. While `arriving` is off the box
@@ -1131,6 +1134,8 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
   const state = {
     losing: !hang,
     truncated: false,
+    /** Answers each launch as an older box answers one it once refused: with a bare tool error. */
+    erroring: false,
     arriving: true,
     keys: [] as Array<string>,
     /** The `T3-Mode-Limit` each launch request left under, in order. */
@@ -1155,6 +1160,14 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     const first = state.keys.length === 0;
     state.keys.push(rpc.params.arguments?.clientRequestId ?? "");
     state.limits.push(new Headers(init?.headers).get(McpInvocationContext.MODE_LIMIT_HEADER));
+    if (state.erroring) {
+      const failure = { code: "orchestration_error", message: BOX_ERROR_DETAIL };
+      return Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: JSON.stringify(failure) }], isError: true },
+      });
+    }
     if (!state.arriving) {
       state.late.push(() =>
         nativeFetch(input, { ...init, signal: null }).then((response) => response.text()),
@@ -1724,9 +1737,12 @@ it.effect.each(["over a link made since", "above modes lowered since"] as const)
     }),
 );
 
-it.effect.each(["arrives late", "never arrives"] as const)(
-  "a launch refused when asked again is only looked for after that, and its first send %s",
-  (ending) =>
+it.effect.each([
+  { refused: "for its mode", ending: "arrives late" },
+  { refused: "with a bare error", ending: "never arrives" },
+] as const)(
+  "a launch refused $refused when asked again is only looked for after that, and its first send $ending",
+  ({ refused, ending }) =>
     Effect.gen(function* () {
       const launches = captureLaunches(yield* FetchHttpClient.Fetch);
       launches.state.arriving = false;
@@ -1760,9 +1776,11 @@ it.effect.each(["arrives late", "never arrives"] as const)(
           const { taskId } = delegated.structuredContent as { taskId: NodeId };
           yield* Queue.take(retries.failed);
 
-          // The box refuses the launch's mode now, while its first send is still on the way,
-          // so the task stays open and its follower looks again later.
-          yield* setParentMode("approval-required");
+          // The box refuses the launch now, while its first send is still on the way, so the
+          // task stays open and its follower looks again later. An older box answers a launch
+          // it once refused with a bare error on every send, which says nothing of that send.
+          if (refused === "for its mode") yield* setParentMode("approval-required");
+          else launches.state.erroring = true;
           launches.state.arriving = true;
           launches.state.losing = false;
           yield* Queue.offer(retries.retry, undefined);
@@ -1770,10 +1788,18 @@ it.effect.each(["arrives late", "never arrives"] as const)(
             yield* Effect.raceFirst(Queue.take(retries.failed), taskResult(a, taskId)),
           ).toBeUndefined();
           const sent = launches.state.keys.length;
-          // Raised again, it is still not sent: that could start a second thread there.
+          // Refused no longer, it is still not sent: that could start a second thread there.
+          // A send would attach that thread, or end the task, with no retry to wait for.
           yield* setParentMode("full-access");
+          launches.state.erroring = false;
           yield* Queue.offer(retries.retry, undefined);
-          yield* Queue.take(retries.failed);
+          const settled = yield* Effect.raceAllFirst([
+            Queue.take(retries.failed),
+            attachedTask(a, taskId),
+            taskResult(a, taskId),
+          ]);
+          expect(launches.state.keys).toHaveLength(sent);
+          expect(settled).toBeUndefined();
           expect(yield* Ref.get(thread.launched)).toBeNull();
           expect(yield* a.unsettledLaunches).toBe(1);
 
@@ -1792,6 +1818,7 @@ it.effect.each(["arrives late", "never arrives"] as const)(
             const failed = yield* taskResult(a, taskId);
             expect(failed).toMatchObject({ status: "failed" });
             expect(failed?.result).toContain("may still be running");
+            expect(failed?.result).not.toContain("box-detail");
           }
           expect(launches.state.keys).toHaveLength(sent);
         }),

@@ -109,6 +109,18 @@ class OutcomeUnknown extends OrchestratorMcpFailure.extend<OutcomeUnknown>("Peer
 export const isOutcomeUnknown: (failure: OrchestratorMcpFailure) => boolean =
   Schema.is(OutcomeUnknown);
 
+/**
+ * A failure the tool there returned as its result, so the call ran there and this is its answer.
+ * Every other failure is this side's or the route's. `RemoteDelegation` tells the two apart for
+ * an `orchestration_error`, which both can carry.
+ */
+class ReturnedThere extends OrchestratorMcpFailure.extend<ReturnedThere>("PeerReturnedFailure")(
+  {},
+) {}
+// Typed as a plain test, as `isOutcomeUnknown` is.
+export const isReturnedThere: (failure: OrchestratorMcpFailure) => boolean =
+  Schema.is(ReturnedThere);
+
 /** A call bound to a link session found another link, or none. Nothing was sent. */
 const linkChanged = new OrchestratorMcpFailure({
   code: "capability_denied",
@@ -433,15 +445,14 @@ const make = Effect.gen(function* () {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
         return Result.fail(
-          refused._tag === "Some"
-            ? new OrchestratorMcpFailure({
-                code: refused.value.code,
-                message: refused.value.message,
-              })
-            : new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message: text || "The linked environment refused the call.",
-              }),
+          new ReturnedThere(
+            refused._tag === "Some"
+              ? { code: refused.value.code, message: refused.value.message }
+              : {
+                  code: "orchestration_error",
+                  message: text || "The linked environment refused the call.",
+                },
+          ),
         );
       }
       const success = Schema.fromJsonString(input.success);
