@@ -102,6 +102,7 @@ interface TextTree {
   readonly value?: string;
   readonly properties?: ChatMarkdownImageProperties & {
     readonly id?: unknown;
+    readonly className?: unknown;
     readonly href?: unknown;
     readonly dataInlineCode?: unknown;
   };
@@ -222,6 +223,9 @@ function markdownThreadFindText(
         return;
       }
     }
+    // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
+    const { className } = node.properties ?? {};
+    if (Array.isArray(className) && className.includes("sr-only")) return;
     const template = artifactTemplateFromHastProperties(node.properties);
     if (template) {
       flush();
@@ -265,7 +269,11 @@ function markdownThreadFindText(
       node.tagName === "li" &&
       !recoveredListItems.has(node) &&
       !String(node.properties?.id ?? "").startsWith("user-content-fn-");
-    const childBreak = userMessage && node.tagName === "p" ? "p" : rawBreak && !block ? "p" : false;
+    const childBreak =
+      (userMessage && (node.tagName === "p" || node.tagName === "h1" || node.tagName === "h2")) ||
+      (rawBreak && !block)
+        ? "p"
+        : false;
     node.children?.forEach((child, i, children) => {
       const [prev, next] = [children[i - 1], children[i + 1]];
       if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))

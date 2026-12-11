@@ -210,6 +210,7 @@ function layerPool(
           pickFolder: () => Effect.die("unexpected folder picker"),
           pickFiles: () => Effect.die("unexpected file picker"),
           showMessageBox: () => Effect.die("unexpected message box"),
+          showMessageBoxSync: () => Effect.die("unexpected message box"),
           showErrorBox: () => Effect.void,
         } satisfies ElectronDialog.ElectronDialog["Service"]),
         ElectronApp.layer,
@@ -227,6 +228,8 @@ function layerPool(
           dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
+          allowThreadPopout: () => Effect.void,
+          revealThreadPopout: () => Effect.void,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
           syncAppearance: Effect.void,

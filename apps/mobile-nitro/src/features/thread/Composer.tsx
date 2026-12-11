@@ -443,6 +443,8 @@ export function Composer(props: {
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
+    /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
+    readonly promptSuggestion: string | null;
   };
 }) {
   const theme = useTheme();
@@ -866,6 +868,7 @@ export function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
+      modelSelection: picks.selection,
     });
     const failure =
       result === null
@@ -916,8 +919,18 @@ export function Composer(props: {
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
   const editable = !uploading && !savingEdit;
+  const offeredPromptSuggestion =
+    draft.length === 0 &&
+    editable &&
+    controls?.busy !== true &&
+    queuedEdit === null &&
+    !freshSession &&
+    !transcribing
+      ? (props.run?.promptSuggestion ?? null)
+      : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && draft !== "" && !capturing;
+  const expanded =
+    textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null) && !capturing;
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1296,7 +1309,14 @@ export function Composer(props: {
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                    placeholder={
+                      transcribing
+                        ? m(msg("Transcribing"))
+                        : (offeredPromptSuggestion ?? placeholder)
+                    }
+                    placeholderHint={
+                      offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
+                    }
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
@@ -1332,6 +1352,14 @@ export function Composer(props: {
                       };
                     }}
                     onChange={(state) => {
+                      // Mobile has no Tab key; a leading space has no other use in an empty draft.
+                      if (offeredPromptSuggestion !== null && state.text === " ") {
+                        const end = offeredPromptSuggestion.length;
+                        replaceDraft(offeredPromptSuggestion);
+                        // UIKit places its caret after the typed space once this edit returns.
+                        requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                        return;
+                      }
                       draftRef.current = state.text;
                       setDraft(state.text);
                       setComposerDraftText(composerKey, state.text);
@@ -1356,10 +1384,15 @@ export function Composer(props: {
                     onChipPress={openChip}
                     onContentSizeChange={(width, height, viewWidth) =>
                       setTextSize((size) =>
-                        nextComposerTextSize(size, { width, height, viewWidth }, draftRef.current, {
-                          lineHeight: LINE_HEIGHT,
-                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
-                        }),
+                        nextComposerTextSize(
+                          size,
+                          { width, height, viewWidth },
+                          draftRef.current || (offeredPromptSuggestion ?? ""),
+                          {
+                            lineHeight: LINE_HEIGHT,
+                            minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                          },
+                        ),
                       )
                     }
                     layout={{
