@@ -1,6 +1,14 @@
 import { expect, it } from "vite-plus/test";
 import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
 
+it("skips the footnotes label that only screen readers get", () => {
+  const text = "Release notes are out.[^1]\n\n[^1]: Footnotes live here.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "Release notes are out.1",
+    "Footnotes live here. ↩",
+  ]);
+});
+
 it("excludes review attachments rendered as context chips", () => {
   const text = [
     "Before **review**",
@@ -36,6 +44,14 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
   ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
+    "important description actual.ts",
+  ]);
+  const text = "See [first\nsecond](/tmp/actual.ts)";
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
+    "See first",
+    " second actual.ts",
+  ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
     "See index.ts · L42.",
   ]);
@@ -155,6 +171,11 @@ it.each([
   },
   {
     role: "user",
+    text: 'Fix <Button\nvariant="outline">\n===',
+    expected: ["Fix <Button", ' variant="outline">'],
+  },
+  {
+    role: "user",
     text: "- <div>\n    hello\n  </div>\n\n  <!-- next -->",
     expected: [" <div>", "   hello", " </div>", " <!-- next --> "],
   },
@@ -170,4 +191,13 @@ it.each([
   },
 ] as const)("splits $role HTML where rendered lines break: $text", ({ role, text, expected }) => {
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
+});
+
+it("searches skill chip labels inside table cells as the chat renders them", () => {
+  const text = "| $design |\n| --- |\n| Use $design |";
+  expect(
+    searchableMessageSegments({ role: "assistant", text, streaming: false }, undefined, [
+      { name: "design", displayName: "Design" },
+    ]),
+  ).toEqual(["Design", "Use Design"]);
 });
