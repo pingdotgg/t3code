@@ -122,15 +122,23 @@ it("shows the wave of all merged parts, the agents running, open decisions and s
   await expect.element(screen.getByText("Running", { exact: true })).not.toBeInTheDocument();
 });
 
-it("shows spend over the ceiling in the warning tone, with the amounts in text", async () => {
+it("shows spend over the ceiling in the error tone, with the amounts in text", async () => {
   using _setup = setup(withAgents({ spend: { usd: 650, state: "exact", ceilingUsd: 600 } }));
   await using screen = await render(section());
   const value = screen.getByText("$650.00 of $600.00", { exact: true });
   await expect.element(value).toBeVisible();
-  expect(value.element()).toHaveClass("text-warning-foreground");
+  expect(value.element()).toHaveClass("text-error-foreground");
   expect(screen.getByText("1 open", { exact: true }).element()).toHaveClass(
     "text-warning-foreground",
   );
+});
+
+it("shows spend at 80% of the ceiling in the warning tone", async () => {
+  using _setup = setup(withAgents({ spend: { usd: 480, state: "exact", ceilingUsd: 600 } }));
+  await using screen = await render(section());
+  const value = screen.getByText("$480.00 of $600.00", { exact: true });
+  await expect.element(value).toBeVisible();
+  expect(value.element()).toHaveClass("text-warning-foreground");
 });
 
 it("keeps spend in the normal tone while it is under the ceiling", async () => {
@@ -139,6 +147,7 @@ it("keeps spend in the normal tone while it is under the ceiling", async () => {
   const value = screen.getByText("~$84.00 of $600.00", { exact: true });
   await expect.element(value).toBeVisible();
   expect(value.element()).not.toHaveClass("text-warning-foreground");
+  expect(value.element()).not.toHaveClass("text-error-foreground");
 });
 
 const popupText = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
