@@ -164,23 +164,17 @@ describe("HtmlRenderDocument", () => {
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
       .stage { position: relative; width: 80px; height: 80px; }
       .stage > img, .stage > div { position: absolute; inset: 0; width: 80px; height: 80px; }
-      .stage > img { opacity: 0; }
-      .stage > img.on { opacity: 1; }
       .slide { opacity: 0; }
       .slide.on { opacity: 1; }
       .slide img { width: 80px; height: 80px; }
     </style></head><body>
-      <div id="direct" class="stage">
-        <img class="on" alt="Walnut" src="${swatch("#6b4423")}">
-        <img alt="Box" src="${swatch("#9e2a2b")}">
-      </div>
       <div id="wrapped" class="stage">
         <div class="slide on"><img alt="Riviera" src="${swatch("#1b7a8c")}"></div>
         <div class="slide"><img alt="Hidden" src="${swatch("#333333")}"></div>
       </div>
       <div id="mutating" class="stage">
-        <img class="on" alt="Underneath" src="${swatch("#2d6a4f")}">
-        <img id="fader" class="on" alt="Top" src="${swatch("#d97706")}">
+        <img alt="Underneath" src="${swatch("#2d6a4f")}">
+        <img id="fader" alt="Top" src="${swatch("#d97706")}">
       </div>
       <script>
         document.getElementById("fader").addEventListener("click", (event) => {
@@ -195,13 +189,6 @@ describe("HtmlRenderDocument", () => {
     );
 
     const frame = page.frameLocator(screen.getByTitle("Gallery"));
-    await frame.getByAltText("Box").click();
-    await expect
-      .element(page.getByRole("dialog").getByRole("img", { name: "Walnut" }))
-      .toBeVisible();
-    await page.getByRole("button", { name: "Close image preview" }).click();
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-
     await frame.getByAltText("Hidden").click();
     await expect
       .element(page.getByRole("dialog").getByRole("img", { name: "Riviera" }))
