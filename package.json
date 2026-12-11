@@ -31,6 +31,7 @@
     "check:changed": "node scripts/check-changed.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",
     "report:client": "node scripts/metrics/web/client-metrics.ts",
+    "report:orchestration": "node scripts/metrics/orchestration/orchestration-scale.ts",
     "report:wire": "node scripts/metrics/wire/wire-metrics.ts",
     "i18n:untranslated": "node scripts/i18n-untranslated.ts",
     "knip": "knip --preprocessor ./scripts/knip-schemas.ts",

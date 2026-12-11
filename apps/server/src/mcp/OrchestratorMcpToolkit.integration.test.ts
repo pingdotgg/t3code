@@ -9,6 +9,7 @@ import {
   MessageId,
   type ModelSelection,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpTaskListResult,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadReadResult,
@@ -86,6 +87,7 @@ const decodeThreadRead = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadRes
 const longFollowupResult = "Long delegated follow-up line. ".repeat(1_500);
 
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
+const decodeTaskListResult = Schema.decodeUnknownEffect(OrchestratorMcpTaskListResult);
 const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
   OrchestratorMcpThreadInterruptResult,
 );
@@ -478,9 +480,6 @@ describe("orchestrator MCP toolkit", () => {
           delivery: "queued",
         });
 
-        const pendingProjection = yield* orchestrator.getThreadProjection(
-          localChild(delegated.childThreadId),
-        );
         const followupTasks = (yield* orchestrator.getThreadProjection(
           parentThreadId,
         )).subagents.filter(
@@ -492,6 +491,41 @@ describe("orchestrator MCP toolkit", () => {
           runningFollowup.taskId,
           queuedFollowup.taskId,
         ]);
+        const listedCall = yield* invoke("task_cancel", { list: true });
+        const listed = yield* decodeTaskListResult(listedCall.structuredContent).pipe(Effect.orDie);
+        expect(listed.counts).toEqual({
+          open: 2,
+          completed: 1,
+          failed: 0,
+          cancelled: 0,
+          interrupted: 0,
+        });
+        expect(listed.tasks.map((task) => task.taskId)).toEqual([
+          delegated.taskId,
+          runningFollowup.taskId,
+          queuedFollowup.taskId,
+        ]);
+        expect(listed.tasks[0]).toMatchObject({
+          status: "completed",
+          workState: "result_available",
+        });
+        expect(listed.tasks[0]!.steps).toBeGreaterThan(0);
+        const openCall = yield* invoke("task_cancel", { list: true, status: "open" });
+        const open = yield* decodeTaskListResult(openCall.structuredContent).pipe(Effect.orDie);
+        expect(open.tasks.map(({ taskId, status }) => [taskId, status])).toEqual([
+          [runningFollowup.taskId, "running"],
+          [queuedFollowup.taskId, "queued"],
+        ]);
+        const finishedStop = yield* invoke("task_cancel", { taskIds: [delegated.taskId] });
+        expect(finishedStop.structuredContent).toMatchObject({
+          matched: 1,
+          alreadyFinished: 1,
+          cancelRequested: 0,
+          failed: [],
+        });
+        const pendingProjection = yield* orchestrator.getThreadProjection(
+          localChild(delegated.childThreadId),
+        );
         expect(pendingProjection.runs.find((run) => run.id === delegated.childRunId)?.status).toBe(
           "completed",
         );

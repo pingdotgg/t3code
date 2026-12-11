@@ -146,6 +146,26 @@ export function summarizeT3ToolCalls(
   const selected = done ? completed : results;
   const entityIds = (key: string) =>
     selected.map((call) => id(call.output?.[key]) ?? id(call.input?.[key]));
+  // A `task_cancel` with `taskIds` or `all` reports the tasks it could not stop in `failed`.
+  const refusedTaskIds = (call: (typeof selected)[number]) =>
+    Array.isArray(call.output?.failed)
+      ? call.output.failed.map((failure: unknown) => id(asRecord(failure)?.taskId))
+      : [];
+  const cancelledTaskIds = () =>
+    selected.flatMap((call): ReadonlyArray<string | undefined> => {
+      const refused = refusedTaskIds(call);
+      const taskIds = call.input?.taskIds;
+      if (Array.isArray(taskIds)) {
+        return taskIds
+          .map((taskId: unknown) => id(taskId))
+          .filter((taskId) => !refused.includes(taskId));
+      }
+      const matched = call.output?.matched;
+      if (typeof matched === "number") {
+        return Array.from({ length: Math.max(0, matched - refused.length) }, () => undefined);
+      }
+      return [id(call.output?.taskId) ?? id(call.input?.taskId)];
+    });
   const projectIds = selected.map(
     (call) => id(call.output?.id) ?? id(call.output?.projectId) ?? id(call.input?.projectId),
   );
@@ -234,26 +254,31 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "task-cancel": {
-      const count = countEntities(entityIds("taskId"));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Requested cancellation of ${{ count }} task`,
-                other: part`Requested cancellation of ${{ count }} tasks`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to cancel ${{ count }} task`,
-                other: part`Tried to cancel ${{ count }} tasks`,
-              },
-            )}`,
-          );
+      const refused = selected.reduce((sum, call) => sum + refusedTaskIds(call).length, 0);
+      failedCount += refused;
+      const stopped = countEntities(cancelledTaskIds());
+      const allRefused = stopped === 0 && refused > 0;
+      const count = allRefused ? refused : stopped;
+      label =
+        done && !allRefused
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Requested cancellation of ${{ count }} task`,
+                  other: part`Requested cancellation of ${{ count }} tasks`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to cancel ${{ count }} task`,
+                  other: part`Tried to cancel ${{ count }} tasks`,
+                },
+              )}`,
+            );
       break;
     }
     case "schedule-create": {

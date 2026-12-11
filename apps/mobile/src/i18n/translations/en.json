@@ -8604,6 +8604,34 @@
       }
     ]
   ],
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed delegated tasks",
+        "declined": "Declined to list delegated tasks",
+        "failed": "Failed to list delegated tasks",
+        "inProgress": "Listing delegated tasks",
+        "other": "Listing delegated tasks",
+        "stopped": "Stopped listing delegated tasks"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Requested cancellation of delegated tasks",
+        "declined": "Declined to cancel delegated tasks",
+        "failed": "Failed to cancel delegated tasks",
+        "inProgress": "Canceling delegated tasks",
+        "other": "Canceling delegated tasks",
+        "stopped": "Stopped canceling delegated tasks"
+      }
+    ]
+  ],
   "f4488cf0f532e8d7": [
     [
       "status",
@@ -9980,6 +10008,8 @@
   "11cedd35683a1ec6": "Delegate a child task",
   "0c5899baa4bdea45": "Get delegated task status",
   "0d9ec0d04adbe50c": "Cancel a delegated task",
+  "753d3f38ab7130b4": "List delegated tasks",
+  "9294f2a7b3d25ff9": "Cancel delegated tasks",
   "60c9501df6c4b923": "Schedule a task",
   "d68199399de71451": "List scheduled tasks",
   "40c8e225eed10ca7": "Update a scheduled task",

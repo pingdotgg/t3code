@@ -512,9 +512,24 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
-          concurrency: 1,
-        });
+        const applyAll = Effect.forEach(
+          storedEvents,
+          (stored) => projectionStore.apply(stored.event),
+          { concurrency: 1, discard: true },
+        );
+        if ((yield* ProjectionStore.ProviderBatchProjectionState) !== undefined) {
+          yield* applyAll;
+        } else {
+          // A command's events bump their thread's updated_at once, as a provider batch does.
+          const projection: ProjectionStore.ProviderBatchProjection = {
+            nodeReads: new Map(),
+            threadTouches: new Map(),
+          };
+          yield* applyAll.pipe(
+            Effect.provideService(ProjectionStore.ProviderBatchProjectionState, projection),
+          );
+          yield* ProjectionStore.writeThreadTouches(sql, projection.threadTouches);
+        }
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;

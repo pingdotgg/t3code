@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 
 export class CommandReceiptStoreWriteError extends Schema.TaggedError<CommandReceiptStoreWriteError>()(
@@ -65,6 +67,10 @@ export type ProjectCommandReceiptV2 = typeof ProjectCommandReceiptV2.Type;
 type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
 
 export interface CommandReceiptStoreV2Shape {
+  readonly withTransaction: <A>(
+    commandId: CommandId,
+    work: Effect.Effect<A, CommandReceiptStoreV2Error>,
+  ) => Effect.Effect<A, CommandReceiptStoreV2Error>;
   readonly insertIfAbsent: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
@@ -130,13 +136,24 @@ function toApplicationReceipt(
 const layerBase: Layer.Layer<
   CommandReceiptStoreV2,
   never,
-  OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository
+  OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository | SqlClient.SqlClient
 > = Layer.effect(
   CommandReceiptStoreV2,
   Effect.gen(function* () {
     const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
+    const sql = yield* SqlClient.SqlClient;
 
     return CommandReceiptStoreV2.of({
+      withTransaction: (commandId, work) =>
+        sql
+          .withTransaction(work)
+          .pipe(
+            Effect.mapError((cause) =>
+              SqlError.isSqlError(cause)
+                ? new CommandReceiptStoreWriteError({ commandId, cause })
+                : cause,
+            ),
+          ),
       insertIfAbsent: (receipt) =>
         receipts.insertIfAbsent(toApplicationReceipt(receipt)).pipe(
           Effect.mapError(

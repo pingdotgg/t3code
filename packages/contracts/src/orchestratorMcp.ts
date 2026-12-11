@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
@@ -315,13 +316,6 @@ export const OrchestratorMcpTaskStatusInput = Schema.Struct({
 });
 export type OrchestratorMcpTaskStatusInput = typeof OrchestratorMcpTaskStatusInput.Type;
 
-export const OrchestratorMcpTaskCancelInput = Schema.Struct({
-  taskId: NodeId,
-  reason: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
-  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-});
-export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInput.Type;
-
 export const OrchestratorMcpTaskCancelResult = Schema.Struct({
   taskId: NodeId,
   status: Schema.Literals(["cancel_requested", "completed", "failed", "cancelled", "interrupted"]),
@@ -409,6 +403,87 @@ export const clampedPositiveInt = (maximum: number) =>
       }),
     ),
   );
+
+const ORCHESTRATOR_MCP_MAX_CANCEL_TASKS = 1_000;
+
+export const OrchestratorMcpTaskListStatus = Schema.Literals([
+  "open",
+  "finished",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+export type OrchestratorMcpTaskListStatus = typeof OrchestratorMcpTaskListStatus.Type;
+
+export const OrchestratorMcpTaskListItem = Schema.Struct({
+  taskId: NodeId,
+  title: Schema.NullOr(Schema.String),
+  status: OrchestratorMcpDelegatedTaskStatus,
+  workState: OrchestratorMcpDelegateTaskResult.fields.workState,
+  startedAt: Schema.NullOr(IsoDateTime),
+  lastActivityAt: Schema.NullOr(IsoDateTime),
+  completedAt: Schema.NullOr(IsoDateTime),
+  steps: Schema.NullOr(NonNegativeInt).annotate({
+    description: "Items in the child thread so far. Null when unknown.",
+  }),
+  /** Set when the task runs in a linked environment. */
+  environmentId: Schema.optional(EnvironmentId),
+});
+export type OrchestratorMcpTaskListItem = typeof OrchestratorMcpTaskListItem.Type;
+
+export const OrchestratorMcpTaskListResult = Schema.Struct({
+  counts: Schema.Struct({
+    open: NonNegativeInt,
+    completed: NonNegativeInt,
+    failed: NonNegativeInt,
+    cancelled: NonNegativeInt,
+    interrupted: NonNegativeInt,
+  }),
+  tasks: Schema.Array(OrchestratorMcpTaskListItem),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorMcpTaskListResult = typeof OrchestratorMcpTaskListResult.Type;
+
+export const OrchestratorMcpTaskCancelInput = Schema.Struct({
+  taskId: Schema.optional(NodeId),
+  taskIds: Schema.optional(
+    Schema.Array(NodeId).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(ORCHESTRATOR_MCP_MAX_CANCEL_TASKS),
+    ),
+  ),
+  all: Schema.optional(Schema.Literal(true).annotate({ description: "Every open task." })),
+  list: Schema.optional(Schema.Literal(true)),
+  status: Schema.optional(OrchestratorMcpTaskListStatus),
+  cursor: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(clampedPositiveInt(200)),
+  reason: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInput.Type;
+
+export const OrchestratorMcpTaskCancelManyResult = Schema.Struct({
+  matched: NonNegativeInt,
+  cancelRequested: NonNegativeInt,
+  cancelled: NonNegativeInt,
+  alreadyFinished: NonNegativeInt.annotate({
+    description: "Ended before the stop; they keep their results.",
+  }),
+  failed: Schema.Array(
+    Schema.Struct({ taskId: NodeId, code: Schema.String, message: Schema.String }),
+  ),
+});
+export type OrchestratorMcpTaskCancelManyResult = typeof OrchestratorMcpTaskCancelManyResult.Type;
+
+// One object, not a union: some MCP clients reject a root `anyOf` output schema. `taskId` gets the
+// one stop's result, `taskIds` or `all` the counts, `list` the list. Absent keys are not encoded,
+// so each mode keeps its own shape.
+export const OrchestratorMcpTaskCancelToolResult = Schema.Struct({
+  ...OrchestratorMcpTaskCancelResult.mapFields(Struct.map(Schema.optional)).fields,
+  ...OrchestratorMcpTaskCancelManyResult.mapFields(Struct.map(Schema.optional)).fields,
+  ...OrchestratorMcpTaskListResult.mapFields(Struct.map(Schema.optional)).fields,
+});
 
 export const OrchestratorMcpThreadListInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,

@@ -1436,7 +1436,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         layerTelemetry,
         layerEnrichment,
         Layer.succeed(TerminalManager.TerminalManager, terminalManager),
-        Layer.mock(Orchestrator.OrchestratorV2)({}),
+        Layer.mock(Orchestrator.OrchestratorV2)({ prioritizeThread: () => Effect.void }),
         Layer.mock(PullRequestService.PullRequestService)({
           diff: () => Effect.succeed(prDiffFixture),
         }),

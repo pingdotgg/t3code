@@ -17,6 +17,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -182,6 +183,11 @@ export type OrchestrationEffectStatusV2 = typeof OrchestrationEffectStatusV2.Typ
 
 /** Receipts deduplicate retries, and restart re-enqueues need far less than a week. Retain failed rows to keep deleted-thread worktrees. */
 export const SETTLED_EFFECT_RETENTION = Duration.days(7);
+// Long enough to cover a message's turn start behind a busy backlog; short enough that a thread
+// nobody acts on stops jumping the queue.
+const PRIORITIZED_THREAD_WINDOW = Duration.minutes(1);
+// Then the oldest effect goes next, so steady priority traffic cannot starve the backlog.
+const MAX_PRIORITY_CLAIMS_IN_A_ROW = 8;
 const PRUNE_BATCH_SIZE = 500;
 
 export interface OrchestrationEffectV2 {
@@ -261,6 +267,11 @@ export interface EffectOutboxV2Shape {
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
   >;
+  /**
+   * A client just acted on this thread: for a while, its effects are claimed ahead of other
+   * threads' backlog. Each thread still runs one effect at a time, in order.
+   */
+  readonly prioritizeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly claimNext: (input: {
     readonly workerId: string;
     readonly excludeRestartContinuations?: boolean;
@@ -435,7 +446,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation, cause })),
       );
 
+    // Thread id to the epoch millisecond its priority lapses.
+    const prioritizedThreads = new Map<string, number>();
+    const livePrioritizedThreads = (nowMs: number) => {
+      for (const [threadId, until] of prioritizedThreads) {
+        if (until <= nowMs) prioritizedThreads.delete(threadId);
+      }
+      return Array.from(prioritizedThreads.keys());
+    };
+    let priorityClaimsInARow = 0;
+
     const service: EffectOutboxV2Shape = {
+      prioritizeThread: (threadId) =>
+        Effect.map(Clock.currentTimeMillis, (nowMs) => {
+          prioritizedThreads.set(threadId, nowMs + Duration.toMillis(PRIORITIZED_THREAD_WINDOW));
+        }),
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
           const now = yield* DateTime.now;
@@ -652,7 +677,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
-          const claimStatement = sql<EffectRow>`
+          const claimStatement = (threadIds: ReadonlyArray<string> | undefined) => sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'running',
@@ -669,14 +694,36 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 maxRunningTitleGenerations,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
+                AND ${
+                  threadIds === undefined
+                    ? sql`1 = 1`
+                    : // A restart continuation has no run until it starts, so a task_cancel in the
+                      // prioritized thread's turn could not stop it: those keep their place.
+                      sql`candidate.thread_id IN ${sql.in(threadIds)}
+                        AND NOT EXISTS (
+                          SELECT 1 FROM orchestration_v2_effect_outbox AS candidate
+                          WHERE candidate.effect_type = 'provider-runtime.continue'
+                            AND ${claimableCandidatePredicate(nowIso)}
+                        )`
+                }
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
               LIMIT 1
             )
             RETURNING *
           `;
           while (true) {
-            const rows = yield* claimStatement.pipe(Effect.withTracerEnabled(false));
-            const row = rows[0];
+            const prioritized = livePrioritizedThreads(DateTime.toEpochMillis(now));
+            // Workers claim concurrently, so the slot is taken before the claim yields.
+            const takesPriority =
+              prioritized.length > 0 && priorityClaimsInARow < MAX_PRIORITY_CLAIMS_IN_A_ROW;
+            if (takesPriority) priorityClaimsInARow += 1;
+            const rows = takesPriority
+              ? yield* claimStatement(prioritized).pipe(Effect.withTracerEnabled(false))
+              : [];
+            if (rows[0] === undefined) priorityClaimsInARow = 0;
+            const row =
+              rows[0] ??
+              (yield* claimStatement(undefined).pipe(Effect.withTracerEnabled(false)))[0];
             if (row === undefined) return Option.none();
             const decoded = yield* Effect.result(rowToEffect(row));
             if (Result.isSuccess(decoded)) {

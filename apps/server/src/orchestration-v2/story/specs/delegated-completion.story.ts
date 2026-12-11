@@ -37,7 +37,7 @@ describe("Spec: Delegated Completion Delivery", () => {
   );
 
   it.effect(
-    "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
+    "batches sibling completions into one queued wake, drops a partial ack from it, and cancels once all are acked",
     () => {
       const parent = Thread.ref("batch-parent");
       const first = Thread.ref("batch-first");
@@ -62,15 +62,14 @@ describe("Spec: Delegated Completion Delivery", () => {
 
         Story.runs(parent, ["running", "queued"]),
 
-        // Acknowledging the first child rewrites the queued wake to contain only the second child.
+        // Acknowledging the first child leaves only the second in the wake's delivery; the wake's
+        // message is written from it as the wake starts.
         Story.when(Thread.acknowledgeDelegated(parent, first)),
+        Story.runs(parent, ["running", "queued"]),
         Story.projection(parent, (p) => {
-          const queuedWake = p.runs.find((r) => r.status === "queued");
-          assert.isDefined(queuedWake);
-          const wakeMessage = p.messages.find((m) => m.id === queuedWake.userMessageId);
-          assert.isDefined(wakeMessage);
-          assert.notInclude(wakeMessage.text, "RESULT_ONE");
-          assert.include(wakeMessage.text, "RESULT_TWO");
+          const remaining = p.subagents[1];
+          assert.isDefined(remaining);
+          assert.deepEqual(p.runs[0]?.delegatedCompletion?.delivery?.taskIds, [remaining.id]);
         }),
 
         // Acknowledging the second child cancels the queued wake completely.
@@ -84,6 +83,32 @@ describe("Spec: Delegated Completion Delivery", () => {
       );
     },
   );
+
+  it.effect("a queued wake starts with every result merged into it while it waited", () => {
+    const parent = Thread.ref("merged-wake-parent");
+    const first = Thread.ref("merged-wake-first");
+    const second = Thread.ref("merged-wake-second");
+    return story(
+      Story.runningTurn(parent, "spawn two workers"),
+      Story.when(Thread.delegate(parent, "worker one", { as: first, completionWake: "always" })),
+      Story.turnStarts(first, /worker one/),
+      Story.when(Thread.delegate(parent, "worker two", { as: second, completionWake: "always" })),
+      Story.turnStarts(second, /worker two/),
+
+      Story.emit(Provider.assistantMessage(first, "MERGED_ONE")),
+      Story.emit(Provider.turnCompleted(first)),
+      Story.call(Provider.steerTurn, { threadId: parent }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.emit(Provider.assistantMessage(second, "MERGED_TWO")),
+      Story.emit(Provider.turnCompleted(second)),
+      Story.runs(parent, ["running", "queued"]),
+
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /MERGED_ONE[\s\S]*MERGED_TWO/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+    );
+  });
 
   it.effect(
     "treats repeated acknowledge and dispose with distinct command IDs as idempotent no-ops and never revives disposed",

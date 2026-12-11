@@ -8771,6 +8771,34 @@
       }
     ]
   ],
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listó tareas delegadas",
+        "declined": "Se rechazó listar tareas delegadas",
+        "failed": "No se pudieron listar tareas delegadas",
+        "inProgress": "Listando tareas delegadas",
+        "other": "Listando tareas delegadas",
+        "stopped": "Se dejó de listar tareas delegadas"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Solicitó cancelar tareas delegadas",
+        "declined": "Se rechazó cancelar tareas delegadas",
+        "failed": "No se pudieron cancelar tareas delegadas",
+        "inProgress": "Cancelando tareas delegadas",
+        "other": "Cancelando tareas delegadas",
+        "stopped": "Se dejó de cancelar tareas delegadas"
+      }
+    ]
+  ],
   "f4488cf0f532e8d7": [
     [
       "status",
@@ -10147,6 +10175,8 @@
   "11cedd35683a1ec6": "Delegar una tarea hija",
   "0c5899baa4bdea45": "Obtener el estado de la tarea delegada",
   "0d9ec0d04adbe50c": "Cancelar una tarea delegada",
+  "753d3f38ab7130b4": "Listar tareas delegadas",
+  "9294f2a7b3d25ff9": "Cancelar tareas delegadas",
   "60c9501df6c4b923": "Programar una tarea",
   "d68199399de71451": "Listar tareas programadas",
   "40c8e225eed10ca7": "Actualizar una tarea programada",

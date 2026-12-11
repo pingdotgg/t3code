@@ -102,7 +102,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
 });
 
 const layerReceiptsTest = CommandReceiptStore.layer.pipe(
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 const layerDispatchChokepointTest =
@@ -174,6 +174,65 @@ it.effect(
       expect(dispatched).toEqual([]);
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("overlapping selections under one command id both return the first one stored", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const select = (ids: ReadonlyArray<string>) =>
+      threads.recordSelection({
+        commandId: CommandId.make("command:thread-management:selection-race"),
+        threadId: ThreadId.make("thread:thread-management:chokepoint"),
+        ids,
+        candidates: ["a", "b", "c"],
+      });
+    // Both calls queue behind a busy writer, as a retry overlapping its first call can.
+    const sql = yield* SqlClient.SqlClient;
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const writer = yield* sql
+      .withTransaction(
+        Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(held);
+    const selections = yield* Effect.all([select(["a", "b"]), select(["c"])], {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(writer);
+    const [first, second] = yield* Fiber.join(selections);
+    expect(second).toEqual(first);
+  }).pipe(Effect.provide(layerDispatchChokepointTest(ServerSettings.layerTest())([]))),
+);
+
+it.effect(
+  "a failed selection rolls back every pick and a retry never expands the committed set",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const commandId = CommandId.make("command:thread-management:selection-unreadable");
+      const select = (ids: ReadonlyArray<string>) =>
+        threads.recordSelection({
+          commandId,
+          threadId: ThreadId.make("thread:thread-management:chokepoint"),
+          ids,
+          candidates: ["a", "b", "c"],
+        });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER fail_second_pick BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_id LIKE '%:b' BEGIN SELECT RAISE(ABORT, 'second pick failed'); END`;
+      expect(yield* Effect.flip(select(["a", "b"]))).toBeInstanceOf(
+        CommandReceiptStore.CommandReceiptStoreWriteError,
+      );
+      yield* sql`DROP TRIGGER fail_second_pick`;
+      expect(yield* select(["c"])).toEqual(["c"]);
+      expect(yield* select(["a", "b", "c"])).toEqual(["c"]);
+      yield* sql`UPDATE orchestration_command_receipts SET accepted_at = 'unreadable' WHERE command_id = ${commandId}`;
+      const error = yield* Effect.flip(select(["a", "b", "c"]));
+      expect(error).toBeInstanceOf(CommandReceiptStore.CommandReceiptStoreReadError);
+    }).pipe(Effect.provide(layerDispatchChokepointTest(ServerSettings.layerTest())([]))),
 );
 
 it.effect(

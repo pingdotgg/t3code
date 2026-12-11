@@ -41,6 +41,7 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
+const MAX_DIRTY_PROBE_BACKOFF = 5;
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -414,12 +415,32 @@ export const layer: Layer.Layer<
     });
     // Both callers hold the workspace lock; post-turn captures always probe for recovery.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
-      function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
-        const capture = checkpointStore.captureCheckpoint(input);
+      function* (
+        input: CheckpointStore.CaptureCheckpointInput,
+        baseline?: OrchestrationV2CheckpointScope,
+      ) {
+        // A baseline's clean-root probe can take as long as staging, so it shares the budget.
+        const capture =
+          baseline === undefined
+            ? checkpointStore.captureCheckpoint(input)
+            : resolveCleanRootHead(baseline).pipe(
+                Effect.flatMap((head) =>
+                  head === null
+                    ? checkpointStore.captureCheckpoint(input)
+                    : checkpointStore
+                        .captureHeadCheckpoint({
+                          cwd: input.cwd,
+                          checkpointRef: input.checkpointRef,
+                          head,
+                        })
+                        .pipe(Effect.as(null)),
+                ),
+              );
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
-        > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
+        > =
+          baseline === undefined ? capture : capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET));
         return yield* bounded.pipe(
           Effect.tap(() =>
             Effect.andThen(
@@ -432,7 +453,7 @@ export const layer: Layer.Layer<
               ? Effect.gen(function* () {
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
                   yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
-                  yield* noteCapture(input.cwd, !baseline);
+                  yield* noteCapture(input.cwd, baseline === undefined);
                 })
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
@@ -490,6 +511,38 @@ export const layer: Layer.Layer<
       return true;
     });
 
+    // A thread folder that is its repository's root with nothing uncommitted snapshots as HEAD's
+    // tree, which needs no staging.
+    const dirtyRootFolders = new Map<string, { readonly misses: number; readonly skip: number }>();
+    const resolveCleanRootHead = Effect.fnUntraced(function* (
+      scope: OrchestrationV2CheckpointScope,
+    ) {
+      if (scope.kind !== "root_run") return null;
+      // Submodules keep their checkpoints under the same ref, which only a full capture writes.
+      const [isRepositoryRoot, hasSubmodules] = yield* Effect.all([
+        fileSystem.exists(path.join(scope.cwd, ".git")),
+        fileSystem.exists(path.join(scope.cwd, ".gitmodules")),
+      ]).pipe(Effect.orElseSucceed(() => [false, true] as const));
+      if (!isRepositoryRoot || hasSubmodules) return null;
+      // A folder with uncommitted work usually still has it, and the status asking costs about
+      // what staging does, so each one found dirty skips twice as many snapshots before asking.
+      const dirty = dirtyRootFolders.get(scope.cwd);
+      if (dirty !== undefined && dirty.skip > 0) {
+        dirtyRootFolders.set(scope.cwd, { ...dirty, skip: dirty.skip - 1 });
+        return null;
+      }
+      const cleanHead = yield* checkpointStore
+        .resolveCleanHead(scope.cwd)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (cleanHead !== null) {
+        dirtyRootFolders.delete(scope.cwd);
+      } else {
+        const misses = Math.min((dirty?.misses ?? 0) + 1, MAX_DIRTY_PROBE_BACKOFF);
+        dirtyRootFolders.set(scope.cwd, { misses, skip: 2 ** misses - 1 });
+      }
+      return cleanHead;
+    });
+
     const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -539,7 +592,7 @@ export const layer: Layer.Layer<
               checkpointRef,
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             },
-            true,
+            input.scope,
           ).pipe(
             Effect.catchTags({
               VcsUnsupportedOperationError: () => Effect.void,
@@ -802,45 +855,50 @@ export const layer: Layer.Layer<
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
+              : yield* checkpointStore
+                  .diffCheckpoints({
                     ...refs,
                     fallbackFromToHead: false,
                     ignoreWhitespace: false,
                     format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
                     ...(input.excludePaths === undefined
                       ? {}
                       : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
+                  })
+                  .pipe(
+                    Effect.map(parseTurnDiffFilesFromNumstat),
+                    Effect.filterOrElse(
+                      (changed) => changed.length === 0,
+                      (changed) =>
+                        checkpointStore.listAuthoredPaths(refs).pipe(
+                          Effect.catch((cause) =>
+                            Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                              scopeId: input.scope.id,
+                              checkpointRef,
+                              cause: String(cause),
+                            }).pipe(Effect.as(null)),
+                          ),
+                          Effect.map((authoredPaths) =>
+                            changed.filter((file) => !isGitImport(file, authoredPaths)),
+                          ),
+                        ),
+                    ),
+                    Effect.map((changed) =>
+                      changed.map((file) => ({
+                        path: file.path,
+                        kind: "modified" as const,
+                        additions: file.additions,
+                        deletions: file.deletions,
+                      })),
+                    ),
                     Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                      Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
                         scopeId: input.scope.id,
                         checkpointRef,
                         cause: String(cause),
                       }).pipe(Effect.as(null)),
                     ),
-                  ),
-                ]).pipe(
-                  Effect.map(([diff, authoredPaths]) =>
-                    parseTurnDiffFilesFromNumstat(diff)
-                      .filter((file) => !isGitImport(file, authoredPaths))
-                      .map((file) => ({
-                        path: file.path,
-                        kind: "modified",
-                        additions: file.additions,
-                        deletions: file.deletions,
-                      })),
-                  ),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
-                      scopeId: input.scope.id,
-                      checkpointRef,
-                      cause: String(cause),
-                    }).pipe(Effect.as(null)),
-                  ),
-                );
+                  );
 
           return {
             checkpoint: makeCheckpoint({
