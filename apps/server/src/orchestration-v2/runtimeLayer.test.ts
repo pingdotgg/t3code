@@ -141,6 +141,7 @@ const layerProjectEnrichmentNoop = Layer.succeed(
         repositoryIdentityResolved: false,
       }),
     request: () => Effect.void,
+    isGitCheckout: () => Effect.succeed(false),
     readRepositoryIdentity: () => Effect.succeed(null),
     getAvailable: () =>
       Effect.succeed({

@@ -39,6 +39,7 @@ import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
@@ -95,6 +96,8 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      /** The user accepted that a folder outside Git moves without its files. */
+      readonly conversationOnly?: boolean | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
@@ -193,6 +196,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
@@ -312,46 +316,67 @@ const make = Effect.gen(function* () {
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    projectId: ProjectId,
+    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
+    conversationOnly: boolean,
   ) {
-    const here = yield* projects.getById(projectId).pipe(
+    const here = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
+    const scratch = yield* managedFolders.isScratchProject(thread.projectId);
+    const matchScratch = scratch && conversationOnly;
+    const cwd = scratch ? (thread.worktreePath ?? here?.workspaceRoot) : here?.workspaceRoot;
     // The project's own identity reads blank while its cache is cold.
     const key =
-      here === undefined
+      cwd === undefined || matchScratch
         ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
-      return {
-        projectId: null,
-        projectSelectionRequired: true,
-        reason: "Choose the destination project for this thread.",
-      } as const;
-    }
+        : (yield* repositoryIdentities.resolve(cwd, { refresh: scratch }))?.canonicalKey;
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+    // Without a repository to match on, offer compatible projects for this move.
+    const choices: Array<ThreadHandoffProjectChoice> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const page: {
         readonly projects: ReadonlyArray<
-          ThreadHandoffProjectChoice & {
+          Omit<ThreadHandoffProjectChoice, "isScratch"> & {
             readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+            readonly isScratch?: true | undefined;
+            readonly isGitCheckout?: boolean | undefined;
+            readonly archivedAt?: string | null | undefined;
           }
         >;
         readonly nextCursor: number | null;
       } = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
-          matchesById.set(id, { id, title, workspaceRoot });
+      for (const listed of page.projects) {
+        const { id, title, workspaceRoot, repositoryIdentity, isScratch } = listed;
+        // Older peers report remote identity but not whether a checkout exists on disk.
+        const isGitCheckout = listed.isGitCheckout ?? Boolean(repositoryIdentity);
+        if (listed.archivedAt != null || (!conversationOnly && (isScratch || !isGitCheckout)))
+          continue;
+        const choice = { id, title, workspaceRoot, ...(isScratch ? { isScratch } : {}) };
+        choices.push(choice);
+        if (
+          matchScratch
+            ? isScratch === true
+            : key !== undefined && repositoryIdentity?.canonicalKey === key
+        ) {
+          matchesById.set(id, choice);
         }
       }
       cursor = page.nextCursor;
     }
     const matches = [...matchesById.values()];
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
+    if (key === undefined) {
+      return {
+        projectId: null,
+        projectSelectionRequired: true,
+        reason: "Choose the destination project for this thread.",
+        projectChoices: choices,
+      } as const;
+    }
     return {
       projectId: null,
       projectSelectionRequired: true,
@@ -359,7 +384,7 @@ const make = Effect.gen(function* () {
         matches.length === 0
           ? `No project there has this repository (${key}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
-      ...(matches.length > 1 ? { projectChoices: matches } : {}),
+      projectChoices: matches,
     } as const;
   });
 
@@ -367,11 +392,12 @@ const make = Effect.gen(function* () {
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    projectId: ProjectId,
+    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
+    conversationOnly: boolean,
     requested: ProjectId | undefined,
   ) {
     if (requested !== undefined) return requested;
-    const match = yield* inspectRemoteProject(scope, environmentId, projectId);
+    const match = yield* inspectRemoteProject(scope, environmentId, thread, conversationOnly);
     if (match.projectId !== null) return match.projectId;
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
   });
@@ -606,7 +632,8 @@ const make = Effect.gen(function* () {
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
-        thread.projectId,
+        thread,
+        handoff.conversationOnly === true,
         handoff.projectId,
       );
       const project = yield* projects.getById(thread.projectId).pipe(
@@ -618,7 +645,9 @@ const make = Effect.gen(function* () {
       // project's folders when it runs in the project folder itself. A retry confirming an
       // import skips them: the attempt that sent it already found them clean.
       const taskFolder =
-        thread.worktreePath === null || handoff.confirmingImport === true
+        thread.worktreePath === null ||
+        handoff.confirmingImport === true ||
+        handoff.conversationOnly === true
           ? null
           : yield* taskFolders
               .find(thread.worktreePath)
@@ -628,7 +657,7 @@ const make = Effect.gen(function* () {
                 ),
               );
       const trackedFolders =
-        handoff.confirmingImport === true
+        handoff.confirmingImport === true || handoff.conversationOnly === true
           ? []
           : taskFolder !== null
             ? taskFolder.repositories.map(({ worktreePath, name }) => ({
@@ -676,7 +705,7 @@ const make = Effect.gen(function* () {
       const orSentBundle = <E>(error: E) =>
         handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
       const packed =
-        cwd === undefined
+        cwd === undefined || handoff.conversationOnly === true
           ? undefined
           : yield* git
               .pack({
@@ -687,7 +716,6 @@ const make = Effect.gen(function* () {
                 extras: requested,
               })
               .pipe(
-                // A folder outside git is refused too: moving only the conversation leaves its files behind.
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
@@ -856,8 +884,7 @@ const make = Effect.gen(function* () {
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
           Effect.orElseSucceed(() => undefined),
         ));
-      // The move would refuse it once accepted, so no destination is offered.
-      const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
+      const conversationOnly = cwd !== undefined && !(yield* git.canPack(cwd));
       return yield* Effect.forEach(
         listed,
         (link) =>
@@ -875,20 +902,17 @@ const make = Effect.gen(function* () {
                       : "This link is read-only, so nothing can be moved over it.",
               };
             }
-            if (notGit) {
-              return {
-                ...destination,
-                projectId: null,
-                reason:
-                  "This thread's folder is not a Git repository with a commit, so it cannot move.",
-              };
-            }
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
               link.environmentId,
-              records.thread.projectId,
+              records.thread,
+              conversationOnly,
             ).pipe(
-              Effect.map((match) => ({ ...destination, ...match })),
+              Effect.map((match) => ({
+                ...destination,
+                ...match,
+                ...(conversationOnly ? { conversationOnly: true as const } : {}),
+              })),
               Effect.catch((error) =>
                 Effect.succeed({ ...destination, projectId: null, reason: error.message }),
               ),
@@ -1087,7 +1111,8 @@ const make = Effect.gen(function* () {
       const projectId = yield* remoteProject(
         scopeFor(thread),
         input.environmentId,
-        thread.projectId,
+        thread,
+        input.conversationOnly === true,
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
@@ -1107,6 +1132,7 @@ const make = Effect.gen(function* () {
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
+        ...(input.conversationOnly === true ? { conversationOnly: true as const } : {}),
       };
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {
@@ -1252,7 +1278,13 @@ const make = Effect.gen(function* () {
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+          const {
+            acceptedAt: _a,
+            projectId: _p,
+            continuationPrompt: _c,
+            conversationOnly: _o,
+            ...failed
+          } = handoff;
           yield* failMove(threadId, "pending", {
             ...failed,
             state: "failed",

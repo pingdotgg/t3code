@@ -64,6 +64,7 @@ const layerServices = Layer.mergeAll(
       Layer.provide(
         Layer.merge(
           Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+            isGitCheckout: () => Effect.succeed(false),
             resolve: () => Effect.succeed(null),
           }),
           Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {

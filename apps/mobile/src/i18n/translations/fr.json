@@ -3539,7 +3539,6 @@
   "a0f6a0dbc5d114e1": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
   "95aa1ee493ef0d9d": "Interrogation des machines associées…",
   "eb1ec0903b8ed338": "Cette machine n’a aucune machine liée.",
-  "e2037b82572fb3c6": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
   "ef6e33947cebd566": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
   "4a60f0faf05b4ef1": "Machine",
   "172369da3b8a662e": "Pas encore liée",
@@ -3548,17 +3547,11 @@
     ["machine"],
     ". Liez-la depuis les Réglages sur un appareil autorisé."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
-    ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
-  ],
   "522b0a03d2b2eae6": "Ce que les agents d’ici peuvent faire là-bas",
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
   "08b6c2cfe79acd94": "Déplacement…",
   "ecda9fcf706022e0": "Ajouter le projet et déplacer",
   "d9923c1b9b9b32f5": "Déplacer",
-  "5876a5055aedbd50": "Lier et déplacer",
   "2fe2e8bfed08e676": "Page indisponible",
   "cbb0ab0547a749c5": "Lecture seule",
   "9240bd2df689ab30": "Lire les projets et les fils. Ne peut rien démarrer, envoyer ni modifier.",
@@ -14185,5 +14178,15 @@
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "024e8e74fe3b6cd9": "Déplacer la conversation",
+  "af30227b802d3394": [
+    "Cette machine n’est pas encore liée à ",
+    ["machine"],
+    ". Liez les machines avant de confirmer le déplacement. Choisissez ce que les agents de cette machine peuvent faire sur l’autre."
+  ],
+  "2c6dc8dd6e3aac34": "Lier la machine",
+  "da8f71d2ec946935": "Cette copie passe en lecture seule après le déplacement.",
+  "d8450174dab5e498": "Seule la conversation est déplacée. Le dossier de ce fil ne contient aucun commit Git. Ses fichiers restent sur cette machine.",
+  "10adb613f1936b22": "Seule la conversation est déplacée. Le dossier de ce fil ne contient aucun commit Git. Ses fichiers restent sur cette machine."
 }

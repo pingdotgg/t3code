@@ -27,8 +27,8 @@ vi.mock("../settings/components/SettingsSection", () => ({ SettingsSection: () =
 
 const { useHandoffProject } = await import("./useHandoffProject");
 
-it("clones a nested source project with its folder below the repository root", () => {
-  let clone: (() => void) | undefined;
+it("clones a nested project and keeps conversation-only confirmation", () => {
+  let clone: ReturnType<typeof useHandoffProject>["clone"];
   function Probe() {
     const result = useHandoffProject(
       { environmentId: EnvironmentId.make("env-source"), threadId: ThreadId.make("thread-1") },
@@ -43,7 +43,7 @@ it("clones a nested source project with its folder below the repository root", (
   }
   const root = createRoot(document.createElement("div"));
   act(() => root.render(<Probe />));
-  clone!();
+  clone!(true);
   act(() => root.unmount());
 
   expect(dispatch).toHaveBeenCalledWith({
@@ -52,6 +52,7 @@ it("clones a nested source project with its folder below the repository root", (
       environmentId: EnvironmentId.make("env-target"),
       remoteUrl: "https://github.com/acme/repo.git",
       subdirectory: "apps/web",
+      handoff: expect.objectContaining({ conversationOnly: true }),
     }),
   });
 });

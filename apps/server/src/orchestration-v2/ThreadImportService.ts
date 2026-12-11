@@ -85,7 +85,7 @@ export class ThreadImportService extends Context.Service<
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
-        readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        readonly workspace?: Effect.Effect<ImportedWorkspace | undefined, E>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }

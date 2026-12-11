@@ -27,7 +27,7 @@ import {
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
-import { useHandoffProject } from "./useHandoffProject";
+import { ConversationOnlyNote, useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
@@ -62,6 +62,7 @@ function ThreadHandoffDialog({
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
+  const conversationOnly = chosen?.conversationOnly === true;
   const project = useHandoffProject(
     threadRef,
     chosen?.environmentId,
@@ -80,6 +81,7 @@ function ThreadHandoffDialog({
         threadId: threadRef.threadId,
         environmentId: chosen.environmentId,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(conversationOnly ? { conversationOnly } : {}),
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -107,10 +109,14 @@ function ThreadHandoffDialog({
             <T>Continue on another machine</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The thread moves with its conversation and its code, including commits you have not
-              pushed and uncommitted changes. This copy becomes read-only.
-            </T>
+            {conversationOnly ? (
+              <T>The thread moves with its conversation. This copy becomes read-only.</T>
+            ) : (
+              <T>
+                The thread moves with its conversation and its code, including commits you have not
+                pushed and uncommitted changes. This copy becomes read-only.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -165,6 +171,7 @@ function ThreadHandoffDialog({
             </RadioGroup>
           )}
           {project.picker}
+          {conversationOnly ? <ConversationOnlyNote /> : null}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -184,7 +191,9 @@ function ThreadHandoffDialog({
               ? gt`Add project and move`
               : chosen === undefined
                 ? gt`Move thread`
-                : gt`Move to ${{ machine: chosen.label }}`}
+                : conversationOnly
+                  ? gt`Move conversation to ${{ machine: chosen.label }}`
+                  : gt`Move to ${{ machine: chosen.label }}`}
           </Button>
         </DialogFooter>
       </DialogPopup>

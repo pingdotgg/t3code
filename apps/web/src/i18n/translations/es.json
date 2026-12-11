@@ -9842,19 +9842,12 @@
   "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "3142a6397a47397d": "Elige una máquina",
   "bd89fcb9c155edd4": [["machine"], " (aún sin vincular)"],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina aún no está vinculada a ",
-    ["machine"],
-    ". Al mover el hilo, primero se vinculan con un código que este dispositivo crea allí. Elige qué pueden hacer allí los agentes de aquí."
-  ],
   "0f07629ec19e8b16": "No hay ningún proyecto disponible en esta máquina.",
   "ecda9fcf706022e0": "Añadir proyecto y mover",
   "f857fb59247dda45": "¿Mover este hilo a otra máquina?",
-  "1ad453f8658db1fe": "Se mueve con su conversación y su código, incluidos los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "6b2743e5e1d65c18": "Solo quien pueda ejecutar agentes en esta máquina puede moverlo o rechazarlo.",
   "21d0ab2cb7685f9c": "Ahora no",
   "599ad83173ef7607": "Mover",
-  "8d565e4ae2a09706": "Vincular y mover",
   "7a8be2a02eeeb420": ["Vista previa ampliada de ", ["title"]],
   "d14a69aabac45068": "Alejar",
   "f4dee37d2c7da429": "Restablecer zoom",
@@ -10726,6 +10719,7 @@
   "6984eaf8ef935d1e": "Mover hilo",
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
   "5c22704c8f35eb62": "Continuar en otra máquina",
+  "fe2b2fb52497abdd": "El hilo se mueve con su conversación. Esta copia pasa a ser de solo lectura.",
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "619892264737e0aa": "Consultando las máquinas vinculadas…",
   "560be3ec0622a04c": "en curso",
@@ -11555,6 +11549,7 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Solo se mueve la conversación",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23354,5 +23349,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "9e490c422f09536f": "Mover conversación",
+  "db14a08b474a3692": ["Mover conversación a ", ["machine"]],
+  "af30227b802d3394": [
+    "Este equipo aún no está vinculado a ",
+    ["machine"],
+    ". Vincula los equipos antes de confirmar el traslado. Elige qué pueden hacer allí los agentes de este equipo."
+  ],
+  "2c6dc8dd6e3aac34": "Vincular equipo",
+  "43d0ab9e5090741a": "Esta copia quedará en modo de solo lectura tras el traslado.",
+  "b322d8de293d8a6b": "La carpeta de este hilo no tiene ningún commit de Git. Sus archivos se quedan en este equipo."
 }

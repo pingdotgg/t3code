@@ -2,6 +2,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -9,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
@@ -19,18 +21,20 @@ import {
 } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
-/**
- * The checkout a handed-off thread works in here: its bundle, uploaded as a
- * pending attachment, applied in a new worktree of the project. The upload is
- * spent either way; the worktree and branch are undone if the import fails.
- */
+/** Prepares a handed-off thread's checkout and returns its rollback if the import fails. */
 export class HandoffImport extends Context.Service<
   HandoffImport,
   {
+    readonly prepareScratch: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+    }) => Effect.Effect<ThreadImportService.ImportedWorkspace | undefined, OrchestratorMcpFailure>;
     readonly applyBundle: (input: {
       readonly projectId: ProjectId;
       readonly repoRoot: string;
@@ -49,7 +53,27 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+
+  const prepareScratch: HandoffImport["Service"]["prepareScratch"] = Effect.fn(
+    "HandoffImport.prepareScratch",
+  )(function* ({ projectId, threadId, title }) {
+    const folder = yield* folders
+      .folderForThread({ projectId, threadId, text: title })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+      );
+    if (Option.isNone(folder)) return undefined;
+    return {
+      worktreePath: folder.value,
+      branch: null,
+      undo: fileSystem.remove(folder.value).pipe(Effect.ignore),
+    };
+  });
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
@@ -152,7 +176,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.ensuring(cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle });
+  return HandoffImport.of({ prepareScratch, applyBundle });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

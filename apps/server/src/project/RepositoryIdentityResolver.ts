@@ -34,6 +34,7 @@ export interface RepositoryIdentityResolverOptions {
 export class RepositoryIdentityResolver extends Context.Service<
   RepositoryIdentityResolver,
   {
+    readonly isGitCheckout: (cwd: string) => Effect.Effect<boolean>;
     readonly resolve: (
       cwd: string,
       options?: { readonly refresh?: boolean },
@@ -452,7 +453,10 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     },
   );
 
-  return RepositoryIdentityResolver.of({ resolve });
+  const isGitCheckout: RepositoryIdentityResolver["Service"]["isGitCheckout"] = (cwd) =>
+    Cache.get(repositoryRootCache, cwd).pipe(Effect.map((key) => key?.isBare === false));
+
+  return RepositoryIdentityResolver.of({ isGitCheckout, resolve });
 });
 
 export const layer = Layer.effect(RepositoryIdentityResolver, make()).pipe(

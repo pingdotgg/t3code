@@ -32,7 +32,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
-import { useHandoffProject } from "./useHandoffProject";
+import { ConversationOnlyNote, useHandoffProject } from "./useHandoffProject";
 import { WorkLogRow } from "./WorkLog";
 
 const TITLE = msg("Move this thread");
@@ -85,6 +85,7 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [justLinked, setJustLinked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,18 +101,22 @@ function PendingHandoffRequest(props: {
     (machine) =>
       targets.data !== null &&
       mayLinkHere &&
+      machine.environmentId !== justLinked &&
       mayLink.has(machine.environmentId) &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
+  const canRetryTargets =
+    targets.error !== null ||
+    options.some((option) => option.reason !== null && !option.projectSelectionRequired) ||
+    (justLinked !== null && !options.some((option) => option.environmentId === justLinked));
   const wanted = picked ?? item.environmentId;
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
-  const needsProject =
-    suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+  const needsProject = suggestedProject === undefined && chosen?.projectSelectionRequired === true;
+  const conversationOnly = chosen?.conversationOnly === true;
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
@@ -143,6 +148,7 @@ function PendingHandoffRequest(props: {
         environmentId,
         turnItemId: item.id,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(conversationOnly ? { conversationOnly } : {}),
       },
     });
 
@@ -167,8 +173,7 @@ function PendingHandoffRequest(props: {
     return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 
-  /** Links to a machine this client is connected to, then moves the thread there. */
-  const linkAndMove = async (machine: (typeof linkable)[number], projectId?: ProjectId) => {
+  const linkMachine = async (machine: (typeof linkable)[number]) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -180,13 +185,12 @@ function PendingHandoffRequest(props: {
       if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
       return;
     }
+    setJustLinked(machine.environmentId);
     targets.refresh();
-    await answer(() => move(machine.environmentId, projectId));
   };
 
   const moveToTarget = (projectId?: ProjectId) => {
-    if (toLink !== undefined) void linkAndMove(toLink, projectId);
-    else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
+    if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
   };
 
   return (
@@ -201,10 +205,7 @@ function PendingHandoffRequest(props: {
           <T>Move this thread to another machine?</T>
         </h3>
         <p className="text-xs text-muted-foreground">
-          <T>
-            It moves with its conversation and its code, uncommitted changes included. This copy
-            becomes read-only.
-          </T>
+          <T>This copy becomes read-only after the move.</T>
         </p>
       </div>
       <Select
@@ -244,12 +245,27 @@ function PendingHandoffRequest(props: {
       {toLink !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">
-            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
+            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Link the machines before you confirm the move. Choose what agents here may do there.`}
           </p>
           <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} forWriting />
         </div>
       ) : null}
+      {canRetryTargets ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost-muted"
+          disabled={disabled || targets.isPending}
+          onClick={() => {
+            setError(null);
+            targets.refresh();
+          }}
+        >
+          <T>Try again</T>
+        </Button>
+      ) : null}
       {project.picker}
+      {conversationOnly ? <ConversationOnlyNote /> : null}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <p className="text-xs text-muted-foreground">
           {chosen?.reason ?? gt`No project is available on this machine.`}
@@ -290,16 +306,21 @@ function PendingHandoffRequest(props: {
             (needsProject && !project.projectId && !project.clone)
           }
           onClick={() => {
-            if (project.clone) project.clone(moveToTarget);
+            if (toLink !== undefined) void linkMachine(toLink);
+            else if (project.clone) project.clone(moveToTarget);
             else moveToTarget(project.projectId ?? suggestedProject);
           }}
         >
           {project.clone ? (
             gt`Add project and move`
           ) : toLink === undefined ? (
-            <T>Move</T>
+            conversationOnly ? (
+              <T>Move conversation</T>
+            ) : (
+              <T>Move</T>
+            )
           ) : (
-            <T>Link and move</T>
+            gt`Link machine`
           )}
         </Button>
       </div>

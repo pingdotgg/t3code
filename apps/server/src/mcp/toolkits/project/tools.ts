@@ -66,9 +66,18 @@ const ProjectListTool = Tool.make("t3_project_list", {
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Struct({
-    projects: Schema.Array(Project),
+    projects: Schema.Array(
+      Schema.Struct({
+        ...Project.fields,
+        /** The built-in "No project" project, where threads get their own empty folder. */
+        isScratch: Schema.optionalKey(Schema.Literal(true)),
+        /** A Git working tree, even when it has no configured remote. Sent to linked machines. */
+        isGitCheckout: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);

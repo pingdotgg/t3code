@@ -48,13 +48,18 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const outboxWaiting = useQueuedThreadKeys().has(scopedThreadKey(environmentId, threadId));
   const close = () => navigation.goBack();
 
-  const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
+  const choose = async (target: EnvironmentId, projectId?: ProjectId, conversationOnly = false) => {
     void Haptics.selectionAsync();
     setStarting(target);
     setError(null);
     const result = await start({
       environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
+      input: {
+        threadId,
+        environmentId: target,
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(conversationOnly ? { conversationOnly } : {}),
+      },
     });
     setStarting(null);
     if (result._tag === "Success") {
@@ -70,6 +75,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const options = targets.data?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
+  const conversationOnly = chosen?.conversationOnly === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
@@ -85,10 +91,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       <Text className="pb-2 text-sm leading-normal text-foreground-secondary">
-        <T>
-          The thread moves with its conversation and its code, including commits you have not pushed
-          and uncommitted changes. This copy becomes read-only.
-        </T>
+        {conversationOnly ? (
+          gt`This copy becomes read-only after the move.`
+        ) : (
+          <T>
+            The thread moves with its conversation and its code, including commits you have not
+            pushed and uncommitted changes. This copy becomes read-only.
+          </T>
+        )}
       </Text>
       {outboxWaiting ? (
         <Text accessibilityRole="alert" className="pt-2 text-sm text-danger-foreground">
@@ -116,8 +126,10 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
               accessibilityState={{ disabled, busy: starting === option.environmentId }}
               disabled={disabled}
               onPress={() => {
-                if (option.projectSelectionRequired) setPicked(option.environmentId);
-                else void choose(option.environmentId);
+                // Moving only the conversation waits for the user to confirm it below.
+                if (option.projectSelectionRequired || option.conversationOnly) {
+                  setPicked(option.environmentId);
+                } else void choose(option.environmentId);
               }}
               className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
             >
@@ -134,14 +146,29 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         })
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {conversationOnly ? (
+        <Text className="pt-3 text-sm leading-normal text-foreground-secondary">
+          <T>
+            Only the conversation moves. This thread's folder has no Git commit. Its files stay on
+            this machine.
+          </T>
+        </Text>
+      ) : null}
+      {picked !== undefined &&
+      (needsProject ? project.clone || project.projectId : conversationOnly) ? (
         <Button
-          label={project.clone ? gt`Add project and move` : gt`Move`}
+          label={
+            project.clone
+              ? gt`Add project and move`
+              : conversationOnly
+                ? gt`Move conversation`
+                : gt`Move`
+          }
           tone="primary"
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
-            if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            if (project.clone) project.clone(conversationOnly);
+            else void choose(picked, project.projectId, conversationOnly);
           }}
         />
       ) : null}

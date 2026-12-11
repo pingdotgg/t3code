@@ -2851,6 +2851,37 @@ code {
   }
 }
 
+/* Select scroll arrows fade with the list's distance to its edge. The fade sits on the arrow's
+   contents: Base UI waits for the arrow's own animations to end before it unmounts the arrow,
+   and a scroll-driven animation never ends. Without scroll timelines, the arrows fade on a timer. */
+@keyframes select-scroll-arrow-fade {
+  from {
+    opacity: 0;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  [data-slot="select-popup"] {
+    timeline-scope: --select-list;
+  }
+  [data-slot="select-list"] {
+    scroll-timeline: --select-list y;
+  }
+  :is([data-slot="select-scroll-up-arrow"], [data-slot="select-scroll-down-arrow"])::before,
+  :is([data-slot="select-scroll-up-arrow"], [data-slot="select-scroll-down-arrow"]) > svg {
+    animation: select-scroll-arrow-fade linear both;
+    animation-timeline: --select-list;
+  }
+  [data-slot="select-scroll-up-arrow"]::before,
+  [data-slot="select-scroll-up-arrow"] > svg {
+    animation-range: 0 3rem;
+  }
+  [data-slot="select-scroll-down-arrow"]::before,
+  [data-slot="select-scroll-down-arrow"] > svg {
+    animation-direction: reverse;
+    animation-range: calc(100% - 3rem) 100%;
+  }
+}
+
 /* A workspace area with no control of its own takes F6 focus itself; keep that visible.
    workspaceFocus.ts marks those, since :focus-visible also matches a clicked area after a key press.
    The conversation's timeline takes it instead, and its top fade mask would hide its own ring. */

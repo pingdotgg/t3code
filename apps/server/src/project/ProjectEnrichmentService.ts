@@ -48,6 +48,7 @@ export class ProjectEnrichmentService extends Context.Service<
     readonly peek: (workspaceRoot: string) => Effect.Effect<ProjectEnrichment>;
     readonly request: (workspaceRoot: string) => Effect.Effect<void>;
     readonly getAvailable: (workspaceRoot: string) => Effect.Effect<ProjectEnrichment>;
+    readonly isGitCheckout: (workspaceRoot: string) => Effect.Effect<boolean>;
     readonly readRepositoryIdentity: (
       workspaceRoot: string,
     ) => Effect.Effect<RepositoryIdentity | null>;
@@ -359,6 +360,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     peek,
     request,
     getAvailable,
+    isGitCheckout: repositoryIdentityResolver.isGitCheckout,
     readRepositoryIdentity,
     invalidate,
     refreshRepositoryIdentity,

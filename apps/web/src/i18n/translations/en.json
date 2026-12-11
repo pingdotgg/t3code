@@ -9687,19 +9687,12 @@
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "3142a6397a47397d": "Choose a machine",
   "bd89fcb9c155edd4": [["machine"], " (not linked yet)"],
-  "abb2b1c0ab8a69cf": [
-    "This machine is not linked to ",
-    ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
-  ],
   "0f07629ec19e8b16": "No project is available on this machine.",
   "ecda9fcf706022e0": "Add project and move",
   "f857fb59247dda45": "Move this thread to another machine?",
-  "1ad453f8658db1fe": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "21d0ab2cb7685f9c": "Not now",
   "599ad83173ef7607": "Move",
-  "8d565e4ae2a09706": "Link and move",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
   "d14a69aabac45068": "Zoom out",
   "f4dee37d2c7da429": "Reset zoom",
@@ -10569,6 +10562,7 @@
   "6984eaf8ef935d1e": "Move thread",
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
   "5c22704c8f35eb62": "Continue on another machine",
+  "fe2b2fb52497abdd": "The thread moves with its conversation. This copy becomes read-only.",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "619892264737e0aa": "Asking linked machines…",
   "560be3ec0622a04c": "running",
@@ -11381,6 +11375,7 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Only the conversation moves",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23054,5 +23049,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "9e490c422f09536f": "Move conversation",
+  "db14a08b474a3692": ["Move conversation to ", ["machine"]],
+  "af30227b802d3394": [
+    "This machine is not linked to ",
+    ["machine"],
+    " yet. Link the machines before you confirm the move. Choose what agents here may do there."
+  ],
+  "2c6dc8dd6e3aac34": "Link machine",
+  "43d0ab9e5090741a": "This copy becomes read-only after the move.",
+  "b322d8de293d8a6b": "This thread's folder has no Git commit. Its files stay on this machine."
 }

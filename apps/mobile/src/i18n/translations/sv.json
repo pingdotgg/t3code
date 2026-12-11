@@ -3492,7 +3492,6 @@
   "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
   "95aa1ee493ef0d9d": "Frågar länkade datorer…",
   "eb1ec0903b8ed338": "Den här maskinen har inga länkade maskiner.",
-  "e2037b82572fb3c6": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
   "ef6e33947cebd566": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
   "4a60f0faf05b4ef1": "Dator",
   "172369da3b8a662e": "Inte länkad än",
@@ -3501,17 +3500,11 @@
     ["machine"],
     ". Länka den från Inställningar på en enhet som får."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Den här maskinen är inte länkad till ",
-    ["machine"],
-    " än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där."
-  ],
   "522b0a03d2b2eae6": "Vad agenter här får göra där",
   "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
   "08b6c2cfe79acd94": "Flyttar…",
   "ecda9fcf706022e0": "Lägg till projekt och flytta",
   "d9923c1b9b9b32f5": "Flytta",
-  "5876a5055aedbd50": "Länka och flytta",
   "2fe2e8bfed08e676": "Sidan är inte tillgänglig",
   "cbb0ab0547a749c5": "Endast läsning",
   "9240bd2df689ab30": "Läs projekt och trådar. Kan inte starta, skicka meddelanden eller ändra något.",
@@ -13982,5 +13975,15 @@
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "024e8e74fe3b6cd9": "Flytta konversationen",
+  "af30227b802d3394": [
+    "Den här datorn är ännu inte länkad till ",
+    ["machine"],
+    ". Länka datorerna innan du bekräftar flytten. Välj vad agenter här får göra på den andra datorn."
+  ],
+  "2c6dc8dd6e3aac34": "Länka datorn",
+  "da8f71d2ec946935": "Den här kopian blir skrivskyddad efter flytten.",
+  "d8450174dab5e498": "Bara konversationen flyttas. Trådens mapp har ingen Git-commit. Filerna blir kvar på den här datorn.",
+  "10adb613f1936b22": "Bara konversationen flyttas. Trådens mapp har ingen Git-commit. Filerna blir kvar på den här datorn."
 }

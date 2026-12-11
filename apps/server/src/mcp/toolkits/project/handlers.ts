@@ -784,7 +784,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
-            ? undefined
+            ? worktreePath === undefined
+              ? handoffs.prepareScratch({
+                  projectId: input.projectId,
+                  threadId: input.source.threadId,
+                  title: input.title,
+                })
+              : undefined
             : handoffs.applyBundle({
                 projectId: input.projectId,
                 repoRoot: project.workspaceRoot,
@@ -827,11 +833,31 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const projects = yield* access;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       // Identities are resolved: linked environments find this side's project by repository.
       const page = yield* projects
-        .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+        .listPage({
+          cursor: input.cursor ?? 0,
+          limit: input.limit ?? 20,
+          includeGitCheckout: scope.client?.linked === true,
+        })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const withSettings = yield* withSavedProjectSettings;
+      return {
+        ...page,
+        projects: yield* Effect.forEach(page.projects, (project) =>
+          folders
+            .isScratchProject(project.id)
+            .pipe(
+              Effect.map((isScratch) =>
+                isScratch
+                  ? { ...withSettings(project), isScratch: true as const }
+                  : withSettings(project),
+              ),
+            ),
+        ),
+      };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

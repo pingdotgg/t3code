@@ -52,6 +52,7 @@ const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
 
 const layerMetadata = Layer.merge(
   Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+    isGitCheckout: () => Effect.succeed(false),
     resolve: (workspaceRoot) =>
       Effect.succeed({
         canonicalKey: `github.com/t3tools/${workspaceRoot.split("/").at(-1)}`,
@@ -124,6 +125,7 @@ it.effect("resolves only the requested active project page in creation order", (
       Ref.update(inspected, (roots) => new Set([...roots, workspaceRoot]));
     const metadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        isGitCheckout: (workspaceRoot) => Effect.succeed(workspaceRoot.endsWith("page-3")),
         resolve: (workspaceRoot) =>
           note(workspaceRoot).pipe(
             Effect.as({
@@ -178,10 +180,18 @@ it.effect("resolves only the requested active project page in creation order", (
         new Set(yield* Ref.get(inspected)),
         new Set(["/work/page-0", "/work/page-2", "/work/page-sentinel"]),
       );
-      const second = yield* service.listPage({ cursor: first.nextCursor!, limit: 2 });
+      const second = yield* service.listPage({
+        cursor: first.nextCursor!,
+        limit: 2,
+        includeGitCheckout: true,
+      });
       assert.deepEqual(
         second.projects.map((project) => project.id),
         ["page:3", "page:4"],
+      );
+      assert.deepEqual(
+        second.projects.map((project) => project.isGitCheckout),
+        [true, false],
       );
       assert.equal(second.nextCursor, 4);
       const last = yield* service.listPage({ cursor: second.nextCursor!, limit: 2 });
@@ -831,6 +841,7 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
   Effect.gen(function* () {
     const layerFailingMetadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        isGitCheckout: () => Effect.succeed(false),
         resolve: () => Effect.succeed(null),
       }),
       Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {

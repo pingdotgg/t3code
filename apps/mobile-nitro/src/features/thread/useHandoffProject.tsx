@@ -98,13 +98,7 @@ export function useHandoffProject(
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
+  const candidates = needsProject && projectChoices ? projectChoices : synced;
   const key = source?.repositoryIdentity?.canonicalKey;
   const matches =
     key && !projectChoices
@@ -124,7 +118,7 @@ export function useHandoffProject(
     projectId: project?.id,
     clone:
       needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
+        ? (conversationOnly: boolean) =>
             navigation.push("AddProjectDestination", {
               environmentId: targetId,
               remoteUrl,
@@ -137,6 +131,7 @@ export function useHandoffProject(
                 environmentId: threadRef.environmentId,
                 threadId: threadRef.threadId,
                 ...(turnItemId === undefined ? {} : { turnItemId }),
+                conversationOnly,
               },
             })
         : undefined,

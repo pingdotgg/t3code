@@ -9937,19 +9937,12 @@
   "95aa1ee493ef0d9d": "Verknüpfte Rechner werden abgefragt…",
   "3142a6397a47397d": "Rechner auswählen",
   "bd89fcb9c155edd4": [["machine"], " (noch nicht verknüpft)"],
-  "abb2b1c0ab8a69cf": [
-    "Dieser Rechner ist noch nicht mit ",
-    ["machine"],
-    " verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen."
-  ],
   "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
   "ecda9fcf706022e0": "Projekt hinzufügen und verschieben",
   "f857fb59247dda45": "Diesen Thread auf einen anderen Rechner verschieben?",
-  "1ad453f8658db1fe": "Er zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "6b2743e5e1d65c18": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Thread verschieben oder ablehnen.",
   "21d0ab2cb7685f9c": "Nicht jetzt",
   "599ad83173ef7607": "Verschieben",
-  "8d565e4ae2a09706": "Verknüpfen und verschieben",
   "7a8be2a02eeeb420": ["Vergrößerte Vorschau von ", ["title"]],
   "d14a69aabac45068": "Verkleinern",
   "f4dee37d2c7da429": "Zoom zurücksetzen",
@@ -10861,6 +10854,7 @@
   "6984eaf8ef935d1e": "Thread verschieben",
   "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
   "5c22704c8f35eb62": "Auf einem anderen Rechner fortsetzen",
+  "fe2b2fb52497abdd": "Der Thread zieht mit seiner Unterhaltung um. Diese Kopie wird schreibgeschützt.",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "619892264737e0aa": "Verknüpfte Rechner werden gefragt…",
   "560be3ec0622a04c": "läuft",
@@ -11692,6 +11686,7 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Nur die Unterhaltung zieht um",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23424,5 +23419,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "9e490c422f09536f": "Unterhaltung verschieben",
+  "db14a08b474a3692": ["Unterhaltung nach ", ["machine"], " verschieben"],
+  "af30227b802d3394": [
+    "Dieses Gerät ist noch nicht mit ",
+    ["machine"],
+    " verknüpft. Verknüpfe die Geräte, bevor du das Verschieben bestätigst. Wähle, was Agenten von hier dort tun dürfen."
+  ],
+  "2c6dc8dd6e3aac34": "Gerät verknüpfen",
+  "43d0ab9e5090741a": "Diese Kopie ist nach dem Verschieben schreibgeschützt.",
+  "b322d8de293d8a6b": "Der Ordner dieses Threads enthält keinen Git-Commit. Die Dateien bleiben auf diesem Gerät."
 }

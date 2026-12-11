@@ -3463,7 +3463,6 @@
   "a0f6a0dbc5d114e1": "A message is still waiting to send from this device. Send or discard it first.",
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "eb1ec0903b8ed338": "This machine has no linked machines.",
-  "e2037b82572fb3c6": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
   "ef6e33947cebd566": "Only someone who can run agents on this machine can move it or decline.",
   "4a60f0faf05b4ef1": "Machine",
   "172369da3b8a662e": "Not linked yet",
@@ -3472,17 +3471,11 @@
     ["machine"],
     ". Link it from Settings on a device that can."
   ],
-  "abb2b1c0ab8a69cf": [
-    "This machine is not linked to ",
-    ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
-  ],
   "522b0a03d2b2eae6": "What agents here may do there",
   "0f07629ec19e8b16": "No project is available on this machine.",
   "08b6c2cfe79acd94": "Moving…",
   "ecda9fcf706022e0": "Add project and move",
   "d9923c1b9b9b32f5": "Move",
-  "5876a5055aedbd50": "Link and move",
   "2fe2e8bfed08e676": "Page unavailable",
   "cbb0ab0547a749c5": "Read only",
   "9240bd2df689ab30": "Read projects and threads. Cannot start, message or change anything.",
@@ -13913,5 +13906,15 @@
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "024e8e74fe3b6cd9": "Move conversation",
+  "af30227b802d3394": [
+    "This machine is not linked to ",
+    ["machine"],
+    " yet. Link the machines before you confirm the move. Choose what agents here may do there."
+  ],
+  "2c6dc8dd6e3aac34": "Link machine",
+  "da8f71d2ec946935": "This copy becomes read-only after the move.",
+  "d8450174dab5e498": "Only the conversation moves. This thread's folder has no Git commit. Its files stay on this machine.",
+  "10adb613f1936b22": "Only the conversation moves. This thread's folder has no Git commit. Its files stay on this machine."
 }
