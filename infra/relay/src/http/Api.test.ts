@@ -16,6 +16,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -828,7 +829,9 @@ describe("relay environment unlink", () => {
   it.effect("a retry after a failed teardown finishes it and never touches a newer link", () =>
     Effect.gen(function* () {
       const { db, layer } = yield* makePgliteRelayDb;
-      const target = (generation: number) =>
+      yield* TestClock.setTime(Date.parse("2026-07-01T01:00:00.000Z"));
+      // `updatedAt` is the allocation's last provisioning write.
+      const target = (generation: number, updatedAt = "2026-06-30T00:00:00.000Z") =>
         ({
           userId: "user-1",
           environmentId: "env-1",
@@ -839,7 +842,7 @@ describe("relay environment unlink", () => {
           readyAt: "2026-07-28T00:00:00.000Z",
           tunnelReleasedAt: null,
           origin: null,
-          updatedAt: "2026-07-28T00:00:00.000Z",
+          updatedAt,
           generation,
         }) satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
       const setLink = (createdAt: string, revokedAt: string | null) =>
@@ -865,8 +868,11 @@ describe("relay environment unlink", () => {
       const unlink = (options: {
         readonly teardownFails?: boolean;
         readonly relinkDuringPrepare?: boolean;
+        readonly provisionedBeforeLinkSaved?: boolean;
+        readonly claimLostToRelink?: boolean;
       }) => {
         const calls: Array<string> = [];
+        let prepared = 0;
         const record = (name: string) => Effect.sync(() => void calls.push(name));
         return unlinkEnvironmentRecord({
           userId: "user-1",
@@ -875,7 +881,10 @@ describe("relay environment unlink", () => {
           linkedAt: "2026-07-01T00:00:00.000Z",
         }).pipe(
           Effect.result,
-          Effect.map((result) => ({ ok: result._tag === "Success" && result.success, calls })),
+          Effect.map((result) => ({
+            ok: result._tag === "Success" ? result.success : result.failure._tag,
+            calls,
+          })),
           Effect.provide(
             Layer.mergeAll(
               EnvironmentLinks.layer.pipe(Layer.provide(layer)),
@@ -889,25 +898,35 @@ describe("relay environment unlink", () => {
               }),
               Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {
                 prepareDeprovision: () =>
-                  options.relinkDuringPrepare
-                    ? record("prepare").pipe(
-                        Effect.andThen(setLink("2026-07-02T00:00:00.000Z", null)),
-                        Effect.as(target(2)),
-                      )
-                    : record("prepare").pipe(Effect.as(target(1))),
+                  options.claimLostToRelink && prepared++ > 0
+                    ? record("prepare").pipe(Effect.as(target(4, "2026-07-02T00:00:00.000Z")))
+                    : options.relinkDuringPrepare
+                      ? record("prepare").pipe(
+                          Effect.andThen(setLink("2026-07-02T00:00:00.000Z", null)),
+                          Effect.as(target(2)),
+                        )
+                      : record("prepare").pipe(
+                          Effect.as(
+                            options.provisionedBeforeLinkSaved
+                              ? target(3, "2026-07-02T00:00:00.000Z")
+                              : target(1),
+                          ),
+                        ),
                 deprovision: (input) =>
                   record(`deprovision tunnel-${input.target?.generation}`).pipe(
                     Effect.andThen(
-                      options.teardownFails
-                        ? Effect.fail(
-                            new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
-                              userId: input.userId,
-                              environmentId: input.environmentId,
-                              stage: "delete-tunnel",
-                              cause: new Error("unavailable"),
-                            }),
-                          )
-                        : Effect.succeed(true),
+                      options.claimLostToRelink
+                        ? Effect.succeed(false)
+                        : options.teardownFails
+                          ? Effect.fail(
+                              new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                                userId: input.userId,
+                                environmentId: input.environmentId,
+                                stage: "delete-tunnel",
+                                cause: new Error("unavailable"),
+                              }),
+                            )
+                          : Effect.succeed(true),
                     ),
                   ),
               }),
@@ -918,8 +937,13 @@ describe("relay environment unlink", () => {
 
       yield* setLink("2026-07-01T00:00:00.000Z", null);
       expect(yield* unlink({ teardownFails: true })).toEqual({
-        ok: false,
+        ok: "ManagedEndpointDeprovisioningFailed",
         calls: ["prepare", "credential", "inbox", "deprovision tunnel-1"],
+      });
+      // A relink provisions its allocation before it saves its link; that allocation is left alone.
+      expect(yield* unlink({ provisionedBeforeLinkSaved: true })).toEqual({
+        ok: false,
+        calls: ["prepare"],
       });
       // A newer link that becomes active while the retry loads its target is left alone.
       expect(yield* unlink({ relinkDuringPrepare: true })).toEqual({
@@ -928,6 +952,12 @@ describe("relay environment unlink", () => {
       });
       yield* setLink("2026-07-01T00:00:00.000Z", "2026-07-01T01:00:00.000Z");
       expect(yield* unlink({})).toEqual({ ok: true, calls: ["prepare", "deprovision tunnel-1"] });
+      // A relink takes the allocation after the revocation; its tunnel is not torn down.
+      yield* setLink("2026-07-01T00:00:00.000Z", null);
+      expect(yield* unlink({ claimLostToRelink: true })).toEqual({
+        ok: true,
+        calls: ["prepare", "credential", "inbox", "deprovision tunnel-1"],
+      });
     }),
   );
 

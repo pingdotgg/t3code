@@ -137,13 +137,13 @@ export class EnvironmentLinks extends Context.Service<
       ReadonlyArray<RelayClientEnvironmentRecord>,
       EnvironmentLinkListPersistenceError
     >;
-    /** `includeRevoked` also returns the user's revoked link, marked `revoked`. */
+    /** `includeRevoked` also returns the user's revoked link, with its `revokedAt`. */
     readonly getForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
       readonly includeRevoked?: boolean;
     }) => Effect.Effect<
-      (RelayLinkedEnvironmentRecord & { readonly revoked?: boolean }) | null,
+      (RelayLinkedEnvironmentRecord & { readonly revokedAt?: string }) | null,
       EnvironmentLinkLookupPersistenceError
     >;
     /** Narrow by user or proven key: a public environment id alone does not authorize access to its links. */
@@ -403,7 +403,7 @@ const make = Effect.gen(function* () {
                   },
                   environmentPublicKey: row.environmentPublicKey,
                   linkedAt: row.createdAt,
-                  ...(row.revokedAt === null ? {} : { revoked: true }),
+                  ...(row.revokedAt === null ? {} : { revokedAt: row.revokedAt }),
                 }
               : null;
           }),

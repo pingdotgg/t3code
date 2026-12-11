@@ -532,8 +532,10 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     });
     if (input.linkedAt !== undefined && link?.linkedAt !== input.linkedAt) return false;
     const forceDisconnect = input.forceDisconnect === true;
-    if (link?.revoked === true) {
-      // A retry: the revocation and the inbox clear already ran, so only the teardown is left.
+    if (link?.revokedAt !== undefined) {
+      // A retry: the revocation and the inbox clear already ran, so only the teardown is left. An
+      // allocation provisioned after the revocation belongs to a relink whose link is not saved yet.
+      if (deprovisionTarget !== null && deprovisionTarget.updatedAt > link.revokedAt) return false;
       return yield* managedEndpointProvider.deprovision({
         userId: input.userId,
         environmentId: input.environmentId,
@@ -578,7 +580,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       target: deprovisionTarget,
       forceDisconnect,
     });
-    if (!deprovisioned) {
+    // A guarded request leaves a lost claim to its retry, which checks for a relink first.
+    if (!deprovisioned && input.linkedAt === undefined) {
       const key = { userId: input.userId, environmentId: input.environmentId };
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
       if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
