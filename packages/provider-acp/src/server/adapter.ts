@@ -1310,16 +1310,15 @@ export function acpMcpContext(
   const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
-  // An OAuth server the gateway has not routed yet keeps its raw upstream URL and holds no
-  // credential an agent could sync with, and a failed sync aborts the whole session. It
-  // returns once T3 signs in and the route points at `<endpoint>/up/<name>`.
+  // An OAuth server T3 has not signed in to keeps its raw upstream URL, and without a static
+  // Authorization header the agent cannot sync it; one failed sync aborts the whole session.
+  // It returns once T3 signs in and the route points at `<endpoint>/up/<name>`.
   const forwardableServers = sourceServers.filter(
     (server) =>
-      !(
-        server.transport.type === "http" &&
-        server.transport.oauth !== undefined &&
-        !isRouted(server)
-      ),
+      server.transport.type !== "http" ||
+      server.transport.oauth === undefined ||
+      isRouted(server) ||
+      server.transport.headers.some((header) => header.name.toLowerCase() === "authorization"),
   );
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.

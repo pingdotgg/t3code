@@ -51,7 +51,7 @@ describe("acpMcpContext", () => {
     });
   });
 
-  it("omits a signed-out OAuth HTTP server and forwards the routed and credential-less ones", () => {
+  it("omits a signed-out OAuth HTTP server unless it carries a static Authorization header", () => {
     const endpoint = "http://127.0.0.1:3773/mcp";
     const context = acpMcpContext(
       {
@@ -82,11 +82,12 @@ describe("acpMcpContext", () => {
               },
             },
             {
-              name: McpServerName.make("plain"),
+              name: McpServerName.make("static"),
               transport: {
                 type: "http",
-                url: "https://plain.example.com/mcp",
-                headers: [{ name: "Authorization", value: "Bearer static", sensitive: true }],
+                url: "https://static.example.com/mcp",
+                headers: [{ name: "authorization", value: "Bearer static", sensitive: true }],
+                oauth: { clientId: "client" },
               },
             },
           ],
@@ -99,14 +100,17 @@ describe("acpMcpContext", () => {
       undefined,
       undefined,
     );
-    // The pending sign-in holds no credential an agent could use over HTTP or the
-    // stdio bridge, so it reaches neither list. Routed servers bridge last.
+    // Routed servers bridge last.
     expect(context.httpServers.map((server) => server.name)).toEqual([
       "t3-code",
       "signed-in",
-      "plain",
+      "static",
     ]);
-    expect(context.servers.map((server) => server.name)).toEqual(["t3-code", "plain", "signed-in"]);
+    expect(context.servers.map((server) => server.name)).toEqual([
+      "t3-code",
+      "static",
+      "signed-in",
+    ]);
   });
 });
 
