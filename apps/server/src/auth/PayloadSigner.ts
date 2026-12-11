@@ -21,7 +21,7 @@ const fromKey = <E>(mac: Mac.Mac["Service"], key: Effect.Effect<Mac.Key, E>): Pa
     ),
   verify: (payload, signature) => {
     const tag = Base64Url.decode(signature);
-    return Result.isFailure(tag)
+    return Result.isFailure(tag) || Base64Url.encode(tag.success) !== signature
       ? Effect.succeed(false)
       : key.pipe(
           Effect.flatMap((loaded) =>
