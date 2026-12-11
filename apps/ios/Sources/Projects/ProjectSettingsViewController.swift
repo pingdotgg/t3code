@@ -267,7 +267,7 @@ final class ProjectSettingsViewController: UITableViewController {
             details.append(item.path)
             content.secondaryText = details.joined(separator: " · ")
             content.secondaryTextProperties.numberOfLines = 0
-            content.secondaryTextProperties.color = item.state == "missing" ? .systemOrange : .secondaryLabel
+            content.secondaryTextProperties.color = item.state == "missing" ? .warningInk : .secondaryLabel
             cell.selectionStyle = editable ? .default : .none
             cell.accessibilityTraits = editable ? .button : .staticText
             if item.selected { cell.accessibilityTraits.insert(.selected) }

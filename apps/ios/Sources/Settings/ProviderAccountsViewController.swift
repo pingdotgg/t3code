@@ -239,7 +239,7 @@ final class ProviderAccountViewController: UIViewController {
             if revealedEmail != nil { button.accessibilityHint = String(localized: "Hide email") }
             summary.addArrangedSubview(button)
         }
-        if let errorMessage { summary.addArrangedSubview(promptLabel(errorMessage, color: .systemOrange)) }
+        if let errorMessage { summary.addArrangedSubview(promptLabel(errorMessage, color: .warningInk)) }
         if current.active { showInteraction(current) } else { showOptions(current) }
         for control in (summary.arrangedSubviews + form.arrangedSubviews + actions.arrangedSubviews).compactMap({ $0 as? UIControl }) {
             control.isEnabled = settings.writable && !pending

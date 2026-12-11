@@ -15,20 +15,15 @@ enum ChatCode {
         return cache
     }()
 
-    private static func ink(light: Int, dark: Int) -> UIColor {
-        let day = UIColor(rgb: light), night = UIColor(rgb: dark)
-        return UIColor { $0.userInterfaceStyle == .dark ? night : day }
-    }
-
-    static let inline = ink(light: 0x253a51, dark: 0xcce0f2)
-    private static let keyword = ink(light: 0xa22235, dark: 0xff858c)
-    private static let literal = ink(light: 0x1d4c78, dark: 0xa6d6ff)
-    private static let label = ink(light: 0x076557, dark: 0x6ed9c2)
-    private static let number = ink(light: 0x1556a0, dark: 0x78bfff)
-    private static let function = ink(light: 0x70419a, dark: 0xd1a8ff)
-    private static let type = ink(light: 0x87450e, dark: 0xffb870)
-    private static let tag = ink(light: 0x2c641c, dark: 0x7de887)
-    private static let comment = ink(light: 0x515b66, dark: 0xa4afba)
+    static let inline = UIColor.ink(light: 0x253a51, dark: 0xcce0f2)
+    private static let keyword = UIColor.ink(light: 0xa22235, dark: 0xff858c)
+    private static let literal = UIColor.ink(light: 0x1d4c78, dark: 0xa6d6ff)
+    private static let label = UIColor.ink(light: 0x076557, dark: 0x6ed9c2)
+    private static let number = UIColor.ink(light: 0x1556a0, dark: 0x78bfff)
+    private static let function = UIColor.ink(light: 0x70419a, dark: 0xd1a8ff)
+    private static let type = UIColor.ink(light: 0x87450e, dark: 0xffb870)
+    private static let tag = UIColor.ink(light: 0x2c641c, dark: 0x7de887)
+    private static let comment = UIColor.ink(light: 0x515b66, dark: 0xa4afba)
 
     private static let blockComment = #"/\*(?:[^*]++|\*(?!/))*+(?:\*/|\z)"#
     private static let slashComment = #"//[^\n]*|"# + blockComment
@@ -165,8 +160,8 @@ enum ChatCode {
             diffLines.enumerateMatches(in: source, range: range) { match, _, _ in
                 guard let range = match?.range else { return }
                 let color: UIColor = switch text.substring(with: NSRange(location: range.location, length: 1)) {
-                case "+": .systemGreen
-                case "-": .systemRed
+                case "+": .additionInk
+                case "-": .deletionInk
                 default: comment
                 }
                 result.addAttribute(.foregroundColor, value: color, range: range)

@@ -77,7 +77,7 @@ final class QueueEditReviewController: UIViewController {
             }
             for file in removed {
                 let name = visibleApprovalText(file["name"].string ?? String(localized: "Attachment"))
-                append("\n" + String(localized: "Removed") + " · " + name, style: .subheadline, color: .systemOrange)
+                append("\n" + String(localized: "Removed") + " · " + name, style: .subheadline, color: .warningInk)
             }
             version("\n\n" + String(localized: "In queue"), model: queued.originalSelection,
                     text: ComposerReference.display(queued.originalText, context: queued.context),

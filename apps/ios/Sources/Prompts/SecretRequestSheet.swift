@@ -95,7 +95,7 @@ extension PromptSheet {
         guard file || item["delivery"] == .null else { return }
         let note = file ? String(localized: "Kept out of chat. This agent’s commands can read the private files for 24 hours.")
             : String(localized: "Stored securely on \(visibleApprovalText(machine)). The agent does not see the value.")
-        stack.addArrangedSubview(promptLabel(note, style: .footnote, color: file ? .systemOrange : .secondaryLabel))
+        stack.addArrangedSubview(promptLabel(note, style: .footnote, color: file ? .warningInk : .secondaryLabel))
         let form = SecretRequestForm(sheet: self, title: title)
         clearPrivateInput = { [weak form] in form?.clear() }
         stack.addArrangedSubview(form)

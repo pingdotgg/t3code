@@ -107,6 +107,15 @@ extension UIColor {
                   blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
+    static func ink(light: Int, dark: Int) -> UIColor {
+        let day = UIColor(rgb: light), night = UIColor(rgb: dark)
+        return UIColor { $0.userInterfaceStyle == .dark ? night : day }
+    }
+
+    static let additionInk = ink(light: 0x075526, dark: 0x77e29a)
+    static let deletionInk = ink(light: 0x8c192d, dark: 0xff9fa2)
+    static let warningInk = ink(light: 0x804609, dark: 0xffab40)
+
     private static func paletteColor(_ role: KeyPath<AppAppearance.Colors, Int>) -> UIColor {
         UIColor { traits in
             let theme = traits[AppAppearance.self]

@@ -437,7 +437,7 @@ final class ConnectViewController: UITableViewController {
             return button(String(localized: "Continue"))
         case .failed(let message):
             content.secondaryText = detail(message)
-            content.secondaryTextProperties.color = .systemOrange
+            content.secondaryTextProperties.color = .warningInk
             return button(String(localized: "Retry"))
         case nil: break
         }

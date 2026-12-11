@@ -29,7 +29,7 @@ extension ServerSettingsViewController {
         var result = rows.isEmpty ? [] : [Section(nil, rows)]
         for source in config["usageLimitSources"].array ?? [] {
             var accounts: [Row] = []
-            if let error = source["error"].string { accounts.append(Row(error, color: .systemOrange)) }
+            if let error = source["error"].string { accounts.append(Row(error, color: .warningInk)) }
             for account in source["accounts"].array ?? [] {
                 let name = account["email"].string ?? account["driver"].string ?? ""
                 accounts.append(Row(name, detail: account["plan"].string))
@@ -163,7 +163,7 @@ extension ServerSettingsViewController {
             case "unchanged": String(localized: "No change")
             default: String(localized: "Update failed")
             }
-            rows.append(Row(state["message"].string ?? fallback, color: status == "failed" ? .systemOrange : .secondaryLabel))
+            rows.append(Row(state["message"].string ?? fallback, color: status == "failed" ? .warningInk : .secondaryLabel))
         }
         if let message = provider["compatibilityAdvisory"]["message"].string {
             rows.append(Row(message, color: .secondaryLabel))

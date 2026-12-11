@@ -437,7 +437,7 @@ private final class LinkRequestForm: UIStackView, UITextFieldDelegate {
         if target?.origin == nil {
             if item["url"] == .null { addArrangedSubview(address) }
             addArrangedSubview(promptLabel(String(localized: "Check this address. Your pairing code will be sent there."),
-                                          style: .footnote, color: .systemOrange))
+                                          style: .footnote, color: .warningInk))
         }
         addArrangedSubview(destination)
         addArrangedSubview(promptLabel(String(localized: "Access for agents on \(source)"), style: .headline))
@@ -449,7 +449,7 @@ private final class LinkRequestForm: UIStackView, UITextFieldDelegate {
             action.subtitle = level.detail
             return action
         }))
-        addArrangedSubview(promptLabel(access.detail, style: .footnote, color: access == .full ? .systemOrange : .secondaryLabel))
+        addArrangedSubview(promptLabel(access.detail, style: .footnote, color: access == .full ? .warningInk : .secondaryLabel))
         if !manualCode, let target, let origin = target.origin, let machine = workspace.sessions?.machine(target.id),
            access.canMint(on: machine, at: origin) {
             let enter = promptButton(String(localized: "Enter a pairing code instead")) { [weak self] in

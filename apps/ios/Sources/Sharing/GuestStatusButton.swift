@@ -29,7 +29,7 @@ final class GuestStatusButton: UIButton {
         config.imagePadding = 8
         config.title = share.pending.isEmpty ? share.label : String(localized: "Review guest messages (\(share.pending.count))")
         config.titleLineBreakMode = .byTruncatingTail
-        config.baseForegroundColor = share.pending.isEmpty ? .secondaryLabel : .systemOrange
+        config.baseForegroundColor = share.pending.isEmpty ? .secondaryLabel : .warningInk
         configuration = config
         let delay = share.expires.timeIntervalSinceNow
         guard delay > 0 else { return }

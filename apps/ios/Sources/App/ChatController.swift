@@ -1160,7 +1160,7 @@ final class ChatController: UIViewController {
         config.image = UIImage(systemName: syncing ? "hourglass" : "arrow.clockwise")
         config.imagePadding = 8
         config.titleLineBreakMode = .byTruncatingTail
-        config.baseForegroundColor = syncing ? .label : .systemOrange
+        config.baseForegroundColor = syncing ? .label : .warningInk
         banner.configuration = config
         banner.menu = workspace?.recoveryRoutes.map { UIMenu(children: [$0]) }
         banner.isUserInteractionEnabled = !syncing
@@ -1242,7 +1242,7 @@ final class ChatController: UIViewController {
             copy.title = missing ? String(localized: "Project unavailable") : title
             if missing {
                 copy.subtitle = title
-                copy.baseForegroundColor = .systemOrange
+                copy.baseForegroundColor = .warningInk
             }
             copyProject.configuration = copy
         }
@@ -1299,7 +1299,7 @@ private extension UIBarButtonItem {
         guard let button = customView as? UIButton else { return }
         var style = button.configuration
         style?.image = image ?? primaryAction?.image
-        style?.baseForegroundColor = isSelected ? .appBackground : accessibilityValue == nil ? .label : .systemOrange
+        style?.baseForegroundColor = isSelected ? .appBackground : accessibilityValue == nil ? .label : .warningInk
         style?.background.backgroundColor = isSelected ? .tintColor : .clear
         button.configuration = style
         button.accessibilityLabel = accessibilityLabel ?? primaryAction?.title ?? title

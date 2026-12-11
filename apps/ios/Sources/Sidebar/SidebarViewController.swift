@@ -181,7 +181,7 @@ final class SidebarViewController: ThreadListViewController {
             }
             cell.heading(name, count: count, collapsed: list.collapsed.contains(group), project: project, create: create)
         case .connection(let message):
-            cell.action(message, symbol: "wifi.exclamationmark", color: .systemOrange)
+            cell.action(message, symbol: "wifi.exclamationmark", color: .warningInk)
             cell.accessibilityHint = String(localized: "Retry connection")
         case .searchStatus(let message):
             cell.action(message, symbol: "magnifyingglass", color: .secondaryLabel)

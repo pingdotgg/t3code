@@ -84,7 +84,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
             } else {
                 reason = String(localized: "This connection cannot respond to requests.")
             }
-            stack.addArrangedSubview(promptLabel(reason, color: .systemOrange))
+            stack.addArrangedSubview(promptLabel(reason, color: .warningInk))
         }
         if prompt.kind == .approval { showApproval() } else { showQuestions() }
     }
@@ -139,7 +139,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
             if let text = item["prompt"].string { addCode(text) }
         }
         if let reason = item["reason"].string {
-            stack.addArrangedSubview(promptLabel(visibleApprovalText(reason), color: .systemOrange))
+            stack.addArrangedSubview(promptLabel(visibleApprovalText(reason), color: .warningInk))
         }
         if let reason = item["fullAccessOverride"].string {
             let explanation = reason == "ask_rule"
@@ -156,7 +156,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         for option in options {
             guard let decision = option["decision"].string, let label = option["label"].string else { continue }
             if let warning = option["warning"].string {
-                stack.addArrangedSubview(promptLabel(visibleApprovalText(warning), style: .footnote, color: .systemOrange))
+                stack.addArrangedSubview(promptLabel(visibleApprovalText(warning), style: .footnote, color: .warningInk))
             }
             if decision == "decline", prompt.request["responseCapability"]["supportsFeedback"].bool == true {
                 let hint = String(localized: "Feedback if you decline (optional)")

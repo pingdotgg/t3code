@@ -126,7 +126,7 @@ extension PromptSheet {
             stack.addArrangedSubview(promptLabel(String(localized: "Moving this thread to \(machine).")))
             return
         case "failed":
-            if let error = item["lastError"].string { stack.addArrangedSubview(promptLabel(error, color: .systemOrange)) }
+            if let error = item["lastError"].string { stack.addArrangedSubview(promptLabel(error, color: .warningInk)) }
             stack.addArrangedSubview(promptButton(String(localized: "Dismiss")) { [weak self] in self?.dismissFailedMove?() })
         default: break
         }
@@ -180,7 +180,7 @@ extension PromptSheet {
                                                    style: .footnote, color: .secondaryLabel))
                 for choice in choices { addLink(choice, to: list) }
             } catch {
-                status.textColor = .systemOrange
+                status.textColor = .warningInk
                 status.text = (error as? HandoffProblem)?.localizedDescription ?? String(localized: "Could not load linked machines.")
                 list.addArrangedSubview(promptButton(String(localized: "Retry")) { [weak self, weak list] in
                     if let list { self?.loadDestinations(into: list) }

@@ -476,7 +476,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             config.titleLineBreakMode = draft.queue.isEmpty ? .byWordWrapping : .byTruncatingTail
             config.image = UIImage(systemName: symbol)
             config.imagePadding = 6
-            config.baseForegroundColor = warning ? .systemOrange : .tintColor
+            config.baseForegroundColor = warning ? .warningInk : .tintColor
             offlineButton.configuration = config
         }
         offlineButton.accessibilityValue = destination
@@ -2521,7 +2521,7 @@ extension ComposerViewController {
             config.title = title
             config.image = UIImage(systemName: "doc.on.doc")
             config.imagePadding = 6
-            config.baseForegroundColor = first.fromQueue ? .systemOrange : .tintColor
+            config.baseForegroundColor = first.fromQueue ? .warningInk : .tintColor
             savedDraft.configuration = config
         }
         savedDraft.isEnabled = !sendBusy && draft.pendingSend == nil

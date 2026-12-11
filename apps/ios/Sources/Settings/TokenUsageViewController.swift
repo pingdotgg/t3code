@@ -266,7 +266,7 @@ final class TokenUsageViewController: SettingsList {
     private var statusRows: [Row] {
         included.compactMap { host in
             if let error = failures[host.id] {
-                return Row(host.name, detail: error, symbol: "arrow.clockwise", color: .systemOrange) { [weak self] in
+                return Row(host.name, detail: error, symbol: "arrow.clockwise", color: .warningInk) { [weak self] in
                     self?.retry(host)
                 }
             }
@@ -335,7 +335,7 @@ final class TokenUsageViewController: SettingsList {
             }
             for source in config["usageLimitSources"].array ?? [] {
                 let error = source["error"].string
-                if let error { other.append(Row(error, color: .systemOrange)) }
+                if let error { other.append(Row(error, color: .warningInk)) }
                 for account in source["accounts"].array ?? [] {
                     let name = account["driver"].string.map(UsageProvider.name) ?? source["label"].string ?? host.name
                     let details = [account["email"].string, account["plan"].string].compactMap { $0 }

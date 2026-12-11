@@ -121,7 +121,7 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         ready = problem == nil
         if hint.isHidden { hint.isHidden = false }
         if let problem {
-            hint.textColor = .systemOrange
+            hint.textColor = .warningInk
             hint.text = problem
         } else if self.chat === chat, socket == writer.subscription.socketID, self.writer == nil || self.writer === writer {
             self.writer = writer
@@ -166,7 +166,7 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         } else if insert.isEnabled {
             hint.text = String(localized: "Check the prompt. Insert sends text without Return. A program can still act immediately.")
         } else {
-            hint.textColor = .systemOrange
+            hint.textColor = .warningInk
             hint.text = String(localized: "Use one line of visible text.")
         }
     }

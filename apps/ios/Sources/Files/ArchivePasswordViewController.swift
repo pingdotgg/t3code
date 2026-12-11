@@ -93,7 +93,7 @@ final class ArchivePasswordViewController: UIViewController {
                 unlock.configuration?.showsActivityIndicator = false
                 field.isEnabled = true
                 status.text = error.localizedDescription
-                status.textColor = .systemOrange
+                status.textColor = .warningInk
                 status.isHidden = false
                 if view.window != nil {
                     field.becomeFirstResponder()

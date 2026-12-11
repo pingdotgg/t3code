@@ -95,7 +95,7 @@ final class FileCopyViewController: UITableViewController {
         versions.addTarget(self, action: #selector(versionChanged), for: .valueChanged)
         updateHelp()
         problem.isHidden = true
-        problem.textColor = .systemOrange
+        problem.textColor = .warningInk
         suggestion.isHidden = true
         suggestion.contentHorizontalAlignment = .leading
         suggestion.titleLabel?.lineBreakMode = .byTruncatingMiddle

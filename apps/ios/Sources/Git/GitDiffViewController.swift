@@ -745,8 +745,8 @@ final class GitLineCell: UITableViewCell {
         let sign: String
         let spoken: String
         switch line.kind {
-        case .addition: (color, sign, spoken) = (.systemGreen, "+", String(localized: "Added"))
-        case .deletion: (color, sign, spoken) = (.systemRed, "−", String(localized: "Removed"))
+        case .addition: (color, sign, spoken) = (.additionInk, "+", String(localized: "Added"))
+        case .deletion: (color, sign, spoken) = (.deletionInk, "−", String(localized: "Removed"))
         case .header: (color, sign, spoken) = (.systemBlue, "", "")
         case .note, .context: (color, sign, spoken) = (.secondaryLabel, "", "")
         }

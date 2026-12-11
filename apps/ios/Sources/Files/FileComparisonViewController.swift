@@ -247,7 +247,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             warning.text = writeWarning
             warning.font = .preferredFont(forTextStyle: .subheadline)
             warning.adjustsFontForContentSizeCategory = true
-            warning.textColor = .systemOrange
+            warning.textColor = .warningInk
             warning.numberOfLines = 0
             warning.translatesAutoresizingMaskIntoConstraints = false
             warning.setContentCompressionResistancePriority(.required, for: .vertical)

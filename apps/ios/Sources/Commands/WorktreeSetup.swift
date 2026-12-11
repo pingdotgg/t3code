@@ -247,7 +247,7 @@ final class WorktreeSetupButton: UIButton {
             style.imagePadding = 8
             style.titleLineBreakMode = .byWordWrapping
             style.subtitleLineBreakMode = .byWordWrapping
-            style.baseForegroundColor = setup.failed ? .systemOrange : .label
+            style.baseForegroundColor = setup.failed ? .warningInk : .label
             configuration = style
         }
         let show = setup.visible(in: detail)
@@ -305,7 +305,7 @@ final class WorktreeSetupButton: UIButton {
                 .compactMap { $0 }.map(visibleApprovalText).joined(separator: " · ")
             let warning = stage["status"] == "failed" || stage["status"] == "warning"
             let percent = stage["status"] == "running" ? stage["percent"].double : nil
-            rows.append(.init(WorktreeSetup.stageTitle(stage), detail: detail, symbol: symbol, color: warning ? .systemOrange : .label,
+            rows.append(.init(WorktreeSetup.stageTitle(stage), detail: detail, symbol: symbol, color: warning ? .warningInk : .label,
                               accessory: percent.map { .meter($0) } ?? .none))
         }
         page.sections = [.init(setup.title, rows, footer: setup.error.map(visibleApprovalText))]

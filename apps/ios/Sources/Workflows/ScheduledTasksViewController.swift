@@ -97,7 +97,7 @@ final class ScheduledTasksViewController: SettingsList {
                 unavailable = true
                 webhooks = [:]
                 editor?.receivedUpdate()
-                sections = [Section(nil, [Row(String(localized: "Try again"), detail: error.localizedDescription, color: .systemOrange) { [weak self] in
+                sections = [Section(nil, [Row(String(localized: "Try again"), detail: error.localizedDescription, color: .warningInk) { [weak self] in
                     self?.subscribe()
                 }])]
             }
@@ -323,12 +323,12 @@ private final class ScheduledTaskViewController: SettingsList {
         tableView.isUserInteractionEnabled = !busy
         var next: [Section] = []
         if list.unavailable {
-            next.append(Section(nil, [Row(String(localized: "Go back and reconnect before saving."), color: .systemOrange)]))
+            next.append(Section(nil, [Row(String(localized: "Go back and reconnect before saving."), color: .warningInk)]))
         }
-        if removed { next.append(Section(nil, [Row(String(localized: "This task was removed."), color: .systemOrange)])) }
+        if removed { next.append(Section(nil, [Row(String(localized: "This task was removed."), color: .warningInk)])) }
         if conflict {
             next.append(Section(nil, [Row(String(localized: "This task changed on another device."),
-                                         detail: String(localized: "Reopen it to see the latest version."), color: .systemOrange)]))
+                                         detail: String(localized: "Reopen it to see the latest version."), color: .warningInk)]))
         }
         let title = draft.title.isEmpty ? String(localized: "Add a title") : draft.title
         let prompt = draft.prompt.isEmpty ? String(localized: "Add a prompt") : draft.prompt
@@ -592,7 +592,7 @@ private final class ScheduledTaskViewController: SettingsList {
         let copied = !needsCopy && copyNotice.map { $0.changeCount == UIPasteboard.general.changeCount } == true
         let title = needsCopy ? String(localized: "Copy new URL") : copied ? String(localized: "Copied") : String(localized: "Copy webhook URL")
         let symbol = needsCopy ? "exclamationmark.circle" : copied ? "checkmark.circle.fill" : "doc.on.doc"
-        let copy = Row(title, detail: hook.origin, symbol: symbol, color: needsCopy ? .systemOrange : .systemBlue) { [weak self] in
+        let copy = Row(title, detail: hook.origin, symbol: symbol, color: needsCopy ? .warningInk : .systemBlue) { [weak self] in
             self?.copyWebhook(hook)
         }
         guard hook.revision != nil else {
@@ -693,7 +693,7 @@ private final class ScheduledTaskViewController: SettingsList {
 
     private func actions(_ task: JSON, canEdit: Bool) -> Section {
         var rows: [Row] = []
-        if let problem = task["blockedByPolicy"].string { rows.append(Row(problem, color: .systemOrange)) }
+        if let problem = task["blockedByPolicy"].string { rows.append(Row(problem, color: .warningInk)) }
         if let next = Self.date(task["nextRunAt"]) { rows.append(Row(String(localized: "Next run"), detail: next)) }
         if let last = Self.date(task["lastRunAt"]) {
             rows.append(Row(String(localized: "Last run"), detail: [last, WorkflowContent.status(task["lastRunStatus"]), task["lastRunError"].string].compactMap { $0 }.joined(separator: " · ")))

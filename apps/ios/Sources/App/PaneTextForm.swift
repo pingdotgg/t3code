@@ -33,7 +33,7 @@ final class PaneTextForm: UITableViewController {
         notice.font = .preferredFont(forTextStyle: .footnote)
         notice.adjustsFontForContentSizeCategory = true
         notice.numberOfLines = 0
-        notice.textColor = .systemOrange
+        notice.textColor = .warningInk
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })

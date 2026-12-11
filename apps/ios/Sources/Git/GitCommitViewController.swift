@@ -318,7 +318,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             if !notes.isEmpty {
                 config.prefersSideBySideTextAndSecondaryText = false
                 config.secondaryText = (notes + [file.counts].compactMap { $0 }).joined(separator: " · ")
-                config.secondaryTextProperties.color = .systemOrange
+                config.secondaryTextProperties.color = .warningInk
             } else { config.secondaryText = file.counts }
             config.textProperties.lineBreakMode = .byTruncatingMiddle
             if included.contains(indexPath.row - 1) {
@@ -410,7 +410,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             page.list.sections = [
                 .init(nil, [
                     .init(String(localized: "Selected files changed"), detail: String(localized: "Nothing was committed. Your message and selection are saved."),
-                          symbol: "exclamationmark.triangle", color: .systemOrange),
+                          symbol: "exclamationmark.triangle", color: .warningInk),
                 ]),
                 details,
             ]

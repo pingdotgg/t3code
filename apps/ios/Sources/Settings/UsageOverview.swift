@@ -9,7 +9,7 @@ final class UsageOverview: UIStackView {
     let chart = UsageChart()
     var onSelection: ((Int?) -> Void)?
     private let summary = UIStackView()
-    private let status = label(.footnote, .systemOrange)
+    private let status = label(.footnote, .warningInk)
     private let title = label(.subheadline, .secondaryLabel)
     private let amount = label(.largeTitle, .label)
     private let detail = label(.body, .secondaryLabel)

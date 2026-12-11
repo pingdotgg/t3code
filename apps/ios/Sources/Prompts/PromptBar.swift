@@ -145,7 +145,7 @@ final class PromptBar: UIView {
             config.title = "\(first.title) · \(summary)"
         }
         config.titleLineBreakMode = .byTruncatingTail
-        config.baseForegroundColor = first.kind == .plan ? tintColor : .systemOrange
+        config.baseForegroundColor = first.kind == .plan ? tintColor : .warningInk
         button.configuration = config
         button.contentHorizontalAlignment = .leading
         button.showsMenuAsPrimaryAction = next.count > 1

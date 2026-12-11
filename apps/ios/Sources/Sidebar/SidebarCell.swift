@@ -155,7 +155,7 @@ final class SidebarCell: UITableViewCell {
         config.image = UIImage(systemName: "exclamationmark.triangle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
         config.imagePlacement = .bottom
         config.imagePadding = 3
-        config.baseForegroundColor = .systemOrange
+        config.baseForegroundColor = .warningInk
         if let date = timestamp.text {
             var title = AttributedString(date)
             title.font = timestamp.font

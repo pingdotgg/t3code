@@ -80,7 +80,7 @@ final class WorkspaceRecoveryButton: UIButton {
                 config.subtitleLineBreakMode = .byTruncatingMiddle
                 config.image = UIImage(systemName: "folder.badge.questionmark")
                 config.imagePadding = 8
-                config.baseForegroundColor = .systemOrange
+                config.baseForegroundColor = .warningInk
                 configuration = config
             }
             isHidden = !missing

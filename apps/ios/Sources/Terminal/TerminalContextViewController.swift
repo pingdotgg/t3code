@@ -81,7 +81,7 @@ final class TerminalContextViewController: UITableViewController {
         var config = UIListContentConfiguration.header()
         config.text = message
         config.textProperties.numberOfLines = 0
-        config.textProperties.color = tooLong ? .systemOrange : .secondaryLabel
+        config.textProperties.color = tooLong ? .warningInk : .secondaryLabel
         instruction.contentConfiguration = config
         if instruction.window != nil { tableView.performBatchUpdates(nil) }
     }

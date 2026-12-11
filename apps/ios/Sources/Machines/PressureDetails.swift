@@ -85,7 +85,7 @@ final class PressureDetails: UITableViewController {
         if path.row < entry.warnings.count {
             let kind = entry.warnings[path.row].kind
             config.text = kind.title
-            config.textProperties.color = .systemOrange
+            config.textProperties.color = .warningInk
             config.secondaryText = kind.explanation(freeBytes: entry.sample.freeBytes)
         } else {
             let agent = entry.sample.agents[path.row - entry.warnings.count]

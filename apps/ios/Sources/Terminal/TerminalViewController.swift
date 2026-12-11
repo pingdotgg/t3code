@@ -676,7 +676,7 @@ final class TerminalViewController: UIViewController {
         let resolve = otherScriptTab == nil ? String(localized: "Dismiss") : String(localized: "Show")
         let action = noticeAction?.title ?? (warning == nil ? nil : resolve)
         status.text = [warning, terminalMessage].compactMap { $0 }.joined(separator: "\n")
-        status.textColor = warning == nil || delivery?.state == .sending ? .secondaryLabel : .systemOrange
+        status.textColor = warning == nil || delivery?.state == .sending ? .secondaryLabel : .warningInk
         status.isHidden = warning == nil && terminalMessage == nil
         retry.configuration?.title = action
         retry.isHidden = action == nil

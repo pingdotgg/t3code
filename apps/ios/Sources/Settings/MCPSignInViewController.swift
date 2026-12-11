@@ -112,7 +112,7 @@ private final class MCPSignInViewController: UIViewController {
         address.placeholder = String(localized: "Final browser address")
         address.accessibilityLabel = address.placeholder
         address.addAction(UIAction { [weak self] _ in self?.update() }, for: .editingChanged)
-        error.textColor = .systemOrange
+        error.textColor = .warningInk
         address.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         address.returnKeyType = .done
         address.addAction(UIAction { [weak self] _ in self?.submit(.finish) }, for: .editingDidEndOnExit)

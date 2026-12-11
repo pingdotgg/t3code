@@ -48,7 +48,7 @@ private final class WorkflowFeed {
         guard let problem else {
             return Section(name, [Row(String(localized: "Loading workflows…"), color: .secondaryLabel)])
         }
-        return Section(name, [Row(String(localized: "Try again"), detail: problem, color: .systemOrange) { [weak self] in
+        return Section(name, [Row(String(localized: "Try again"), detail: problem, color: .warningInk) { [weak self] in
             guard let self else { return }
             subscribe()
             owner?.changed(self)
@@ -87,7 +87,7 @@ private final class WorkflowFeed {
         let progress = runs.questions[id]?.values.first?["request"]["title"].string ?? WorkflowContent.preview(run) ?? run["progress"]["step"]["name"].string
         let detail = [line, progress.map { String($0.prefix(140)) }].compactMap { $0 }.joined(separator: "\n")
         let icon = pending ? "exclamationmark.circle" : run["endedAt"] == .null ? "play.circle" : "clock.arrow.circlepath"
-        return Row(run["title"].string ?? id, detail: detail, symbol: icon, color: pending ? .systemOrange : .label, accessory: .disclosure) { [weak self] in
+        return Row(run["title"].string ?? id, detail: detail, symbol: icon, color: pending ? .warningInk : .label, accessory: .disclosure) { [weak self] in
             guard let self, let navigationController = owner?.navigationController else { return }
             if let open = navigationController.viewControllers.first(where: {
                 guard let page = $0 as? WorkflowRunViewController else { return false }
@@ -356,7 +356,7 @@ private final class WorkflowRunViewController: WorkflowDetailList {
         var notices = [list.interruption].compactMap { $0 }
         if sending { notices.append(Section(nil, [Row(String(localized: "Sending…"), color: .secondaryLabel)])) }
         if let errorMessage {
-            notices.append(Section(nil, [Row(String(localized: "Retry loading steps"), detail: errorMessage, color: .systemOrange) { [weak self] in self?.refresh() }]))
+            notices.append(Section(nil, [Row(String(localized: "Retry loading steps"), detail: errorMessage, color: .warningInk) { [weak self] in self?.refresh() }]))
         }
         if let page = stepPage {
             let group = timeline.first { steps in steps.contains { $0["name"].string == page.name } } ?? []
@@ -379,7 +379,7 @@ private final class WorkflowRunViewController: WorkflowDetailList {
                      WorkflowContent.duration(run)].compactMap { $0 }.joined(separator: " · ")
         var summary = [Row(run["workflow"].string ?? title ?? "", detail: state)]
         if let paused {
-            summary.append(Row(paused, detail: run["detail"].string, symbol: "exclamationmark.circle", color: .systemOrange,
+            summary.append(Row(paused, detail: run["detail"].string, symbol: "exclamationmark.circle", color: .warningInk,
                                accessory: .disclosure) { [weak self] in self?.showStep(paused) })
         } else if let detail = run["detail"].string {
             summary.append(Row(detail))
@@ -411,7 +411,7 @@ private final class WorkflowRunViewController: WorkflowDetailList {
             let preview = question?["request"]["title"].string ?? wake ?? WorkflowContent.preview(step)
             let info = [line, preview].compactMap { $0 }.joined(separator: "\n")
             let icon = step["status"] == "completed" ? "checkmark.circle" : step["status"] == "failed" ? "xmark.circle" : "clock"
-            return Row(name, detail: info, symbol: icon, color: question != nil || step["status"] == "failed" ? .systemOrange : .label,
+            return Row(name, detail: info, symbol: icon, color: question != nil || step["status"] == "failed" ? .warningInk : .label,
                        accessory: .disclosure) { [weak self] in
                 self?.showStep(name)
             }
@@ -475,7 +475,7 @@ private final class WorkflowRunViewController: WorkflowDetailList {
     private func stepRows(_ step: JSON) -> [Row] {
         let timing = [WorkflowContent.stepKind(step), Self.date(step["endedAt"]) ?? Self.date(step["startedAt"]),
                       WorkflowContent.duration(step)].compactMap { $0 }.joined(separator: " · ")
-        var rows = [Row(WorkflowContent.stepStatus(step) ?? "", detail: timing, color: step["status"] == "failed" ? .systemOrange : .label)]
+        var rows = [Row(WorkflowContent.stepStatus(step) ?? "", detail: timing, color: step["status"] == "failed" ? .warningInk : .label)]
         if let attempts = step["attempts"].int, attempts > 1 { rows.append(Row(String(localized: "\(attempts) attempts"))) }
         let decision = WorkflowDecision(step)
         if step["kind"] == "sleep", let wake = Self.date(step["detail"]) {

@@ -2315,7 +2315,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         config.titleLineBreakMode = .byWordWrapping
         config.image = action.image
         config.imagePadding = 10
-        config.baseForegroundColor = recovery ? .secondaryLabel : .systemOrange
+        config.baseForegroundColor = recovery ? .secondaryLabel : .warningInk
         notice.configuration = config
         notice.accessibilityLabel = label
         notice.accessibilityValue = action.title

@@ -89,7 +89,7 @@ class ThreadListViewController: UITableViewController {
         guard let notice else { deliveryItems = nil; return true }
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(notice.message, attributes: AttributeContainer()
-            .font(UIFont.preferredFont(forTextStyle: .footnote)).foregroundColor(UIColor.systemOrange))
+            .font(UIFont.preferredFont(forTextStyle: .footnote)).foregroundColor(UIColor.warningInk))
         config.attributedSubtitle = AttributedString(notice.detail, attributes: AttributeContainer()
             .font(UIFont.preferredFont(forTextStyle: .caption1)).foregroundColor(UIColor.label))
         config.titleAlignment = .leading

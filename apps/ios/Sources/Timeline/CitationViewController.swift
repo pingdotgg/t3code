@@ -53,8 +53,8 @@ final class CitationViewController: UIViewController, UITextViewDelegate {
             let font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 13, style: .footnote)
             for line in (review["diff"].string ?? "").split(separator: "\n") {
                 let color: UIColor = switch line.first {
-                case "+": .systemGreen
-                case "-": .systemRed
+                case "+": .additionInk
+                case "-": .deletionInk
                 case "@": .secondaryLabel
                 default: .label
                 }
