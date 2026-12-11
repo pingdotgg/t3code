@@ -255,14 +255,19 @@ describe("projectThreadAwarenessV2", () => {
       awaited: true,
     } as const;
     const tests = { taskId: "tests", kind: "command", awaited: true } as const;
-    const project_ = (pendingBackgroundTasks: ReadonlyArray<typeof watch | typeof tests>) =>
+    const monitor = { taskId: "monitor", kind: "monitor" } as const;
+    const project_ = (
+      pendingBackgroundTasks: ReadonlyArray<typeof watch | typeof tests | typeof monitor>,
+      latestRunBackgroundWake = false,
+    ) =>
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({ status: "completed", pendingBackgroundTasks }),
+        thread: v2Thread({ status: "completed", pendingBackgroundTasks, latestRunBackgroundWake }),
       });
     expect(project_([watch])).toBeNull();
     expect(project_([watch, tests])).toMatchObject({ phase: "running" });
+    expect(project_([watch, monitor], true)).toMatchObject({ phase: "running" });
   });
 
   it("reports an async question as input while the run keeps working", () => {
