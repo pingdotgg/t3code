@@ -47,6 +47,7 @@ import {
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { resolveSideChatModelSelection } from "@t3tools/shared/projectSettings";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -654,18 +655,35 @@ export function Composer(props: {
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
+  const controls = props.run?.controls;
+  const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
+  const sideChatModelSelection = picks.config
+    ? resolveSideChatModelSelection({
+        settings: picks.config.settings,
+        providers: picks.config.providers,
+        projectId: picks.projectId,
+        parentModelSelection: picks.selection,
+        managedPolicy: picks.config.managedPolicy,
+      })
+    : picks.selection;
+  const draftStartsSideChat =
+    props.run !== undefined &&
+    props.onSend === undefined &&
+    queuedEdit === null &&
+    !redirectsApproval &&
+    parseSideChatCommand(draft) !== null;
+  const sideChatModelUnavailable =
+    connected && isModelSelectionUnavailable(picks.config, sideChatModelSelection, picks.projectId);
   const canSend =
     hasContent &&
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
-    !modelUnavailable &&
+    !(draftStartsSideChat ? sideChatModelUnavailable : modelUnavailable) &&
     !capturing &&
     !transcribing &&
     !savingEdit &&
     !uploading;
-  const controls = props.run?.controls;
-  const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
@@ -809,7 +827,7 @@ export function Composer(props: {
         prompt: restoreAttachmentOnlyBootstrapPrompt(sideChat.prompt, references.length > 0),
         attachments: references,
         context,
-        modelSelection: picks.selection,
+        modelSelection: sideChatModelSelection,
         runtimeMode: picks.runtimeMode,
       });
       if (started._tag === "Failed") {

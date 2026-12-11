@@ -157,7 +157,10 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  resolveProjectSettings,
+  resolveSideChatModelSelection,
+} from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -3567,7 +3570,14 @@ export default function ChatView(props: ChatViewProps) {
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
       runtimeMode,
-      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+      modelSelection:
+        resolveSideChatModelSelection({
+          settings,
+          providers: providerStatuses,
+          projectId: activeThread?.projectId ?? null,
+          parentModelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+          managedPolicy: serverConfig?.managedPolicy,
+        }) ?? undefined,
     }),
     onError: (message) => {
       if (activeThread) setThreadError(activeThread.id, message);

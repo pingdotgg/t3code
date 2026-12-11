@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
@@ -12,6 +13,7 @@ import {
   resolveNewThreadEnvMode,
   resolveProjectSettings,
   resolveSendEnvMode,
+  resolveSideChatModelSelection,
   resolveWorktreeCleanup,
 } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
@@ -414,5 +416,237 @@ it("resolves and clears per-project sandbox overrides", () => {
     sandboxBaseImage: null,
     sandboxBaseImagePrebuilt: false,
     sandboxImageCommands: [],
+  });
+});
+
+describe("sideChatModelSelection", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const makeProvider = (input: {
+    instanceId: ProviderInstanceId;
+    driver: string;
+    enabled?: boolean;
+    installed?: boolean;
+    authStatus?: ServerProvider["auth"]["status"];
+    availability?: ServerProvider["availability"];
+    models: ReadonlyArray<
+      string | { slug: string; aliases?: ReadonlyArray<string>; isCustom?: boolean }
+    >;
+  }): ServerProvider => ({
+    instanceId: input.instanceId,
+    driver: ProviderDriverKind.make(input.driver),
+    enabled: input.enabled ?? true,
+    installed: input.installed ?? true,
+    version: null,
+    status: "ready",
+    ...(input.availability ? { availability: input.availability } : {}),
+    auth: { status: input.authStatus ?? "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: input.models.map((entry, index) => {
+      const spec = typeof entry === "string" ? { slug: entry } : entry;
+      return {
+        slug: spec.slug,
+        name: spec.slug,
+        ...(spec.aliases ? { aliases: [...spec.aliases] } : {}),
+        isCustom: spec.isCustom ?? false,
+        ...(index === 0 ? { isDefault: true } : {}),
+        capabilities: {},
+      };
+    }),
+    slashCommands: [],
+    skills: [],
+  });
+
+  it("resolves project overrides, explicit parent-thread null overrides, and guards", () => {
+    const envSideChat = createModelSelection(codex, "gpt-5.4-mini");
+    const projectSideChat = createModelSelection(claude, "claude-haiku");
+    const base = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sideChatModelSelection: envSideChat,
+      projectSettingsOverrides: { [projectId]: { sideChatModelSelection: projectSideChat } },
+    });
+    expect(resolveProjectSettings(base, projectId).settings.sideChatModelSelection).toEqual(
+      projectSideChat,
+    );
+    expect(resolveProjectSettings(base, projectId).sources.sideChatModelSelection).toBe("project");
+    expect(resolveProjectSettings(base, otherProjectId).settings.sideChatModelSelection).toEqual(
+      envSideChat,
+    );
+
+    const inheritParentOverride = applyServerSettingsPatch(base, {
+      projectSettingsOverrides: { [projectId]: { sideChatModelSelection: null } },
+    });
+    expect(
+      resolveProjectSettings(inheritParentOverride, projectId).settings.sideChatModelSelection,
+    ).toBeNull();
+    expect(
+      resolveProjectSettings(inheritParentOverride, projectId).sources.sideChatModelSelection,
+    ).toBe("project");
+
+    const disabledProjectProvider = applyServerSettingsPatch(base, {
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: { [claude]: { enabled: false } },
+          sideChatModelSelection: projectSideChat,
+        },
+      },
+    });
+    expect(
+      resolveProjectSettings(disabledProjectProvider, projectId).settings.sideChatModelSelection,
+    ).toEqual(envSideChat);
+
+    const hiddenModel = applyServerSettingsPatch(base, {
+      providerModelPreferences: { [claude]: { hiddenModels: ["claude-haiku"], modelOrder: [] } },
+    });
+    expect(resolveProjectSettings(hiddenModel, projectId).settings.sideChatModelSelection).toEqual(
+      envSideChat,
+    );
+  });
+
+  it("resolves configured side chat models when usable and falls back to the parent otherwise", () => {
+    const parent = createModelSelection(codex, "gpt-5.4", [
+      { id: "reasoningEffort", value: "xhigh" },
+    ]);
+    const configured = createModelSelection(claude, "claude-haiku", [
+      { id: "effort", value: "low" },
+    ]);
+    const providers = [
+      makeProvider({ instanceId: codex, driver: "codex", models: ["gpt-5.4"] }),
+      makeProvider({
+        instanceId: claude,
+        driver: "claudeAgent",
+        models: [{ slug: "claude-haiku", aliases: ["haiku"] }],
+      }),
+    ];
+
+    expect(
+      resolveSideChatModelSelection({
+        settings: DEFAULT_SERVER_SETTINGS,
+        providers,
+        projectId: null,
+        parentModelSelection: parent,
+      }),
+    ).toEqual(parent);
+
+    const pinned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sideChatModelSelection: configured,
+    });
+    expect(
+      resolveSideChatModelSelection({
+        settings: pinned,
+        providers,
+        projectId: null,
+        parentModelSelection: parent,
+      }),
+    ).toEqual(configured);
+
+    const aliased = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sideChatModelSelection: createModelSelection(claude, "haiku", [
+        { id: "effort", value: "low" },
+      ]),
+    });
+    expect(
+      resolveSideChatModelSelection({
+        settings: aliased,
+        providers,
+        projectId: null,
+        parentModelSelection: parent,
+      }),
+    ).toEqual(configured);
+
+    // Falls back on disabled, uninstalled, unauthenticated, unavailable, disallowed, or hidden/missing.
+    for (const badProviders of [
+      [
+        providers[0]!,
+        makeProvider({
+          instanceId: claude,
+          driver: "claudeAgent",
+          enabled: false,
+          models: ["claude-haiku"],
+        }),
+      ],
+      [
+        providers[0]!,
+        makeProvider({
+          instanceId: claude,
+          driver: "claudeAgent",
+          installed: false,
+          models: ["claude-haiku"],
+        }),
+      ],
+      [
+        providers[0]!,
+        makeProvider({
+          instanceId: claude,
+          driver: "claudeAgent",
+          authStatus: "unauthenticated",
+          models: ["claude-haiku"],
+        }),
+      ],
+      [
+        providers[0]!,
+        makeProvider({
+          instanceId: claude,
+          driver: "claudeAgent",
+          availability: "unavailable",
+          models: ["claude-haiku"],
+        }),
+      ],
+      [
+        providers[0]!,
+        makeProvider({ instanceId: claude, driver: "claudeAgent", models: ["claude-sonnet"] }),
+      ],
+    ]) {
+      expect(
+        resolveSideChatModelSelection({
+          settings: pinned,
+          providers: badProviders,
+          projectId: null,
+          parentModelSelection: parent,
+        }),
+      ).toEqual(parent);
+    }
+
+    expect(
+      resolveSideChatModelSelection({
+        settings: pinned,
+        providers,
+        projectId: null,
+        parentModelSelection: parent,
+        managedPolicy: {
+          organization: "Acme",
+          lockedSettings: [],
+          limits: { providers: { allowedDrivers: [ProviderDriverKind.make("codex")] } },
+        },
+      }),
+    ).toEqual(parent);
+
+    const hiddenCatalogModel = applyServerSettingsPatch(pinned, {
+      providerModelPreferences: { [claude]: { hiddenModels: ["claude-haiku"], modelOrder: [] } },
+    });
+    expect(
+      resolveSideChatModelSelection({
+        settings: hiddenCatalogModel,
+        providers,
+        projectId: null,
+        parentModelSelection: parent,
+      }),
+    ).toEqual(parent);
+
+    const customEvenIfHidden = applyServerSettingsPatch(hiddenCatalogModel, {
+      providerInstances: {
+        [claude]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { customModels: ["claude-haiku"] },
+        },
+      },
+    });
+    expect(
+      resolveSideChatModelSelection({
+        settings: customEvenIfHidden,
+        providers,
+        projectId: null,
+        parentModelSelection: parent,
+      }),
+    ).toEqual(configured);
   });
 });

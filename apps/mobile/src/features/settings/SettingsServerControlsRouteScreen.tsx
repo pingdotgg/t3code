@@ -1,8 +1,12 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type ServerConfig } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { serverEnvironment } from "../../state/server";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
@@ -49,6 +53,8 @@ import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
+const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null);
+
 const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
   "source-control": msg("Source control & issues"),
@@ -58,6 +64,7 @@ const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
 
 const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
+    "sideChatModelSelection",
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
@@ -219,7 +226,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
   const isMixed = (key: keyof ServerSettings) =>
     reference === null ||
-    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+    displayTargets.some((entry) => !Equal.equals(entry.settings[key], reference.settings[key]));
   const writeSettings = useSettingsWriter();
   const write = (patch: ServerSettingsPatch) => {
     if (writeInFlight.current) {
@@ -294,6 +301,28 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  const sideChatConfig = useAtomValue(
+    reference && typeof serverEnvironment.configValueAtom === "function"
+      ? serverEnvironment.configValueAtom(reference.environment.environmentId)
+      : EMPTY_SERVER_CONFIG_ATOM,
+  );
+  const sideChatMixed = isMixed("sideChatModelSelection");
+  const sideChatSelection = reference?.settings.sideChatModelSelection ?? null;
+  const sideChatProvider = sideChatSelection
+    ? (sideChatConfig?.providers ?? []).find(
+        (candidate) => candidate.instanceId === sideChatSelection.instanceId,
+      )
+    : undefined;
+  const sideChatModelValue = sideChatMixed
+    ? gt({ context: "values differ across targets" })`Mixed`
+    : sideChatSelection === null
+      ? gt({ context: "side chat inherits parent thread model" })`Parent thread`
+      : (sideChatProvider?.models.find(
+          (candidate) =>
+            candidate.slug === sideChatSelection.model ||
+            candidate.aliases?.includes(sideChatSelection.model),
+        )?.name ?? sideChatSelection.model);
+
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
       <ScrollView
@@ -325,6 +354,35 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             ) : null}
             {props.page === "threads" ? (
               <>
+                <SettingsSection
+                  title={gt`Side chat model`}
+                  footer={
+                    managed("sideChatModelSelection") ??
+                    gt`Default model for ${{ command: "/side" }}.`
+                  }
+                  trailing={
+                    pendingWrites === 0 && sideChatMixed ? (
+                      <MixedValuesLabel projectSelected={projectSelected} />
+                    ) : null
+                  }
+                >
+                  <SettingsRow
+                    icon="robot"
+                    label={gt`Model`}
+                    value={sideChatModelValue}
+                    disabled={disabledFor("sideChatModelSelection")}
+                    onPress={() => navigation.navigate("SettingsSideChatModel" as never)}
+                  />
+                  {sideChatMixed || sideChatSelection !== null ? (
+                    <SettingsChoiceRow
+                      label={gt`Use parent thread's model`}
+                      selected={false}
+                      separated
+                      disabled={disabledFor("sideChatModelSelection")}
+                      onPress={() => write({ sideChatModelSelection: null })}
+                    />
+                  ) : null}
+                </SettingsSection>
                 <SettingsSection
                   title={gt`Default workspace`}
                   footer={managed("defaultThreadEnvMode")}

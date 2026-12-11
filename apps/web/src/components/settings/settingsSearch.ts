@@ -354,6 +354,13 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "side-chat-model",
+    title: msg("Side chat model"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("/side /btw side chat question default model provider reasoning effort")],
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",
