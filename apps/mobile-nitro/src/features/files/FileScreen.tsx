@@ -38,7 +38,8 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
@@ -49,7 +50,7 @@ import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
-type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip" | "external";
+type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip" | "html";
 type FileView = AssetViewKind | "markdown" | "svg" | "text";
 
 function fileView(path: string): FileView {
@@ -62,7 +63,7 @@ function fileView(path: string): FileView {
   if (kind === "audio") return "audio";
   if (kind === "epub") return "epub";
   if (kind === "markdown") return "markdown";
-  if (isWorkspaceBrowserPreviewPath(path)) return "external";
+  if (isWorkspaceBrowserPreviewPath(path)) return "html";
   return "text";
 }
 
@@ -257,12 +258,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "zip" ? (
         <ZipArchiveView name={props.title} url={url} />
       ) : (
-        <ExternalFilePreview
-          url={url}
-          icon="doc.richtext"
-          title={m(msg("Preview not available here"))}
-          detail={m(msg("Open it in Safari or share it to another app."))}
-        />
+        <HtmlFilePreview url={url} />
       )}
     </View>
   );
