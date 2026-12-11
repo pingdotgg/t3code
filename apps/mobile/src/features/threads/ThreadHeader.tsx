@@ -1,7 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -86,7 +86,7 @@ export function ThreadHeader(props: {
           input: { cwd: props.cwd, editor: "devin" },
         });
         if (AsyncResult.isFailure(result)) {
-          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, atomCommandFailureMessage(result, m));
         }
       },
     });
