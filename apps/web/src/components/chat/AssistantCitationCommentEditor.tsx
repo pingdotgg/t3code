@@ -13,7 +13,11 @@ import { flushSync } from "react-dom";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
 
 import { ComposerContextActionsContext } from "../composerContextActions";
@@ -161,44 +165,46 @@ export function AssistantCitationCommentEditor({
         }
       }}
     >
-      <textarea
-        ref={textareaRef}
-        readOnly={speech.freezesEditor}
-        aria-label={gt`Comment on selected text`}
-        aria-description={gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`}
-        aria-invalid={commentTooLong || undefined}
-        placeholder={gt`Add an optional comment...`}
-        rows={2}
-        dir={textDirection(comment)}
-        className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
-        value={comment}
-        // Only user input ends the question; dictation focuses the field programmatically when it lands.
-        onChange={(event) => {
-          setConfirmingDiscard(false);
-          updateComment(event.currentTarget.value);
-        }}
-        onPointerDown={() => flushSync(() => setConfirmingDiscard(false))}
-        // Late dictation refocuses the field; keep the question in control so Enter cannot save it.
-        onFocus={() => {
-          if (confirmingDiscard) keepEditingRef.current?.focus();
-        }}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.altKey &&
-            !event.nativeEvent.isComposing &&
-            event.keyCode !== 229
-          ) {
-            event.preventDefault();
-            if (event.metaKey || event.ctrlKey) {
-              submitAndSend();
-            } else {
-              submit();
+      <TextFieldDictationCover speech={speech} inset="flush">
+        <textarea
+          ref={textareaRef}
+          readOnly={speech.freezesEditor}
+          aria-label={gt`Comment on selected text`}
+          aria-description={gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`}
+          aria-invalid={commentTooLong || undefined}
+          placeholder={gt`Add an optional comment...`}
+          rows={2}
+          dir={textDirection(comment)}
+          className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
+          value={comment}
+          // Only user input ends the question; dictation focuses the field programmatically when it lands.
+          onChange={(event) => {
+            setConfirmingDiscard(false);
+            updateComment(event.currentTarget.value);
+          }}
+          onPointerDown={() => flushSync(() => setConfirmingDiscard(false))}
+          // Late dictation refocuses the field; keep the question in control so Enter cannot save it.
+          onFocus={() => {
+            if (confirmingDiscard) keepEditingRef.current?.focus();
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229
+            ) {
+              event.preventDefault();
+              if (event.metaKey || event.ctrlKey) {
+                submitAndSend();
+              } else {
+                submit();
+              }
             }
-          }
-        }}
-      />
+          }}
+        />
+      </TextFieldDictationCover>
       {commentTooLong ? (
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>
