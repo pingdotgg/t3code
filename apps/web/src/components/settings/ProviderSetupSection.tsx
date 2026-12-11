@@ -90,7 +90,7 @@ function InstallProgress({
     <div className="my-2 grid gap-2 rounded-lg border border-border/50 p-3">
       <div role="status" aria-atomic="false" className="flex items-baseline justify-between gap-3">
         <span className="flex min-w-0 items-center gap-2 text-foreground">
-          <Spinner size="xs" tone="muted" />
+          <Spinner size="xs" tone="muted" aria-hidden />
           <span className="truncate">{phaseTitle}</span>
         </span>
         {metric !== null ? (
@@ -219,21 +219,28 @@ function ProviderSetupActions({
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
   const runtimeVersion = provider.installed ? provider.version : null;
-  const versionLabel = getProviderVersionLabel(runtimeVersion || installation?.installedVersion);
-  // A compatible agy on PATH takes precedence over the managed runtime.
+  const versionLabel = getProviderVersionLabel(
+    usesCustomBinary ? runtimeVersion : runtimeVersion || installation?.installedVersion,
+  );
+  // Older servers only reported managed Antigravity installs and omitted the source.
   const managedFallback =
-    !runtimeVersion && (installation?.source === "managed" || provider.driver === "antigravity");
-  const withEnvironment = (detail: string) =>
-    enabled ? `${environmentLabel} · ${detail}` : detail;
+    !runtimeVersion &&
+    (installation?.source === "managed" ||
+      (installation?.source == null && provider.driver === "antigravity"));
+  const withEnvironment = (detail: string, version?: string | null) =>
+    [enabled && environmentLabel, version, detail].filter(Boolean).join(" · ");
   const runtimeDescription = installActive
     ? gt`Installing on ${{ environment: environmentLabel }}…`
     : installed
       ? usesCustomBinary
-        ? withEnvironment(gt`Uses the custom binary path below. Installation keeps that path.`)
+        ? withEnvironment(
+            gt`Uses the custom binary path below. Installation keeps that path.`,
+            versionLabel,
+          )
         : !versionLabel
           ? gt`Installed on ${{ environment: environmentLabel }}.`
           : managedFallback
-            ? withEnvironment(`${versionLabel} · ${gt`Managed by T3 Code.`}`)
+            ? withEnvironment(gt`Managed by T3 Code.`, versionLabel)
             : gt`Installed on ${{ environment: environmentLabel }} (${{ version: versionLabel }}).`
       : usesCustomBinary
         ? enabled
@@ -300,7 +307,11 @@ function ProviderSetupActions({
       <SettingsRow
         title={gt`Runtime`}
         // A status region, so a finished install is announced once its progress line is gone.
-        description={<span role="status">{runtimeDescription}</span>}
+        description={
+          <span role="status" className="[overflow-wrap:anywhere]">
+            {runtimeDescription}
+          </span>
+        }
         control={
           <div className="flex shrink-0 items-center gap-1.5">
             {installation?.canRemove && !installActive ? (
