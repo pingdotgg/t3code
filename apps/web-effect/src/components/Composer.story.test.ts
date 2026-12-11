@@ -2371,6 +2371,59 @@ describe("pasting copied context", () => {
     );
   });
 
+  it("a file with a held file's name, type and size is taken once, but a pasted chip keeps its own copy, as apps/web (#52922)", () => {
+    const heldFile = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-notes"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    // A chip pasted from a message whose notes.txt was edited to the same size.
+    const draftChip = "file_pasted";
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .given((model) => ({
+        ...model,
+        attachments: [heldFile],
+        draft: `See ${formatComposerContextReference({
+          kind: "file",
+          contextId: ComposerContextId.make(draftChip),
+          label: "notes.txt",
+        })}`,
+      }))
+      .loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("notices");
+    const edit = () => new File(["hello"], "notes.txt", { type: "text/plain" });
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [edit(), edit(), new File(["other"], "other.txt", { type: "text/plain" })],
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.deepStrictEqual(
+      s.current.model.pending.map((entry) => entry.file.name),
+      ["other.txt"],
+    );
+
+    s.send(
+      ComposerMessage.ReceivedPastedAttachment({
+        contextId: draftChip,
+        annotation: null,
+        file: edit(),
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.deepInclude(s.current.model.pending.at(-1), {
+      status: "uploading",
+      replaces: [draftChip],
+    });
+  });
+
   it("a re-pasted image's chip points at the copy the draft holds, as apps/web (#52456)", () => {
     const s = pasted({ holdsImage: true });
     for (const pending of s.current.pending) s.keepPending(pending.command);

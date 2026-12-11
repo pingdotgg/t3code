@@ -4898,7 +4898,23 @@ interface IntakeOptions {
   readonly localPaths?: ReadonlyArray<string | null>;
   /** Files whose path could not be used: they upload, without trying the path again. */
   readonly uploadOnly?: boolean;
+  /** Keep a file whose name, type and size match one the draft holds, as a pasted chip's copy. */
+  readonly allowDuplicates?: boolean;
 }
+
+/** apps/web's composerFileDedupKey: the draft takes a file with a held one's name, type and size once. */
+const fileDedupKey = (file: {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}) => `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
+
+const sourceDedupKey = (source: File) =>
+  fileDedupKey({
+    name: source.name,
+    mimeType: composerFileAttachmentMimeType(source),
+    sizeBytes: source.size,
+  });
 
 /** An empty image is refused before it takes a slot a readable image later in the batch needs. */
 const emptyImageError = (source: File, m: Messages) =>
@@ -5033,6 +5049,18 @@ const intake = (
   const markers =
     options.replaces === undefined ? liveReattach({ reattach: $.model.reattach, draft: base }) : [];
   const claimed = new Set<string>();
+  const heldFiles = new Set(
+    options.allowDuplicates === true
+      ? []
+      : [
+          ...$.model.attachments.flatMap((held) =>
+            held.type === "file" ? [fileDedupKey(held)] : [],
+          ),
+          ...$.model.pending.flatMap((held) =>
+            held.type === "file" && held.status !== "failed" ? [sourceDedupKey(held.file)] : [],
+          ),
+        ],
+  );
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
@@ -5057,6 +5085,11 @@ const intake = (
                 candidate.mimeType === composerFileAttachmentMimeType(source)),
           )
         : undefined;
+    if (kind === "file" && marker === undefined && options.allowDuplicates !== true) {
+      const key = sourceDedupKey(source);
+      if (heldFiles.has(key)) continue;
+      heldFiles.add(key);
+    }
     const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
     // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
     // that restores a needs-reattach marker uploads, or the marker would stay broken.
@@ -8089,7 +8122,11 @@ export const ComposerNoDeps = ComposerDef.make({
             $,
             messagesFor($.reads.i18n.locale),
             [file],
-            annotation === null ? { replaces: [[contextId]] } : { annotation },
+            // apps/web compares a pasted file's bytes with a held one of its name, type and
+            // size; a held upload keeps no bytes here, so the paste keeps its own copy.
+            annotation === null
+              ? { replaces: [[contextId]], allowDuplicates: true }
+              : { annotation, allowDuplicates: true },
           );
           return $.evolve(fields).run(...uploads);
         },
