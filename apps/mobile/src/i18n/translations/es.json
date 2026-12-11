@@ -14127,10 +14127,7 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
-      }
+      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
   ],
   "ed38905fcb789a13": [
@@ -14151,6 +14148,5 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir",
-  "6a8b89b94e69fc3b": "Copiar"
+  "cdba86ce40c29852": "Transferir"
 }

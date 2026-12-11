@@ -84,9 +84,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
         "move-down",
       ),
       handOff: actions("continue-elsewhere", "share-guest"),
-      copy: actions("copy-thread", "copy-thread-id"),
-      trailing: actions("auto-settle"),
-      archive: actions("archive"),
+      trailing: actions("copy-thread", "copy-thread-id", "auto-settle", "archive"),
       destructive: actions("delete"),
     };
     const laidOut = layoutThreadListV2RowMenuActions(full);
@@ -106,7 +104,8 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "regenerate-title",
       "organize-menu",
       "hand-off-menu",
-      "copy-menu",
+      "copy-thread",
+      "copy-thread-id",
       "auto-settle",
       "archive",
     ]);
@@ -116,9 +115,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
         ...full.secondary,
         ...full.organize,
         ...full.handOff,
-        ...full.copy,
         ...full.trailing,
-        ...full.archive,
         ...full.destructive,
       ]
         .map((action) => action.id!)
@@ -130,7 +127,6 @@ describe("layoutThreadListV2RowMenuActions", () => {
       ...full,
       organize: actions("arrange"),
       handOff: actions("continue-elsewhere"),
-      copy: actions("copy-thread"),
     });
     expect(
       singleChild.find((action) => action.id === "more")?.subactions?.map((a) => a.id),
@@ -140,14 +136,21 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "arrange",
       "continue-elsewhere",
       "copy-thread",
+      "copy-thread-id",
       "auto-settle",
       "archive",
     ]);
 
-    // Empty secondary groups omit the More submenu.
+    // More itself collapses when only one secondary entry exists, and omits when empty.
+    const singleMore = layoutThreadListV2RowMenuActions({
+      direct: actions("settle"),
+      trailing: actions("copy-thread"),
+      destructive: actions("delete"),
+    });
+    expect(singleMore.map((action) => action.id)).toEqual(["settle", "copy-thread", "delete"]);
+
     const minimal = layoutThreadListV2RowMenuActions({
       direct: actions("settle"),
-      secondary: [],
       destructive: actions("delete"),
     });
     expect(minimal.map((action) => action.id)).toEqual(["settle", "delete"]);

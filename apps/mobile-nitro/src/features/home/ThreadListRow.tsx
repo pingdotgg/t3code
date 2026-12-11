@@ -1866,32 +1866,33 @@ function threadRowMenu(input: {
     { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },
     { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
   ];
+  const shared = {
+    secondary: secondaryMeta,
+    handOff,
+    destructive: [DELETE],
+  };
+  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListV2RowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListV2RowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {
     return layout({
+      ...shared,
       direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
-      secondary: secondaryMeta,
       organize: organizeBase,
-      handOff,
-      copy,
-      trailing: autoSettle,
-      archive: [ARCHIVE],
-      destructive: [DELETE],
+      trailing: trailingWithArchive,
     });
   }
   if (!context.settlementSupported) {
     return layout({
+      ...shared,
       direct: [ARCHIVE, ...pin, ...quickTail],
-      secondary: secondaryMeta,
       organize: [...organizeBase, ...reorder],
-      handOff,
-      copy,
-      destructive: [DELETE],
+      trailing: copy,
     });
   }
   if (input.variant === "slim") {
     return layout({
+      ...shared,
       direct: [
         {
           id: "unsettle",
@@ -1901,16 +1902,11 @@ function threadRowMenu(input: {
         ...pin,
         ...quickTail,
       ],
-      secondary: secondaryMeta,
       organize: [
         ...organizeBase,
         ...reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
       ],
-      handOff,
-      copy,
-      trailing: autoSettle,
-      archive: [ARCHIVE],
-      destructive: [DELETE],
+      trailing: trailingWithArchive,
     });
   }
   const snooze = input.snoozeSecondary
@@ -1923,6 +1919,7 @@ function threadRowMenu(input: {
       ]
     : [];
   const entries = layout({
+    ...shared,
     direct: [
       {
         id: "settle",
@@ -1933,13 +1930,8 @@ function threadRowMenu(input: {
       ...pin,
       ...quickTail,
     ],
-    secondary: secondaryMeta,
     organize: [...organizeBase, ...reorder],
-    handOff,
-    copy,
-    trailing: autoSettle,
-    archive: [ARCHIVE],
-    destructive: [DELETE],
+    trailing: trailingWithArchive,
   });
   // The snooze submenu lists the same choices as the swipe's.
   return entries.map((entry) =>

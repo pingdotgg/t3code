@@ -14107,10 +14107,7 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
-      }
+      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
   ],
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
@@ -14127,6 +14124,5 @@
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir",
-  "6a8b89b94e69fc3b": "Copiar"
+  "cdba86ce40c29852": "Transferir"
 }

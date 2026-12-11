@@ -201,7 +201,7 @@ export function resolveThreadListV2SwipeActions(input: {
 
 function submenuOrSingle<A extends ThreadListMenuAction>(
   group: { readonly id: string; readonly title: string; readonly image: string },
-  children: readonly A[],
+  children: readonly ThreadListMenuGroup<A>[],
 ): ThreadListMenuGroup<A>[] {
   return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
 }
@@ -211,18 +211,16 @@ function submenuOrSingle<A extends ThreadListMenuAction>(
 export function layoutThreadListV2RowMenuActions<A extends ThreadListMenuAction>(
   input: {
     readonly direct: readonly A[];
-    readonly secondary: readonly A[];
+    readonly secondary?: readonly A[];
     readonly organize?: readonly A[];
     readonly handOff?: readonly A[];
-    readonly copy?: readonly A[];
     readonly trailing?: readonly A[];
-    readonly archive?: readonly A[];
     readonly destructive?: readonly A[];
   },
   resolve: M = mFallback,
 ): ThreadListMenuGroup<A>[] {
   const moreSubactions: ThreadListMenuGroup<A>[] = [
-    ...input.secondary,
+    ...(input.secondary ?? []),
     ...submenuOrSingle(
       {
         id: "organize-menu",
@@ -243,29 +241,18 @@ export function layoutThreadListV2RowMenuActions<A extends ThreadListMenuAction>
       },
       input.handOff ?? [],
     ),
-    ...submenuOrSingle(
-      {
-        id: "copy-menu",
-        title: resolve(msg({ context: "submenu of things to copy" })`Copy`),
-        image: "doc.on.doc",
-      },
-      input.copy ?? [],
-    ),
     ...(input.trailing ?? []),
-    ...(input.archive ?? []),
   ];
   return [
     ...input.direct,
-    ...(moreSubactions.length > 0
-      ? [
-          {
-            id: "more",
-            title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
-            image: "ellipsis.circle",
-            subactions: moreSubactions,
-          },
-        ]
-      : []),
+    ...submenuOrSingle(
+      {
+        id: "more",
+        title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
+        image: "ellipsis.circle",
+      },
+      moreSubactions,
+    ),
     ...(input.destructive ?? []),
   ];
 }

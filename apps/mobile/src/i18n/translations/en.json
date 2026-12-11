@@ -13897,14 +13897,7 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
   ],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
@@ -13920,6 +13913,5 @@
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off",
-  "6a8b89b94e69fc3b": "Copy"
+  "cdba86ce40c29852": "Hand off"
 }

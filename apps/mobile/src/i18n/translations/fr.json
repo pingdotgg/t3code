@@ -14165,14 +14165,7 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
   ],
   "ed38905fcb789a13": [
     "Votre session sur ",
@@ -14192,6 +14185,5 @@
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer",
-  "6a8b89b94e69fc3b": "Copier"
+  "cdba86ce40c29852": "Transférer"
 }

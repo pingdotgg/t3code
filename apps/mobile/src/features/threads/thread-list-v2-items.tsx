@@ -1471,14 +1471,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
-  const renameAction = useMemo<MenuAction>(
-    () => ({
-      id: "rename",
-      title: gt({ context: "verb, thread action" })`Rename`,
-      image: "square.and.pencil",
-    }),
-    [gt],
-  );
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
       ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
@@ -1516,7 +1508,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           ]
         : []),
-      renameAction,
+      {
+        id: "rename",
+        title: gt({ context: "verb, thread action" })`Rename`,
+        image: "square.and.pencil",
+      },
     ];
     const organizeBase: MenuAction[] = [
       ...(canMoveWorkspace
@@ -1569,16 +1565,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
       { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
     ];
+    const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
+    const shared = {
+      secondary: secondaryMetaItems,
+      handOff: handOffActions,
+    };
+    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
+          ...shared,
           direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
-          secondary: secondaryMetaItems,
           organize: organizeBase,
-          handOff: handOffActions,
-          copy: copyActions,
-          trailing: autoSettleMenuItems,
-          archive: [localized(LEGACY_MENU_ACTIONS[0]!)],
+          trailing: trailingWithArchive,
           destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
         },
         m,
@@ -1587,11 +1586,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (!props.settlementSupported) {
       return layoutThreadListV2RowMenuActions(
         {
-          direct: [localized(LEGACY_MENU_ACTIONS[0]!), ...pinMenuItems, ...quickTail],
-          secondary: secondaryMetaItems,
+          ...shared,
+          direct: [archiveAction, ...pinMenuItems, ...quickTail],
           organize: [...organizeBase, ...reorderMenuItems],
-          handOff: handOffActions,
-          copy: copyActions,
+          trailing: copyActions,
           destructive: [localized(LEGACY_MENU_ACTIONS[1]!)],
         },
         m,
@@ -1600,18 +1598,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (canUnsettle) {
       return layoutThreadListV2RowMenuActions(
         {
+          ...shared,
           direct: [localized(SLIM_MENU_ACTIONS[0]!), ...pinMenuItems, ...quickTail],
-          secondary: secondaryMetaItems,
           organize: [
             ...organizeBase,
             ...reorderMenuItems.filter(
               (action) => action.id !== "move-up" && action.id !== "move-down",
             ),
           ],
-          handOff: handOffActions,
-          copy: copyActions,
-          trailing: autoSettleMenuItems,
-          archive: [localized(LEGACY_MENU_ACTIONS[0]!)],
+          trailing: trailingWithArchive,
           destructive: [localized(SLIM_MENU_ACTIONS[1]!)],
         },
         m,
@@ -1619,6 +1614,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     }
     return layoutThreadListV2RowMenuActions(
       {
+        ...shared,
         direct: [
           localized(CARD_MENU_ACTIONS[0]!),
           ...(swipeActions.secondary === "snooze"
@@ -1634,12 +1630,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           ...pinMenuItems,
           ...quickTail,
         ],
-        secondary: secondaryMetaItems,
         organize: [...organizeBase, ...reorderMenuItems],
-        handOff: handOffActions,
-        copy: copyActions,
-        trailing: autoSettleMenuItems,
-        archive: [localized(LEGACY_MENU_ACTIONS[0]!)],
+        trailing: trailingWithArchive,
         destructive: [localized(CARD_MENU_ACTIONS[1]!)],
       },
       m,
@@ -1655,7 +1647,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     canUnsettle,
     pinMenuItems,
     props.settlementSupported,
-    renameAction,
     reorderMenuItems,
     secondaryMetaItems,
     snoozePresetActions,

@@ -29,6 +29,7 @@ import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
+  layoutThreadListV2RowMenuActions,
   partitionThreadList,
   projectFolderListItemsAreEqual,
   resolveThreadListSection,
@@ -56,7 +57,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
@@ -179,78 +179,7 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
-function submenuOrSingle(
-  group: { readonly id: string; readonly title: string; readonly image: string },
-  children: readonly MenuAction[],
-): MenuAction[] {
-  return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
-}
-
-// Keeps row menus short on both platforms; on iOS a taller menu scrolls and
-// cancels press-drag-release selection, and on Android it covers the screen.
-export function layoutThreadListV2RowMenuActions(
-  input: {
-    readonly direct: readonly MenuAction[];
-    readonly secondary: readonly MenuAction[];
-    readonly organize?: readonly MenuAction[];
-    readonly handOff?: readonly MenuAction[];
-    readonly copy?: readonly MenuAction[];
-    readonly trailing?: readonly MenuAction[];
-    readonly archive?: readonly MenuAction[];
-    readonly destructive?: readonly MenuAction[];
-  },
-  resolve: MessageResolver = m,
-): MenuAction[] {
-  const archive = input.archive ?? [];
-  const moreSubactions: MenuAction[] = [
-    ...input.secondary,
-    ...submenuOrSingle(
-      {
-        id: "organize-menu",
-        title: resolve(
-          msg({ context: "submenu of thread actions that move or arrange a thread" })`Organize`,
-        ),
-        image: "folder",
-      },
-      input.organize ?? [],
-    ),
-    ...submenuOrSingle(
-      {
-        id: "hand-off-menu",
-        title: resolve(
-          msg({ context: "submenu for moving a thread to another machine or person" })`Hand off`,
-        ),
-        image: "arrow.up.right",
-      },
-      input.handOff ?? [],
-    ),
-    ...submenuOrSingle(
-      {
-        id: "copy-menu",
-        title: resolve(msg({ context: "submenu of things to copy" })`Copy`),
-        image: "doc.on.doc",
-      },
-      input.copy ?? [],
-    ),
-    ...(input.trailing ?? []),
-    ...archive,
-  ];
-  const destructive = input.destructive ?? [];
-  return [
-    ...input.direct,
-    ...(moreSubactions.length > 0
-      ? [
-          {
-            id: "more",
-            title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
-            image: "ellipsis.circle",
-            subactions: moreSubactions,
-          },
-        ]
-      : []),
-    ...destructive,
-  ];
-}
+export { layoutThreadListV2RowMenuActions };
 
 export function resolveThreadListV2SnoozeGateExpiryMs(
   thread: Pick<
