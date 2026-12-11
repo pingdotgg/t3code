@@ -317,6 +317,12 @@ export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
 
 export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
+    case "reasoning":
+      return item.textOmitted === true;
+    case "subagent":
+      return item.promptOmitted === true || item.resultOmitted === true;
+    case "checkpoint":
+      return item.filesOmitted === true;
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
@@ -504,7 +510,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
   const continuation =
-    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\])\r?\n?$/.exec(
+    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]|\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)(?:\r?\n\r?\n<system-reminder>[\s\S]*<\/system-reminder>)?)\r?\n?$/.exec(
       raw,
     );
   const note = continuation?.[1] ?? eof?.[2]?.trim();
@@ -517,6 +523,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     typeof input?.filePath === "string";
   const prefix =
     eof ||
+    continuation?.[3] ||
     openCodeRead ||
     typeof input?.Path === "string" ||
     typeof input?.AbsolutePath === "string" ||
@@ -642,7 +649,7 @@ export function turnItemOutputImages(
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
-      return item.text.trim().length > 0;
+      return item.text.trim().length > 0 || item.textOmitted === true;
     case "command_execution":
       return (
         toolCallLines({ command: item.input }).command !== null ||
@@ -676,7 +683,9 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "todo_list":
       return item.steps.length > 0;
     case "subagent":
-      return item.childThreadId !== null;
+      return (
+        item.childThreadId !== null || item.promptOmitted === true || item.resultOmitted === true
+      );
     default:
       return false;
   }

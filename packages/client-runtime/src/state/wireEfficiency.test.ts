@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes optional benchmark reports and JSON artifacts in Node.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes optional benchmark reports and JSON artifacts in Node.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -30,11 +30,14 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type PullRequestRef,
+  type PullRequestRefreshSignal,
+  type PullRequestSubscribeRefreshesInput,
   type PullRequestSummary,
   type ReviewDiffPreviewInput,
   type ServerConfig as ServerConfigType,
   type ServerLifecycleStreamEvent,
 } from "@t3tools/contracts";
+import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -93,7 +96,7 @@ const CLIENT_WIRE_CEILINGS = {
   "ws-client-acks-per-50-chunks": 50,
   "ws-client-ack-payload-bytes-per-50-chunks": 1_550,
   "thread-visit-dispatches-per-60s-stream": 7,
-  "pr-unrelated-refresh-refetches": 3,
+  "pr-unrelated-refresh-refetches": 0,
 } as const;
 
 const CLIENT_WIRE_REPORT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
@@ -134,6 +137,7 @@ const BASE_SERVER_CONFIG: ServerConfigType = {
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,
+      wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   },
   auth: {
@@ -218,7 +222,7 @@ function formatClientWireReportMarkdown(result: ClientWireEfficiencyResult): str
 
 function emitClientWireReport(result: ClientWireEfficiencyResult): void {
   const markdown = formatClientWireReportMarkdown(result);
-  // @effect-diagnostics-next-line globalConsole:off - Benchmark output prints directly to test stdout.
+  // oxlint-disable-next-line effecttsgo/global-console -- Benchmark output prints directly to test stdout.
   console.log(markdown);
 
   const reportPath = process.env[CLIENT_WIRE_REPORT_PATH_ENV];
@@ -450,10 +454,12 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
     }),
   );
 
-  const unmounts = [registry.mount(previewAtom), ...patchAtoms.map((atom) => registry.mount(atom))];
+  const unmounts = [registry.mount(previewAtom)];
   yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
 
+  // Clients list patches from the loaded preview, so they mount once it settles.
   const initialPreview = yield* readAtomValue(registry, previewAtom);
+  unmounts.push(...patchAtoms.map((atom) => registry.mount(atom)));
   yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
   expect(patchReads).toBe(filePaths.length);
 
@@ -949,7 +955,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const prNumbers = [101, 102, 103, 104] as const;
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
-  const refreshQueue = yield* Queue.unbounded<number>();
+  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshSignal>();
+  let subscribedWithScoped = false;
 
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
@@ -975,7 +982,10 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
         }
         return makeSummary(input.number);
       }),
-    [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromQueue(refreshQueue),
+    [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: PullRequestSubscribeRefreshesInput) => {
+      subscribedWithScoped = input.scoped === true;
+      return Stream.fromQueue(refreshQueue);
+    },
   } as unknown as WsRpcProtocolClient;
 
   const { runtime, registry } = yield* makeRpcRuntime(client);
@@ -994,8 +1004,23 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
     expect(readsByNumber.get(number)).toBe(1);
   }
 
-  // Emit one refresh signal on the current contract stream and wait for every mounted summary to settle.
-  yield* Queue.offer(refreshQueue, 1);
+  // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
+  yield* Queue.offer(
+    refreshQueue,
+    subscribedWithScoped
+      ? {
+          revision: 1,
+          streamId: "wire-efficiency-stream",
+          scope: {
+            projectId: PROJECT_ID,
+            projectIds: [PROJECT_ID],
+            repositories: [{ host: "github.com", repository: "t3tools/t3code" }],
+            reference: refs[0],
+          },
+          reason: "mutation",
+        }
+      : 1,
+  );
 
   yield* Deferred.await(pr101Refreshed);
   yield* Effect.yieldNow;

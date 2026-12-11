@@ -214,6 +214,8 @@ describe("IssueDetailPanel", () => {
     const reply = screen.getByRole("button", { name: "Reply to customer" });
 
     await userEvent.fill(field, body);
+    await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    expect(state.comment).not.toHaveBeenCalled();
     await internal.click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 

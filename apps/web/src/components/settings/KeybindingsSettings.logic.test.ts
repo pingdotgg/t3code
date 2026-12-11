@@ -5,6 +5,7 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
+import { type MessageResolver } from "../../i18n/messages";
 
 import {
   buildKeybindingRows,
@@ -37,6 +38,19 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["chat.new"]);
   });
 
+  it("finds an accented label from an unaccented or decomposed query", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+o" }]),
+      "Linux x86_64",
+    );
+    const french = (() => "Créer une discussion") as MessageResolver;
+    for (const query of ["creer", "Cre\u0301er"]) {
+      expect(
+        filterKeybindingRows(rows, query, french, "Linux x86_64").map((row) => row.command),
+      ).toEqual(["chat.new"]);
+    }
+  });
+
   it("captures platform-specific mod shortcuts", () => {
     expect(
       keybindingFromKeyboardEvent(
@@ -52,20 +66,24 @@ describe("KeybindingsSettings.logic", () => {
     ).toBe("mod+shift+k");
   });
 
-  it("waits for a key when only a modifier is pressed", () => {
-    expect(
-      keybindingFromKeyboardEvent(
-        {
-          key: "Meta",
-          code: "MetaLeft",
-          metaKey: true,
-          ctrlKey: false,
-          altKey: false,
-          shiftKey: false,
-        },
-        "MacIntel",
-      ),
-    ).toBeNull();
+  it("waits for a key when only a modifier, a bare dead key or an AltGr dead key is pressed", () => {
+    const released = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    for (const { platform, ...pressed } of [
+      { ...released, key: "Meta", code: "MetaLeft", metaKey: true, platform: "MacIntel" },
+      { ...released, key: "Dead", code: "KeyE", platform: "MacIntel" },
+      {
+        ...released,
+        key: "Dead",
+        code: "KeyE",
+        ctrlKey: true,
+        altKey: true,
+        getModifierState: (key: string) => key === "AltGraph",
+        platform: "Win32",
+      },
+    ]) {
+      expect(keybindingFromKeyboardEvent(pressed, platform)).toBeNull();
+      expect(keybindingFromKeyboardEvent(pressed, platform, { layoutCharacter: true })).toBeNull();
+    }
   });
 
   it.each([["@", "Digit2", "mod+shift+2"]])(
@@ -88,7 +106,7 @@ describe("KeybindingsSettings.logic", () => {
   );
 
   it("records layout punctuation while preserving physical Alt shortcuts; saved bindings still trigger", () => {
-    for (const { key, code, altKey = false, shiftKey, expected, defaultInput } of [
+    for (const { key, code, metaKey = false, altKey = false, shiftKey, expected, defaultInput } of [
       { key: "#", code: "Backslash", shiftKey: false, expected: "#", defaultInput: "\\" },
       {
         key: "'",
@@ -130,14 +148,36 @@ describe("KeybindingsSettings.logic", () => {
         expected: "alt+æ",
         defaultInput: "alt+æ",
       },
+      // US Mac Option+E is a dead key; without a layout map only event.code names the letter.
+      {
+        key: "Dead",
+        code: "KeyE",
+        metaKey: true,
+        altKey: true,
+        shiftKey: false,
+        expected: "mod+alt+e",
+        defaultInput: "mod+alt+e",
+      },
+      // With Cmd held, Safari reports the dead key's spacing accent instead of "Dead".
+      {
+        key: "´",
+        code: "KeyE",
+        metaKey: true,
+        altKey: true,
+        shiftKey: false,
+        expected: "mod+alt+e",
+        defaultInput: "mod+alt+e",
+      },
     ]) {
       const pressed = {
         key,
         code,
-        metaKey: false,
+        metaKey,
         ctrlKey: false,
         altKey,
         shiftKey,
+        // A macOS browser may report Option as AltGraph.
+        getModifierState: (modifier: string) => altKey && modifier === "AltGraph",
       };
       expect(keybindingFromKeyboardEvent(pressed, "MacIntel")).toBe(defaultInput);
       const input = keybindingFromKeyboardEvent(pressed, "MacIntel", { layoutCharacter: true });
