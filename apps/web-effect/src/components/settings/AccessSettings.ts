@@ -1597,14 +1597,16 @@ const AuthorizedClients = (
                   h.div.class("flex flex-wrap items-center justify-end gap-2").children(
                     Button(h, {
                       variant: "outline",
-                      size: "xs",
+                      size: "xs-multiline",
                       onPress: AccessSettingsMessage.PressedUseInAnotherApp(),
-                    }).children(
-                      LucideIcon(h, Plug, { size: 12 }).attr("class", "size-3 shrink-0"),
-                      m(msg("Use in another app (MCP)")),
-                    ),
+                    })
+                      .class("max-w-full")
+                      .children(
+                        LucideIcon(h, Plug, { size: 12 }).attr("class", "size-3 shrink-0"),
+                        m(msg("Use in another app (MCP)")),
+                      ),
                     Button(h, {
-                      size: "xs",
+                      size: "xs-multiline",
                       variant: "destructive-outline",
                       disabled:
                         model.revoking !== null ||
@@ -1622,19 +1624,23 @@ const AuthorizedClients = (
                             ? m(msg("Revoke all other clients?"))
                             : null,
                       }),
-                    }).children(
-                      model.revoking === "revokeOtherClientSessions"
-                        ? m(msg("Revoking…"))
-                        : m(msg("Revoke others")),
-                    ),
+                    })
+                      .class("max-w-full")
+                      .children(
+                        model.revoking === "revokeOtherClientSessions"
+                          ? m(msg("Revoking…"))
+                          : m(msg("Revoke others")),
+                      ),
                     Button(h, {
-                      size: "xs",
+                      size: "xs-multiline",
                       variant: "default",
                       onPress: AccessSettingsMessage.PressedCreateLink(),
-                    }).children(
-                      LucideIcon(h, Plus, { size: 12 }).attr("class", "size-3 shrink-0"),
-                      m(msg("Create link")),
-                    ),
+                    })
+                      .class("max-w-full")
+                      .children(
+                        LucideIcon(h, Plus, { size: 12 }).attr("class", "size-3 shrink-0"),
+                        m(msg("Create link")),
+                      ),
                   ),
                 ),
           ),
