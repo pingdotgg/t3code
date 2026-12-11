@@ -558,11 +558,16 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  // When set, the write happens only if the file still holds these contents (null: it is missing).
+  // Older servers ignore it and write unconditionally.
+  expectedContents: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
+  /** True when `expectedContents` no longer matched, so nothing was written. */
+  conflict: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 

@@ -644,6 +644,18 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
+    // A process outside this server can still write between this check and the write below.
+    if (input.expectedContents !== undefined) {
+      const current = yield* readFile({
+        cwd: input.cwd,
+        relativePath: input.relativePath,
+        allowMissing: true,
+      });
+      const currentContents = current.exists === false ? null : current.contents;
+      if (current.truncated || currentContents !== input.expectedContents) {
+        return { relativePath: target.relativePath, conflict: true };
+      }
+    }
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));

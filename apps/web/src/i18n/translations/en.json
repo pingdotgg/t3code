@@ -12020,6 +12020,7 @@
   "66251caf5c62b282": "Could not load this file.",
   "17152036324b3d69": "The file could not be loaded. Try again.",
   "844e7289a3f27db4": "Could not save file",
+  "f06acc415b9b0a80": "The file changed on disk. Reload to see it and discard your unsaved edits.",
   "6c987c36a20ce867": "Please try again.",
   "e274c08be3f8a92b": "Unable to load audio.",
   "54e576947cb7f528": "Unable to load video.",

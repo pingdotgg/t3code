@@ -133,6 +133,26 @@ export function getUnsavedProjectFileQueryData(
   return !optimistic?.saved ? (optimistic?.data ?? null) : null;
 }
 
+/**
+ * The saved contents the editor shows: a just-confirmed save until its refetch lands, otherwise
+ * the last read. Null for a missing file; undefined when there is nothing complete to compare.
+ */
+export function getSavedProjectFileContents(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+): string | null | undefined {
+  const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
+  if (optimistic?.saved === true) return optimistic.data.contents;
+  const read = Option.getOrUndefined(
+    AsyncResult.value(
+      appAtomRegistry.get(getProjectFileQueryAtom(environmentId, cwd, relativePath)),
+    ),
+  );
+  if (read === undefined || read.truncated) return undefined;
+  return read.exists === false ? null : read.contents;
+}
+
 export function confirmProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,

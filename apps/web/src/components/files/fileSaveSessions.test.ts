@@ -20,6 +20,7 @@ function setup() {
   const state = {
     writable: true,
     unsaved: null as string | null,
+    base: "on disk" as string | null | undefined,
     onWritable: [] as Array<() => void>,
   };
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
@@ -37,6 +38,7 @@ function setup() {
       };
     },
     persist,
+    readBase: () => state.base,
     confirm,
     reportFailure,
     readUnsaved: () => state.unsaved,
@@ -134,6 +136,44 @@ describe("file save sessions", () => {
     expect(h.reportFailure).toHaveBeenCalledTimes(2);
     expect(h.reportFailure).toHaveBeenLastCalledWith(target, failure, expect.any(Function));
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
+  });
+
+  it("saves a draft against the contents it replaced, even after the read refreshes", async () => {
+    using h = setup();
+    let finishWrite = () => {};
+    h.persist.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.success(undefined));
+        }),
+    );
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "edit 1");
+    h.state.base = "another writer's contents";
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.change(target, "edit 2");
+    finishWrite();
+    await vi.runAllTimersAsync();
+    expect(h.persist.mock.calls.map(([, contents, expected]) => [contents, expected])).toEqual([
+      ["edit 1", "on disk"],
+      ["edit 2", "edit 1"],
+    ]);
+  });
+
+  it("drops a discarded draft without writing it, even on release", async () => {
+    using h = setup();
+    const conflict = AsyncResult.failure(Cause.fail("changed on disk"));
+    h.persist.mockResolvedValueOnce(conflict);
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "stale edit");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+    h.sessions.discard(target);
+    expect(h.dismissFailure).toHaveBeenCalledOnce();
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+    release();
+    await vi.runAllTimersAsync();
+    expect(h.persist).toHaveBeenCalledOnce();
   });
 
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {

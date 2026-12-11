@@ -443,6 +443,53 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("refuses a write whose expected contents no longer match the file", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const notesPath = path.join(cwd, "notes.md");
+        yield* writeTextFile(cwd, "notes.md", "line one\nline two\nAGENT: added this line\n");
+
+        const stale = yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "notes.md",
+          contents: "line one\nline two USER-EDIT\n",
+          expectedContents: "line one\nline two\n",
+        });
+        expect(stale.conflict).toBe(true);
+        expect(yield* fileSystem.readFileString(notesPath)).toBe(
+          "line one\nline two\nAGENT: added this line\n",
+        );
+
+        const current = yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "notes.md",
+          contents: "edited\n",
+          expectedContents: "line one\nline two\nAGENT: added this line\n",
+        });
+        expect(current.conflict).toBeUndefined();
+        expect(yield* fileSystem.readFileString(notesPath)).toBe("edited\n");
+
+        const created = yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "new.md",
+          contents: "first\n",
+          expectedContents: null,
+        });
+        expect(created.conflict).toBeUndefined();
+        const recreated = yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "new.md",
+          contents: "second\n",
+          expectedContents: null,
+        });
+        expect(recreated.conflict).toBe(true);
+        expect(yield* fileSystem.readFileString(path.join(cwd, "new.md"))).toBe("first\n");
+      }),
+    );
+
     it.effect("saves over an existing file without rescanning the workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
