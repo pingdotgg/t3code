@@ -1799,6 +1799,7 @@ function planReorder(
   position: "before" | "after",
   orderKeyOf: (thread: SidebarThread) => string | null,
   topKey: string | null = null,
+  include: (thread: SidebarThread) => boolean = () => true,
 ) {
   const byKey = new Map(rows.map((thread) => [threadKey(thread.ref), thread]));
   const draggedKey = threadKey(dragged.ref);
@@ -1808,7 +1809,10 @@ function planReorder(
     draggedKey,
     threadKey(target.ref),
     position,
-  );
+  ).filter((key) => {
+    const thread = byKey.get(key);
+    return key === draggedKey || (thread !== undefined && include(thread));
+  });
   const keysById = new Map<string, string | null>(
     rows.map((thread) => [threadKey(thread.ref), orderKeyOf(thread)]),
   );
@@ -1831,19 +1835,25 @@ const endDrag = SidebarDef.update(($) => $.evolve({ dragging: null }));
 /**
  * apps/web's resolveSidebarDropTarget group rule: a thread dropped under a group's heading or
  * between its members joins the group; anywhere else in Pinned or Active it leaves its group,
- * except right below its own group's last member. Empty when the group stays.
+ * except right below its own group's last member. Active lists groups above ungrouped threads,
+ * so a drop there that lands on the other side of that line `crosses` and does nothing.
  */
-function groupDropOperations(
+function groupDrop(
   ctx: Ctx,
   section: "pinned" | "active",
   dragged: SidebarThread,
   target: SidebarThread,
   position: "before" | "after",
-): ReadonlyArray<SidebarOperation> {
-  if (!ctx.threadGroupEnvironments.includes(dragged.ref.environmentId)) return [];
+): {
+  readonly grouped: boolean;
+  readonly crosses: boolean;
+  readonly operations: ReadonlyArray<SidebarOperation>;
+} {
   const own = dragged.group ?? null;
-  const rows = ctx.derived.entries[section].filter(
-    (entry) => entry._tag === "heading" || !sameThreadRef(entry.thread.ref, dragged.ref),
+  const rows = ctx.derived.entries[section].filter((entry) =>
+    entry._tag === "heading"
+      ? entry.members.some((member) => !sameThreadRef(member.ref, dragged.ref))
+      : !sameThreadRef(entry.thread.ref, dragged.ref),
   );
   const index = rows.findIndex(
     (entry) => entry._tag === "thread" && sameThreadRef(entry.thread.ref, target.ref),
@@ -1857,16 +1867,30 @@ function groupDropOperations(
         ? entry.group
         : (entry.thread.group ?? null);
   const above = groupOf(before);
-  const next =
-    before?._tag === "heading"
+  const next = !ctx.threadGroupEnvironments.includes(dragged.ref.environmentId)
+    ? own
+    : before?._tag === "heading"
       ? before.group
       : above !== null && (groupOf(after)?.id === above.id || above.id === own?.id)
         ? above
         : null;
-  if (next?.id === own?.id) return [];
-  return [
-    SidebarOperation.SetThreadGroup({ thread: dragged.ref, group: next, expectedGroup: own }),
-  ];
+  const crosses =
+    section === "active" &&
+    (next === null ? groupOf(after) !== null : before !== undefined && groupOf(before) === null);
+  return {
+    grouped: next !== null,
+    crosses,
+    operations:
+      next?.id === own?.id
+        ? []
+        : [
+            SidebarOperation.SetThreadGroup({
+              thread: dragged.ref,
+              group: next,
+              expectedGroup: own,
+            }),
+          ],
+  };
 }
 
 /** apps/web: a drop on a group's heading joins the group, whichever member is open. */
@@ -1958,8 +1982,10 @@ export const droppedGroup = (input: {
           ? undefined
           : (keyOf(first) ?? undefined);
     };
+    // apps/web: Active lists groups above ungrouped threads, and orders each among its own kind.
+    if (!pinned && rest[to - 1]?.group === null) return $.model;
     const before = lead(rest[to - 1]);
-    const after = lead(rest[to]);
+    const after = !pinned && rest[to]?.group === null ? null : lead(rest[to]);
     const members = moving.threads.filter((thread) => !pinned || thread.pinned === true);
     if (before === undefined || after === undefined || members.length === 0) return $.model;
     const taken = new Set(units.flatMap((unit) => unit.threads.map(keyOf)));
@@ -2005,7 +2031,7 @@ export const droppedOnThread = (input: {
         : $.combine(settleThreads([dragged.ref]), endDrag);
     }
     if (targetSection === "pinned") {
-      const grouping = groupDropOperations(ctx, "pinned", dragged, target, position);
+      const grouping = groupDrop(ctx, "pinned", dragged, target, position).operations;
       const listed = ctx.derived.partition.pinned.map((thread) => threadKey(thread.ref));
       const stays =
         fromSection === "pinned" &&
@@ -2050,6 +2076,8 @@ export const droppedOnThread = (input: {
           : fromSection === "snoozed"
             ? [SidebarEvents.RequestedUnsnoozeThread({ thread: dragged.ref })]
             : [];
+      const drop = groupDrop(ctx, "active", dragged, target, position);
+      if (drop.crosses) return $.combine(endDrag);
       const writes = planReorder(
         ctx.derived.partition.active,
         dragged,
@@ -2058,8 +2086,10 @@ export const droppedOnThread = (input: {
         (thread) => activeSortKeyOf(thread, ctx.props.workingShelf === true),
         // Leaves space above the first Active row for future returns.
         activeOrderKeyAt(Date.parse(ctx.derived.now)),
+        // apps/web: groups and ungrouped threads each keep their own order.
+        (thread) => (thread.group !== undefined) === drop.grouped,
       );
-      const grouping = groupDropOperations(ctx, "active", dragged, target, position);
+      const grouping = drop.operations;
       const reorder = SidebarDef.update(($) =>
         $.evolve({ dragging: null })
           .emit(...unsettle)

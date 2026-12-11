@@ -529,7 +529,7 @@ export function partitionThreads(input: {
     } else active.push(thread);
   }
   // apps/web's thread groups: a pinned member keeps its whole group in Pinned, and each group's
-  // members list together where its highest member sorts.
+  // members list together where its highest member sorts. Active and Snoozed list groups first.
   placePinnedGroups(pinned, active);
   // The sort helpers copy each row; its `ref` is the row's own, so it maps the copy back.
   const unwrap = <T extends { readonly ref: ScopedThreadRef }>(sorted: ReadonlyArray<T>) => {
@@ -548,12 +548,14 @@ export function partitionThreads(input: {
             ? sortInboxThreadsByReturn(active.map(withSortFields))
             : sortActiveThreadsByOrderKey(active.map(withSortFields)),
       ),
+      true,
     ),
     working: working.toSorted((a, b) =>
       (b.latestUserMessageAt ?? b.updatedAt).localeCompare(a.latestUserMessageAt ?? a.updatedAt),
     ),
     snoozed: adjacentGroupMembers(
       snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
+      true,
     ),
     settled: unwrap(sortSettledThreads(settled.map(withSortFields))),
   };

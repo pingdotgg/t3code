@@ -80,6 +80,29 @@ describe("active order", () => {
     }).active.map((row) => row.id);
     assert.deepStrictEqual(order, ["dropped", "returned"]);
   });
+
+  it("lists thread groups above ungrouped threads in Active and Snoozed, as apps/web (#51400)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const keyed = (id: string, key: string, fields: object = {}) =>
+      thread("idle", id, { activeOrderKey: key, ...fields });
+    const active = partitionThreads({
+      threads: [keyed("lone", "a0"), keyed("member", "b0", { group })],
+      projectScope: [],
+      workingShelf: false,
+      now: "2026-12-07T00:00:00.000Z",
+    }).active.map((row) => row.id);
+    assert.deepStrictEqual(active, ["member", "lone"]);
+    const snoozed = partitionThreads({
+      threads: [
+        thread("idle", "soon", { snoozedUntil: "2026-12-08T00:00:00.000Z" }),
+        thread("idle", "later", { snoozedUntil: "2026-12-09T00:00:00.000Z", group }),
+      ],
+      projectScope: [],
+      workingShelf: false,
+      now: "2026-12-07T00:00:00.000Z",
+    }).snoozed.map((row) => row.id);
+    assert.deepStrictEqual(snoozed, ["later", "soon"]);
+  });
 });
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);

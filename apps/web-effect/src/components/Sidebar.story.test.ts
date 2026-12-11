@@ -478,15 +478,16 @@ describe("Sidebar", () => {
 
   it("a dragged group heading moves its members together past the row it lands on, as apps/web (#51000)", () => {
     const group = { id: "g1", name: "Launch" };
+    const other = { id: "g2", name: "Docs" };
     const row = (id: string, key: string) => ({
       ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
       activeOrderKey: key,
     });
-    const [lone, a, b] = [row("lone", "b0"), row("a", "c0"), row("b", "c1")];
+    const [lone, a, b, c] = [row("lone", "b0"), row("a", "c0"), row("b", "c1"), row("c", "d0")];
     const s = story({
       ...props,
-      threads: [lone!, { ...a!, group }, { ...b!, group }],
-    }).send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: lone!.ref }));
+      threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
+    }).send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: c!.ref }));
     s.expectExact(RunSidebarOperations);
     const args = s.current.pending[0]?.command.args;
     const ops = isOperations(args) ? args.operations : [];
@@ -495,11 +496,37 @@ describe("Sidebar", () => {
       ["a", "b"],
     );
     const keys = ops.flatMap((op) => (op._tag === "ReorderActive" ? [op.orderKey] : []));
-    // In order, above the row it was dropped on.
-    assert.isTrue(keys[0]! < keys[1]! && keys[1]! < "b0");
+    assert.isTrue(keys[0]! < keys[1]!);
     s.resolve(RunSidebarOperations, Component.noop);
     // Its own members are no target.
     s.send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: b!.ref }));
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("Active lists thread groups above ungrouped threads, and a drop across that line does nothing, as apps/web (#51400)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const other = { id: "g2", name: "Docs" };
+    const row = (id: string, key: string) => ({
+      ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
+      activeOrderKey: key,
+    });
+    const [lone, a, b, c] = [row("lone", "b0"), row("a", "c0"), row("b", "c1"), row("c", "d0")];
+    const s = story({
+      ...props,
+      threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
+    }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    // A heading can't land among the ungrouped threads.
+    s.send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: lone!.ref }));
+    assert.strictEqual(s.current.pending.length, 0);
+    // An ungrouped thread dropped between two groups would sit above one.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: lone!.ref, section: "active" })).send(
+      SidebarMessage.DroppedOnThread({ thread: b!.ref, dragged: lone!.ref, y: 30, height: 40 }),
+    );
+    assert.isNull(s.model.dragging);
     assert.strictEqual(s.current.pending.length, 0);
   });
 
