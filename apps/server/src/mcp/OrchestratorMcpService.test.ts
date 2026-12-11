@@ -1948,7 +1948,12 @@ describe("OrchestratorMcpService provider resolution", () => {
           driver: ProviderDriverKind.make("opencode"),
         }),
         models: [
-          ...opencodeSlugs.map((slug) => model(slug, { isLegacy: slug === "oc/m03" })),
+          ...opencodeSlugs.map((slug) =>
+            model(slug, {
+              isLegacy: slug === "oc/m03",
+              ...(slug === "oc/m10" ? { aliases: ["oc/m10-previous"] } : {}),
+            }),
+          ),
           model("oc-custom", { isCustom: true }),
         ],
       },
@@ -1974,7 +1979,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ServerSettings.layerTest({
                   favorites: [
                     { provider: codexInstanceId, model: "gpt-4" },
-                    { provider: opencodeInstanceId, model: "oc/m10" },
+                    { provider: opencodeInstanceId, model: "oc/m10-previous" },
                   ],
                   providerModelPreferences: {
                     [opencodeInstanceId]: { hiddenModels: ["oc/m02"], modelOrder: ["oc/m12"] },
@@ -2790,7 +2795,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
 
-          // A retry keeps its default model after the user hides it.
+          // A retry still replays after the user hides its default model.
           const defaultRequest = {
             threads: [{ target: { providerInstanceId: altInstanceId } }],
             clientRequestId: "create-retry-default",
@@ -3843,7 +3848,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               providerModelPreferences: {
                 [peerId]: {
                   hiddenModels: [inherited.model],
-                  modelOrder: ["removed", "removed", "peer-third"],
+                  modelOrder: ["removed", "removed", inherited.model, "peer-third"],
                 },
               },
             },
@@ -3851,15 +3856,8 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: "peer-third" },
           },
           {
-            name: "a retry keeps its accepted model after the user stars another",
-            committed: { instanceId: peerId, model: "peer-second" },
-            settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
-            target: { providerInstanceId: peerId },
-            expected: { instanceId: peerId, model: "peer-second" },
-          },
-          {
-            name: "a retry keeps its accepted model after the user hides every model",
-            committed: { instanceId: peerId, model: "peer-second" },
+            name: "a retry resolves as before preferences after the user hides every model",
+            retry: true,
             settings: {
               providerModelPreferences: {
                 [peerId]: {
@@ -3869,7 +3867,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             },
             target: { providerInstanceId: peerId },
-            expected: { instanceId: peerId, model: "peer-second" },
+            expected: { instanceId: peerId, model: inherited.model },
           },
           {
             name: "change provider without a model prefers the user's top starred model",
@@ -3938,11 +3936,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              hasReceipt: () => Effect.succeed("committed" in testCase),
-              getThreadShell: () =>
-                "committed" in testCase
-                  ? Effect.succeed({ modelSelection: testCase.committed } as never)
-                  : Effect.die("Only a retried delegation reads its committed child."),
+              hasReceipt: () => Effect.succeed("retry" in testCase),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
                 Effect.succeed(

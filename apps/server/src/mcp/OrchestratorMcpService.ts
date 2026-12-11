@@ -72,7 +72,6 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -1885,8 +1884,6 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
-    /** A retry starts on the model its accepted request did, so later settings or parent changes cannot refuse it. */
-    readonly committedModel?: string;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1969,10 +1966,13 @@ const make = Effect.gen(function* () {
     const model =
       antigravityTarget?.model ??
       requestedModel ??
-      input.committedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : yield* instanceDefaultModel(provider));
+        : // A retry resolves as it did before preferences applied, so a later change to
+          // stars, order or hidden models cannot refuse the replay of an accepted request.
+          input.skipProjectEnablementFilter === true
+          ? provider.models[0]?.slug
+          : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -3214,27 +3214,13 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const committedChild = isRetryOfAcceptedDelegation
-        ? Option.getOrNull(
-            yield* threadManagement
-              .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
-              .pipe(Effect.option),
-          )
-        : null;
       const target = yield* resolveTargetRechecking({
         parent,
-        target:
-          committedChild === null
-            ? input.target
-            : {
-                ...input.target,
-                providerInstanceId: committedChild.modelSelection.instanceId,
-              },
+        target: input.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-        ...(committedChild === null ? {} : { committedModel: committedChild.modelSelection.model }),
       });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
@@ -3663,9 +3649,6 @@ const make = Effect.gen(function* () {
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
-                ...(committedThread === null
-                  ? {}
-                  : { committedModel: committedThread.modelSelection.model }),
               });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
