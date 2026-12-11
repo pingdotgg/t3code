@@ -124,6 +124,10 @@ export const AppModel = Schema.Struct({
   ),
   /** apps/web's ThreadHandoffDialog: the thread "Continue on another machine" is open for. */
   threadHandoffDialog: Schema.NullOr(ScopedThreadRef),
+  /** Asks the sidebar to open its group dialog for `threads`, once per `seq`. */
+  groupRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ seq: Schema.Number, threads: Schema.Array(ScopedThreadRef) })),
+  ),
   commandPaletteQuery: Schema.NullOr(
     Schema.Struct({
       query: Schema.String,
@@ -246,6 +250,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedThreadWorkspaceDialog: {},
   /** apps/web openThreadHandoffDialog. */
   RequestedThreadHandoff: { thread: ScopedThreadRef },
+  /** The palette's "New group…": the sidebar's group dialog opens for the thread. */
+  RequestedAddThreadToGroup: { thread: ScopedThreadRef },
   ClosedThreadHandoffDialog: {},
   /** The dialog's Move: it closes, and the move outlasts it. */
   RequestedThreadHandoffMove: {

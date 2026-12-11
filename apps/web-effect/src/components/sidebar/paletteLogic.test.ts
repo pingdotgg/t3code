@@ -462,6 +462,24 @@ describe("command palette rows", () => {
     assert.isFalse(rows(true)[1]?.disabled === true);
   });
 
+  it("offer the open thread's groups to join, a new one, and leaving, as apps/web (#51000)", () => {
+    const open = { ...thread("Open"), group: { id: "g1", name: "Launch" } };
+    const other = { ...thread("Other"), group: { id: "g2", name: "Docs" } };
+    const ref = { environmentId: memoryEnvironmentId, threadId: open.id };
+    const rows = (submenu: string | null, enabled: boolean) =>
+      buildPaletteGroups(
+        input({
+          threads: [open, other],
+          activeThread: ref,
+          submenu,
+          ...(enabled ? { threadGroupEnvironments: [memoryEnvironmentId] } : {}),
+        }),
+      ).flatMap((group) => group.items.map((item) => item.label));
+    assert.notInclude(rows(null, false), "Move to group");
+    assert.includeMembers(rows(null, true), ["Move to group", "Remove from group"]);
+    assert.deepStrictEqual(rows("thread:groups", true), ["Docs", "New group…"]);
+  });
+
   it("describe a thread row as apps/web's subtitle and status pill do", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({

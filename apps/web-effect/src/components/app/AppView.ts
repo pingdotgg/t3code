@@ -567,6 +567,7 @@ export function AppView(
                 theme: model.theme,
                 collapsed: !model.sidebarOpen,
                 advanceRequest: model.advanceRequest,
+                groupRequest: model.groupRequest,
               },
               onEmit: (event) => {
                 switch (event._tag) {
@@ -935,6 +936,8 @@ export function AppView(
                   });
                 case "RequestedThreadHandoff":
                   return AppMessage.RequestedThreadHandoff({ thread: event.thread });
+                case "RequestedAddThreadToGroup":
+                  return AppMessage.RequestedAddThreadToGroup({ thread: event.thread });
               }
             },
           }),

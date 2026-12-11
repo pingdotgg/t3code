@@ -547,6 +547,8 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
   /** "Continue on another machine…" on the open thread. */
   RequestedThreadHandoff: { thread: ScopedThreadRef },
+  /** "New group…" on the open thread: the sidebar's group dialog opens for it. */
+  RequestedAddThreadToGroup: { thread: ScopedThreadRef },
   /** A file picked in file or content search; `line` is 1-based, or 0 for the top. */
   RequestedOpenFile: { cwd: Schema.String, path: Schema.String, line: Schema.Number },
   /** F6's "Focus Next/Previous Workspace Area", once the palette has closed. */
@@ -1600,6 +1602,11 @@ function buildGroups(
       ),
       portForwards: portForwardsOf(props, model, results),
       customFrontend: customFrontendSwitch,
+      threadGroupEnvironments: results.configs.flatMap(({ args, result }) =>
+        AsyncResult.isSuccess(result) && result.value.settings.threadGroupsEnabled === true
+          ? [args.environmentId]
+          : [],
+      ),
     },
     m,
   );
@@ -1662,6 +1669,19 @@ function resolveThreadAction(
     kind: "operations",
     operations: list,
   });
+  if (action.startsWith("group:")) {
+    const id = action.slice("group:".length);
+    const group = props.threads.find((candidate) => candidate.group?.id === id)?.group;
+    return group === undefined
+      ? { kind: "none" }
+      : ops(
+          SidebarOperation.SetThreadGroup({
+            thread: ref,
+            group,
+            expectedGroup: thread?.group ?? null,
+          }),
+        );
+  }
   if (action.startsWith("snooze:")) {
     // The time the shown presets were built at, so the pick matches its label.
     const now = new Date(nowIso);
@@ -1733,6 +1753,18 @@ function resolveThreadAction(
       return events(CommandPaletteEvents.RequestedMoveThreadWorkspace({ thread: ref }));
     case "continue-elsewhere":
       return events(CommandPaletteEvents.RequestedThreadHandoff({ thread: ref }));
+    case "group":
+      return events(CommandPaletteEvents.RequestedAddThreadToGroup({ thread: ref }));
+    case "ungroup":
+      return thread?.group === undefined
+        ? { kind: "none" }
+        : ops(
+            SidebarOperation.SetThreadGroup({
+              thread: ref,
+              group: null,
+              expectedGroup: thread.group,
+            }),
+          );
     case "delete":
       return events(CommandPaletteEvents.RequestedDeleteThread({ thread: ref }));
     default:

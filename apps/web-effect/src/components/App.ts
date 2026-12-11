@@ -1114,6 +1114,10 @@ export const AppNoDeps = Html.component({
           : $.evolve({ threadWorkspaceDialog: { thread, mode } }),
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
       RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
+      RequestedAddThreadToGroup: ($, { thread }) =>
+        $.evolve({
+          groupRequest: { seq: ($.model.groupRequest?.seq ?? 0) + 1, threads: [thread] },
+        }),
       ClosedThreadHandoffDialog: ($) => $.evolve({ threadHandoffDialog: null }),
       RequestedThreadHandoffMove: ($, { thread, environmentId, label, projectId }) =>
         $.evolve({ threadHandoffDialog: null }).run(

@@ -73,6 +73,10 @@ export const SidebarProps = Schema.Struct({
    * apps/web's send-and-next: App asks for the row after `from` in this list's order, answered
    * once per `seq` with `AdvancedFromThread`. Snoozing asks with `wrap`, as apps/web's park.
    */
+  /** App's ask to open the group dialog for `threads`, such as the palette's "New group…". */
+  groupRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ seq: Schema.Number, threads: Schema.Array(ScopedThreadRef) })),
+  ),
   advanceRequest: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -400,6 +404,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
   UpdatedGroupName: { value: Schema.String },
+  ReceivedGroupRequest: { threads: Schema.Array(ScopedThreadRef) },
   /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */
   OpenedGroupMenu: {
     groupId: Schema.String,

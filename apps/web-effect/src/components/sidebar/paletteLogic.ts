@@ -1,3 +1,5 @@
+import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import type { ThreadGroup } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -502,6 +504,8 @@ export interface PaletteInput {
   readonly remoteSources?: ReadonlyArray<PaletteRemoteSource> | undefined;
   /** The desktop's port forwards; absent or empty outside the desktop app. */
   readonly portForwards?: PalettePortForwards | undefined;
+  /** The machines with Labs → Thread groups on, whose threads the group actions offer. */
+  readonly threadGroupEnvironments?: ReadonlyArray<EnvironmentId> | undefined;
   /** The desktop's custom frontend switch; absent where the desktop offers none. */
   readonly customFrontend?: { readonly running: boolean } | null | undefined;
 }
@@ -836,6 +840,17 @@ function menuItemToPalette(
   };
 }
 
+/** apps/web's joinableGroups: each listed group the thread is not in, by name. */
+function joinableGroups(
+  threads: ReadonlyArray<SidebarThread>,
+  thread: SidebarThread,
+): ReadonlyArray<ThreadGroup> {
+  return [...threadGroups(threads).values()]
+    .flatMap((members) => (members[0]?.group === undefined ? [] : [members[0].group]))
+    .filter((group) => group.id !== thread.group?.id)
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+}
+
 function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem> {
   const thread = findThread(input, input.activeThread);
   if (!thread) return [];
@@ -855,6 +870,9 @@ function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem
       snoozePresets: currentSnoozePresets(new Date(input.now), input.m),
       canMoveWorkspace: input.workspaceMovesAvailable === true && thread.handoffActive !== true,
       canContinueElsewhere: input.caps.threadMoves && thread.handoffActive !== true,
+      ...(input.threadGroupEnvironments?.includes(thread.environmentId) === true
+        ? { grouped: thread.group !== undefined, groups: joinableGroups(input.threads, thread) }
+        : {}),
     },
     input.m,
   ).filter((item) => item.id !== "rename" && item.id !== "project-settings");

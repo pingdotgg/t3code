@@ -1004,6 +1004,8 @@ export const SidebarNoDeps = SidebarDef.make({
       }),
     SubmittedGroupDialog: ($, { group }) => $.combine(submittedGroupDialog(group)),
     ClosedGroupDialog: ($) => $.evolve({ groupDialog: null }),
+    ReceivedGroupRequest: ($, { threads }) =>
+      $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
     ToggledThreadGroup: ($, { section, groupId }) =>
       $.combine(toggledThreadGroup(section, groupId)),
     ToggledSettled: ($) => $.combine(toggledShelf("settled")),
@@ -1455,7 +1457,13 @@ export const SidebarNoDeps = SidebarDef.make({
       messageSearchWaiting(search);
     const heldFileDrop = model.heldFileDrop;
     const advance = props.advanceRequest ?? null;
+    const groupRequest = props.groupRequest ?? null;
     return [
+      groupRequest !== null &&
+        Subscription.make(
+          `group-request:${groupRequest.seq}`,
+          Stream.succeed(SidebarMessage.ReceivedGroupRequest({ threads: groupRequest.threads })),
+        ),
       advance !== null &&
         Subscription.make(
           `advance:${advance.seq}`,
