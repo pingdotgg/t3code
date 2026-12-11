@@ -293,6 +293,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "thread-popout-windows",
+    title: msg("Thread pop-out windows"),
+    to: "labs",
+    searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
+    requires: ["desktopOnly"],
+  },
+  {
     id: "thread-groups",
     title: msg("Thread groups"),
     to: "labs",

@@ -20,6 +20,7 @@ import { settingTitle } from "./CoreSettingsSearch.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { AGENT_FEEDBACK_MODE_LABELS, InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { Button, Input, Settings, Switch } from "../../ui/index.ts";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
@@ -140,6 +141,20 @@ function LabsSettingsView(
             model.savingServer,
           ),
         }),
+        isElectron
+          ? Settings.Row(h, {
+              id: "thread-popout-windows",
+              title: settingTitle("thread-popout-windows", m),
+              description: m(msg("Right-click a thread to open it in its own window.")),
+              control: Switch(h, {
+                checked: client.threadPopoutWindowsEnabled,
+                label: m(msg("Thread pop-out windows")),
+                onToggle: setClient({
+                  threadPopoutWindowsEnabled: !client.threadPopoutWindowsEnabled,
+                }),
+              }),
+            })
+          : null,
         // Signed out of T3 Connect, the row offers to sign in instead of its switch.
         cloudAuthStatus === "signed-out"
           ? Settings.Row(h, {
