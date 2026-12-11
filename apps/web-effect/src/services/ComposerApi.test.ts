@@ -13,6 +13,8 @@ import {
   ChatAttachmentId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   ORCHESTRATION_V2_WS_METHODS,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   ServerProvider,
   ThreadId,
@@ -539,3 +541,31 @@ it.effect("the stash lists apps/web's stashed prompts after this app's own, once
     assert.strictEqual(values.get(APPS_WEB_STASH_KEY), JSON.stringify(appsWebPromptStash));
   }),
 );
+
+it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap elsewhere, as apps/web", () => {
+  const at = (httpBaseUrl: string) => ({
+    target: new PrimaryConnectionTarget({
+      environmentId: memoryEnvironmentId,
+      label: "Local",
+      httpBaseUrl,
+      wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+    }),
+    httpBaseUrl,
+  });
+  const offer = { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES };
+  const limit = ComposerApi.fileAttachmentMaxBytes;
+  assert.strictEqual(
+    limit(offer, at("http://127.0.0.1:3773/")),
+    PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  );
+  assert.strictEqual(
+    limit(offer, at("http://100.101.102.103:3773/")),
+    PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  );
+  assert.strictEqual(
+    limit(offer, at("http://192.168.1.10:3773/")),
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
+  assert.strictEqual(limit(offer, null), PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+  assert.isNull(limit(undefined, at("http://127.0.0.1:3773/")));
+});

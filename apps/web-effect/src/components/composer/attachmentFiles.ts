@@ -3,7 +3,6 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
@@ -84,14 +83,13 @@ export function composerImageFile(file: File): File | null {
 }
 
 /**
- * apps/web's fileAttachmentStagingLimit: the largest file the server takes, or null when it takes
- * none. Until the server is known the app's own ceiling applies.
+ * apps/web's fileAttachmentStagingLimit: the largest file this client may upload now (already
+ * route-aware), or null when the server takes none. Until the server is known the usual cap applies.
  */
 export function fileAttachmentStagingLimit(
   maxUploadBytes: number | null | undefined,
 ): number | null {
-  if (maxUploadBytes === undefined) return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-  return maxUploadBytes === null ? null : clampFileAttachmentUploadBytes(maxUploadBytes);
+  return maxUploadBytes === undefined ? PROVIDER_SEND_TURN_MAX_FILE_BYTES : maxUploadBytes;
 }
 
 /**

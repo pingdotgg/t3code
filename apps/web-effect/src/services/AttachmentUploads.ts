@@ -25,7 +25,7 @@ import { msg } from "gt-i18n";
 
 import * as Environments from "./Environments.ts";
 
-const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
 /** Every upload this page runs, by the composer's attachment id. */
 const statesAtom = Atom.make<QueuedAttachmentUploadStates>({}).pipe(Atom.keepAlive);
@@ -96,9 +96,13 @@ const postBytes = (
       resume(Effect.fail(new AttachmentUploadError({ ...translatableMessage(text), cause: null })));
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
+    xhr.timeout = UPLOAD_STALL_TIMEOUT_MS;
     xhr.setRequestHeader("Content-Type", upload.mimeType);
+    const startedAt = performance.now();
     xhr.upload.addEventListener("progress", (event) => {
+      // `timeout` counts from the start of the request. Moving it forward with each progress
+      // event lets a large file take as long as it needs and still ends one that stops moving.
+      xhr.timeout = Math.ceil(performance.now() - startedAt) + UPLOAD_STALL_TIMEOUT_MS;
       if (event.lengthComputable && event.total > 0) upload.onProgress(event.loaded / event.total);
     });
     xhr.addEventListener("load", () =>

@@ -44,10 +44,13 @@ import type { M } from "gt-i18n";
 import { asText, messagesFor, storedMessages, withDetail } from "../i18n/messages.ts";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {
+  isDirectUploadConnection,
+  type PreparedConnection,
   presentConnectionDiagnosis,
   presentConnectionState,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
+import { directFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import {
   type ComposerThreadCandidate,
   matchComposerProjectItems,
@@ -870,10 +873,31 @@ export function catalogProviderFromServer(provider: ServerProvider): ComposerCat
   };
 }
 
-const catalogFromConfig = (config: ServerConfig): ComposerCatalog => ({
+/**
+ * apps/web's environmentFileAttachmentBytes: the largest file this client may upload now. Past the
+ * usual cap only on a direct route (this machine or Tailscale), which the server checks too.
+ */
+export const fileAttachmentMaxBytes = (
+  advertised: ServerConfig["environment"]["capabilities"]["fileAttachments"],
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): number | null =>
+  advertised === undefined
+    ? null
+    : directFileAttachmentUploadBytes(
+        advertised.maxUploadBytes,
+        isDirectUploadConnection(connection, advertised.tailscalePeer),
+      );
+
+const catalogFromConfig = (
+  config: ServerConfig,
+  connection: PreparedConnection | null,
+): ComposerCatalog => ({
   providers: config.providers.map(catalogProviderFromServer),
   freshContextSupported: config.environment.capabilities.freshContext === true,
-  fileAttachmentMaxBytes: config.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+  fileAttachmentMaxBytes: fileAttachmentMaxBytes(
+    config.environment.capabilities.fileAttachments,
+    connection,
+  ),
   multipleModelsSupported: config.environment.capabilities.requiredWorktreeBootstrap === true,
   environmentId: config.environment.environmentId,
   serverVersion: config.environment.serverVersion ?? null,
@@ -1106,7 +1130,11 @@ const make = Effect.gen(function* () {
         previous.environment === next.environment &&
         previous.keybindings === next.keybindings,
     ),
-    Stream.map(catalogFromConfig),
+    Stream.mapEffect((config) =>
+      environments
+        .prepared(config.environment.environmentId)
+        .pipe(Effect.map((prepared) => catalogFromConfig(config, Option.getOrNull(prepared)))),
+    ),
   );
 
   const readStash = Effect.sync((): ReadonlyArray<StashEntry> => {
