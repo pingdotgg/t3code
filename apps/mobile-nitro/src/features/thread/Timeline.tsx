@@ -13,6 +13,7 @@ import {
   formatSubagentEffort,
   notificationChildThreadId,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { describeWake, wakeText } from "@t3tools/client-runtime/work-log/wake";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
@@ -1266,7 +1267,11 @@ const WorkRow = memo(function WorkRow(props: {
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   const label =
-    readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
+    readTitle ||
+    (row.groupStandIn?.label ??
+      (item.type === "notification"
+        ? wakeText(describeWake(item, m))
+        : workEntryRowLabel(row.workEntry, expanded, m)));
   const isSystemWarning = item.type === "system_notice" && row.icon === "warning";
   const usageLimit =
     item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";

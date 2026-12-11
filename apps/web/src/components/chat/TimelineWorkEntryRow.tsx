@@ -71,9 +71,7 @@ import { McpSignInCard } from "./McpSignInCard";
 import { ReadableErrorBody } from "./ReadableErrorBody";
 import * as DateTime from "effect/DateTime";
 import { CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "lucide-react";
-import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import { Button, InlineButton } from "../ui/button";
-import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { Button } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
@@ -96,6 +94,7 @@ import {
   v2ItemInspectorHasContent,
 } from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
+import { TimelineWakeRow } from "./TimelineWakeRow";
 import { inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
@@ -352,11 +351,10 @@ type WorkEntryRowProps = {
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
-  const childThreadId =
-    item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined) {
-    return <WorkEntryLogRow {...props} />;
-  }
+  if (item?.type !== "notification") return <WorkEntryLogRow {...props} />;
+  const wakeRow = <TimelineWakeRow workEntry={props.workEntry} item={item} />;
+  const childThreadId = notificationChildThreadId(item.source);
+  if (childThreadId === undefined) return wakeRow;
   const ctx = use(TimelineRowCtx);
   return (
     <SubagentNotificationLink
@@ -367,7 +365,7 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       createdAt={props.workEntry.createdAt}
       timestampFormat={ctx.timestampFormat}
       onOpenThread={ctx.onOpenThread}
-      fallback={<WorkEntryLogRow {...props} />}
+      fallback={wakeRow}
     />
   );
 });
@@ -446,10 +444,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
       ? workEntry.projectedItem.item
-      : undefined;
-  const notifiedSubagentThreadId =
-    workEntry.projectedItem?.item.type === "notification"
-      ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
@@ -880,13 +874,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <T>Open chat</T>
             </button>
           ) : null}
-          {notifiedSubagentThreadId ? (
-            <NotifiedSubagentOpenButton
-              threadId={notifiedSubagentThreadId}
-              onOpenThread={ctx.onOpenThread}
-              onKeyDown={stopRowToggle}
-            />
-          ) : null}
           {showFailedIndicator &&
           !showDestructiveRowStyle &&
           !toolIconAcceptsTint(entryToolIcon) ? (
@@ -1033,35 +1020,5 @@ function QuestionAnswerHistory({
         );
       })}
     </div>
-  );
-}
-
-function NotifiedSubagentOpenButton(props: {
-  readonly threadId: ThreadId;
-  readonly onOpenThread: (
-    threadId: ThreadId,
-    environmentId?: EnvironmentId,
-    intent?: SideThreadOpenIntent,
-  ) => void;
-  readonly onKeyDown: (event: KeyboardEvent) => void;
-}) {
-  const gt = useGT();
-  const trigger = useSideThreadTrigger();
-  const handlers = trigger((intent) => props.onOpenThread(props.threadId, undefined, intent));
-  return (
-    <InlineButton
-      aria-label={gt`Open subagent thread`}
-      {...handlers}
-      onClick={(event) => {
-        event.stopPropagation();
-        handlers.onClick?.(event);
-      }}
-      onKeyDown={(event) => {
-        props.onKeyDown(event);
-        handlers.onKeyDown?.(event);
-      }}
-    >
-      <T>Open subagent</T>
-    </InlineButton>
   );
 }

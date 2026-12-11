@@ -600,6 +600,10 @@
       "types": "./src/work-log/itemDetail.ts",
       "default": "./src/work-log/itemDetail.ts"
     },
+    "./work-log/wake": {
+      "types": "./src/work-log/wake.ts",
+      "default": "./src/work-log/wake.ts"
+    },
     "./work-log/thread-feed": {
       "types": "./src/work-log/threadFeed.ts",
       "default": "./src/work-log/threadFeed.ts"
