@@ -34,8 +34,10 @@ import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
+  resolveThreadDetailsCollapsedGroups,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
+  THREAD_DETAILS_GROUPS,
   THREAD_DETAILS_ITEMS,
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
@@ -104,6 +106,7 @@ interface ThreadDetailsPanelProps extends Pick<
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
+  const collapsedGroups = useClientSettings(resolveThreadDetailsCollapsedGroups);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
@@ -166,7 +169,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       handle={props.handle}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join()}`}
+        .join()}:${THREAD_DETAILS_GROUPS.filter((group) => collapsedGroups[group.id])
+        .map((group) => group.id)
+        .join(",")}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.

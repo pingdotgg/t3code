@@ -40,6 +40,94 @@ export const THREAD_DETAILS_ITEMS = [
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
+/** Toggle-menu groups, in card order. Every item belongs to exactly one group. */
+export const THREAD_DETAILS_GROUPS = [
+  {
+    id: "workspace",
+    label: msg("Workspace"),
+    itemIds: ["environment", "openIn", "scripts"],
+  },
+  {
+    id: "versionControl",
+    label: msg("Version control"),
+    itemIds: ["branch", "gitActions", "repositories", "changes"],
+  },
+  {
+    id: "activity",
+    label: msg("Activity"),
+    itemIds: ["servers", "automations", "tasks"],
+  },
+  {
+    id: "relationships",
+    label: msg("Relationships"),
+    itemIds: ["lineage", "sideChats"],
+  },
+  {
+    id: "usage",
+    label: msg("Usage"),
+    itemIds: ["usage", "context", "machineLoad"],
+  },
+] as const;
+
+export type ThreadDetailsGroupId = (typeof THREAD_DETAILS_GROUPS)[number]["id"];
+
+/** Card blocks under each toggle-menu group, in toggle-group order. */
+export const THREAD_DETAILS_CARD_GROUP_BLOCKS: Record<
+  ThreadDetailsGroupId,
+  ReadonlyArray<ThreadDetailsBlockId>
+> = {
+  workspace: ["environment", "openIn", "scripts"],
+  versionControl: ["branch", "git", "repositories"],
+  activity: ["servers", "automations", "tasks"],
+  relationships: ["relationships"],
+  usage: ["usage", "context", "machineLoad"],
+};
+
+/** Groups that start collapsed on the card; the glanceable Workspace and Version control stay open. */
+const DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS: ReadonlyArray<ThreadDetailsGroupId> = [
+  "activity",
+  "relationships",
+  "usage",
+];
+
+export function resolveThreadDetailsCollapsedGroups(
+  settings: Pick<ClientSettings, "threadDetailsCollapsedGroups">,
+): Record<ThreadDetailsGroupId, boolean> {
+  return Object.fromEntries(
+    THREAD_DETAILS_GROUPS.map((group) => [
+      group.id,
+      settings.threadDetailsCollapsedGroups[group.id] ??
+        DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS.includes(group.id),
+    ]),
+  ) as Record<ThreadDetailsGroupId, boolean>;
+}
+
+/** Stores only choices that differ from the default, so a later default change reaches everyone else. */
+export function setThreadDetailsCollapsedGroup(
+  settings: Pick<ClientSettings, "threadDetailsCollapsedGroups">,
+  groupId: ThreadDetailsGroupId,
+  collapsed: boolean,
+): ClientSettings["threadDetailsCollapsedGroups"] {
+  const { [groupId]: _previous, ...rest } = settings.threadDetailsCollapsedGroups;
+  return collapsed === DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS.includes(groupId)
+    ? rest
+    : { ...rest, [groupId]: collapsed };
+}
+
+export function resolveThreadDetailsGroupCounts(
+  visibility: ThreadDetailsVisibility,
+): Record<ThreadDetailsGroupId, { readonly on: number; readonly total: number }> {
+  return Object.fromEntries(
+    THREAD_DETAILS_GROUPS.map((group) => [
+      group.id,
+      {
+        on: group.itemIds.filter((id) => visibility[id]).length,
+        total: group.itemIds.length,
+      },
+    ]),
+  ) as Record<ThreadDetailsGroupId, { readonly on: number; readonly total: number }>;
+}
+
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
 type ThreadDetailsItemSettings = Pick<
   ClientSettings,
