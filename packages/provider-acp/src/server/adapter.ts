@@ -2155,6 +2155,8 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
+  /** The latest prompt's answer; a steer the agent refuses hands the turn back to it. */
+  promptOutcome: Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError> | null;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
@@ -3166,6 +3168,53 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           >(),
         );
         const pendingRuntimeRequests = yield* Ref.make(new Map<string, PendingRuntimeRequest>());
+        // Permission requests the agent still waits on and no person has been asked about,
+        // from arrival until the answer is on the transport. An agent can refuse a steer
+        // while one is open, so a steer goes out after them.
+        const unansweredAutoPermissions = new Map<string, Deferred.Deferred<void>>();
+        const autoPermissionSettled = (transportRequestId: string) =>
+          Effect.suspend(() => {
+            const answered = unansweredAutoPermissions.get(transportRequestId);
+            if (answered === undefined) return Effect.void;
+            unansweredAutoPermissions.delete(transportRequestId);
+            return Deferred.succeed(answered, undefined).pipe(Effect.asVoid);
+          });
+        const trackingAutoPermission =
+          (transportRequestId: string) =>
+          <A, E, R>(handle: Effect.Effect<A, E, R>) =>
+            Effect.suspend(() => {
+              unansweredAutoPermissions.set(transportRequestId, Deferred.makeUnsafe<void>());
+              return handle.pipe(
+                Effect.ensuring(
+                  Effect.gen(function* () {
+                    const sending = unansweredAutoPermissions.has(transportRequestId)
+                      ? (yield* Ref.get(nativeResponseAcknowledgements)).get(transportRequestId)
+                      : undefined;
+                    if (sending === undefined) {
+                      return yield* autoPermissionSettled(transportRequestId);
+                    }
+                    yield* Deferred.await(sending.acknowledgement).pipe(
+                      Effect.exit,
+                      Effect.andThen(autoPermissionSettled(transportRequestId)),
+                      Effect.forkIn(sessionScope),
+                    );
+                  }),
+                ),
+              );
+            });
+        const awaitAutoPermissionAnswers = (context: ActiveAcpTurn) =>
+          Effect.suspend(() => {
+            const unanswered = [...unansweredAutoPermissions.values()];
+            return unanswered.length === 0
+              ? Effect.void
+              : Effect.raceFirst(
+                  Effect.forEach(unanswered, (answered) => Deferred.await(answered), {
+                    concurrency: "unbounded",
+                    discard: true,
+                  }),
+                  Deferred.await(context.completed),
+                ).pipe(Effect.asVoid);
+          });
         const emitNativeResponseLifecycle =
           options.testHooks?.onNativeResponseLifecycle ?? (() => Effect.void);
         const nextElicitationOrdinal = yield* Ref.make(0);
@@ -9341,6 +9390,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   handlerGeneration,
                   (context) =>
                     applySteerBoundaryPermissionRequest(context, params).pipe(
+                      Effect.andThen(autoPermissionSettled(transportRequestId)),
                       Effect.as({
                         nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
                         nativeMethod: "session/request_permission",
@@ -9445,6 +9495,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (Option.isNone(admitted)) {
                 return yield* Effect.never;
               }
+              if (admitted.value._tag === "Pending") {
+                yield* autoPermissionSettled(transportRequestId);
+              }
               if (admitted.value._tag === "Immediate") {
                 const response = admitted.value.response;
                 const checked = yield* runRuntimeCallbackAtGeneration(
@@ -9525,6 +9578,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
               ),
               holdingAgentRequest(handlerGeneration),
+              trackingAutoPermission(requestContext.requestId),
             ),
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
@@ -11518,10 +11572,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            /** The prompt a user's steer follows, which runs the turn again if the steer is refused. */
+            readonly steered?:
+              | {
+                  readonly outcome: NonNullable<ActiveAcpTurn["promptOutcome"]>;
+                  readonly onRejected: Effect.Effect<void>;
+                }
+              | undefined;
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
           const superseded = () => context.promptSequence !== sequence;
+          const outcome = Deferred.makeUnsafe<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          context.promptOutcome = outcome;
+          const steered = settle.steered;
+          let steerRejected = false;
           const rollbackOfferedAppContext = () => {
             if (
               settle.appContext?.offered !== undefined &&
@@ -11531,12 +11599,45 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           };
           return prompt(superseded).pipe(
+            // An agent can refuse a steer it cannot take yet. The prompt before it still runs
+            // the turn, so that prompt's answer settles the turn and the steer stays unread.
+            // A steer sent meanwhile follows this one, so this also holds once superseded.
+            Effect.catchIf(
+              (error) =>
+                steered !== undefined &&
+                error._tag === "AcpRequestError" &&
+                !context.interrupted &&
+                !context.finalized &&
+                pendingStopCloseTurn !== context,
+              (error) =>
+                Effect.suspend(() => {
+                  if (steered === undefined) return Effect.fail(error);
+                  steerRejected = true;
+                  rollbackOfferedAppContext();
+                  return Effect.logWarning("orchestration-v2.acp-steer-rejected", {
+                    driver,
+                    providerSessionId: input.providerSessionId,
+                    providerThreadId: context.input.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    error,
+                  }).pipe(
+                    Effect.andThen(steered.onRejected),
+                    Effect.andThen(Deferred.await(steered.outcome)),
+                  );
+                }),
+            ),
+            Effect.onExit((exit) => Deferred.done(outcome, exit)),
             // Settle the wire before the completion callback's permit so a settled-soft
             // Stop sees the native return. Capture usage only before finalize: a late
             // response must not flip a settled turn.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
+                // A refused steer settles with the answer its open prompt already counted.
+                if (
+                  flavor.reportsPerTurnPromptUsage === true &&
+                  !context.finalized &&
+                  !steerRejected
+                ) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
                 }
                 return superseded()
@@ -11573,6 +11674,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       return updated;
                     });
                     if (
+                      !steerRejected &&
                       !context.interrupted &&
                       !(context.finalized && context.finalizedStatus !== "completed")
                     ) {
@@ -12049,6 +12151,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
+              promptOutcome: null,
               outcomeResumed: false,
               promptSentAt: null,
               promptStarted,
@@ -12452,9 +12555,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // Once the open prompt has settled, the steer goes out as a plain prompt.
                   const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
                   const trackedSteer = pendingSteer;
+                  const steeredPrompt = trackSteer ? context.promptOutcome : null;
+                  let reportedUnread = false;
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
+                    yield* awaitAutoPermissionAnswers(context);
                     if (trackedSteer === undefined) {
                       return yield* runtime.prompt(payload, {
                         dispatched,
@@ -12547,6 +12653,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       yield* emitPendingSteer(context, trackedSteer);
                                     }
                                   } else if (yield* Deferred.isDone(dispatched)) {
+                                    reportedUnread = true;
                                     yield* emitSteerStatus(
                                       context,
                                       turnInput.message.messageId,
@@ -12564,6 +12671,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
+                      steered:
+                        steeredPrompt === null
+                          ? undefined
+                          : {
+                              outcome: steeredPrompt,
+                              // A deferred steer is already held as pending; orchestration
+                              // sends an unread steer again once the run ends.
+                              onRejected:
+                                trackedSteer === undefined
+                                  ? runRuntimeCallbackAtGeneration(
+                                      generation,
+                                      Effect.suspend(() =>
+                                        context.finalized || reportedUnread
+                                          ? Effect.void
+                                          : emitSteerStatus(
+                                              context,
+                                              turnInput.message.messageId,
+                                              "pending",
+                                            ),
+                                      ),
+                                    ).pipe(Effect.asVoid)
+                                  : Effect.void,
+                            },
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
