@@ -120,6 +120,21 @@ export const typeAnswer = (
   cursor,
 });
 
+/** One question's typed answer in a stored draft, its suggested answer until edited. */
+export function storedAnswerText(
+  pending: PendingQuestion,
+  stored: QuestionDraft | null,
+  questionId: string,
+): string | null {
+  const question = pending.questions.find((entry) => entry.id === questionId);
+  if (question === undefined || question.allowCustomAnswer === false) return null;
+  const answers: Record<string, QuestionDraftAnswer> = seedUserInputDraftAnswers(
+    pending.questions,
+    draftFor(pending, stored).answers,
+  );
+  return answers[questionId]?.customAnswer ?? "";
+}
+
 /**
  * The stored draft with a transcript added to the end of one question's typed answer, as
  * apps/web's off-screen voice commit does; null when that question takes no typed answer.
@@ -131,13 +146,9 @@ export function withAnswerTranscript(
   text: string,
 ): QuestionDraft | null {
   const question = pending.questions.find((entry) => entry.id === questionId);
-  if (question === undefined || question.allowCustomAnswer === false) return null;
+  const answer = storedAnswerText(pending, stored, questionId);
+  if (question === undefined || answer === null) return null;
   const draft = draftFor(pending, stored);
-  const seeded: Record<string, QuestionDraftAnswer> = seedUserInputDraftAnswers(
-    pending.questions,
-    draft.answers,
-  );
-  const answer = seeded[questionId]?.customAnswer ?? "";
   const spacer = answer.length > 0 && !/\s$/.test(answer) ? " " : "";
   return {
     ...draft,
@@ -145,7 +156,7 @@ export function withAnswerTranscript(
       ...draft.answers,
       [questionId]: setPendingUserInputCustomAnswer(
         question,
-        seeded[questionId],
+        seedUserInputDraftAnswers(pending.questions, draft.answers)[questionId],
         `${answer}${spacer}${text}`,
       ),
     },

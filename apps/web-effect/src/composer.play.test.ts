@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import { AtomRegistry } from "effect/reactivity";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -45,8 +46,10 @@ import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/st
 import { AppNoDeps } from "./components/App.ts";
 import { Composer, ComposerProps } from "./components/Composer.ts";
 import { AppRoute } from "./routes.ts";
+import type { PendingQuestion } from "./model.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
 import { VoiceOwnerIndicator } from "./components/composer/VoiceOwnerIndicator.ts";
+import { PendingQuestionDrafts, withQuestionDraft } from "./components/composer/questionDrafts.ts";
 import {
   MountPromptEditor,
   type PromptEditorEvent,
@@ -685,6 +688,119 @@ it.effect(
         }),
       ),
     ),
+);
+
+const answerQuestion: PendingQuestion = {
+  requestId: RuntimeRequestId.make("req-voice"),
+  dismissible: false,
+  canRespond: true,
+  questions: [
+    {
+      id: "db",
+      header: "Database",
+      question: "Which database?",
+      options: [{ label: "SQLite", description: "Local", value: "SQLite" }],
+      multiSelect: false,
+      allowCustomAnswer: true,
+    },
+  ],
+};
+
+// A thread's composer asking `answerQuestion`, which unmounts when the thread is left.
+const QuestionComposerPage = Html.component({
+  name: "QuestionComposerPage",
+  props: Schema.Struct({ shown: Schema.Boolean }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () =>
+                  h.div.children(
+                    h.props.shown &&
+                      Composer(h, {
+                        key: "thread",
+                        props: { ...threadComposerProps, pendingQuestion: answerQuestion },
+                      }),
+                    VoiceOwnerIndicator(h, { props: {} }),
+                  ),
+              }),
+              ToasterRelay(h, {}),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]));
+
+it.effect(
+  "a question's dictation finished after its thread was left cleans up against the answer and lands in it, as apps/web",
+  () => {
+    const contexts: Array<string> = [];
+    return Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const api = yield* ComposerApi.ComposerApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const key = threadKey({
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make("thread-1"),
+      });
+      yield* chooseEnvironmentVoice;
+      yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
+      yield* api.saveDraft(key, { text: "the thread's own prompt", attachments: [] });
+      const drafts = PendingQuestionDrafts.family(key);
+      registry.update(drafts, (stored) =>
+        withQuestionDraft(stored, answerQuestion, {
+          requestId: answerQuestion.requestId,
+          index: 0,
+          answers: { db: { customAnswer: "Use Postgres" } },
+          collapsed: null,
+          cursor: null,
+        }),
+      );
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(QuestionComposerPage, { shown: true });
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      yield* play.expect(indicator).toBeAbsent();
+      assert.deepStrictEqual(contexts, ["Use Postgres"]);
+      assert.strictEqual(
+        registry.get(drafts)[answerQuestion.requestId]?.draft?.answers["db"]?.customAnswer,
+        "Use Postgres or SQLite",
+      );
+      assert.strictEqual(
+        Option.getOrNull(yield* api.loadDraft(key))?.text,
+        "the thread's own prompt",
+      );
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: {
+            stop: Effect.succeed("or SQLite"),
+            cleanUp: (request) =>
+              Effect.sync(() => {
+                contexts.push(request.draft.text);
+                return request.transcript;
+              }),
+          },
+        }),
+      ),
+    );
+  },
 );
 
 it.effect(

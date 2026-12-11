@@ -7,7 +7,11 @@ import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { UiAtom } from "effect/ui";
 
-import { QuestionDraft, withAnswerTranscript } from "../../domain/composer/pendingQuestion.ts";
+import {
+  QuestionDraft,
+  storedAnswerText,
+  withAnswerTranscript,
+} from "../../domain/composer/pendingQuestion.ts";
 import { PendingQuestion } from "../../model.ts";
 
 /** An open question and the answers given to it so far; null before any. */
@@ -85,4 +89,15 @@ export const addQuestionTranscript = Effect.fn("PendingQuestionDrafts.addTranscr
   if (draft === null) return false;
   registry.set(atom, { ...stored, [requestId]: { pending: entry.pending, draft } });
   return true;
+});
+
+/** A still open question's stored typed answer; null when the question is gone. */
+export const readQuestionAnswer = Effect.fn("PendingQuestionDrafts.readAnswer")(function* (
+  draftKey: string,
+  requestId: RuntimeRequestId,
+  questionId: string,
+) {
+  const registry = yield* AtomRegistry.AtomRegistry;
+  const entry = registry.get(PendingQuestionDrafts.family(draftKey))[requestId];
+  return entry === undefined ? null : storedAnswerText(entry.pending, entry.draft, questionId);
 });

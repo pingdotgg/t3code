@@ -33,7 +33,7 @@ import {
   voiceStatus,
 } from "./ComposerVoice.ts";
 import { VoiceTarget } from "./composerState.ts";
-import { addQuestionTranscript } from "./questionDrafts.ts";
+import { addQuestionTranscript, readQuestionAnswer } from "./questionDrafts.ts";
 import { VoiceOwner, VoiceOwners, type VoiceOwnersService } from "./voiceOwners.ts";
 
 const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
@@ -59,6 +59,24 @@ const withTranscript = (
     withCitationComment(draft, target.start, `${comment}${after(comment)}${text}`)?.text ?? null
   );
 };
+
+/**
+ * The stored text of the field a detached dictation is for, which its cleanup reads as context,
+ * as apps/web's session reads the persistent draft; null when that field is gone.
+ */
+const storedField = Effect.fn("VoiceOwnerIndicator.storedField")(function* (
+  api: ComposerApi.ComposerApi["Service"],
+  key: string,
+  target: VoiceTarget,
+) {
+  if (target._tag === "Question") {
+    return yield* readQuestionAnswer(key, target.requestId, target.questionId);
+  }
+  const draft = Option.getOrNull(yield* api.loadDraft(key))?.text ?? "";
+  return target._tag === "Prompt"
+    ? draft
+    : (citationAt(draft, target.start)?.citation.comment ?? null);
+});
 
 /** Adds a detached dictation's transcript to the stored field it was for. */
 const storeTranscript = Effect.fn("VoiceOwnerIndicator.storeTranscript")(function* (
@@ -201,7 +219,7 @@ class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
       const registry = yield* AtomRegistry.AtomRegistry;
       return ({ locale, ...args }) =>
         Effect.gen(function* () {
-          const draft = Option.getOrNull(yield* api.loadDraft(args.key))?.text ?? "";
+          const field = (yield* storedField(api, args.key, args.target)) ?? "";
           return yield* afterCleanUp(
             owners,
             api,
@@ -209,8 +227,8 @@ class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
             args,
             locale,
             cleanUpTranscript(api, core, args.transcript, {
-              text: draft,
-              selection: { start: draft.length, end: draft.length },
+              text: field,
+              selection: { start: field.length, end: field.length },
             }),
           );
         }).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
