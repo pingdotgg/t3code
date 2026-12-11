@@ -11020,10 +11020,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.catchTags({
                 AcpRequestError: (error) => {
                   if (error.code !== -32602) unappliedOptionIds.add(selection.id);
+                  // The agent's reason is the only clue to why a value was refused; it is
+                  // control-stripped and capped at 512 characters before it reaches the log.
+                  const agentDetail = acpRequestErrorDetails(error);
                   return Effect.logWarning("ACP session rejected a configuration option value", {
                     optionId: selection.id,
                     value: selection.value,
                     code: error.code,
+                    ...(agentDetail === undefined ? {} : { agentDetail }),
                   });
                 },
               }),

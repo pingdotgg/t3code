@@ -119,6 +119,7 @@ const openCompactionPromptOrdinals = new Set(
 // "once" fails the first mode write; "always" fails every one.
 const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION;
 let setModeConfigOptionFailures = 0;
+const setModeConfigOptionErrorDetails = process.env.T3_ACP_SET_MODE_CONFIG_OPTION_ERROR_DETAILS;
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
@@ -878,7 +879,12 @@ const program = Effect.gen(function* () {
           (failSetModeConfigOption === "once" && setModeConfigOptionFailures === 0))
       ) {
         setModeConfigOptionFailures += 1;
-        return yield* AcpError.AcpRequestError.internalError("Internal error");
+        return yield* AcpError.AcpRequestError.internalError(
+          "Internal error",
+          setModeConfigOptionErrorDetails === undefined
+            ? undefined
+            : { details: setModeConfigOptionErrorDetails },
+        );
       }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
