@@ -62,11 +62,13 @@ import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import * as DesktopHost from "../services/DesktopHost.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
-import { isElectron } from "../lib/desktop.ts";
+import { customFrontendSwitch, isElectron } from "../lib/desktop.ts";
+import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 import { rightPanelFrontKind } from "./panel/panelFront.ts";
 import { localFileManagerName } from "../lib/fileManagerName.ts";
 import {
   ArrowDown,
+  AppWindow,
   ArrowLeft,
   ArrowUp,
   Bug,
@@ -807,6 +809,21 @@ const forwardableEnvironmentsOf = Effect.fn("forwardableEnvironmentsOf")(functio
     environmentIds: environmentIds.filter((_, index) => allowed[index] === true),
   });
 });
+
+/** apps/web's chooseCustomFrontend / restoreBundledFrontend; the desktop reloads the window. */
+export class SwitchFrontend extends Command.Service<SwitchFrontend>()(
+  "commandPalette/SwitchFrontend",
+  { args: { restore: Schema.Boolean }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      DesktopShell.DesktopShell,
+      (shell) =>
+        ({ restore }) =>
+          shell.switchFrontend(restore).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
 
 /** apps/web's forwardPort / stopPortForward from the Forwarded ports submenu. */
 export class RunPortForward extends Command.Service<RunPortForward>()(
@@ -1582,6 +1599,7 @@ function buildGroups(
         m,
       ),
       portForwards: portForwardsOf(props, model, results),
+      customFrontend: customFrontendSwitch,
     },
     m,
   );
@@ -1613,6 +1631,7 @@ type Resolution =
       readonly cwd: string;
     }
   | { readonly kind: "triage" }
+  | { readonly kind: "switch-frontend"; readonly restore: boolean }
   | { readonly kind: "without-project" }
   | { readonly kind: "link-pull-request"; readonly thread: ScopedThreadRef }
   | { readonly kind: "guest-share"; readonly thread: ScopedThreadRef }
@@ -1790,6 +1809,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "operations", operations: [SidebarOperation.CopyText({ text: action.link })] };
     case "StartTriage":
       return { kind: "triage" };
+    case "SwitchFrontend":
+      return { kind: "switch-frontend", restore: action.restore };
     case "StartWithoutProject":
       return { kind: "without-project" };
     case "ShowLinkedItems":
@@ -1893,6 +1914,9 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:open-thread-pull-requests": Link2,
   "action:new-thread-without-project": MessageSquareDashed,
   "action:port-forwards": Cable,
+  "action:custom-frontend": AppWindow,
+  "custom-frontend:use": AppWindow,
+  "custom-frontend:restore": RotateCcw,
   "port-forward:open": ExternalLink,
   "port-forward:copy": ClipboardCopy,
   "port-forward:stop": Square,
@@ -2525,6 +2549,10 @@ const choose = (item: PaletteItem | undefined) =>
           )
           .emit(CommandPaletteEvents.RequestedClose());
       }
+      case "switch-frontend":
+        return $.evolve(reset)
+          .run(SwitchFrontend.make({ restore: resolution.restore }))
+          .emit(CommandPaletteEvents.RequestedClose());
       case "without-project":
         return $.evolve(reset)
           .run(
@@ -3808,4 +3836,4 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(GetStoredDraft.layer),
   Component.provide(HighlightSearchLines.layer),
   Component.provide(MoveThreadWorkspace.layer),
-).pipe(Component.provide(SetEnvironmentPinned.layer));
+).pipe(Component.provide(SetEnvironmentPinned.layer), Component.provide(SwitchFrontend.layer));

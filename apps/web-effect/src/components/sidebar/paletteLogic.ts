@@ -148,6 +148,8 @@ export type PaletteAction =
   | { readonly _tag: "ShareWithGuest"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "CopyPromptLink"; readonly link: string }
   | { readonly _tag: "StartTriage" }
+  /** apps/web's Custom frontend rows: choose one, or go back to the bundled frontend. */
+  | { readonly _tag: "SwitchFrontend"; readonly restore: boolean }
   | { readonly _tag: "StartWithoutProject" }
   | { readonly _tag: "ShowLinkedItems"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "ShowSubagents"; readonly thread: ScopedThreadRef }
@@ -500,7 +502,11 @@ export interface PaletteInput {
   readonly remoteSources?: ReadonlyArray<PaletteRemoteSource> | undefined;
   /** The desktop's port forwards; absent or empty outside the desktop app. */
   readonly portForwards?: PalettePortForwards | undefined;
+  /** The desktop's custom frontend switch; absent where the desktop offers none. */
+  readonly customFrontend?: { readonly running: boolean } | null | undefined;
 }
+
+const CUSTOM_FRONTEND_SUBMENU = "custom-frontend";
 
 /** The input plus the resolvers every label goes through, so search matches the shown text. */
 interface PaletteContext extends PaletteInput {
@@ -991,6 +997,12 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       description: m(msg("An agent investigates a T3 Code problem and helps file an issue")),
       keywords: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       action: { _tag: "StartTriage" },
+    },
+    input.customFrontend != null && {
+      id: "action:custom-frontend",
+      label: m(msg("Custom frontend")),
+      keywords: ["custom frontend", "development server", "build folder", "fork", "bundled"],
+      action: { _tag: "Submenu", submenu: CUSTOM_FRONTEND_SUBMENU },
     },
     input.activeThread !== null &&
       caps.threadFind && {
@@ -1636,6 +1648,30 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
       ];
     case PORT_FORWARDS_SUBMENU:
       return portForwardGroups(input);
+    case CUSTOM_FRONTEND_SUBMENU:
+      return input.customFrontend == null
+        ? []
+        : [
+            {
+              id: CUSTOM_FRONTEND_SUBMENU,
+              label: m(msg("Custom frontend")),
+              items: [
+                {
+                  id: "custom-frontend:use",
+                  label: m(msg("Configure…")),
+                  keywords: ["configure", "use", "choose", "development server", "build folder"],
+                  action: { _tag: "SwitchFrontend", restore: false },
+                },
+                {
+                  id: "custom-frontend:restore",
+                  label: m(msg("Restore bundled frontend")),
+                  keywords: ["restore", "bundled", "default", "reset"],
+                  disabled: !input.customFrontend.running,
+                  action: { _tag: "SwitchFrontend", restore: true },
+                },
+              ],
+            },
+          ];
     default: {
       if (submenu.startsWith(PORT_FORWARD_SUBMENU_PREFIX))
         return portForwardActionGroups(input, submenu);
@@ -1683,6 +1719,8 @@ export function submenuTitle(submenu: string | null, resolve: M = mFallback): st
       return resolve(msg("Search project contents"));
     case PORT_FORWARDS_SUBMENU:
       return resolve(msg("Forwarded ports"));
+    case CUSTOM_FRONTEND_SUBMENU:
+      return resolve(msg("Custom frontend"));
     default:
       if (submenu.startsWith(PORT_FORWARD_SUBMENU_PREFIX)) return resolve(msg("Forwarded ports"));
       return submenu.startsWith("add-project:")

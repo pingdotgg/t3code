@@ -445,6 +445,23 @@ describe("command palette rows", () => {
     assert.isNull(inlineDescriptionOf({ ...row, disabled: true }));
   });
 
+  it("offer the desktop's custom frontend switch, restoring only from a custom one (#51722)", () => {
+    assert.notInclude(ids(input()), "action:custom-frontend");
+    assert.include(ids(input({ customFrontend: { running: false } })), "action:custom-frontend");
+    const rows = (running: boolean) =>
+      buildPaletteGroups(
+        input({ customFrontend: { running }, submenu: "custom-frontend" }),
+      ).flatMap((group) => group.items);
+    assert.deepStrictEqual(
+      rows(false).map((item) => [item.label, item.disabled === true]),
+      [
+        ["Configure…", false],
+        ["Restore bundled frontend", true],
+      ],
+    );
+    assert.isFalse(rows(true)[1]?.disabled === true);
+  });
+
   it("describe a thread row as apps/web's subtitle and status pill do", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({

@@ -57,6 +57,8 @@ export class DesktopShell extends Context.Service<
     readonly revealWindow: Effect.Effect<void>;
     readonly setTheme: (theme: DesktopTheme) => Effect.Effect<void>;
     readonly pasteAsText: Effect.Effect<void>;
+    /** Asks for a custom frontend, or with `restore` goes back to the bundled one; both reload. */
+    readonly switchFrontend: (restore: boolean) => Effect.Effect<void>;
   }
 >()("@t3tools/web-effect/services/desktop/DesktopShell") {}
 
@@ -154,6 +156,15 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
       yield* call("theme sync", (b) => b.setTheme(theme), undefined);
     }),
     pasteAsText: call("paste as text", (b) => b.pasteAsText(), undefined),
+    switchFrontend: Effect.fn("DesktopShell.switchFrontend")(function* (restore) {
+      yield* call(
+        "frontend switch",
+        (b) =>
+          (restore ? b.restoreBundledFrontend?.() : b.chooseCustomFrontend?.()) ??
+          Promise.resolve(),
+        undefined,
+      );
+    }),
   });
 };
 
