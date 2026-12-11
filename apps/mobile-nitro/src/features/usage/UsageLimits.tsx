@@ -14,6 +14,7 @@ import {
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
+import { formatSpend } from "@t3tools/shared/usageFormat";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -26,7 +27,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -168,7 +169,10 @@ function PoolWindowCard(props: {
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
+  // With several accounts, each account screen carries its own amounts.
+  const spent = pool.columns.length === 1 ? formatSpend(pool.members[0]!.window, locale) : null;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const refill = nextRefill
     ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
@@ -281,6 +285,11 @@ function PoolWindowCard(props: {
           );
         })}
       </View>
+      {spent ? (
+        <Text fontSize={12} color={theme.secondary}>
+          {m(msg`${{ spent }} spent`)}
+        </Text>
+      ) : null}
       <View>
         {pool.columns.map(({ account, window }, index) => {
           if (!window) return null;

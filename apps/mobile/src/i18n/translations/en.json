@@ -13898,7 +13898,14 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
@@ -13912,5 +13919,6 @@
   "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
   "c582e63ceef6b938": "Gate script (optional)",
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "96c8e3b38d2fd0c6": [["spent"], " spent"]
 }

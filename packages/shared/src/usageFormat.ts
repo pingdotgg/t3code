@@ -1,5 +1,7 @@
 // @effect-diagnostics globalDate:off -- Usage windows are calendar days in the viewer's zone, derived from wall-clock "now" via Intl.
 import {
+  type ServerProviderUsageSpend,
+  type ServerProviderUsageWindow,
   UsageDay,
   type UsageResolution,
   type UsageSource,
@@ -89,6 +91,29 @@ export function formatUsd(value: number, locale?: string): string {
 
 export function formatCount(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), false).format(Math.round(value));
+}
+
+function formatMinor(
+  amount: number,
+  { currency, exponent }: ServerProviderUsageSpend,
+  locale: string,
+): string {
+  const digits = { minimumFractionDigits: exponent, maximumFractionDigits: exponent };
+  const value = amount / 10 ** exponent;
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency, ...digits }).format(value);
+  } catch {
+    // Not an ISO 4217 code (e.g. "credits").
+    return `${new Intl.NumberFormat(locale, digits).format(value)} ${currency}`;
+  }
+}
+
+/** "$342.60 / $500.00" (used / limit), as Claude Code's /usage shows; null without amounts. */
+export function formatSpend(window: ServerProviderUsageWindow, locale?: string): string | null {
+  const { spend } = window;
+  if (!spend) return null;
+  const intlLocale = formatLocale(locale);
+  return `${formatMinor(spend.usedMinor, spend, intlLocale)} / ${formatMinor(spend.limitMinor, spend, intlLocale)}`;
 }
 
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;

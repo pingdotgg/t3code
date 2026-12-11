@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
-import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import { formatSpend, formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -59,5 +59,23 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+});
+
+describe("formatSpend", () => {
+  const window = {
+    id: "monthly_spend",
+    kind: "monthly" as const,
+    label: "Monthly spend",
+    usedPercent: 68.52,
+  };
+  const spend = { usedMinor: 34_260, limitMinor: 50_000, currency: "USD", exponent: 2 };
+  it("scales provider minor units by the reported exponent in the UI locale", () => {
+    expect(formatSpend({ ...window, spend })).toBe("$342.60 / $500.00");
+    expect(formatSpend({ ...window, spend }, "de")).toBe("342,60\u00a0$ / 500,00\u00a0$");
+    expect(formatSpend({ ...window, spend: { ...spend, currency: "credits" } })).toBe(
+      "342.60 credits / 500.00 credits",
+    );
+    expect(formatSpend(window)).toBeNull();
   });
 });

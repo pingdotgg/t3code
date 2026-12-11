@@ -91,6 +91,7 @@ describe("claudeUsageResponseToLimits", () => {
     kind: "monthly",
     label: "Monthly spend",
     usedPercent: expect.closeTo(9.262, 10),
+    spend: { usedMinor: 4_631, limitMinor: 50_000, currency: "USD", exponent: 2 },
   };
 
   it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
@@ -122,6 +123,23 @@ describe("claudeUsageResponseToLimits", () => {
       },
       monthlyWindow,
     ]);
+  });
+
+  it("falls back to extra_usage amounts without a spend budget, and to its percent without a currency", () => {
+    const { spend: _spend, ...withoutSpend } = enterpriseResponse.rate_limits;
+    const response = { ...enterpriseResponse, rate_limits: withoutSpend };
+    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
+      monthlyWindow,
+    ]);
+    const { currency: _currency, ...withoutCurrency } = withoutSpend.extra_usage;
+    const percentOnly = {
+      ...enterpriseResponse,
+      rate_limits: { ...withoutSpend, extra_usage: withoutCurrency },
+    };
+    const { spend: _amounts, ...monthlyPercentWindow } = monthlyWindow;
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response: percentOnly }).limits.windows,
+    ).toEqual([monthlyPercentWindow]);
   });
 });
 
