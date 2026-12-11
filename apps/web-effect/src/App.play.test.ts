@@ -396,10 +396,9 @@ it.effect("handles interactive approvals, agent questions, and changes diff pane
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
-    // apps/web's inline approval row under the request's own line.
-    yield* play.expect(Locator.text("Waiting for approval")).toExist();
+    // apps/web's pending approval card.
     yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
-    yield* play.expect(Locator.text("Waiting for approval")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
 
     // apps/web: the composer asks the agent's question, and Submit answers it.
     yield* play.expect(Locator.text("Which database should we use?")).toExist();

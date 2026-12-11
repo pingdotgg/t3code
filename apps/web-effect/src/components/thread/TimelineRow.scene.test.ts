@@ -156,17 +156,19 @@ describe("TimelineRow", () => {
     }),
   );
 
-  it.effect("asks for approval in the work log and answers from its inline actions", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });
-      s.expect(Locator.text("Waiting for approval"))
-        .toExist()
-        .click(HtmlLocator.role("button", { name: "Approve" }))
-        .emitted(TimelineRowEvents.DecidedApproval({ requestId, decision: "accept" }))
-        // "Always allow this session" waits behind the "More" menu, as apps/web's.
-        .expect(HtmlLocator.role("button", { name: "Always allow this session" }))
-        .toBeAbsent();
-    }),
+  it.effect(
+    "asks for approval in one card and answers from its actions, as apps/web (#53224)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });
+        s.expect(Locator.text("Command approval"))
+          .toExist()
+          .click(HtmlLocator.role("button", { name: "Approve" }))
+          .emitted(TimelineRowEvents.DecidedApproval({ requestId, decision: "accept" }))
+          // "Always allow this session" waits behind the "More" menu, as apps/web's.
+          .expect(HtmlLocator.role("button", { name: "Always allow this session" }))
+          .toBeAbsent();
+      }),
   );
 
   it.effect("collapses a long plan with carriage-return line endings (#49249)", () =>

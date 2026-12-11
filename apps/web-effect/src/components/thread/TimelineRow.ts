@@ -97,10 +97,8 @@ import {
   Redo2,
   RotateCcw,
   Shield,
-  SquarePen,
   Terminal,
   TriangleAlert,
-  Wrench,
   X,
   Zap,
   ArrowRightLeft,
@@ -163,6 +161,7 @@ import {
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
+import { mergeClasses } from "../../ui/internal.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { AttachmentTarget, LinkedThreadTarget } from "../panel/panelRequest.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
@@ -3082,31 +3081,15 @@ function renderPlan(
 }
 
 // As apps/web TimelinePendingApprovalRow APPROVAL_PRESENTATION.
-const APPROVAL_PRESENTATION: Record<
-  string,
-  { readonly icon: LucideIconNode; readonly label: Marked; readonly detail: Marked }
-> = {
+const APPROVAL_PRESENTATION: Record<string, { readonly label: Marked; readonly detail: Marked }> = {
   command: {
-    icon: Terminal,
     label: msg("Command approval"),
     detail: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
-  "file-change": {
-    icon: SquarePen,
-    label: msg("File change approval"),
-    detail: msg("File change"),
-  },
-  "file-read": { icon: Eye, label: msg("File read approval"), detail: msg("File to read") },
-  permission: {
-    icon: Wrench,
-    label: msg("App permission approval"),
-    detail: msg("Permission request"),
-  },
-  "mcp-elicitation": {
-    icon: Hammer,
-    label: msg("App access approval"),
-    detail: msg("App access request"),
-  },
+  "file-change": { label: msg("File change approval"), detail: msg("File change") },
+  "file-read": { label: msg("File read approval"), detail: msg("File to read") },
+  permission: { label: msg("App permission approval"), detail: msg("Permission request") },
+  "mcp-elicitation": { label: msg("App access approval"), detail: msg("App access request") },
 };
 
 // apps/web ComposerPendingApprovalActions DEFAULT_APPROVAL_OPTIONS.
@@ -3129,7 +3112,7 @@ const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<{
 const isApprovalDecision = Schema.is(ApprovalDecision);
 
 /** apps/web ApprovalText: what an approval runs, with characters a screen would not draw named. */
-function approvalText(h: H, m: M, text: string, label: string) {
+function approvalText(h: H, m: M, text: string, label: string, className?: string) {
   const { parts, tail, hiddenLength } = approvalTextParts(text);
   const box = (drawn: typeof parts, detail: string, name?: string) =>
     h.code
@@ -3137,7 +3120,10 @@ function approvalText(h: H, m: M, text: string, label: string) {
       .attr("tabindex", "0")
       .attr("data-approval-detail", detail)
       .class(
-        "block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        mergeClasses(
+          "block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          className,
+        ),
       )
       .children(
         drawn.map((part, index) =>
@@ -3197,141 +3183,141 @@ function renderApproval(
     .attr("aria-label", m(label))
     .attr("data-timeline-row", "approval")
     .attr("data-v2-item-type", "approval_request")
-    .class(WORK_ROW)
+    .class(
+      "my-1.5 flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-xs",
+    )
     .children(
-      h.div.class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed").children(
-        h.span.class("flex size-6 shrink-0 items-center justify-center text-icon-muted").children(
-          LucideIcon(h, row.pushHooks !== null ? Terminal : (presentation?.icon ?? Wrench), {
-            size: 16,
-          }),
-        ),
+      h.div.class("flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1").children(
         h.div
-          .class("min-w-0 flex-1 pt-0.5 text-secondary-label")
+          .class("flex min-w-0 flex-1 items-start gap-2")
           .children(
-            row.pushHooks !== null
-              ? h.span
-                  .class("block min-w-0 text-foreground select-text! wrap-anywhere")
-                  .children(m(PUSH_HOOKS_APPROVAL_QUESTION))
-              : approvalText(
-                  h,
-                  m,
-                  row.prompt || m(presentation?.label ?? msg("Approval requested")),
-                  m(presentation?.detail ?? msg("Approval requested")),
-                ),
+            LucideIcon(h, Shield, { size: 16 }).attr(
+              "class",
+              "mt-0.5 size-4 shrink-0 text-warning",
+            ),
+            h.div
+              .class("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5")
+              .children(
+                h.span
+                  .class("min-w-0 text-sm font-medium text-foreground wrap-anywhere")
+                  .children(m(label)),
+                row.appName &&
+                  h.span.class("min-w-0 truncate text-muted-foreground").children(row.appName),
+              ),
           ),
+        row.fullAccessOverride !== null &&
+          h.span
+            .attr("title", fullAccessOverrideExplanation(row.fullAccessOverride, m))
+            .class("ms-auto", inlineButtonClass({ tone: "muted" }))
+            .children(m(FULL_ACCESS_OVERRIDE_QUESTION)),
       ),
-      h.div.class("ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs").children(
-        row.pushHooks !== null &&
-          h.dl.class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5").children(
-            pushHooksApprovalRows(row.pushHooks, m).flatMap((detail, index) => [
-              h.dt.key(`t:${index}`).class("text-muted-foreground").children(detail.label),
-              h.dd
-                .key(`d:${index}`)
-                .class("min-w-0 font-mono text-foreground wrap-anywhere")
-                .children(detail.name ? `${detail.name}: ${detail.code}` : detail.code),
-            ]),
-          ),
-        row.appName && h.span.class("text-muted-foreground wrap-anywhere").children(row.appName),
-        row.reason &&
-          h.span.class("text-muted-foreground select-text wrap-anywhere").children(row.reason),
-        h.div.class("flex flex-wrap items-center gap-x-2 gap-y-1").children(
-          ...(row.live
+      h.div
+        .class(
+          "flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2",
+        )
+        .children(
+          row.pushHooks !== null
             ? [
                 h.span
-                  .key("waiting")
-                  .class("inline-flex items-center gap-1 text-warning")
-                  .children(LucideIcon(h, Shield, { size: 12 }), m(msg("Waiting for approval"))),
-                ...(props.readOnly
-                  ? []
-                  : [
-                      h.div
-                        .key("actions")
-                        .class("flex flex-wrap items-center gap-2")
-                        .children(
-                          ...primary.map((option) =>
-                            Button(h, {
-                              size: "sm-multiline",
-                              variant: option.decision === "accept" ? "default" : "outline",
-                              disabled: !canAnswer,
-                              onPress: decide(option.decision),
+                  .class("block min-w-0 text-foreground select-text! wrap-anywhere")
+                  .children(m(PUSH_HOOKS_APPROVAL_QUESTION)),
+                h.dl.class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5").children(
+                  pushHooksApprovalRows(row.pushHooks, m).flatMap((detail, index) => [
+                    h.dt.key(`t:${index}`).class("text-muted-foreground").children(detail.label),
+                    h.dd
+                      .key(`d:${index}`)
+                      .class("min-w-0 font-mono text-foreground wrap-anywhere")
+                      .children(detail.name ? `${detail.name}: ${detail.code}` : detail.code),
+                  ]),
+                ),
+              ]
+            : approvalText(
+                h,
+                m,
+                row.prompt || m(presentation?.label ?? msg("Approval requested")),
+                m(presentation?.detail ?? msg("Approval requested")),
+                row.requestKind === "command" ? undefined : "font-sans text-muted-foreground",
+              ),
+        ),
+      row.reason &&
+        h.p.class("text-muted-foreground select-text wrap-anywhere").children(row.reason),
+      row.live
+        ? props.readOnly
+          ? null
+          : h.div
+              .key("actions")
+              .class("flex min-w-0 flex-wrap items-center justify-end gap-2")
+              .children(
+                ...primary.map((option) =>
+                  Button(h, {
+                    size: "sm-multiline",
+                    variant: option.decision === "accept" ? "default" : "outline",
+                    disabled: !canAnswer,
+                    onPress: decide(option.decision),
+                  })
+                    .key(option.decision)
+                    .attr("title", option.warning ?? undefined)
+                    .attr("aria-description", option.warning ?? undefined)
+                    .children(
+                      option.warning !== null && LucideIcon(h, TriangleAlert, { size: 12 }),
+                      h.span.children(option.label),
+                    ),
+                ),
+                more.length > 0 &&
+                  Menu.Root(h, {
+                    key: "more-approval-options",
+                    props: {
+                      open: model.approvalMenuOpen,
+                      items: more.map((option) => ({
+                        value: option.decision,
+                        label: option.label,
+                      })),
+                      side: "top",
+                      align: "end",
+                    },
+                    onEmit: Menu.events(h, {
+                      onOpen: () => TimelineRowMessage.OpenedApprovalMenu(),
+                      onClose: () => TimelineRowMessage.DismissedApprovalMenu(),
+                      onPick: (value) =>
+                        isApprovalDecision(value)
+                          ? TimelineRowMessage.PressedApproval({
+                              requestId: row.requestId,
+                              decision: value,
                             })
+                          : undefined,
+                    }),
+                    view: (menu) =>
+                      h.span.class("contents").children(
+                        Button(h, {
+                          size: "icon-sm",
+                          variant: "outline",
+                          disabled: !canAnswer,
+                          element: menu.trigger({ element: h.button }),
+                        })
+                          .attr("aria-label", m(msg("More approval options")))
+                          .children(LucideIcon(h, Ellipsis, { size: 16 })),
+                        Menu.Popup(h, menu, { width: "content" }).children(
+                          more.map((option) =>
+                            Menu.Item(h, menu, { value: option.decision })
                               .key(option.decision)
                               .attr("title", option.warning ?? undefined)
-                              .attr("aria-description", option.warning ?? undefined)
                               .children(
                                 option.warning !== null &&
-                                  LucideIcon(h, TriangleAlert, { size: 12 }),
-                                h.span.children(option.label),
+                                  h.span
+                                    .class("text-warning")
+                                    .children(LucideIcon(h, TriangleAlert, { size: 12 })),
+                                h.span
+                                  .class("min-w-0 whitespace-normal wrap-break-word")
+                                  .children(option.label),
                               ),
                           ),
-                          more.length > 0 &&
-                            Menu.Root(h, {
-                              key: "more-approval-options",
-                              props: {
-                                open: model.approvalMenuOpen,
-                                items: more.map((option) => ({
-                                  value: option.decision,
-                                  label: option.label,
-                                })),
-                                side: "top",
-                                align: "end",
-                              },
-                              onEmit: Menu.events(h, {
-                                onOpen: () => TimelineRowMessage.OpenedApprovalMenu(),
-                                onClose: () => TimelineRowMessage.DismissedApprovalMenu(),
-                                onPick: (value) =>
-                                  isApprovalDecision(value)
-                                    ? TimelineRowMessage.PressedApproval({
-                                        requestId: row.requestId,
-                                        decision: value,
-                                      })
-                                    : undefined,
-                              }),
-                              view: (menu) =>
-                                h.span.class("contents").children(
-                                  Button(h, {
-                                    size: "icon-sm",
-                                    variant: "outline",
-                                    disabled: !canAnswer,
-                                    element: menu.trigger({ element: h.button }),
-                                  })
-                                    .attr("aria-label", m(msg("More approval options")))
-                                    .children(LucideIcon(h, Ellipsis, { size: 16 })),
-                                  Menu.Popup(h, menu, { width: "content" }).children(
-                                    more.map((option) =>
-                                      Menu.Item(h, menu, { value: option.decision })
-                                        .key(option.decision)
-                                        .attr("title", option.warning ?? undefined)
-                                        .children(
-                                          option.warning !== null &&
-                                            h.span
-                                              .class("text-warning")
-                                              .children(LucideIcon(h, TriangleAlert, { size: 12 })),
-                                          h.span
-                                            .class("min-w-0 whitespace-normal wrap-break-word")
-                                            .children(option.label),
-                                        ),
-                                    ),
-                                  ),
-                                ),
-                            }),
                         ),
-                    ]),
-              ]
-            : [
-                h.span
-                  .class("text-warning")
-                  .children(
-                    m(msg("Provider process is gone. Interrupt or restart the run to respond.")),
-                  ),
-              ]),
-          row.fullAccessOverride !== null &&
-            h.span
-              .attr("title", fullAccessOverrideExplanation(row.fullAccessOverride, m))
-              .class(inlineButtonClass({ tone: "muted" }))
-              .children(m(FULL_ACCESS_OVERRIDE_QUESTION)),
-        ),
-      ),
+                      ),
+                  }),
+              )
+        : h.p
+            .class("text-warning")
+            .children(m(msg("Provider process is gone. Interrupt or restart the run to respond."))),
     );
 }
 
