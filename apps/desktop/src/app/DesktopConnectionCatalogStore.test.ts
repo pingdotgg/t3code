@@ -323,4 +323,223 @@ describe("DesktopConnectionCatalogStore", () => {
       }),
     ),
   );
+
+  it.effect("syncs catalog contents to disk before replacing connection-catalog.json", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-connection-catalog-test-",
+      });
+      const catalogPath = path.join(baseDir, "userdata", "connection-catalog.json");
+      const events: Array<string> = [];
+      const recordingFileSystem = FileSystem.make({
+        ...fileSystem,
+        open: (openedPath, options) =>
+          fileSystem.open(openedPath, options).pipe(
+            Effect.map((file): FileSystem.File =>
+              Object.create(file, {
+                sync: {
+                  value: file.sync.pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        events.push(
+                          openedPath === path.dirname(catalogPath)
+                            ? "sync directory"
+                            : "sync temp file",
+                        );
+                      }),
+                    ),
+                  ),
+                },
+              }),
+            ),
+          ),
+        rename: (from, to) =>
+          fileSystem.rename(from, to).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (to === catalogPath) {
+                  events.push("rename catalog");
+                }
+              }),
+            ),
+          ),
+      });
+      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(
+          layerFor(baseDir, true, null, Layer.succeed(FileSystem.FileSystem, recordingFileSystem)),
+        ),
+      );
+
+      assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
+      const syncIndex = events.indexOf("sync temp file");
+      const renameIndex = events.indexOf("rename catalog");
+      assert.isAtLeast(syncIndex, 0);
+      assert.isAbove(renameIndex, syncIndex);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "preserves a zero-filled corrupt catalog without resurrecting legacy records and recovers on the next save",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+          const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+          const damaged = new Uint8Array(544);
+          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fileSystem.writeFile(catalogPath, damaged);
+          yield* fileSystem.writeFileString(
+            environment.savedEnvironmentRegistryPath,
+            yield* encodeLegacySavedEnvironments({
+              version: 1,
+              records: [
+                {
+                  environmentId: "legacy-remote",
+                  label: "Removed remote",
+                  httpBaseUrl: "https://example.com/",
+                  wsBaseUrl: "wss://example.com/",
+                  createdAt: "2026-06-01T00:00:00.000Z",
+                  lastConnectedAt: null,
+                },
+              ],
+            }),
+          );
+
+          const results = yield* Effect.all([store.get, store.get], { concurrency: "unbounded" });
+          assert.deepStrictEqual(results, [Option.none(), Option.none()]);
+          assert.deepStrictEqual(yield* fileSystem.readFile(catalogPath), damaged);
+
+          const findBackups = Effect.gen(function* () {
+            const backups: Array<string> = [];
+            for (const name of yield* fileSystem.readDirectory(environment.stateDir)) {
+              if (!name.startsWith("connection-catalog.json.")) continue;
+              const entryPath = path.join(environment.stateDir, name);
+              if ((yield* fileSystem.stat(entryPath)).type !== "File") continue;
+              backups.push(entryPath);
+            }
+            return backups;
+          });
+          const initialBackups = yield* findBackups;
+          assert.lengthOf(initialBackups, 1);
+          assert.isTrue(initialBackups[0]!.endsWith(".corrupt"));
+          assert.deepStrictEqual(yield* fileSystem.readFile(initialBackups[0]!), damaged);
+
+          const fresh = '{"schemaVersion":1,"targets":[]}';
+          assert.isTrue(yield* store.set(fresh));
+          assert.deepStrictEqual(yield* store.get, Option.some(fresh));
+          assert.deepStrictEqual(yield* findBackups, initialBackups);
+        }),
+      ),
+  );
+
+  it.effect("fails closed without replacing a corrupt catalog when backup preservation fails", () =>
+    withStore(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        const damaged = new Uint8Array(544);
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFile(catalogPath, damaged);
+
+        assert.deepStrictEqual(yield* store.get, Option.none());
+        const backupName = (yield* fileSystem.readDirectory(environment.stateDir)).find((name) =>
+          name.endsWith(".corrupt"),
+        )!;
+        const backupPath = path.join(environment.stateDir, backupName);
+        yield* fileSystem.remove(backupPath);
+        yield* fileSystem.makeDirectory(backupPath);
+
+        const error = yield* store.get.pipe(Effect.flip);
+        assert.instanceOf(
+          error,
+          DesktopConnectionCatalogStore.DesktopConnectionCatalogStoreWriteError,
+        );
+        assert.equal(error.operation, "preserve-corrupt-catalog");
+        assert.equal(error.path, backupPath);
+        assert.deepStrictEqual(yield* fileSystem.readFile(catalogPath), damaged);
+      }),
+    ),
+  );
+
+  it.effect("surfaces unsupported future catalog envelopes without overwriting them", () =>
+    withStore(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        const futureDocument = '{"version":2,"encryptedCatalog":"readable-by-newer-build"}';
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(catalogPath, futureDocument);
+
+        const error = yield* store.get.pipe(Effect.flip);
+        assert.instanceOf(
+          error,
+          DesktopConnectionCatalogStore.DesktopConnectionCatalogStoreDocumentDecodeError,
+        );
+        assert.equal(yield* fileSystem.readFileString(catalogPath), futureDocument);
+        assert.deepStrictEqual(yield* fileSystem.readDirectory(environment.stateDir), [
+          "connection-catalog.json",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "returns a concurrent replacement instead of empty while preserving the corrupt snapshot",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-connection-catalog-race-",
+        });
+        const stateDir = path.join(baseDir, "userdata");
+        const catalogPath = path.join(stateDir, "connection-catalog.json");
+        const otherStore = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(layerFor(baseDir)),
+        );
+        yield* fileSystem.makeDirectory(stateDir, { recursive: true });
+        const damaged = new Uint8Array(544);
+        yield* fileSystem.writeFile(catalogPath, damaged);
+        const fresh = '{"schemaVersion":1,"targets":[]}';
+        let replaced = false;
+        const racingFileSystem = FileSystem.make({
+          ...fileSystem,
+          readFile: (file) =>
+            fileSystem.readFile(file).pipe(
+              Effect.tap(() => {
+                if (file !== catalogPath || replaced) return Effect.void;
+                replaced = true;
+                return otherStore.set(fresh).pipe(Effect.orDie);
+              }),
+            ),
+        });
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(
+            layerFor(baseDir, true, null, Layer.succeed(FileSystem.FileSystem, racingFileSystem)),
+          ),
+        );
+
+        assert.deepStrictEqual(yield* store.get, Option.some(fresh));
+        assert.deepStrictEqual(yield* otherStore.get, Option.some(fresh));
+        const backups = (yield* fileSystem.readDirectory(stateDir)).filter((name) =>
+          name.endsWith(".corrupt"),
+        );
+        assert.lengthOf(backups, 1);
+        assert.deepStrictEqual(
+          yield* fileSystem.readFile(path.join(stateDir, backups[0]!)),
+          damaged,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

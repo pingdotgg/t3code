@@ -33,10 +33,9 @@ const isUnsupportedSync = (error: PlatformError.PlatformError) => {
   return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
 };
 
-/** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
-export const writeFileStringAtomically = (input: {
+const writeContentsAtomically = (input: {
   readonly filePath: string;
-  readonly contents: string | Iterable<string>;
+  readonly contents: Uint8Array | string | Iterable<string>;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -63,11 +62,13 @@ export const writeFileStringAtomically = (input: {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const file = yield* fs.open(tempPath, { flag: "w" });
-          const encoder = new TextEncoder();
           const contents = input.contents;
-          if (typeof contents === "string") {
-            yield* file.writeAll(encoder.encode(contents));
+          if (contents instanceof Uint8Array) {
+            yield* file.writeAll(contents);
+          } else if (typeof contents === "string") {
+            yield* file.writeAll(new TextEncoder().encode(contents));
           } else {
+            const encoder = new TextEncoder();
             let batch: string[] = [];
             let batchLength = 0;
             for (const chunk of contents) {
@@ -100,15 +101,15 @@ export const writeFileStringAtomically = (input: {
         );
       }
 
-      // Stop retrying if another save changes the target; read-only targets also return permanent EPERM.
+      // Stop retrying if another save changes the target; read-only files and directories return permanent EPERM.
       const targetVersion = fs.stat(targetPath).pipe(
         Effect.map((info) => ({
           id: `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
-          readOnly: (info.mode & 0o200) === 0,
+          unreplaceable: info.type === "Directory" || (info.mode & 0o200) === 0,
         })),
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed({ id: "missing", readOnly: false }),
+          () => Effect.succeed({ id: "missing", unreplaceable: false }),
         ),
         Effect.option,
       );
@@ -116,7 +117,7 @@ export const writeFileStringAtomically = (input: {
       const firstAttempt = yield* Effect.result(fs.rename(tempPath, targetPath));
       if (Result.isSuccess(firstAttempt)) return;
       const lockError = firstAttempt.failure;
-      if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.readOnly) {
+      if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.unreplaceable) {
         return yield* lockError;
       }
       for (let retry = 0; retry < LOCKED_RENAME_RETRIES; retry += 1) {
@@ -130,3 +131,15 @@ export const writeFileStringAtomically = (input: {
       return yield* lockError;
     }),
   );
+
+/** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
+export const writeFileStringAtomically = (input: {
+  readonly filePath: string;
+  readonly contents: string | Iterable<string>;
+}) => writeContentsAtomically(input);
+
+/** Resolves symlink targets and flushes raw bytes to disk before replacing the target file. */
+export const writeFileBytesAtomically = (input: {
+  readonly filePath: string;
+  readonly contents: Uint8Array;
+}) => writeContentsAtomically(input);
