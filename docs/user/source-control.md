@@ -61,6 +61,8 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
   - GitHub, GitLab, and Azure DevOps support auto-merge; GitHub also supports approving fork workflows and opening revert PRs.
   - Azure DevOps comments must be edited on the host site; Bitbucket cannot reopen declined PRs.
 
+Descriptions use the published source and target branches, so push your commits before regenerating a description.
+
 For stacked branches, T3 Code looks for the nearest published ancestor branch with an open
 review. It targets that branch and generates the title and description from only the changes
 above it. An explicitly configured target takes priority. If equally close branches have open
