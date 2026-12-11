@@ -15,6 +15,7 @@ import {
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -53,6 +54,13 @@ export interface PeerCallBinding {
   readonly bind?: (
     limits: PeerMcpClient.PeerCallLimits,
   ) => Effect.Effect<void, OrchestratorMcpFailure>;
+  /**
+   * Runs as each tool request is about to leave, before its modes are read for the last time.
+   * A failure sends nothing and is the call's own.
+   */
+  readonly beforeSend?: Effect.Effect<void, OrchestratorMcpFailure>;
+  /** See `PeerMcpClient.call`. */
+  readonly replyTimeout?: Duration.Duration;
 }
 
 /**
@@ -257,6 +265,8 @@ const make = Effect.gen(function* () {
     // Keeping them can wait behind the write that lowers the caller, so they are read again
     // after it and kept again while lower: every such pass lowers a mode, of which there are few.
     const limitsAtSend = Effect.gen(function* () {
+      // Before the modes are read: nothing may wait between their last read and the request.
+      if (binding?.beforeSend !== undefined) yield* binding.beforeSend;
       let kept: PeerMcpClient.PeerCallLimits | undefined;
       while (true) {
         limits = narrower(limits, (yield* forwardingCaller(scope)).limits);
@@ -277,7 +287,9 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
-      ...(binding === undefined ? {} : { sessionId: binding.sessionId, limitsAtSend }),
+      ...(binding === undefined
+        ? {}
+        : { sessionId: binding.sessionId, limitsAtSend, replyTimeout: binding.replyTimeout }),
       success: success as Schema.Decoder<A>,
     });
   });

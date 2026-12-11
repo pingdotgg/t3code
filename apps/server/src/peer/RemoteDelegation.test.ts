@@ -26,6 +26,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
@@ -789,6 +790,8 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  /** While set, the next write that attaches a launched thread to its task fails, once. */
+  failAttach?: Ref.Ref<boolean>,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -825,8 +828,25 @@ const makeLaptop = (
               ThreadManagement.ThreadManagementService,
               Effect.gen(function* () {
                 const threads = yield* ThreadManagement.ThreadManagementService;
+                const dispatch: typeof threads.dispatch = (command) =>
+                  failAttach === undefined || command.type !== "delegated_task.remote.attach"
+                    ? threads.dispatch(command)
+                    : Ref.getAndSet(failAttach, false).pipe(
+                        Effect.flatMap((fail) =>
+                          fail
+                            ? Effect.fail(
+                                new Orchestrator.OrchestratorDispatchError({
+                                  commandId: command.commandId,
+                                  commandType: command.type,
+                                  cause: "The write failed.",
+                                }),
+                              )
+                            : threads.dispatch(command),
+                        ),
+                      );
                 return {
                   ...threads,
+                  dispatch,
                   getThreadEventSequence: (threadId: ThreadId) =>
                     beforeFollow.pipe(Effect.andThen(threads.getThreadEventSequence(threadId))),
                 };
@@ -1198,7 +1218,8 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
           >([]);
           const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
           const retries = yield* steppedRetries;
-          const a = yield* makeLaptop(database, offers).pipe(
+          const failAttach = yield* Ref.make(false);
+          const a = yield* makeLaptop(database, offers, undefined, Effect.void, failAttach).pipe(
             Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
           );
           yield* linkTo(a.links, b, "full-access");
@@ -1250,6 +1271,14 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
           }
 
           launches.state.losing = false;
+          if (key === "supplied") {
+            // The answer comes, and the write that attaches its thread fails. The launch stays
+            // kept and the thread there is left running, so the next look can attach it.
+            yield* Ref.set(failAttach, true);
+            yield* Queue.offer(retries.retry, undefined);
+            yield* Queue.take(retries.failed);
+            expect(yield* Ref.get(thread.stops)).toEqual([]);
+          }
           yield* Queue.offer(retries.retry, undefined);
           const attached = yield* attachedTask(a, task.taskId);
           expect(attached?.remoteChild?.threadId).toBe(started);
@@ -1305,6 +1334,55 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
         Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
       );
     }),
+);
+
+it.effect("a launch whose answer is held gives each caller its task when the wait runs out", () =>
+  Effect.gen(function* () {
+    const launches = captureLaunches(yield* FetchHttpClient.Fetch, true);
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const input = {
+          task: "Run the full suite on the box.",
+          target: { environmentId: box.environmentId },
+          clientRequestId: "suite-on-box",
+        };
+
+        // The box starts the thread and holds its answer. Neither the caller nor a retry of
+        // it from another session may wait for as long as the box does.
+        const first = yield* a.call("delegate_task", input).pipe(Effect.forkScoped);
+        yield* Effect.promise(() => launches.reached);
+        const retried = yield* a
+          .call("delegate_task", input, {
+            ...parentScope,
+            requestNamespace: "provider-session:laptop-parent-2",
+          })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("30 seconds");
+        const task = (yield* Fiber.join(first)).structuredContent as { taskId: NodeId };
+        expect(task).toMatchObject({ status: "starting", childThreadId: null });
+        expect((yield* Fiber.join(retried)).structuredContent).toMatchObject({
+          taskId: task.taskId,
+        });
+
+        // Asked again under the same key, the box answers with the thread that send started.
+        const attached = yield* attachedTask(a, task.taskId);
+        expect(attached?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
+        expect(new Set(yield* Ref.get(thread.launches)).size).toBe(1);
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+    );
+  }),
 );
 
 it.effect("a launch the box accepted before a restart is attached and followed once", () =>
@@ -1494,9 +1572,20 @@ it.effect(
           expect(launches.state.keys).toHaveLength(sent);
           expect(yield* a.unsettledLaunches).toBe(1);
 
-          // The first send gets through only now. Not there yet was not never: the next
-          // look finds the thread and stops it.
+          // The first send gets through only now, and the box holds its answer to the next
+          // look. A look with no answer is no miss, however long after the cancel: it runs
+          // out, and the launch stays kept for another look.
           yield* Effect.promise(() => launches.state.late[0]!());
+          yield* Ref.set(thread.holdRead, true);
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Deferred.await(thread.readStarted);
+          yield* TestClock.adjust("6 minutes");
+          yield* Queue.take(retries.failed);
+          expect(yield* a.unsettledLaunches).toBe(1);
+          yield* Ref.set(thread.holdRead, false);
+          yield* Deferred.succeed(thread.releaseRead, undefined);
+
+          // Not there yet was not never: the look after that finds the thread and stops it.
           yield* Queue.offer(retries.retry, undefined);
           const stopped = yield* stoppedThere(a, taskId, null);
           expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));

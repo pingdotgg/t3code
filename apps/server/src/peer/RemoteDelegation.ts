@@ -74,6 +74,13 @@ const FOLLOW_MAX_DEFECTS = 3;
  * answered for it. A thread not found there before this has passed may yet be started.
  */
 const LAUNCH_ARRIVAL = Duration.minutes(5);
+/**
+ * How long one send of a launch, or one look for its thread, waits for its answer. A peer that
+ * holds the answer must not hold the caller's task id or the follower. A send that runs out may
+ * have arrived, so it is asked again like any lost reply. A look that runs out says nothing
+ * about the thread, so it is made again.
+ */
+const LAUNCH_REPLY_TIMEOUT = Duration.seconds(30);
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -162,6 +169,12 @@ const notRecorded = new OrchestratorMcpFailure({
 const notSettledYet = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "The launch in the linked environment has no answer yet.",
+});
+
+/** A launch that was about to be asked again when its task ended here, so it was not sent. */
+const endedBeforeSend = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "The task ended here before its launch was asked again.",
 });
 
 /** The driver runs there; this side only labels the task with it. */
@@ -663,12 +676,24 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** What every send of a launch, and every look for its thread, leaves under and waits by. */
+  const launchBinding = (launch: Launch): PeerForwarding.PeerCallBinding => ({
+    sessionId: launch.sessionId,
+    limits: launch.limits,
+    replyTimeout: LAUNCH_REPLY_TIMEOUT,
+  });
+
   /**
    * `t3_thread_launch` there, the same request on every send. It leaves only as the link
    * session it was kept under, and never above the caller's modes at that time. Whichever
    * send is built first binds the launch to the modes it leaves under; see `bindLaunch`.
+   * `beforeSend` can still hold the request back as it is about to leave.
    */
-  const askLaunch = (scope: ThreadScope, launch: Launch) =>
+  const askLaunch = (
+    scope: ThreadScope,
+    launch: Launch,
+    beforeSend?: Effect.Effect<void, OrchestratorMcpFailure>,
+  ) =>
     forwarding.call(
       scope,
       ProjectToolkit.tools.t3_thread_launch,
@@ -690,14 +715,18 @@ const make = Effect.gen(function* () {
           title: launch.parentTitle,
         },
       },
-      launch.bound === true ? launch : { ...launch, bind: bindLaunch(launch) },
+      {
+        ...launchBinding(launch),
+        ...(launch.bound === true ? {} : { bind: bindLaunch(launch) }),
+        ...(beforeSend === undefined ? {} : { beforeSend }),
+      },
     );
 
   /**
    * The first send of a launch this caller kept. Answered, its task is recorded with its
    * thread. A definite refusal started nothing there, so nothing is kept and the caller hears
-   * it. With no answer the other side may have accepted it: the caller gets its task now, and
-   * the follower asks again under the same key until the other side says.
+   * it. With no answer in time the other side may have accepted it: the caller gets its task
+   * now, and the follower asks again under the same key until the other side says.
    */
   const sendFirst = (scope: ThreadScope, launch: Launch) =>
     askLaunch(scope, launch).pipe(
@@ -768,7 +797,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Gives a task recorded while it was launching the thread its launch started, whether or
-   * not it ended here meanwhile. True when the task now follows `remoteChild`.
+   * not it ended here meanwhile. True when the task now follows `remoteChild`. Each attempt is
+   * its own command, as in `complete`: a failed one is recorded as rejected and would refuse
+   * every later attempt under its id.
    */
   const attachLaunching = Effect.fn("RemoteDelegation.attachLaunching")(function* (
     launch: Launch,
@@ -778,9 +809,10 @@ const make = Effect.gen(function* () {
     const { task } = yield* readTask(launch.parentThreadId, launch.taskId);
     if (task?.remoteChild !== undefined) return task.remoteChild.threadId === remoteChild.threadId;
     if (task?.remoteLaunch === undefined) return false;
+    const attempt = yield* random.uuidV4();
     yield* threads.dispatch({
       type: "delegated_task.remote.attach",
-      commandId: CommandId.make(`command:remote-task-attach:${launch.taskId}`),
+      commandId: CommandId.make(`command:remote-task-attach:${launch.taskId}:${attempt}`),
       parentThreadId: launch.parentThreadId,
       taskId: launch.taskId,
       modelSelection,
@@ -808,23 +840,30 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** The thread a launch's answer names, as its task follows it. */
+  const launchedChild = (
+    launch: Launch,
+    launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
+  ): OrchestrationV2RemoteTaskChild => ({
+    environmentId: launch.environmentId,
+    threadId: launched.threadId,
+    label: launch.label,
+    title: launch.title,
+    ...(launched.runId === null ? {} : { runId: launched.runId }),
+  });
+
   /**
-   * Records the thread a launch started there: as a new task, or on the task recorded while it
-   * was launching. True when a task now follows the thread. A thread no task can be recorded
-   * for has nothing here to follow it, so it is stopped there and its launch forgotten.
+   * Records the thread a launch's first send started there: as a new task, or on the task
+   * recorded while it was launching. True when a task now follows the thread. A thread no task
+   * can be recorded for has nothing here to follow it, so it is stopped there and its launch
+   * forgotten.
    */
   const recordLaunched = Effect.fn("RemoteDelegation.recordLaunched")(function* (
     launch: Launch,
     providerInstanceId: ProviderInstanceId,
     launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
   ) {
-    const remoteChild: OrchestrationV2RemoteTaskChild = {
-      environmentId: launch.environmentId,
-      threadId: launched.threadId,
-      label: launch.label,
-      title: launch.title,
-      ...(launched.runId === null ? {} : { runId: launched.runId }),
-    };
+    const remoteChild = launchedChild(launch, launched);
     const recorded = yield* threads
       .dispatch({ ...taskRecord(launch), modelSelection: launched.modelSelection, remoteChild })
       .pipe(
@@ -892,8 +931,17 @@ const make = Effect.gen(function* () {
         capabilities: new Set(["orchestration"]),
         issuedAt: 0,
       };
-      // A request there may never answer, so a cancel or Stop here ends the asking.
-      const asked = yield* askLaunch(scope, launch).pipe(
+      // Read again as the request is about to leave: setting up its session can outlast a
+      // cancel or Stop here, and a launch sent after one would start the task it ended. The
+      // caller's modes are still read after this, so the race below covers what is left.
+      const stillOpen = readTask(launch.parentThreadId, launch.taskId).pipe(
+        Effect.mapError(() => notSettledYet),
+        Effect.flatMap((read) =>
+          read.task?.result === null ? Effect.void : Effect.fail(endedBeforeSend),
+        ),
+      );
+      // A cancel or Stop here also ends the asking, without waiting for its answer.
+      const asked = yield* askLaunch(scope, launch, stillOpen).pipe(
         Effect.result,
         Effect.raceFirst(
           Effect.as(endedHere(launch.parentThreadId, launch.taskId, sequence), undefined),
@@ -902,9 +950,17 @@ const make = Effect.gen(function* () {
       // Ended here meanwhile: the next look only searches for its thread.
       if (asked === undefined) return false;
       if (Result.isSuccess(asked)) {
-        return !(yield* recordLaunched(launch, providerInstanceId, asked.success));
+        const remoteChild = launchedChild(launch, asked.success);
+        // Its task is recorded, so the thread only has to be attached. An attach that fails
+        // keeps the launch and fails this look: the next one asks again and gets the same thread.
+        if (!(yield* attachLaunching(launch, remoteChild, asked.success.modelSelection))) {
+          // The task follows another thread or is gone, so nothing here follows this one.
+          yield* stopUnrecorded(followScope(parent, remoteChild), remoteChild, launch.taskId);
+        }
+        return false;
       }
       const refusal = asked.failure;
+      if (refusal === endedBeforeSend) return false;
       // No answer, or links are off here for now: asked again later.
       if (
         refusal.code === "orchestration_error" ||
@@ -930,13 +986,14 @@ const make = Effect.gen(function* () {
     }
     const there = followScope(parent, launch);
     // A miss answers for when it was asked: a send can arrive while its reply is on the way back.
+    // A look with no answer in time is no miss: it fails, and the next one asks again.
     const lookedAt = yield* DateTime.now;
     const found = yield* forwarding
       .readThread(
         there,
         launch.environmentId,
         { threadId: launch.threadId, limit: 1, runLimit: 50 },
-        launch,
+        launchBinding(launch),
       )
       .pipe(
         Effect.map((read): OrchestrationV2RemoteTaskChild | false | undefined => {

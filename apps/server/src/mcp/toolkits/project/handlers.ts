@@ -20,7 +20,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -66,6 +69,7 @@ import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isPreviouslyRejectedError = Schema.is(OrchestratorCommandPreviouslyRejectedError);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -627,6 +631,20 @@ const launchesThread = McpToolAccess.startsThreads(
             return new OrchestratorMcpFailure({
               code: "invalid_request",
               message: error.cause.message,
+            });
+          }
+          // A keyed retry of a launch whose thread was refused replays that refusal, and always
+          // will. "Unavailable" reads as worth another try, so a caller that lost the first
+          // answer would ask forever. The stored detail stays here.
+          if (
+            error._tag === "ThreadLaunchError" &&
+            error.operation === "create-thread" &&
+            isPreviouslyRejectedError(error.cause)
+          ) {
+            return new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "This launch was refused when it was first sent, and a retry with the same clientRequestId is refused again. No thread was created. Change the request, then send it as a new launch.",
             });
           }
           return unavailable();

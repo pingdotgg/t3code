@@ -2063,10 +2063,7 @@ const make = Effect.gen(function* () {
                 parentThreadId: input.threadId,
                 taskId: task.id,
                 status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
+                result: Orchestrator.stoppedWithParent(input.reason),
               }
             : {
                 type: "delegated_task.remote.stop",
