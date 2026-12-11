@@ -7,7 +7,6 @@ import * as Option from "effect/Option";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
-import { useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
@@ -71,15 +70,10 @@ function WelcomeRouteView() {
           setDismissed(true);
           if (projectRef !== undefined) {
             // Welcome stays, unfinished, when the thread cannot open.
-            const opened = await openNewThread(projectRef, { replace: true }).catch((error) => {
+            await openNewThread(projectRef, { replace: true, modelSelection }).catch((error) => {
               setDismissed(false);
               throw error;
             });
-            if (opened && modelSelection !== undefined) {
-              useComposerDraftStore
-                .getState()
-                .setModelSelection(opened.draftId, modelSelection, { replaceOptions: true });
-            }
             return;
           }
           await navigate({ to: "/", replace: true });

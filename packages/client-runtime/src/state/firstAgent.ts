@@ -4,6 +4,7 @@ import type {
   HostPrerequisiteKind,
   ServerProvider,
 } from "@t3tools/contracts";
+import { parseSemver } from "@t3tools/shared/semver";
 import { isVendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -33,13 +34,13 @@ export function isProviderReadyForPrompt(provider: ServerProvider): boolean {
 
 export function freeStartProvider(providers: ReadonlyArray<ServerProvider>): ServerProvider | null {
   return (
-    providers.find(
-      (provider) =>
-        provider.driver === "opencode" &&
-        provider.status !== "error" &&
-        provider.auth.status !== "authenticated" &&
-        (provider.installed || provider.setup?.canInstall === true),
-    ) ?? null
+    providers.find((provider) => {
+      if (provider.driver !== "opencode" || provider.auth.status === "authenticated") return false;
+      if (!provider.installed) return provider.setup?.canInstall === true;
+      if (provider.status === "error") return false;
+      if (provider.enabled) return provider.auth.type === "opencode-free";
+      return (parseSemver(provider.version ?? "")?.major ?? 0) >= 2;
+    }) ?? null
   );
 }
 
@@ -55,14 +56,14 @@ export function freeStartModel(provider: ServerProvider): string | null {
   return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? null;
 }
 
-// OpenCode reports a warning when discovery succeeds with an empty catalog.
+// Enabling a disabled instance can reveal OpenCode 1 or an empty free catalog.
 export function freeModelsUnavailable(provider: ServerProvider): boolean {
   return (
     (isProviderReadyForPrompt(provider) ||
       (provider.enabled &&
         provider.installed &&
         provider.status === "warning" &&
-        provider.auth.type === "opencode-free")) &&
+        (provider.auth.type === "opencode-free" || provider.auth.type === "opencode"))) &&
     freeStartModel(provider) === null
   );
 }
@@ -121,6 +122,11 @@ export function createFreeStartCommand<E>(
     ) {
       const instanceId = provider.instanceId;
       const target = { environmentId, input: { instanceId } };
+      const providers = server.providersValueAtom(environmentId);
+      const instance = AtomRegistry.toStream(registry, providers).pipe(
+        Stream.map((list) => list?.find((item) => item.instanceId === instanceId)),
+        Stream.filter((item): item is ServerProvider => item !== undefined && item.enabled),
+      );
       if (!provider.enabled) {
         const settings = registry.get(server.settingsValueAtom(environmentId));
         if (!settings) return null;
@@ -129,7 +135,15 @@ export function createFreeStartCommand<E>(
           input: turnOnProviderInput(provider, settings),
         });
       }
-      if (!provider.installed) {
+      // Disabled and still-checking snapshots report installed: false even for an existing CLI.
+      yield* server.refreshProviders.run(registry, target);
+      const checked = yield* instance.pipe(
+        Stream.filter((item) => item.installed || item.status !== "warning"),
+        Stream.runHead,
+      );
+      if (Option.isNone(checked)) return null;
+      if (!checked.value.installed) {
+        if (!checked.value.setup?.canInstall) return null;
         const terminal = ["succeeded", "failed", "cancelled"];
         let install = yield* server.startProviderInstall.run(registry, target);
         if (install.operationId && !terminal.includes(install.phase)) {
@@ -145,15 +159,10 @@ export function createFreeStartCommand<E>(
           install = Option.getOrNull(finished) ?? install;
         }
         if (install.phase !== "succeeded" && install.phase !== "idle") return null;
+        yield* server.refreshProviders.run(registry, target);
       }
-      yield* server.refreshProviders.run(registry, target);
-      const providers = server.providersValueAtom(environmentId);
-      const ready = yield* AtomRegistry.toStream(registry, providers).pipe(
-        Stream.map((list) => list?.find((item) => item.instanceId === instanceId)),
-        Stream.filter(
-          (item) =>
-            item !== undefined && (isProviderReadyForPrompt(item) || freeModelsUnavailable(item)),
-        ),
+      const ready = yield* instance.pipe(
+        Stream.filter((item) => isProviderReadyForPrompt(item) || freeModelsUnavailable(item)),
         Stream.runHead,
       );
       const agent = Option.getOrNull(ready);
