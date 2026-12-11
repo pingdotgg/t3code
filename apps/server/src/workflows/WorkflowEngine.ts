@@ -37,6 +37,7 @@ import {
   workflowQuestionKey,
 } from "@t3tools/contracts";
 
+import { LaunchFence } from "../launchFence/LaunchFence.ts";
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -136,6 +137,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const launchFence = yield* LaunchFence;
   // The engine reads its own tables as BigInts. The rest of the server's queries must not.
   const plain =
     <Args extends ReadonlyArray<unknown>, A, E>(call: (...args: Args) => Effect.Effect<A, E>) =>
@@ -826,6 +828,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // No result may be a start cut off before the engine got it: once a process is enough,
     // but a dispatch that failed is tried again by the next sweep.
     if (Option.isNone(result) && !dispatched.has(row.run_id)) {
+      // A held launch fence leaves it for the first sweep after release.
+      if ((yield* launchFence.read) !== null) return;
       if (yield* handOver(row.run_id, dispatch(row))) dispatched.add(row.run_id);
       return;
     }
@@ -977,6 +981,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }
         const due = resumesAt(row);
         if (due === undefined || DateTime.isLessThan(at, due)) continue;
+        if ((yield* launchFence.read) !== null) continue;
         yield* Effect.ignore(resumeRun(row.run_id, row));
       }
     }

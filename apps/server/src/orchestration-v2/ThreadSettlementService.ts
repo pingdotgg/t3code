@@ -31,6 +31,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
+import { LaunchFence } from "../launchFence/LaunchFence.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -58,6 +59,7 @@ export interface SettlementPullRequest {
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
+const FENCE_RECHECK = "5 seconds";
 const AUTOMATIC_SETTLEMENT_COMMAND_PREFIX = "server:auto-settle:";
 
 export function automaticSettlementCommandId(threadId: ThreadId, uuid: string): CommandId {
@@ -348,6 +350,7 @@ export const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const launchFence = yield* LaunchFence;
   const path = yield* Path.Path;
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
   // a minute, so these threads' next lookup reads the host fresh.
@@ -814,6 +817,8 @@ export const make = Effect.gen(function* () {
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
+      // Held in the slot, still queued, so it survives a restart and runs once the fence opens.
+      while ((yield* launchFence.read) !== null) yield* Effect.sleep(FENCE_RECHECK);
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
