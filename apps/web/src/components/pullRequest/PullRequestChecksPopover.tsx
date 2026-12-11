@@ -175,10 +175,13 @@ export function PullRequestChecksPopover({
     <Popover>
       <PopoverTrigger
         nativeButton={variant === "count"}
+        // A labelled trigger is named by its visible words, then the checks summary below.
         aria-label={
           variant === "count"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : gt`Checks: ${{ summary: presentation.label }}`
+            : label === undefined
+              ? gt`Checks: ${{ summary: presentation.label }}`
+              : undefined
         }
         render={
           variant === "count" ? (
@@ -205,7 +208,12 @@ export function PullRequestChecksPopover({
             presentation.toneClassName,
           )}
         />
-        {label !== undefined && variant === "icon" ? label : null}
+        {label !== undefined && variant === "icon" ? (
+          <>
+            {label}
+            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+          </>
+        ) : null}
         {variant === "count" && countLabel !== null ? (
           <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}

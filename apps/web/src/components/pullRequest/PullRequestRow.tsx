@@ -110,7 +110,8 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
       />
     );
   if (entry.checksState === "failing") return checks(<T>Checks failing</T>);
-  const conflict = resolvePullRequestConflict(entry, resolve);
+  // A draft's conflict outranks the draft here; the shared resolver hides it for other callers.
+  const conflict = resolvePullRequestConflict({ ...entry, isDraft: false }, resolve);
   if (conflict) {
     return (
       <SharedTooltipTrigger
