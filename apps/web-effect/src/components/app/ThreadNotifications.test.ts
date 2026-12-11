@@ -1,8 +1,21 @@
-import { ThreadId } from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
+import { Story } from "effect/ui/testing";
 
-import { memoryShell } from "../../services/T3Server.test-fixtures.ts";
-import { notificationKindOf, readSince } from "./ThreadNotifications.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import { memoryEnvironmentId, memoryShell } from "../../services/T3Server.test-fixtures.ts";
+import { Toast } from "../../ui/index.ts";
+import {
+  CheckPageInView,
+  CloseThreadNotification,
+  notificationKindOf,
+  readSince,
+  ThreadNotificationsMessage,
+  ThreadNotificationsNoDeps,
+} from "./ThreadNotifications.ts";
 
 it("toasts a newly completed run on another thread, not a thread marked unread", () => {
   const base = memoryShell.threads[0]!;
@@ -69,3 +82,59 @@ it("hears a thread read on another client by its later visit", () => {
   assert.isFalse(readSince(visited, { ...seen, visitedAt: visited.lastVisitedAt }));
   assert.isFalse(readSince({ ...base, lastVisitedAt: null }, seen));
 });
+
+it.effect("threads outside the sidebar's project filter stay quiet, as apps/web (#51172)", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: memoryEnvironmentId };
+    const base = memoryShell.threads[0]!;
+    const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+    const done = (at: string) => ({
+      ...memoryShell,
+      threads: [{ ...base, latestRunCompletedAt: at }],
+    });
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "completion" as const,
+    };
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: null,
+      scopedProjects: [{ environmentId: memoryEnvironmentId, projectId: ProjectId.make("other") }],
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+    // Filtered to another project: the completed run is no news here.
+    s.loaded("shells", env, done("2026-11-25T22:05:00.000Z"));
+    s.props((props) => ({ ...props, scopedProjects: null }));
+    s.loaded("shells", env, done("2026-11-25T22:10:00.000Z")).resolve(
+      CheckPageInView,
+      ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: `completion|${threadKey(thread)}`,
+        variant: "success",
+        title: "Thread completed",
+        description: base.title,
+      }),
+    );
+    // Filtering to another project closes the toast.
+    s.props((props) => ({
+      ...props,
+      scopedProjects: [{ environmentId: memoryEnvironmentId, projectId: ProjectId.make("other") }],
+    }));
+    s.subscription(
+      `left-scope::${threadKey(thread)}`,
+      ThreadNotificationsMessage.LeftProjectScope({ thread }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(thread)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    assert.deepStrictEqual(s.current.model.toasted, []);
+  }),
+);

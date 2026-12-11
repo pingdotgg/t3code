@@ -267,7 +267,7 @@ const scopedNewThreadRoute = (model: AppState) => {
   const item = active === null ? null : threadContextOf(model, active).item;
   const primaryId = Option.getOrNull(primaryEnvironmentOf(model));
   const project = scopedNewThreadProject({
-    scopeKeys: readUiState().sidebarProjectScopeKeys,
+    scopeKeys: model.projectScopeKeys,
     projects: groupedShells(model.shells, model.projectGrouping, primaryId).groups.projects,
     viewed: routeProjectOf(
       model.route,
@@ -626,6 +626,7 @@ export const AppNoDeps = Html.component({
         narrow: null,
         workflowsCollapsedSidebar: false,
         sidebarCollapsePreview: false,
+        projectScopeKeys: readUiState().sidebarProjectScopeKeys,
         unlistedThread: null,
         commandPaletteOpen: false,
         paletteOpened: false,
@@ -1137,6 +1138,7 @@ export const AppNoDeps = Html.component({
         $.evolve({ keptThreadViews: (kept) => kept.filter((ref) => !sameThreadRef(ref, thread)) }),
       PreviewedSidebarCollapse: ($, { collapsing }) =>
         $.evolve({ sidebarCollapsePreview: collapsing }),
+      ChangedSidebarProjectScope: ($, { keys }) => $.evolve({ projectScopeKeys: keys }),
       RequestedToggleDiffPanel: ($) => {
         const write = rightPanelToggle($.model, $.reads);
         return write === null ? $ : $.run(write);

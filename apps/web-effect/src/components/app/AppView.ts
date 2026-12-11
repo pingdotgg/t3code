@@ -36,6 +36,7 @@ import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
 import { PairingScreen } from "../PairingScreen.ts";
 import { Sidebar } from "../Sidebar.ts";
 import { SidebarToggle, sidebarToggleTitle } from "../sidebar/sidebarVisuals.ts";
+import { scopedProjectMembers } from "../sidebar/appsWebSidebar.ts";
 import { AppRoute, SettingsSectionId } from "../../routes.ts";
 import * as Schema from "effect/Schema";
 import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
@@ -645,6 +646,8 @@ export function AppView(
                     return AppMessage.RequestedToggleSidebar();
                   case "PreviewedCollapse":
                     return AppMessage.PreviewedSidebarCollapse({ collapsing: event.collapsing });
+                  case "ChangedProjectScope":
+                    return AppMessage.ChangedSidebarProjectScope({ keys: event.keys });
                   case "RequestedOpenCommandPalette":
                     return AppMessage.RequestedOpenCommandPalette();
                   case "RequestedOpenSettings":
@@ -793,6 +796,7 @@ export function AppView(
           props: {
             environments: shellArgs(model),
             activeThread,
+            scopedProjects: scopedProjectMembers(model.projectScopeKeys, rows.projects),
             inAppNotifications: model.inAppNotifications,
             notificationMode: model.notificationMode,
           },

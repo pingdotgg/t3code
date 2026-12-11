@@ -2,7 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { pendingRequestOf } from "../sidebar/sidebarLogic.ts";
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { ProjectId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { sameThreadRef } from "../../model.ts";
 import { NotificationMode } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -42,6 +42,7 @@ export type ThreadNotificationKind = typeof ThreadNotificationKind.Type;
 /** One thread event worth a toast. */
 export const ThreadNotification = Schema.Struct({
   thread: ScopedThreadRef,
+  projectId: ProjectId,
   title: Schema.String,
   kind: ThreadNotificationKind,
 });
@@ -81,6 +82,7 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   ClickedSystemNotification: { thread: ScopedThreadRef },
   FocusedWindow: {},
   Interacted: {},
+  LeftProjectScope: { thread: ScopedThreadRef },
 });
 
 /** What a thread showed at the last push: what a new one is compared against. */
@@ -186,7 +188,7 @@ class PlaySound extends Command.Service<PlaySound>()("t3/PlayNotificationSound",
   );
 }
 
-class CloseThreadNotification extends Command.Service<CloseThreadNotification>()(
+export class CloseThreadNotification extends Command.Service<CloseThreadNotification>()(
   "t3/CloseThreadNotification",
   { args: { thread: ScopedThreadRef }, success: Component.Noop },
 ) {
@@ -203,7 +205,7 @@ class CloseThreadNotification extends Command.Service<CloseThreadNotification>()
 }
 
 // A toast only while the page is in view, where it would be seen.
-class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageInView", {
+export class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageInView", {
   args: { notification: ThreadNotification },
   success: ThreadNotificationsMessage,
 }) {
@@ -261,12 +263,14 @@ class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
  * in-app toast while the page is in view, or a browser notification (with a favicon badge)
  * while it is not. A thread's toasts and notification close once that thread is open.
  */
-export const ThreadNotificationsNoDeps = Html.component({
+const ThreadNotificationsDef = Html.component({
   name: "ThreadNotifications",
   props: Schema.Struct({
     /** The environments whose threads it hears about. */
     environments: Schema.Array(Schema.Struct({ environmentId: EnvironmentId })),
     activeThread: Schema.NullOr(ScopedThreadRef),
+    /** The sidebar filter's projects, as apps/web: other projects' threads stay quiet. */
+    scopedProjects: Schema.NullOr(Schema.Array(ScopedProjectRef)),
     inAppNotifications: Schema.Boolean,
     notificationMode: NotificationMode,
   }),
@@ -274,12 +278,14 @@ export const ThreadNotificationsNoDeps = Html.component({
     audioUnlocked: Schema.Boolean,
     /** Each listed thread at the last push, by `threadKey`. */
     seen: Schema.Record(Schema.String, SeenThread),
+    /** Threads with an open toast, closed when the filter leaves their project. */
+    toasted: Schema.Array(Schema.Struct({ thread: ScopedThreadRef, projectId: ProjectId })),
   }),
   message: ThreadNotificationsMessage,
   events: ThreadNotificationsEvents,
   reads: { i18n: I18n },
   // Back starts the comparison over rather than replay what was seen.
-  restore: (model) => ({ ...model, seen: {} }),
+  restore: (model) => ({ ...model, seen: {}, toasted: [] }),
   queries: {
     shells: {
       queryMany: LiveShells,
@@ -288,8 +294,34 @@ export const ThreadNotificationsNoDeps = Html.component({
       onChange: () => ThreadNotificationsMessage.ReceivedShells(),
     },
   },
-}).make({
-  init: ($) => $.set({ audioUnlocked: false, seen: {} }),
+});
+
+const inScope = (
+  scopedProjects: ReadonlyArray<ScopedProjectRef> | null,
+  thread: Pick<ThreadItem, "environmentId" | "projectId">,
+) =>
+  scopedProjects === null ||
+  scopedProjects.some(
+    (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+  );
+
+/** Closes the thread's toasts and system notification. */
+const closeThreadToasts = (thread: ScopedThreadRef) =>
+  ThreadNotificationsDef.update(($) =>
+    $.evolve({
+      toasted: (toasted) => toasted.filter((entry) => !sameThreadRef(entry.thread, thread)),
+    })
+      .send(Toast.Owner, Toast.close(toastId("completion", thread)))
+      .send(Toast.Owner, Toast.close(toastId("approval", thread)))
+      .send(Toast.Owner, Toast.close(toastId("input", thread)))
+      .send(Toast.Owner, Toast.close(toastId("failed", thread)))
+      .send(Toast.Owner, Toast.close(toastId("limited", thread)))
+      .send(Toast.Owner, Toast.close(toastId("request", thread)))
+      .run(CloseThreadNotification.make({ thread })),
+  );
+
+export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
+  init: ($) => $.set({ audioUnlocked: false, seen: {}, toasted: [] }),
   update: {
     ReceivedShells: ($) => {
       const threads = $.queries.shells.flatMap(({ result }) =>
@@ -320,10 +352,14 @@ export const ThreadNotificationsNoDeps = Html.component({
       // Every thread, other than the open one, that newly finished or started waiting.
       const notifications = threads.flatMap((thread) => {
         const ref = threadRefOf(thread);
-        if (sameThreadRef(ref, $.props.activeThread)) return [];
+        if (sameThreadRef(ref, $.props.activeThread) || !inScope($.props.scopedProjects, thread)) {
+          return [];
+        }
         const prev = $.model.seen[threadKey(ref)];
         const kind = prev === undefined ? null : notificationKindOf(thread, prev);
-        return kind === null ? [] : [{ thread: ref, title: thread.title, kind }];
+        return kind === null
+          ? []
+          : [{ thread: ref, projectId: thread.projectId, title: thread.title, kind }];
       });
       const sound = hasNotificationSound($.props.notificationMode);
       return step.run(
@@ -343,7 +379,12 @@ export const ThreadNotificationsNoDeps = Html.component({
       const m = messagesFor($.reads.i18n.locale);
       const title = notificationTitle(m, notification.kind);
       if ($.props.inAppNotifications && inView) {
-        return $.send(
+        return $.evolve({
+          toasted: (toasted) =>
+            toasted.some((entry) => sameThreadRef(entry.thread, notification.thread))
+              ? toasted
+              : [...toasted, { thread: notification.thread, projectId: notification.projectId }],
+        }).send(
           Toast.Owner,
           Toast.add({
             id: toastId(notification.kind, notification.thread),
@@ -373,16 +414,22 @@ export const ThreadNotificationsNoDeps = Html.component({
       $.emit(ThreadNotificationsEvents.RequestedOpenThread({ thread })),
     FocusedWindow: ($) => $.run(ClearPending.make({})),
     Interacted: ($) => $.evolve({ audioUnlocked: true }).run(UnlockAudio.make({})),
-    OpenedThread: ($, { thread }) =>
-      $.send(Toast.Owner, Toast.close(toastId("completion", thread)))
-        .send(Toast.Owner, Toast.close(toastId("approval", thread)))
-        .send(Toast.Owner, Toast.close(toastId("input", thread)))
-        .send(Toast.Owner, Toast.close(toastId("failed", thread)))
-        .send(Toast.Owner, Toast.close(toastId("limited", thread)))
-        .send(Toast.Owner, Toast.close(toastId("request", thread)))
-        .run(CloseThreadNotification.make({ thread })),
+    OpenedThread: ($, { thread }) => $.combine(closeThreadToasts(thread)),
+    LeftProjectScope: ($, { thread }) => $.combine(closeThreadToasts(thread)),
   },
   subscriptions: ({ props, model }) => [
+    // A toast whose project the sidebar filter leaves closes, as apps/web.
+    ...model.toasted
+      .filter(
+        ({ thread, projectId }) =>
+          !inScope(props.scopedProjects, { environmentId: thread.environmentId, projectId }),
+      )
+      .map(({ thread }) =>
+        Subscription.make(
+          `left-scope:${threadKey(thread)}`,
+          Stream.make(ThreadNotificationsMessage.LeftProjectScope({ thread })),
+        ),
+      ),
     props.activeThread !== null &&
       Subscription.make(
         `active:${threadKey(props.activeThread)}`,

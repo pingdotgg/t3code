@@ -99,6 +99,8 @@ export const AppModel = Schema.Struct({
   workflowsCollapsedSidebar: Schema.Boolean,
   /** A drag of the sidebar's edge is past the collapse threshold, previewing the collapse. */
   sidebarCollapsePreview: Schema.Boolean,
+  /** The sidebar's project filter, by apps/web's group keys; thread notifications follow it. */
+  projectScopeKeys: Schema.Array(Schema.String),
   /** The open thread's own load while the shells do not list it. */
   unlistedThread: Schema.NullOr(UnlistedThread),
   commandPaletteOpen: Schema.Boolean,
@@ -258,6 +260,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A hidden thread view's idle time ran out; it unmounts. */
   ExpiredKeptThreadView: { thread: ScopedThreadRef },
   PreviewedSidebarCollapse: { collapsing: Schema.Boolean },
+  ChangedSidebarProjectScope: { keys: Schema.Array(Schema.String) },
   RequestedToggleDiffPanel: {},
   RequestedToggleTerminal: {},
   RequestedOpenTerminal: {},

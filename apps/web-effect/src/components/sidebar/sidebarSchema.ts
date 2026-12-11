@@ -618,6 +618,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedHistory: { direction: Schema.Literals(["back", "forward"]) },
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
   RequestedRevealTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },
+  /** The project filter changed, by apps/web's group keys; thread notifications follow it. */
+  ChangedProjectScope: { keys: Schema.Array(Schema.String) },
 });
 export type SidebarEvents = typeof SidebarEvents.Type;
 

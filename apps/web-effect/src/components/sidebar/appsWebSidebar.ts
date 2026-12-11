@@ -48,20 +48,39 @@ export const scopeRefsOf = (
  * apps/web's resolveScopedNewThreadProjectRef: with the filter on one open project, New starts
  * there, in the viewed thread's member of it, else the group's own; null leaves the picker.
  */
-export const scopedNewThreadProject = (input: {
-  readonly scopeKeys: ReadonlyArray<string>;
-  readonly projects: ReadonlyArray<
-    Pick<ProjectItem, "id" | "environmentId" | "archived" | "layoutKeys" | "groupMembers">
-  >;
-  readonly viewed: ScopedProjectRef | null;
-}): ScopedProjectRef | null => {
-  const scoped = input.projects.filter(
+type ScopeProject = Pick<
+  ProjectItem,
+  "id" | "environmentId" | "archived" | "layoutKeys" | "groupMembers"
+>;
+
+const scopedGroupsOf = (scopeKeys: ReadonlyArray<string>, projects: ReadonlyArray<ScopeProject>) =>
+  projects.filter(
     (project) =>
       project.archived !== true &&
       project.layoutKeys !== undefined &&
-      input.scopeKeys.includes(project.layoutKeys.project),
+      scopeKeys.includes(project.layoutKeys.project),
   );
-  const [group, ...others] = scoped;
+
+/**
+ * apps/web's resolveSidebarProjectScope `scopedProjectKeys`: every member project of the filtered
+ * groups, or null when the filter shows every project.
+ */
+export const scopedProjectMembers = (
+  scopeKeys: ReadonlyArray<string>,
+  projects: ReadonlyArray<ScopeProject>,
+): ReadonlyArray<ScopedProjectRef> | null => {
+  const members = scopedGroupsOf(scopeKeys, projects).flatMap(
+    (group) => group.groupMembers ?? [projectRefOf(group)],
+  );
+  return members.length === 0 ? null : members;
+};
+
+export const scopedNewThreadProject = (input: {
+  readonly scopeKeys: ReadonlyArray<string>;
+  readonly projects: ReadonlyArray<ScopeProject>;
+  readonly viewed: ScopedProjectRef | null;
+}): ScopedProjectRef | null => {
+  const [group, ...others] = scopedGroupsOf(input.scopeKeys, input.projects);
   if (group === undefined || others.length > 0) return null;
   const members = group.groupMembers ?? [projectRefOf(group)];
   const memberAt = (ref: ScopedProjectRef) => members.find((member) => sameRef(member, ref));

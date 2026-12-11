@@ -485,7 +485,9 @@ export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
       projectScopeKeys: keys,
       settledVisibleCount: SETTLED_INITIAL_COUNT,
       olderSettled: { ...EMPTY_OLDER_SETTLED, generation: $.model.olderSettled.generation + 1 },
-    }).run(UpdateUiState.make({ change: { _tag: "SetProjectScopeKeys", keys } }));
+    })
+      .run(UpdateUiState.make({ change: { _tag: "SetProjectScopeKeys", keys } }))
+      .emit(SidebarEvents.ChangedProjectScope({ keys }));
   });
 
 /**
