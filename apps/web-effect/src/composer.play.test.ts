@@ -559,7 +559,7 @@ it.effect(
 // A new-thread page's draft composer, which unmounts when the page is left, with App's indicator.
 const DraftComposerPage = Html.component({
   name: "DraftComposerPage",
-  props: Schema.Struct({ shown: Schema.Boolean }),
+  props: Schema.Struct({ shown: Schema.Boolean, draftKey: Schema.optional(Schema.String) }),
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -583,7 +583,7 @@ const DraftComposerPage = Html.component({
                           ...threadComposerProps,
                           threadId: undefined,
                           sendsDirectly: false,
-                          draftKey: "draft:draft-1",
+                          draftKey: h.props.draftKey ?? "draft:draft-1",
                         },
                       }),
                     VoiceOwnerIndicator(h, { props: {} }),
@@ -620,6 +620,30 @@ it.effect(
       yield* play.expect(indicator).toBeAbsent();
       const stored = yield* api.loadDraft("draft:draft-1");
       assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
+    }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
+);
+
+it.effect(
+  "the indicator reopens an unsaved new-thread draft on its project's new-thread page",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const router = yield* Router.Router;
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(DraftComposerPage, {
+        shown: true,
+        draftKey: `new:${memoryEnvironmentId}\u0000proj-1`,
+      });
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false, draftKey: `new:${memoryEnvironmentId}\u0000proj-1` });
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Untitled thread" })),
+      );
+      const location = router.location();
+      assert.strictEqual(location.route._tag, "NewThread");
+      assert.include(location.url, "project=proj-1");
     }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
 );
 

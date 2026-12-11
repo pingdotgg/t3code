@@ -1,4 +1,4 @@
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -165,9 +165,27 @@ class CancelDetachedVoice extends Command.Service<CancelDetachedVoice>()(
   );
 }
 
-/** The new-thread draft a detached dictation records into, which the indicator can reopen. */
-const draftIdOf = (key: string) =>
-  key.startsWith("draft:") ? DraftId.make(key.slice("draft:".length)) : null;
+/**
+ * The new-thread page a detached dictation's draft lives on, which the indicator reopens: a draft
+ * session by its id, or an unsaved `new:<projectKey>` draft on the new-thread page for its project.
+ */
+const draftRouteOf = (key: string) => {
+  if (key.startsWith("draft:")) {
+    return AppRoute.Draft({ params: { draftId: DraftId.make(key.slice("draft:".length)) } });
+  }
+  if (!key.startsWith("new:")) return null;
+  const project = key.slice("new:".length);
+  const separator = project.indexOf("\u0000");
+  return AppRoute.NewThread({
+    search:
+      separator < 0
+        ? {}
+        : {
+            env: EnvironmentId.make(project.slice(0, separator)),
+            project: ProjectId.make(project.slice(separator + 1)),
+          },
+  });
+};
 
 export const VoiceOwnerIndicatorEvents = UiSchema.TaggedEnum({
   OpenedThread: { thread: ScopedThreadRef },
@@ -211,12 +229,8 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
       if (owner.thread !== null) {
         return $.emit(VoiceOwnerIndicatorEvents.OpenedThread({ thread: owner.thread }));
       }
-      const draftId = draftIdOf(owner.key);
-      return draftId === null
-        ? $.model
-        : $.run(
-            Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop),
-          );
+      const route = draftRouteOf(owner.key);
+      return route === null ? $.model : $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
     },
     PressedStop: ($) =>
       $.model.owner === null
@@ -280,7 +294,7 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
     const m = messagesFor(h.reads.i18n.locale);
     const label = owner.label ?? m(msg("Untitled thread"));
     const recording = owner.voice === "recording";
-    const opens = owner.thread !== null || draftIdOf(owner.key) !== null;
+    const opens = owner.thread !== null || draftRouteOf(owner.key) !== null;
     const stopLabel = m(msg("Stop voice input"));
     return h.div
       .attr("data-voice-owner-indicator", "")
