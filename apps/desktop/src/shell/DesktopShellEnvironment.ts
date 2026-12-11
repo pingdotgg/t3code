@@ -33,7 +33,7 @@ type EnvironmentPatch = Record<string, string>;
 
 interface ProbeBudget {
   readonly timeout: Duration.Duration;
-  // One longer wait before falling back to shorter probes for remaining shell candidates.
+  // Spent on candidates until one times out; the rest get `timeout`.
   readonly slowTimeout?: Duration.Duration;
   readonly terminateGrace: Duration.Duration;
 }
@@ -435,10 +435,7 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     let fromFallback = false;
     let waitedForSlowShell = false;
     for (const command of WINDOWS_SHELL_CANDIDATES) {
-      const timeout =
-        !waitedForSlowShell && budget.slowTimeout !== undefined
-          ? budget.slowTimeout
-          : budget.timeout;
+      const timeout = waitedForSlowShell ? budget.timeout : (budget.slowTimeout ?? budget.timeout);
       const output = yield* runCommandOutput({
         probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
         command,
@@ -529,10 +526,8 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     let answeredBy: string | undefined;
     let waitedForSlowShell = false;
     for (const shell of listLoginShellCandidates(config.platform, config.env.SHELL)) {
-      const timeout =
-        !waitedForSlowShell && config.budget.slowTimeout !== undefined
-          ? config.budget.slowTimeout
-          : config.budget.timeout;
+      const { budget } = config;
+      const timeout = waitedForSlowShell ? budget.timeout : (budget.slowTimeout ?? budget.timeout);
       Object.assign(
         shellEnvironment,
         yield* readLoginShellEnvironment(
