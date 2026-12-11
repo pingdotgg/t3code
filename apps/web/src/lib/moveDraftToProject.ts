@@ -6,6 +6,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
+import { hasActiveSandboxDispatch } from "../components/chat/sandboxDispatchStore";
 import {
   composerDraftHasUserContent,
   composerTargetKey,
@@ -29,6 +30,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   if (
     session === null ||
     session.promotedTo != null ||
+    hasActiveSandboxDispatch(draftId) ||
     (!composerDraftHasUserContent(store.getComposerDraft(draftId)) &&
       !hasActiveVoiceInput(composerTargetKey(draftId)))
   ) {

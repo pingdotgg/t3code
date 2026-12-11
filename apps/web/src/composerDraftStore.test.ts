@@ -79,6 +79,10 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
+import {
+  IDLE_SANDBOX_DISPATCH_STATE,
+  updateSandboxDispatchState,
+} from "./components/chat/sandboxDispatchStore";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
 import {
   buildMessageContext,
@@ -836,6 +840,49 @@ describe("composerDraftStore project draft thread mapping", () => {
     );
     expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
     expect(draftByKey(draftId)?.prompt).toBe("keep me around");
+  });
+
+  it("keeps empty drafts with active sandbox dispatches unmapped until finalized without transferring empty composer state", () => {
+    const store = useComposerDraftStore.getState();
+    const logicalKey = scopedProjectKey(projectRef);
+    const sandboxThreadRef = scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, ThreadId.make("thread-sbx"));
+    const idleEmptyDraftId = DraftId.make("draft-idle-empty");
+    const idleEmptyThreadId = ThreadId.make("thread-idle-empty");
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, idleEmptyDraftId, {
+      threadId: idleEmptyThreadId,
+    });
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, { threadId });
+    expect(useComposerDraftStore.getState().getDraftSession(idleEmptyDraftId)).toBeNull();
+
+    store.setModelSelection(draftId, modelSelection(CODEX_DRIVER, "gpt-5.4"));
+    updateSandboxDispatchState(draftId, {
+      ...IDLE_SANDBOX_DISPATCH_STATE,
+      phase: "ensuring",
+      mode: "new",
+      hasQueuedPrompt: true,
+      queuedPromptPreview: "queued prompt",
+    });
+
+    try {
+      store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
+        threadId: otherThreadId,
+      });
+
+      const midState = useComposerDraftStore.getState();
+      expect(midState.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(otherDraftId);
+      expect(midState.getDraftSession(draftId)?.threadId).toBe(threadId);
+
+      store.markDraftThreadPromoting(draftId, sandboxThreadRef);
+      store.finalizePromotedDraftThread(draftId, { transferComposer: false });
+
+      const finalState = useComposerDraftStore.getState();
+      expect(finalState.getDraftSession(draftId)).toBeNull();
+      expect(finalState.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(otherDraftId);
+      expect(finalState.getPromotedDraftRedirect(draftId)).toEqual(sandboxThreadRef);
+      expect(finalState.getComposerDraft(sandboxThreadRef)).toBeNull();
+    } finally {
+      updateSandboxDispatchState(draftId, IDLE_SANDBOX_DISPATCH_STATE);
+    }
   });
 
   it("does not clear composer drafts for existing server threads during promotion cleanup", () => {

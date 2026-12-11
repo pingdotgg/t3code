@@ -38,6 +38,8 @@ const mocks = vi.hoisted(() => ({
   getDraftSession: vi.fn(),
   setDraftThreadContext: vi.fn(),
   setDraftSandboxTarget: vi.fn(),
+  markDraftThreadPromoting: vi.fn(),
+  finalizePromotedDraftThread: vi.fn(),
   streamSandboxEnsure: vi.fn(),
   connectAndPrepareSandboxEnvironment: vi.fn(),
   tryReuseConnectedSandboxWorkspace: vi.fn(),
@@ -73,6 +75,9 @@ vi.mock("../../composerDraftStore", async (original) => ({
       getDraftSession: (...args: unknown[]) => mocks.getDraftSession(...args),
       setDraftThreadContext: (...args: unknown[]) => mocks.setDraftThreadContext(...args),
       setDraftSandboxTarget: (...args: unknown[]) => mocks.setDraftSandboxTarget(...args),
+      markDraftThreadPromoting: (...args: unknown[]) => mocks.markDraftThreadPromoting(...args),
+      finalizePromotedDraftThread: (...args: unknown[]) =>
+        mocks.finalizePromotedDraftThread(...args),
     }),
   },
 }));
@@ -412,6 +417,8 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
     }));
     mocks.setDraftThreadContext.mockReset();
     mocks.setDraftSandboxTarget.mockReset();
+    mocks.markDraftThreadPromoting.mockReset();
+    mocks.finalizePromotedDraftThread.mockReset();
     mocks.streamSandboxEnsure.mockReset();
     mocks.connectAndPrepareSandboxEnvironment.mockReset().mockResolvedValue(preparedWorkspace);
     mocks.tryReuseConnectedSandboxWorkspace.mockReset().mockResolvedValue(null);
@@ -498,6 +505,13 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
 
     expect(ok).toBe(true);
     expect(mocks.setDraftThreadContext).not.toHaveBeenCalled();
+    expect(mocks.markDraftThreadPromoting).toHaveBeenCalledWith(draftId, {
+      environmentId: sandboxEnvironmentId,
+      threadId: expect.any(String),
+    });
+    expect(mocks.finalizePromotedDraftThread).toHaveBeenCalledWith(draftId, {
+      transferComposer: false,
+    });
     expect(mocks.runAtomCommand).toHaveBeenCalledOnce();
     expect(mocks.runAtomCommand.mock.calls[0]?.[2]).toMatchObject({
       environmentId: sandboxEnvironmentId,

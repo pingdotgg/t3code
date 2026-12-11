@@ -6,43 +6,18 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import type { ProviderSignInRequest } from "./ProviderSignInDialog";
+import {
+  IDLE_SANDBOX_DISPATCH_STATE,
+  type SandboxDispatchMode,
+  type SandboxDispatchPhase,
+  type SandboxDispatchState,
+} from "./sandboxDispatchStore";
 
-export type SandboxDispatchPhase =
-  | "idle"
-  | "ensuring"
-  | "connecting"
-  | "opening_project"
-  | "waiting_auth"
-  | "dispatching"
-  | "error";
-
-export type SandboxDispatchMode = "new" | "existing" | "wake";
-
-export interface SandboxDispatchState {
-  readonly phase: SandboxDispatchPhase;
-  readonly mode: SandboxDispatchMode | null;
-  readonly stageLabel: string;
-  readonly sandboxName: string | null;
-  readonly logs: ReadonlyArray<string>;
-  readonly error: string | null;
-  readonly hasQueuedPrompt: boolean;
-  readonly queuedPromptPreview: string | null;
-  readonly queuedAttachmentCount: number;
-  readonly authRequest: ProviderSignInRequest | null;
-}
-
-export const IDLE_SANDBOX_DISPATCH_STATE: SandboxDispatchState = {
-  phase: "idle",
-  mode: null,
-  stageLabel: "",
-  sandboxName: null,
-  logs: [],
-  error: null,
-  hasQueuedPrompt: false,
-  queuedPromptPreview: null,
-  queuedAttachmentCount: 0,
-  authRequest: null,
+export {
+  IDLE_SANDBOX_DISPATCH_STATE,
+  type SandboxDispatchMode,
+  type SandboxDispatchPhase,
+  type SandboxDispatchState,
 };
 
 function resolveSandboxBannerTitle(state: SandboxDispatchState, resolve: MessageResolver): string {

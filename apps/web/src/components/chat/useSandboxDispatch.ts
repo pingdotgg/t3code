@@ -750,10 +750,19 @@ async function dispatchPreparedPromptToSandbox(input: {
 
   entry.queuedPayload = null;
   releaseDraftAttachments(payload.attachments);
-  setDraftSandboxTargetInStore(draftTarget, { mode: "local" });
+  const threadRef = scopeThreadRef(prepared.environmentId, targetThreadId);
+  const store = useComposerDraftStore.getState();
+  const promotedDraft =
+    typeof draftTarget === "string" && store.getDraftSession(draftTarget) !== null;
+  if (promotedDraft) {
+    const hasFollowUpDraft = composerDraftHasUserContent(store.getComposerDraft(draftTarget));
+    store.markDraftThreadPromoting(draftTarget, threadRef);
+    store.finalizePromotedDraftThread(draftTarget, { transferComposer: hasFollowUpDraft });
+  } else {
+    setDraftSandboxTargetInStore(draftTarget, { mode: "local" });
+  }
   updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
 
-  const threadRef = scopeThreadRef(prepared.environmentId, targetThreadId);
   if (entry.isActiveOwner() && entry.liveNavigate) {
     if (resolvedModel.fallbackNotice) {
       toastManager.add({
@@ -765,6 +774,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     await entry.liveNavigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
+      ...(promotedDraft ? { replace: true } : {}),
     });
   } else {
     toastManager.add(
