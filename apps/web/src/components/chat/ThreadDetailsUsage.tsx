@@ -416,7 +416,8 @@ export function UsageRow({
             {fill > 0 ? (
               <span
                 className={cn(
-                  "absolute inset-y-0 left-0 rounded-full forced-colors:bg-[Highlight]",
+                  "absolute inset-y-0 left-0 rounded-full",
+                  "forced-colors:bg-[Highlight]",
                   tone === "error"
                     ? "bg-error"
                     : tone === "warning"
