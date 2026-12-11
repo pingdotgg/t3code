@@ -59,9 +59,10 @@ const STACKED_HEIGHT_TIMING = {
   reduceMotion: ReduceMotion.System,
 } as const;
 
+/** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
-  value: string,
+  hasContent: boolean,
   animate: boolean,
   stacked = false,
 ) {
@@ -88,7 +89,7 @@ export function useCompactComposerEditor(
   // Compare its measured width too so widening cannot trigger a collapse loop.
   const isExpanded =
     stacked ||
-    (value.length > 0 &&
+    (hasContent &&
       (contentHeight > text.lineHeight * 1.5 ||
         (compactWidth > 0 && contentSize.width > compactWidth)));
   const compactRowHeight = Math.max(44, minimum);
@@ -195,10 +196,14 @@ export function useCompactComposerEditor(
 }
 
 /** The thread composer's editor: it animates while focused on iOS and Android, and is stacked on Android. */
-export function useThreadComposerEditor(text: ScaledTextRole, value: string, focused: boolean) {
+export function useThreadComposerEditor(
+  text: ScaledTextRole,
+  hasContent: boolean,
+  focused: boolean,
+) {
   return useCompactComposerEditor(
     text,
-    value,
+    hasContent,
     focused && (Platform.OS === "ios" || COMPOSER_EASES_HEIGHT),
     COMPOSER_EASES_HEIGHT,
   );

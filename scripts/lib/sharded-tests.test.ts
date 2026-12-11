@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - verifies Vitest discovery in a disposable project.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies Vitest discovery in a disposable project.
 import { expect, it } from "vite-plus/test";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -30,16 +30,20 @@ class LiveVoiceRecorderTest {
     override val capacityBytes = 32000
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     val reading = Channel<Unit>(Channel.UNLIMITED)
+
     override fun start() = Unit
+
     override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
       reading.send(Unit)
       val chunk = if (blocking) chunks.receive() else chunks.tryReceive().getOrNull() ?: return 0
       chunk.copyInto(buffer)
       return chunk.size
     }
+
     override fun stop() {
       check(!failStop) { "The microphone could not stop." }
     }
+
     override fun release() = Unit
   }
 
