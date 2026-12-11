@@ -1020,12 +1020,17 @@ describe("DesktopBrowserHost", () => {
       yield* host.handleCommandLine(
         encodeJson({ type: "turn", threadId: key.threadId, active: true }),
       );
+      // Page-load housekeeping during an unrelated turn, then the person's own click.
+      yield* evaluate(3);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      host.humanInput(debuggee.tab.webContents);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",
           ...key,
           message: encodeJson({
-            id: 3,
+            id: 4,
             method: "Input.dispatchMouseEvent",
             params: { type: "mousePressed", x: 1, y: 1 },
           }),

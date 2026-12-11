@@ -1557,6 +1557,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       rawSignal?: unknown,
     ) {
       if (!listening) return;
+      browserHost.humanInput(wc);
       humanInputDeadline = (yield* currentMillis) + 750;
       if (!humanInputWorker) {
         humanInputWorker = true;

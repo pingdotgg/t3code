@@ -224,6 +224,8 @@ export class DesktopBrowserHost extends Context.Service<
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
+    /** A person's own input in the guest: what it starts next is theirs, not the agent's. */
+    readonly humanInput: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
@@ -1043,6 +1045,11 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
   };
 
+  const humanInput = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab) tab.agentInputAt = Number.NEGATIVE_INFINITY;
+  };
+
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
@@ -1099,6 +1106,7 @@ export const make = Effect.gen(function* () {
     setCaptureDrawn,
     placeDownload,
     humanStartedDownload,
+    humanInput,
     agentLedPage,
   });
 });
