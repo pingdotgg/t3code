@@ -57,6 +57,7 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useIsFocused } from "../../lib/screenState.ts";
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
@@ -846,7 +847,9 @@ export function Composer(props: {
   const [sessionPrewarm] = useState(() =>
     createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
   );
+  const screenFocused = useIsFocused();
   const prewarmTarget =
+    screenFocused &&
     props.run !== undefined &&
     props.onSend === undefined &&
     connected &&

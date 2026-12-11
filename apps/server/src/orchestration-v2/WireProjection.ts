@@ -27,6 +27,10 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import {
+  CHANGE_REQUEST_URL_LINE,
+  sourceControlDefinitions,
+} from "../sourceControl/sourceControlDefinitions.ts";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -395,18 +399,35 @@ export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): Orches
     ) {
       return item;
     }
-    const bytes = Buffer.from(output.slice(-MAX_ON_DEMAND_BYTES), "utf8");
-    let start = bytes.length - MAX_ON_DEMAND_BYTES;
+    // The PR reactor reads standalone URLs after ingestion, even when a verbose command follows.
+    const creates = sourceControlDefinitions.definitions.some((definition) =>
+      definition.changeRequestCreateCommand?.test(item.input),
+    );
+    const urlBudget = creates ? 8192 : 0;
+    const tailBudget = MAX_ON_DEMAND_BYTES - urlBudget;
+    const bytes = Buffer.from(output.slice(-tailBudget), "utf8");
+    let start = bytes.length - tailBudget;
     // Skip only continuation bytes of a split UTF-8 character, keeping literal replacement characters.
     while ((bytes[start]! & 0xc0) === 0x80) start++;
     const tail = bytes.toString("utf8", start);
     // Start on a whole line when one is near, so a split character or escape sequence is dropped.
     const newline = tail.indexOf("\n");
+    const lines = newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail;
+    let urls = "";
+    if (creates) {
+      for (const match of output.matchAll(CHANGE_REQUEST_URL_LINE)) {
+        if (match.index >= output.length - lines.length) break;
+        const url = match[1]!;
+        if (sourceControlDefinitions.parseChangeRequestUrl(url) === null) continue;
+        if (Buffer.byteLength(urls) + Buffer.byteLength(url) + 1 > urlBudget) break;
+        urls += url + "\n";
+      }
+    }
     // The cut can drop a leading failure message that the wire projection reads.
     const failed = commandIndicatesFailure(item);
     return {
       ...item,
-      output: newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail,
+      output: urls + lines,
       ...(failed ? { outputIndicatesFailure: true } : {}),
     };
   }
@@ -437,17 +458,15 @@ function boundStoredToolResult(output: unknown, toolName?: string | null): unkno
   if (!isError && !hasMetadata && images.length === 0) {
     return bounded;
   }
-  const textBudget = MAX_ON_DEMAND_BYTES / 2;
-  const block = { type: "text", text: truncateDetail(bounded, textBudget) };
+  const block = { type: "text", text: "" };
   const result = {
     ...(isError === true ? { isError } : {}),
     ...(hasMetadata ? { structuredContent } : {}),
     content: [block, ...images],
   };
-  // Escaping can double the text size. Count metadata and image markers, not served bytes.
-  const excess =
-    Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result))) - MAX_ON_DEMAND_BYTES;
-  if (excess > 0) block.text = truncateDetail(bounded, textBudget - excess);
+  // The empty text field already accounts for the quotes. Image bytes are served separately.
+  const overhead = Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result))) - 2;
+  block.text = boundJsonText(bounded, MAX_ON_DEMAND_BYTES - overhead);
   return result;
 }
 
@@ -610,18 +629,30 @@ function hasDynamicValue(value: unknown): boolean {
   return typeof value !== "object" || Object.keys(value).length > 0;
 }
 
+function boundJsonText(value: string, maxBytes = MAX_ON_DEMAND_BYTES): string {
+  // A single UTF-16 unit can expand to six bytes as a JSON escape.
+  if (value.length * 6 + 2 <= maxBytes) return value;
+  let budget = maxBytes - 2;
+  while (budget >= TRUNCATION_MARKER_BYTES) {
+    const text = truncateDetail(value, budget)!;
+    const excess = Buffer.byteLength(JSON.stringify(text)) - maxBytes;
+    if (excess <= 0) return text;
+    const bytes = Buffer.byteLength(text);
+    budget = Math.max(Math.floor(bytes / 2), bytes - excess);
+  }
+  return "";
+}
+
 function boundDynamicValue(value: unknown): unknown {
   if (value === undefined) return value;
-  if (typeof value === "string") return truncateDetail(value, MAX_ON_DEMAND_BYTES);
+  if (typeof value === "string") return boundJsonText(value);
   let json: string;
   try {
     json = JSON.stringify(value) ?? String(value);
   } catch {
     return "Unserializable tool value";
   }
-  return Buffer.byteLength(json, "utf8") <= MAX_ON_DEMAND_BYTES
-    ? value
-    : truncateDetail(json, MAX_ON_DEMAND_BYTES);
+  return Buffer.byteLength(json, "utf8") <= MAX_ON_DEMAND_BYTES ? value : boundJsonText(json);
 }
 
 /** Preserve ordered image markers in truncated output so clients can load images by index. */

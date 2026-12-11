@@ -808,8 +808,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [sessionPrewarm] = useState(() =>
     createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
   );
+  const hiddenThread = use(HiddenThreadContext);
+  const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const prewarmTarget =
     canOperateThread &&
+    !hiddenThread &&
+    !isEditingQueuedMessage &&
     routeKind !== "draft" &&
     activeThreadId !== null &&
     phase !== "running" &&
@@ -837,7 +841,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
-  const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -1371,7 +1374,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
-  const hiddenThread = use(HiddenThreadContext);
   const hiddenThreadRef = useRef(hiddenThread);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed visibility flag so background KeepAlive dictation does not steal focus
   useLayoutEffect(() => {

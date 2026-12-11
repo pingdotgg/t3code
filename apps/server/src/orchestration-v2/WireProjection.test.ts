@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
+  boundToolOutputForStorage,
   compactHistoryPageForWire,
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
@@ -61,6 +62,19 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
+  it("bounds serialized tool text even without metadata", () => {
+    for (const output of [
+      '"'.repeat(150_000),
+      "\0".repeat(100_000),
+      { log: '"'.repeat(250_000) },
+    ]) {
+      const stored = boundToolOutputForStorage({ ...base, output });
+      if (stored.type !== "dynamic_tool") throw new Error("Expected a tool result");
+      expect(stored.output).toContain("… output truncated");
+      expect(Buffer.byteLength(JSON.stringify(stored.output))).toBeLessThanOrEqual(256 * 1024);
+    }
+  });
+
   it("keeps copied handoff transcripts out of activity items and live events", () => {
     const item = {
       ...base,

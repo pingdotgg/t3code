@@ -37,6 +37,7 @@ import * as ServerActivation from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
+import { boundToolOutputForStorage } from "./WireProjection.ts";
 import { type PullRequestTestThread } from "./testkit/pullRequestFixtures.ts";
 
 const NOW = "2026-08-28T12:00:00.000Z";
@@ -1150,13 +1151,14 @@ describe("PullRequestSyncReactor", () => {
 
       yield* Effect.gen(function* () {
         const reactor = yield* startAndSweep(fixture);
-        const settled = commandRan(
+        const event = commandRan(
           ThreadId.make("agent"),
-          "gh pr create --fill",
-          "https://github.com/owner/repository/pull/124",
+          "gh pr create --fill && cat build.log",
+          "https://github.com/owner/repository/pull/124\n" + "x".repeat(400_000),
         );
-        assert.strictEqual(settled.type, "turn-item.updated");
-        if (settled.type !== "turn-item.updated") return;
+        assert.strictEqual(event.type, "turn-item.updated");
+        if (event.type !== "turn-item.updated") return;
+        const settled = { ...event, payload: boundToolOutputForStorage(event.payload) };
 
         const links = yield* linksFrom(fixture, reactor, [
           { ...settled, payload: { ...settled.payload, status: "running" } },

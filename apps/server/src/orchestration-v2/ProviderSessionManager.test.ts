@@ -2260,13 +2260,20 @@ it.effect.each([
   { supportsNativeResume: true, enabled: true, opens: 1 },
   { supportsNativeResume: false, enabled: true, opens: 0 },
   { supportsNativeResume: true, enabled: false, opens: 0 },
+  { supportsNativeResume: true, enabled: true, switchDuring: "policy", opens: 0 },
+  { supportsNativeResume: true, enabled: true, switchDuring: "open", opens: 1 },
 ])(
-  "prewarmThread opens $opens sessions with native resume=$supportsNativeResume and project enabled=$enabled",
-  ({ supportsNativeResume, enabled, opens }) =>
+  "prewarmThread opens $opens sessions with native resume=$supportsNativeResume, enabled=$enabled, switch during $switchDuring",
+  ({ supportsNativeResume, enabled, opens, switchDuring }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const projectId = ProjectId.make("project-prewarm");
       const threadId = ThreadId.make("thread-prewarm");
+      const paused = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const pause = Deferred.succeed(paused, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+      );
       yield* Effect.gen(function* () {
         const now = yield* DateTime.now;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2275,9 +2282,10 @@ it.effect.each([
           providerInstanceId: modelSelection.instanceId,
           threadId,
         });
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId });
         yield* eventSink.write({
           events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId }),
+            created,
             {
               id: yield* idAllocator.allocate.event({ threadId }),
               threadId,
@@ -2295,8 +2303,28 @@ it.effect.each([
           ],
         });
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        yield* manager.prewarmThread({ threadId });
-        assert.equal(yield* manager.isLive(providerSessionId), opens === 1);
+        const warm = yield* manager.prewarmThread({ threadId }).pipe(Effect.forkScoped);
+        if (switchDuring) {
+          yield* Deferred.await(paused);
+          const instanceId = ProviderInstanceId.make("other");
+          yield* eventSink.write({
+            events: [
+              {
+                ...created,
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "thread.provider-switched",
+                payload: {
+                  ...created.payload,
+                  providerInstanceId: instanceId,
+                  modelSelection: { ...modelSelection, instanceId },
+                },
+              },
+            ],
+          });
+          yield* Deferred.succeed(resume, undefined);
+        }
+        yield* Fiber.join(warm);
+        assert.equal(yield* manager.isLive(providerSessionId), opens === 1 && !switchDuring);
         yield* manager.prewarmThread({ threadId });
         assert.equal((yield* Ref.get(state)).openCount, opens);
       }).pipe(
@@ -2307,8 +2335,12 @@ it.effect.each([
               ...CodexCapabilities,
               turns: { ...CodexCapabilities.turns, supportsNativeResume },
             },
+            beforeOpen: () => (switchDuring === "open" ? pause : Effect.void),
             runtimePolicyLayer: Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-              resolve: () => Effect.succeed(runtimePolicy),
+              resolve: () =>
+                switchDuring === "policy"
+                  ? pause.pipe(Effect.as(runtimePolicy))
+                  : Effect.succeed(runtimePolicy),
             }),
             serverSettingsLayer: ServerSettings.layerTest({
               projectSettingsOverrides: {

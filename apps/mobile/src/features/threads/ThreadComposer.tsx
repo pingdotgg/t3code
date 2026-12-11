@@ -26,7 +26,12 @@ import {
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
-import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -567,7 +572,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [sessionPrewarm] = useState(() =>
     createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
   );
+  const screenFocused = useIsFocused();
   const prewarmTarget =
+    screenFocused &&
+    queuedEdit === null &&
     props.canOperateThread &&
     props.isDraft !== true &&
     !props.activeThreadBusy &&
