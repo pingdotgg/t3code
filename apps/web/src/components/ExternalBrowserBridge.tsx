@@ -5,6 +5,7 @@ import {
   AuthPreviewOperateScope,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -13,7 +14,11 @@ import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { usePrimaryEnvironmentId } from "~/state/environments";
-import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
+import {
+  readPreparedConnection,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "~/state/session";
 
 import { resolveDesktopPairingUrl } from "./settings/pairingUrls";
 
@@ -61,10 +66,16 @@ export function ExternalBrowserBridge() {
   const routeEnvironmentId = useThreadRouteRef()?.environmentId ?? null;
   const environmentId = usePrimaryEnvironmentId() ?? routeEnvironmentId;
   const canPair = useCanPairExternalBrowser(environmentId);
+  // The extension dials the environment's own address, which one reached through the relay
+  // does not have. Until the connection is known, nothing is offered.
+  const reachable = Option.match(usePreparedConnection(environmentId), {
+    onNone: () => false,
+    onSome: (connection) => connection.target._tag !== "RelayConnectionTarget",
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the bridge on `window`, where the extension's injected script looks for it
   useEffect(() => {
-    if (environmentId === null || !canPair) return;
+    if (environmentId === null || !canPair || !reachable) return;
     const bridge: NonNullable<Window["__T3_BROWSER_HOST_BRIDGE__"]> = {
       version: 1,
       createPairingLink: async () => {
@@ -77,7 +88,7 @@ export function ExternalBrowserBridge() {
     return () => {
       if (window.__T3_BROWSER_HOST_BRIDGE__ === bridge) delete window.__T3_BROWSER_HOST_BRIDGE__;
     };
-  }, [environmentId, canPair]);
+  }, [environmentId, canPair, reachable]);
 
   return null;
 }

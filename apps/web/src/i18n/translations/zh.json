@@ -21989,7 +21989,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "已暂停",
   "6b534eb162c35405": "已连接",
   "17075ae99423a991": ["无法撤销 ", ["browser"]],
   "e111648f700dd25e": "撤销",
@@ -22007,5 +22006,7 @@
   "abc868b17260ae00": "外部 chrome firefox safari 扩展 智能体 标签页 默认 预览",
   "42e6f09b5f67cc91": "连接你的浏览器",
   "da476a48df99476a": "外部 chrome chromium edge brave arc firefox zen safari 扩展 安装 配对",
-  "46a7ecbf36b4e7db": "配对链接 已连接的浏览器 撤销"
+  "46a7ecbf36b4e7db": "配对链接 已连接的浏览器 撤销",
+  "de0acd7f0a0ee3fe": "与此环境的连接未加密，下载内容可能在传输途中被篡改。请在可信的网络中下载，或通过 HTTPS 访问该环境，例如使用 Tailscale Serve。",
+  "e6aa710856d09a59": "下载 .zip"
 }

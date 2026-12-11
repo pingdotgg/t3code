@@ -14186,10 +14186,5 @@
   "9bf24d5402b462ce": "Autoriser",
   "3fb87663d8f8e876": "Refuser",
   "b0a959d075326d75": "Utiliser l'aperçu intégré",
-  "b2aac709fba8e183": [
-    "Utilise ",
-    [
-      "browser"
-    ]
-  ]
+  "b2aac709fba8e183": ["Utilise ", ["browser"]]
 }

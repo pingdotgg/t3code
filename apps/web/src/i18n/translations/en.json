@@ -23279,7 +23279,6 @@
       }
     ]
   ],
-  "919dcfbd2a1633dd": "Paused",
   "6b534eb162c35405": "Connected",
   "17075ae99423a991": ["Could not revoke ", ["browser"]],
   "e111648f700dd25e": "Revoke",
@@ -23297,5 +23296,7 @@
   "abc868b17260ae00": "external chrome firefox safari extension agent tabs default preview",
   "42e6f09b5f67cc91": "Connect your browser",
   "da476a48df99476a": "external chrome chromium edge brave arc firefox zen safari extension install pair",
-  "46a7ecbf36b4e7db": "pairing link connected browsers revoke"
+  "46a7ecbf36b4e7db": "pairing link connected browsers revoke",
+  "de0acd7f0a0ee3fe": "The connection to this environment is not encrypted, so the download could be changed on the way. Download it on a network you trust, or reach the environment over HTTPS, for example with Tailscale Serve.",
+  "e6aa710856d09a59": "Download the .zip"
 }
