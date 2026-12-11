@@ -163,6 +163,8 @@ export type HandoffGitError =
 export class HandoffGit extends Context.Service<
   HandoffGit,
   {
+    /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
+    readonly canPack: (cwd: string) => Effect.Effect<boolean>;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -1334,8 +1336,11 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
+    ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
-    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
+    if (!(yield* canPack(input.cwd))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     // Resolve the repository root first so every whole-tree check covers sibling directories too.
@@ -2327,7 +2332,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ pack, apply });
+  return HandoffGit.of({ canPack, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);
