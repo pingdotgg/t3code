@@ -24,14 +24,16 @@ export const Item = <M>(
         .attr("aria-label", options.label)
         .class(
           mergeClasses(
-            "relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border border-foreground/55 bg-background shadow-xs/5 outline-none transition-shadow focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-64 dark:bg-input/32",
+            "relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border border-foreground/55 bg-background shadow-xs/5 outline-none transition-shadow focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-64 dark:bg-input/32 forced-colors:data-checked:forced-color-adjust-none forced-colors:data-checked:border-[Highlight] forced-colors:data-checked:bg-[Highlight]",
           ),
         ),
       value: options.value,
     })
     .children(
       radioGroup.indicator({
-        element: h.span.class("size-1.5 rounded-full bg-primary-foreground"),
+        element: h.span.class(
+          "size-1.5 rounded-full bg-primary-foreground forced-colors:forced-color-adjust-none forced-colors:bg-[HighlightText]",
+        ),
         value: options.value,
       }) ?? null,
     );
