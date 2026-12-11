@@ -4572,11 +4572,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onPickFiles={addComposerAttachmentsAndFocus}
         />
       ) : null}
-      <div
-        className={composerTrayClassName}
-        ref={composerTrayRef}
-        data-inline-resting-controls="true"
-      >
+      <div className={composerTrayClassName} ref={composerTrayRef}>
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
@@ -4755,7 +4751,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className={cn(
                   "relative min-w-0 py-1.5 transition-opacity duration-150",
                   isComposerCollapsedMobile && "hidden",
-                  hideFooterForAnswer && "col-span-full",
+                  showMobilePendingAnswerActions && "col-span-full",
                   composerSendHeld && "opacity-65",
                 )}
               >
@@ -4814,7 +4810,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       skills={selectedProviderSkills}
                       className={cn(
                         "min-h-[round(up,calc(1lh+--spacing(2)),1px)]",
-                        showMobilePendingAnswerActions && "max-sm:pb-12",
+                        hideFooterForAnswer && "max-sm:pb-12",
                       )}
                       placeholderClassName={
                         canShowDefaultPlaceholder && offeredPromptSuggestion === null
@@ -4888,7 +4884,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   </ComposerContextActionsContext>
                 </div>
-                {showMobilePendingAnswerActions ? (
+                {hideFooterForAnswer ? (
                   <div
                     data-chat-composer-mobile-pending-actions="true"
                     className="absolute bottom-0 right-0 flex items-center justify-end gap-1"
@@ -4919,7 +4915,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
                   className={cn(
-                    "col-start-2 flex items-center justify-end gap-1.5",
+                    "flex items-center justify-end gap-1.5",
+                    showMobilePendingAnswerActions ? "col-span-full" : "col-start-2",
                     hideFooterForAnswer && "hidden sm:flex",
                   )}
                 >
