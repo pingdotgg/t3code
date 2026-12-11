@@ -95,7 +95,12 @@ import {
   ReopenInitiativeRequestContext,
   type ReopenInitiativeTarget,
 } from "./board/useReopenInitiative";
-import { useBoardEnvironments, useInitiativeBoard, type BoardEnvironmentLive } from "./liveAtoms";
+import {
+  useBoardEnvironments,
+  useInitiativeBoard,
+  type BoardEnvironmentLive,
+  type InitiativeBoardView,
+} from "./liveAtoms";
 import { boardIsLoading } from "./liveStateIndex";
 
 function BoardFrame({
@@ -215,15 +220,39 @@ function InitiativeChooser({
 function InitiativeBoardScreen({
   environmentId,
   slug,
+  connected,
 }: {
   readonly environmentId: EnvironmentId;
   readonly slug: string;
+  readonly connected: boolean;
 }) {
   const view = useInitiativeBoard(environmentId, slug);
   const nowMinute = useNowMinute();
+  const [lastReady, setLastReady] = useState<InitiativeBoardView | null>(null);
+  const [awaitingRefresh, setAwaitingRefresh] = useState(false);
+  const ready =
+    connected && view.status === "ready" && (!awaitingRefresh || view.board !== lastReady?.board);
+  if (ready) {
+    if (lastReady !== view) setLastReady(view);
+    if (awaitingRefresh) setAwaitingRefresh(false);
+  } else if (!connected && !awaitingRefresh) {
+    setAwaitingRefresh(true);
+  }
+
+  const shown =
+    !ready && lastReady !== null && (!connected || awaitingRefresh)
+      ? { ...lastReady, status: "unavailable" as const }
+      : view;
+  if (!connected && shown.board === null) {
+    return (
+      <BoardFrame>
+        <BoardEmptyDisconnected />
+      </BoardFrame>
+    );
+  }
   return (
-    <BoardFrame title={view.board?.title || slug}>
-      <InitiativeBoard environmentId={environmentId} view={view} now={`${nowMinute}:00Z`} />
+    <BoardFrame title={shown.board?.title || slug}>
+      <InitiativeBoard environmentId={environmentId} view={shown} now={`${nowMinute}:00Z`} />
     </BoardFrame>
   );
 }
@@ -714,6 +743,10 @@ export function BoardPage() {
   const search = useSearch({ from: "/_chat/board" });
   const connected = useConnectedEnvironmentIds();
   const identities = useEnvironmentIdentities();
+  const [lastInitiative, setLastInitiative] = useState<Extract<
+    ReturnType<typeof boardTarget>,
+    { kind: "initiative" }
+  > | null>(null);
   const labels = new Map(identities.map(({ environmentId, label }) => [environmentId, label]));
   for (const environmentId of connected) {
     if (!labels.has(environmentId)) labels.set(environmentId, environmentId);
@@ -726,7 +759,22 @@ export function BoardPage() {
     })),
   );
   const entries = openEntries(environments);
-  const target = boardTarget(search, entries, connected);
+  const resolved = boardTarget(search, entries, connected);
+  const target =
+    resolved.kind !== "initiative" &&
+    lastInitiative !== null &&
+    lastInitiative.slug === search.slug &&
+    (search.environmentId === undefined || search.environmentId === lastInitiative.environmentId) &&
+    !connected.includes(lastInitiative.environmentId)
+      ? lastInitiative
+      : resolved;
+  const initiative = target.kind === "initiative" ? target : null;
+  if (
+    initiative?.environmentId !== lastInitiative?.environmentId ||
+    initiative?.slug !== lastInitiative?.slug
+  ) {
+    setLastInitiative(initiative);
+  }
 
   if (loading && target.kind === "choose") {
     return (
@@ -751,6 +799,7 @@ export function BoardPage() {
           key={JSON.stringify([target.environmentId, target.slug])}
           environmentId={target.environmentId}
           slug={target.slug}
+          connected={connected.includes(target.environmentId)}
         />
       );
     case "disconnected":

@@ -12,7 +12,6 @@ import {
   type PluginInitiativeGate,
   type PluginInitiativeHeadline,
   type PluginInitiativeMergeRequest,
-  type PluginInitiativePart,
   type PluginInitiativePhase,
   type PluginInitiativeWave,
   type PluginLiveState,
@@ -156,10 +155,6 @@ export function spendView(spend: PluginInitiativeBoard["spend"]): SpendView {
   };
 }
 
-export function settledFill({ settled, total }: PluginInitiativeBoard["parts"]): number | null {
-  return total === 0 ? null : (settled / total) * 100;
-}
-
 export function mergeRequestLabel({ number, ref }: PluginInitiativeMergeRequest): string {
   return number === null ? ref : `!${number}`;
 }
@@ -177,12 +172,6 @@ export function previousWave(
   number: number,
 ): PluginInitiativeWave | null {
   return board.waves.find((wave) => wave.number === number - 1) ?? null;
-}
-
-export function runningParts(board: PluginInitiativeBoard): ReadonlyArray<PluginInitiativePart> {
-  return board.waves.flatMap(({ parts }) =>
-    parts.filter(({ status }) => status === "running" || status === "gating"),
-  );
 }
 
 const SETTLED_STATUSES: ReadonlySet<string> = new Set(["gate-pass", "mr-open", "merged"]);

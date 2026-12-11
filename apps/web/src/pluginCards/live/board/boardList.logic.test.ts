@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   PluginCardId,
   ThreadId,
+  type PluginAgentRun,
   type PluginBoardCard,
   type PluginBoardState,
   type PluginClosedInitiative,
@@ -188,7 +189,33 @@ describe("buildBoardLanes", () => {
       ["now"],
       ["closed", "dropped"],
     ]);
-    expect(lanes.next[0]).toMatchObject({ lane: "next", activityAt: 1788264000000 });
+    expect(lanes.next[0]).toMatchObject({
+      lane: "next",
+      activityAt: 1788264000000,
+      agentsRunning: [],
+    });
+  });
+
+  it.each([
+    ["open card", false, "next", true],
+    ["closed initiative on an open lane", true, "next", false],
+    ["Done card with stale open data", false, "done", false],
+  ] as const)("projects running agents for the %s case", (_name, closed, lane, showsAgents) => {
+    const running: ReadonlyArray<PluginAgentRun> = [
+      { engine: "claude", model: "opus", role: "driver", part: null },
+    ];
+    const lanes = buildBoardLanes(
+      [
+        environment(
+          state({
+            initiatives: [initiative({ closed, agents: { running, soFar: null } })],
+            board: board(placement("checkout", { lane })),
+          }),
+        ),
+      ],
+      noFilters,
+    );
+    expect(lanes[lane]).toMatchObject([{ agentsRunning: showsAgents ? running : [] }]);
   });
 
   it("sorts by saved index before activity, decisions or title and breaks ties by environment input order", () => {
@@ -297,6 +324,7 @@ describe("buildBoardLanes", () => {
         checkout: "/acme/worktrees/checkout",
         repoRoots: ["/acme"],
         initiativeSpendUsd: 61,
+        agentsRunning: [],
       },
     ]);
     expect(buildBoardLanes([{ ...env, online: true }], noFilters).now[0]?.online).toBe(true);
@@ -340,6 +368,7 @@ describe("buildBoardLanes", () => {
         checkout: null,
         merged: 0,
         total: 0,
+        agentsRunning: [],
       },
     ]);
   });

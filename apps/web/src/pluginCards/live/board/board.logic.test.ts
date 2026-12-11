@@ -48,8 +48,6 @@ import {
   phaseSummary,
   previousWave,
   primaryOptionKey,
-  runningParts,
-  settledFill,
   type SpendView,
   spendView,
 } from "./board.logic";
@@ -559,15 +557,6 @@ it.each([
 );
 
 it.each([
-  ["has no fill for a zero total", 0, 0, null],
-  ["shows zero fill when none are settled", 0, 4, 0],
-  ["calculates percentage from the counts", 1, 8, 12.5],
-  ["reaches 100% when all are settled", 4, 4, 100],
-] as const)("settledFill %s", (_name, settled, total, expected) => {
-  expect(settledFill({ settled, total })).toBe(expected);
-});
-
-it.each([
   ["prefers a number over the ref", 12, "acme/app!12", "!12"],
   ["uses a number of zero when present", 0, "acme/app!12", "!0"],
   ["falls back to the ref without a number", null, "acme/app!12", "acme/app!12"],
@@ -643,17 +632,6 @@ describe("board wave helpers", () => {
     ["returns null for a gap between wave numbers", 3, null],
   ] as const)("previousWave %s", (_name, number, expected) => {
     expect(previousWave(board, number)).toBe(expected);
-  });
-
-  it.each([
-    [
-      "keeps running and gating parts in wave and list order",
-      [firstWave, thirdWave],
-      [gating, running, later],
-    ],
-    ["returns an empty list when there are no waves", [], []],
-  ] as const)("runningParts %s", (_name, waves, expected) => {
-    expect(runningParts({ ...board, waves })).toStrictEqual(expected);
   });
 
   describe("headlineWithoutDecisions", () => {
@@ -772,6 +750,7 @@ function laneCard(overrides: Partial<BoardLaneCard> = {}): BoardLaneCard {
     run: null,
     waitingDecisions: 0,
     initiativeSpendUsd: null,
+    agentsRunning: [],
     checkout: null,
     repoRoots: [],
     ...overrides,

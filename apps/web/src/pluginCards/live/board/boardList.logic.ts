@@ -2,6 +2,7 @@ import {
   PLUGIN_BOARD_DEFAULT_COLUMN,
   PLUGIN_BOARD_LANES,
   type EnvironmentId,
+  type PluginAgentRun,
   type PluginBoardCard,
   type PluginBoardColumn,
   type PluginBoardLane,
@@ -46,6 +47,7 @@ export interface BoardLaneCard {
   readonly run: PluginRun | null;
   readonly waitingDecisions: number;
   readonly initiativeSpendUsd: number | null;
+  readonly agentsRunning: ReadonlyArray<PluginAgentRun>;
   readonly checkout: string | null;
   readonly repoRoots: ReadonlyArray<string>;
   readonly partsFailing?: number;
@@ -190,6 +192,7 @@ function laneCard(
     waitingDecisions: details.waiting.get(slug) ?? 0,
     initiativeSpendUsd: initiative?.spend.usd ?? null,
     initiativeSpendState: initiative?.spend.state ?? "unknown",
+    agentsRunning: lane === "done" || initiative?.closed ? [] : (initiative?.agents?.running ?? []),
     checkout: initiative?.checkout ?? null,
     repoRoots: initiative?.repoRoots ?? closed?.repoRoots ?? [],
   };

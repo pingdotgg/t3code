@@ -1,5 +1,9 @@
 import type { PluginInitiativeOutcome, PluginRun } from "@t3tools/contracts";
+import { msg } from "gt-react";
 
+import { m, type MessageResolver } from "~/i18n/messages";
+
+import { agentModelFamily, groupByModel, type AgentModelCatalog } from "../agentModels.logic";
 import type { BoardLaneCard } from "./boardList.logic";
 
 export type BoardCardStatus =
@@ -77,6 +81,25 @@ export function boardCardStatus(
 
 export function boardCardWaitsOnYou(status: BoardCardStatus): boolean {
   return status.kind === "decision" || status.kind === "input" || status.kind === "ceiling";
+}
+
+export function boardCardAgentsLine(
+  card: Pick<BoardLaneCard, "agentsRunning">,
+  catalog: AgentModelCatalog,
+  resolve: MessageResolver = m,
+): string | null {
+  const { agentsRunning } = card;
+  const count = agentsRunning.length;
+  if (count === 0) return null;
+  const models = groupByModel(agentsRunning)
+    .map(({ ref, items }) => {
+      const family = agentModelFamily(ref, catalog, resolve);
+      return items.length > 1 ? `${family} ×${items.length}` : family;
+    })
+    .join(", ");
+  return resolve(
+    msg("{count, plural, one {# agent} other {# agents}} · {models}", { count, models }),
+  );
 }
 
 export type BoardCardSpend =

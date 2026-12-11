@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../../processRunner.ts";
+import type { DispatchLiveSnapshot } from "../sources/dispatchWaveSnapshot.ts";
 import { InitiativeBoard, makeInitiativeBoard } from "./InitiativeBoard.ts";
 
 const NOW = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-21T12:00:00Z"));
@@ -460,6 +461,57 @@ it.layer(NodeServices.layer)("initiative board", (it) => {
       ),
   );
 
+  it.effect.each([
+    { name: "omitted", initiative: undefined },
+    { name: "empty", initiative: "" },
+  ])(
+    "counts earlier waves with an $name initiative tag and skips another initiative's runs",
+    ({ initiative }) =>
+      withBoard((fixture, board) =>
+        Effect.gen(function* () {
+          const partA = fixture.worktree("part-a");
+          const snapshot: DispatchLiveSnapshot = JSON.parse(
+            waveLive(partA, "part-a", { alive: true, secondPhase: "" }),
+          );
+          const [firstWave] = snapshot.parts;
+          assert.isDefined(firstWave);
+          const current = { ...firstWave, wave: 1 };
+          const prior = {
+            ...firstWave,
+            runId: "prior-run",
+            initiative,
+            complete: true,
+            children: [executor("1", "settled")],
+          };
+          const foreign = {
+            ...prior,
+            runId: "foreign-run",
+            initiative: "beta",
+            children: [executor("1", "")],
+          };
+          fixture.waveLive.set(
+            partA,
+            JSON.stringify({ ...snapshot, parts: [prior, current, foreign] }),
+          );
+
+          const [first] = yield* Stream.runCollect(Stream.take(board.subscribe("alpha"), 1));
+          assert.deepStrictEqual(first?.agents?.running, [
+            { engine: "codex", model: "gpt-6.2-sol", role: "executor", part: "part-a" },
+          ]);
+          assert.strictEqual(first?.agents?.soFar?.runs, 5);
+          assert.deepInclude(first?.agents?.soFar?.byModel ?? [], {
+            engine: null,
+            model: null,
+            runs: 3,
+            roles: [
+              { role: "executor", runs: 2 },
+              { role: "fixer", runs: 1 },
+            ],
+          });
+        }),
+      ),
+  );
+
   it.effect("marks history incomplete when one of two started worktrees is removed", () =>
     withBoard((fixture, board) =>
       Effect.gen(function* () {
@@ -734,6 +786,8 @@ it.layer(NodeServices.layer)("initiative board", (it) => {
           partsOf(next)[0]?.phases.map((phase) => phase.state),
           ["done", "done"],
         );
+        assert.deepStrictEqual(next.agents?.running, []);
+        assert.strictEqual(next.agents?.soFar?.runs, 7);
         assert.deepStrictEqual(waveCalls(fixture), [
           `wave ${partA}`,
           `wave ${partA}`,

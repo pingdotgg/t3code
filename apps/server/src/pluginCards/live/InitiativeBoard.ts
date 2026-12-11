@@ -211,7 +211,9 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
         ceilingUsd: pair?.ceilingUsd ?? null,
         records,
         openDecisions,
-        parts: [...records.values()].flatMap((record) => record.waveLive),
+        parts: [...records.values()]
+          .flatMap((record) => record.waveLive)
+          .filter((entry) => !entry.initiative || entry.initiative === slug),
         seats:
           pair?.seats.map((seat) => ({ ...seat, open: seat.open && seat.sessionId !== null })) ??
           [],

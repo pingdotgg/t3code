@@ -29,7 +29,9 @@ import { cn } from "~/lib/utils";
 import { runsAtoms } from "~/rpc/runs";
 import { formatElapsedDurationLabel } from "~/timestampFormat";
 
+import { useAgentModelCatalog } from "../agentModels.logic";
 import {
+  boardCardAgentsLine,
   boardCardSpend,
   boardCardStatus,
   boardCardWaitsOnYou,
@@ -172,6 +174,26 @@ function CardLink({
   );
 }
 
+function RunningAgents({ card }: { readonly card: BoardLaneCard }) {
+  const catalog = useAgentModelCatalog(card.environmentId);
+  const messages = useMessages();
+  const line = boardCardAgentsLine(card, catalog, messages);
+  return line === null ? null : (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="mt-0.5 block min-w-0 truncate text-xs text-secondary-label tabular-nums" />
+        }
+      >
+        {line}
+      </TooltipTrigger>
+      <TooltipPopup side="top" className="max-w-xs">
+        {line}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
 function ReopenMenuItem({ card }: { readonly card: BoardLaneCard }) {
   const gt = useGT();
   const requestReopen = use(ReopenInitiativeRequestContext);
@@ -277,6 +299,7 @@ export function BoardCard({
           </>
         )}
       </span>
+      {card.agentsRunning.length > 0 ? <RunningAgents card={card} /> : null}
       {card.movedItselfFrom === null ? null : (
         <span className="mt-1.5 flex items-start gap-1 text-2xs text-muted-foreground">
           {gt("→ Moved itself from {lane}", { lane: laneLabels[card.movedItselfFrom] })}

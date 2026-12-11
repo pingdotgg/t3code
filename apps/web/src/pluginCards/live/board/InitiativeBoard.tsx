@@ -95,8 +95,10 @@ export function InitiativeBoard({
   return (
     <div className="flex flex-col gap-6">
       <BoardHeader
+        environmentId={environmentId}
         board={board}
         decisions={{ count: open.length, oldestPart: open[0]?.part || null }}
+        answered={answered}
         now={now}
         paused={paused}
       />

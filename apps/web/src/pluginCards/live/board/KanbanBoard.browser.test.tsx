@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  type PluginAgentRun,
   type PluginBoardEdit,
   type PluginBoardLane,
   type PluginBoardState,
@@ -42,6 +43,7 @@ function card(lane: PluginBoardLane, title: string, index = 0): BoardLaneCard {
     run: null,
     waitingDecisions: 0,
     initiativeSpendUsd: null,
+    agentsRunning: [],
     checkout: null,
     repoRoots: [],
   };
@@ -152,6 +154,48 @@ it("shows all five lanes and no fold row in the 1440-pixel window", async () => 
   await expect.element(foldGroup(screen, "left")).not.toBeInTheDocument();
   await expect.element(foldGroup(screen, "right")).not.toBeInTheDocument();
 });
+
+it.each([
+  { theme: "t3-chat", appearance: "light" },
+  { theme: "t3-chat", appearance: "dark" },
+  { theme: "ocean", appearance: "dark" },
+] as const)(
+  "truncates the running models to one line and removes the line when agents finish in $theme $appearance",
+  async ({ theme, appearance }) => {
+    using _theme = boardTheme(theme, appearance);
+    const agentsRunning: ReadonlyArray<PluginAgentRun> = [
+      { engine: "claude", model: "opus", role: "driver", part: null },
+      { engine: "claude", model: "opus", role: "reviewer", part: "one" },
+      { engine: "claude", model: "sonnet", role: "supervisor", part: null },
+      { engine: "codex", model: "gpt-6.2-sol", role: "executor", part: "one" },
+      { engine: null, model: "very-long-model-family-for-review", role: "judge", part: "one" },
+    ];
+    const running = { ...card("now", "Active card"), agentsRunning };
+    const idle = card("now", "Idle card", 1);
+    await using screen = await render(board({ ...emptyLanes, now: [running, idle] }), {
+      container: host(716),
+    });
+    const fullText = "5 agents · Opus ×2, Sol, Sonnet, Very Long Model Family For Review";
+    const activeCard = screen.getByRole("link", { name: /Active card/ });
+    const line = activeCard.getByText(fullText, { exact: true });
+    await expect.element(line).toBeVisible();
+    const element = line.element();
+    expect(element.previousElementSibling).toHaveTextContent("No parts yet");
+    expect(getComputedStyle(element).whiteSpace).toBe("nowrap");
+    expect(getComputedStyle(element).textOverflow).toBe("ellipsis");
+    expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
+    await line.hover();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="tooltip-popup"]')).toHaveTextContent(fullText),
+    );
+    await expect
+      .element(screen.getByRole("link", { name: /Idle card/ }).getByText(/\d+ agents? ·/))
+      .not.toBeInTheDocument();
+
+    await screen.rerender(board({ ...emptyLanes, now: [{ ...running, agentsRunning: [] }, idle] }));
+    await expect.element(activeCard.getByText(/\d+ agents? ·/)).not.toBeInTheDocument();
+  },
+);
 
 it.each([
   { width: 455, visible: ["Done"], hidden: "Parked 1 · Later 1 · Next 2 · Now 3" },
