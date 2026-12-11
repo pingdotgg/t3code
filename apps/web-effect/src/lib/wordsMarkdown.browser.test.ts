@@ -1,0 +1,63 @@
+import { Component } from "effect/ui";
+import { BrowserHost, Html } from "effect/ui/html";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { expect as expectElement } from "vite-plus/test";
+
+import { I18n } from "../i18n/I18n.ts";
+import { ImageLightbox } from "../ui/ImageLightbox.ts";
+import { WordsMarkdown } from "./wordsMarkdown.ts";
+
+const Host = Html.component({
+  name: "WordsMarkdownHost",
+  props: Schema.Struct({ markdown: Schema.String }),
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () =>
+        WordsMarkdown(h, {
+          props: { markdown: h.props.markdown, theme: "light", className: "" },
+        }),
+    }),
+}).pipe(Component.provide(ImageLightbox.layer));
+
+const mount = Effect.fnUntraced(function* (markdown: string) {
+  const container = yield* Effect.acquireRelease(
+    Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+    (container) => Effect.sync(() => container.remove()),
+  );
+  yield* Layer.build(BrowserHost.mount(Host, { markdown }, container));
+  return container;
+});
+
+it.live("labels a gitignore fence as gitignore while it highlights as ini, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("```gitignore\n# deps\nnode_modules/\n```");
+    // Plain-text fallback paints every token one colour; ini colours the comment apart.
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(
+          () =>
+            new Set(
+              Array.from(
+                container.querySelectorAll<HTMLElement>("pre span[style]"),
+                (span) => span.style.color,
+              ).filter(Boolean),
+            ).size,
+          { timeout: 20_000 },
+        )
+        .toBeGreaterThan(1),
+    );
+    expect(container.querySelector("[data-language]")?.getAttribute("data-language")).toBe(
+      "gitignore",
+    );
+    expect(container.querySelector("[aria-label='Language: ini']")).toBeNull();
+  }),
+);

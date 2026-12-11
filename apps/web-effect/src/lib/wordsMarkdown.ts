@@ -488,7 +488,8 @@ function getPierreHighlighter(language: string): Effect.Effect<
   },
   string
 > {
-  return sharedHighlighter(language).pipe(
+  // Shiki doesn't bundle a gitignore grammar; ini is a close match. The label keeps the fence's.
+  return sharedHighlighter(language === "gitignore" ? "ini" : language).pipe(
     Effect.catch(() =>
       language === "text" ? Effect.fail("text highlighter unavailable") : sharedHighlighter("text"),
     ),
