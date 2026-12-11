@@ -293,15 +293,23 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
   if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
-  return hasNonAsciiCasedLetter(input.query) && !/(?:^|\s)(?:!|type:)|[/*?{]/.test(input.query)
+  return foldsCase(input.query)
     ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit pattern.
-// Queries with filter words (`*.ts`, `!dist`, `src/`) stay plain, as fff reads those itself.
-const hasNonAsciiCasedLetter = (query: string) =>
-  Array.from(query).some((letter) => letter > "\x7f" && caseForms(letter).length > 1);
+// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself. A query that
+// lowercasing cannot break also leaves `src/` and `type:` words to fff; a slash inside one word is text.
+function foldsCase(query: string): boolean {
+  if (/(?:^|\s)!|[*?{]/.test(query)) return false;
+  const letters = Array.from(query).filter((letter) => letter > "\x7f");
+  if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
+  return (
+    letters.some((letter) => caseForms(letter).length > 1) &&
+    !/(?:^|\s)type:|\/(?:\s|$)|\s\S*\//.test(query)
+  );
+}
 
 function caseForms(letter: string): ReadonlyArray<string> {
   const lower = letter.toLowerCase();

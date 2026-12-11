@@ -512,7 +512,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\n",
+      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -555,6 +555,13 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ...ueber,
       ["words.md", 151, [{ start: 0, end: 4 }]],
     ]);
+    // A slash inside one word is text, not a path filter.
+    const school = [
+      ["notes.md", 5, [{ start: 0, end: 7 }]],
+      ["notes.md", 6, [{ start: 0, end: 7 }]],
+    ];
+    expect(yield* search("ÉCOLE/X")).toEqual(school);
+    expect(yield* search("école/x")).toEqual(school);
     for (const query of ["src/ café", "café src/", "*.rs café"]) {
       const result = yield* searchIndex.searchContents({
         query,
