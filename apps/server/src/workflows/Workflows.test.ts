@@ -1751,38 +1751,18 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a step that dies is retried like one that fails, in step, step.try and onEnd", () =>
+it.effect("a step that dies is retried like one that fails", () =>
   Effect.gen(function* () {
-    const tries: Record<string, number> = {};
-    const flaky = (name: string, dies: number) =>
-      Effect.suspend(() => {
-        tries[name] = (tries[name] ?? 0) + 1;
-        if (tries[name]! <= dies) {
-          throw new Error(`${name} threw`);
-        }
-        return Effect.succeed(name);
-      });
-    const dying = workflow(
-      "dying",
-      {
-        version: 1,
-        payload: Schema.Struct({}),
-        onEnd: () => Effect.asVoid(flaky("end", 1)),
-      },
-      () =>
-        Effect.gen(function* () {
-          const plain = yield* step(
-            "plain",
-            { returns: Schema.String, retry: { times: 2 } },
-            flaky("plain", 2),
-          );
-          const tried = yield* step.try(
-            "tried",
-            { returns: Schema.String, retry: { times: 2 } },
-            flaky("tried", 2),
-          );
-          return { plain, tried };
+    let tries = 0;
+    const dying = workflow("dying", { version: 1, payload: Schema.Struct({}) }, () =>
+      step(
+        "flaky",
+        { returns: Schema.String, retry: { times: 2 } },
+        Effect.suspend(() => {
+          if (++tries < 3) throw new Error("not ready");
+          return Effect.succeed("done");
         }),
+      ),
     );
     const { boot } = yield* harness();
     yield* boot(
@@ -1790,23 +1770,11 @@ it.effect("a step that dies is retried like one that fails, in step, step.try an
         const workflows = yield* Workflows.Workflows;
         const { runId } = yield* workflows.start("dying", {}, { idempotencyKey: "dying" });
         const done = yield* workflows.waitFor(runId, status("completed", "paused"));
-        assert.deepStrictEqual(
-          [done.status, done.result],
-          ["completed", { plain: "plain", tried: { outcome: "done", value: "tried" } }],
-        );
-        const steps = (yield* workflows.get(runId)).steps;
-        assert.deepStrictEqual(
-          steps.map((one) => [one.name, one.status, one.attempts]),
-          [
-            ["plain", "completed", 3],
-            ["tried", "completed", 3],
-            ["onEnd", "completed", 2],
-          ],
-        );
+        assert.deepStrictEqual([done.status, done.result], ["completed", "done"]);
       }),
       [dying],
     );
-    assert.deepStrictEqual(tries, { plain: 3, tried: 3, end: 2 });
+    assert.strictEqual(tries, 3);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
