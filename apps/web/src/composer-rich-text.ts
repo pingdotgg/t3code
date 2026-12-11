@@ -31,6 +31,8 @@ const EMPHASIS_ALTERNATIVES = /^_[^/]+_(?:\/_[^/]+_)+$/;
 // Word characters in any script; callers pass two code units so a letter outside the BMP matches whole.
 const WORD_CHARACTER_BEFORE = /[\p{L}\p{M}\p{N}_]$/u;
 const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
+// CommonMark punctuation; U+FFFC stands in for a chip, which reads as a word.
+const PUNCTUATION = /^(?!\uFFFC)[\p{P}\p{S}]/u;
 
 /**
  * Starts of underscore runs that belong to a URL, path, or filename, not to emphasis.
@@ -147,8 +149,18 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     const after = text[end] ?? "";
     const wordAfter = WORD_CHARACTER_AFTER.test(text.slice(end, end + 2));
     const wordBefore = WORD_CHARACTER_BEFORE.test(text.slice(Math.max(0, index - 2), index));
-    const canClose = before !== "" && !/\s/.test(before) && (char !== "_" || !wordAfter);
-    const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !wordBefore);
+    // A run between a word and punctuation only closes after it or opens before it, as in `2*(a+b)*c`.
+    const spaceOrPunctuation = (c: string) => c === "" || /\s/.test(c) || PUNCTUATION.test(c);
+    const canClose =
+      before !== "" &&
+      !/\s/.test(before) &&
+      (!PUNCTUATION.test(before) || spaceOrPunctuation(after)) &&
+      (char !== "_" || !wordAfter);
+    const canOpen =
+      after !== "" &&
+      !/\s/.test(after) &&
+      (!PUNCTUATION.test(after) || spaceOrPunctuation(before)) &&
+      (char !== "_" || !wordBefore);
     const runStart = index;
     while (index < end) {
       const top = stack.at(-1);
