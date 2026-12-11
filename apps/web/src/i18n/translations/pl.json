@@ -24988,6 +24988,18 @@
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
   "4412f47232ce48f8": "Przekaż",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["shown"], " wątki z pull requestem"],
+        "many": [["shown"], " wątków z pull requestem"],
+        "one": [["shown"], " wątek z pull requestem"],
+        "other": [["shown"], " wątku z pull requestem"]
+      }
+    ]
+  ],
   "7b425a4cf6b37b8c": "Przypięte modele",
   "1ffc42682c343aaf": "Nazwa przypiętego modelu",
   "b7a46cdc438207a5": "Przypnij model",

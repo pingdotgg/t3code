@@ -23193,6 +23193,16 @@
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ],
   "7b425a4cf6b37b8c": "Fästa modeller",
   "1ffc42682c343aaf": "Smeknamn för fäst modell",
   "b7a46cdc438207a5": "Fäst modell",

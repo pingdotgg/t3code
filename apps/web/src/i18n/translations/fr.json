@@ -23459,6 +23459,16 @@
   "1d0c0c1419decff5": "Épingler",
   "aefb74928bd5de6a": "Clore",
   "4412f47232ce48f8": "Transférer",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil avec une pull request"],
+        "other": [["shown"], " fils avec une pull request"]
+      }
+    ]
+  ],
   "7b425a4cf6b37b8c": "Modèles épinglés",
   "1ffc42682c343aaf": "Surnom du modèle épinglé",
   "b7a46cdc438207a5": "Épingler le modèle",
