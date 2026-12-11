@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
+import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -345,6 +346,12 @@ export default defineConfig({
           "packages/provider-testing/**",
         ],
         rules: { "t3code/prefer-effect-fn": "off" },
+      },
+      {
+        // Ban vi.mock / vi.doMock / Layer.mock in all new tests; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
+        files: ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
+        excludeFiles: legacyMockSoupAllowlist,
+        rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
