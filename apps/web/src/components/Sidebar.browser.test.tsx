@@ -1312,3 +1312,59 @@ describe("sidebar thread group collapse", () => {
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
 });
+
+describe("sidebar projects menu", () => {
+  it("lays a right-to-left project name out right to left", async () => {
+    using stack = new DisposableStack();
+    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys));
+
+    const projectName = "مشروع الموقع الجديد";
+    const rtlProject = { ...project("rtl-project"), title: projectName };
+    const threads = [threadShell(rtlProject.id, 0)];
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: rtlProject.environmentId,
+      threadId: threads[0]!.id,
+    };
+    // An earlier test leaves a server config mocked; the real one lets the menu open.
+    vi.mocked(useServerConfigs).mockReset();
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([rtlProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: rtlProject.environmentId, projectId: rtlProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+
+    await expect.element(page.getByRole("option", { name: projectName })).toBeVisible();
+    const label = [
+      ...page.getByRole("option", { name: projectName }).element().querySelectorAll("span"),
+    ].find((span) => span.textContent === projectName);
+    expect(label?.getAttribute("dir")).toBe("rtl");
+  });
+});
