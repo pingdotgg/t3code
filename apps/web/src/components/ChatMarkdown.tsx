@@ -1031,8 +1031,8 @@ function useChatMarkdownState(
     })();
   };
   // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
-  // offers no diff. Turn diffs name files from the repository root, which can sit above the thread's
-  // folder, and a link can name a file by its tail (`user.ts`), so a unique tail match counts.
+  // offers no diff. A bare name (`user.ts`) can mean a file anywhere in the tree, as the files viewer
+  // reads it, so it counts when exactly one changed file ends with it; a path must match exactly.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     const linkPath = fileLinkMeta.workspaceRelativePath;
     if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
@@ -1046,21 +1046,24 @@ function useChatMarkdownState(
             : files.map((file) => repositoryFilePath(relativePath, file.path)),
         ),
       ]);
-      const found = paths.has(linkPath)
+      const found: ReadonlyArray<string> = paths.has(linkPath)
         ? [linkPath]
-        : [...paths].filter((path) => path.endsWith(`/${linkPath}`));
+        : needsWorkspaceBasenameLookup(linkPath)
+          ? [...paths].filter((changed) => changed.endsWith(`/${linkPath}`))
+          : [];
+      // A turn that lists only some of its files can hide another file with the same name.
+      const truncated =
+        summary.filesTotal !== undefined ||
+        summary.repositories?.some((repository) => repository.filesTotal !== undefined);
       const [path] = found;
-      if (found.length === 1 && path !== undefined) {
+      if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
         return () => {
           useDiffPanelStore.getState().selectTurn(threadRef, summary.runId, path);
           useRightPanelStore.getState().open(threadRef, "diff");
         };
       }
-      // An ambiguous tail, or a turn that lists only some of its files, must not fall back to an older turn.
-      const truncated =
-        summary.filesTotal !== undefined ||
-        summary.repositories?.some((repository) => repository.filesTotal !== undefined);
-      if (found.length > 1 || truncated) return null;
+      // Never fall back to an older turn past an ambiguous or incomplete one.
+      if (found.length > 0 || truncated) return null;
     }
     return null;
   };
