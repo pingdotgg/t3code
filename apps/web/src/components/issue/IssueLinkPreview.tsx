@@ -74,7 +74,7 @@ export function IssueLinkPreviewFallback({
   );
 }
 
-function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
+export function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
   const state = issueStatePresentation(detail.state);
   const createdAt = <RelativeTime timestamp={detail.createdAt} />;
   const author = detail.author;
