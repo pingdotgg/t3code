@@ -37,10 +37,9 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
-// "Change account" shows the signed-in step only once the new sign-in has run.
 interface SignInDialogSession {
   readonly changingAccount: boolean;
-  readonly sawActive: boolean;
+  readonly previousFlowId: string | null;
 }
 
 export function ProviderAuthenticationSection({
@@ -77,9 +76,8 @@ export function ProviderAuthenticationSection({
   const interaction = auth?.interaction;
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  if (session !== null && !session.sawActive && active) {
-    setSession({ ...session, sawActive: true });
-  }
+  // The server only replays the last 16,384 characters of terminal output.
+  const keepTerminal = active && interaction?.type === "terminal";
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
@@ -140,13 +138,15 @@ export function ProviderAuthenticationSection({
       : usesCredentials
         ? gt`Connect`
         : gt`Sign in`;
-  // A failed or cancelled account change leaves the old account signed in; it is not a success.
+  // The previous success can linger, and a fast change can skip every active render.
   const showSignedIn =
     signedIn &&
     !active &&
     session !== null &&
     (!session.changingAccount ||
-      (session.sawActive && auth?.phase !== "failed" && auth?.phase !== "cancelled"));
+      (auth?.phase === "succeeded" &&
+        auth.flowId !== null &&
+        auth.flowId !== session.previousFlowId));
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
@@ -200,7 +200,10 @@ export function ProviderAuthenticationSection({
   // With one way to sign in the dialog starts it at once, as the row's button did.
   function openDialog() {
     setError(null);
-    setSession({ changingAccount: signedIn, sawActive: false });
+    setSession({
+      changingAccount: signedIn,
+      previousFlowId: active ? null : (auth?.flowId ?? null),
+    });
     if (!hasMethodChoice && canStart) void startSignIn();
   }
 
@@ -564,16 +567,7 @@ export function ProviderAuthenticationSection({
               </Button>
             ) : active && auth?.flowId ? (
               <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={() => {
-                    setError(null);
-                    // Resuming keeps the account-change context, so a later failure offers a retry.
-                    setSession({ changingAccount: signedIn, sawActive: true });
-                  }}
-                >
+                <Button size="sm" variant="outline" disabled={disabled} onClick={openDialog}>
                   <T>Continue sign-in</T>
                 </Button>
                 <Button
@@ -609,14 +603,14 @@ export function ProviderAuthenticationSection({
           </div>
         }
       />
-      {session !== null ? (
+      {session !== null || keepTerminal ? (
         <Dialog
-          open
+          open={session !== null}
           onOpenChange={(open) => {
             if (!open) setSession(null);
           }}
         >
-          <WizardPopup size={interaction?.type === "terminal" ? "wide" : "default"}>
+          <WizardPopup keepMounted={keepTerminal} size={keepTerminal ? "wide" : "default"}>
             <WizardHeader
               title={
                 <span className="flex min-w-0 items-center gap-2">
