@@ -3153,9 +3153,19 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     });
 
     assert.deepEqual((yield* projections.getRuntimeRequest(threadId, requestId))?.answers, answers);
-    const item = (yield* projections.getThreadProjection(threadId)).turnItems.find(
-      (candidate) => candidate.id === itemId,
+    const projection = yield* projections.getThreadProjection(threadId);
+    const reply = projection.messages.find((message) => message.role === "user");
+    assert.equal(reply?.text, "Which colour should the button be?\nGreen");
+    assert.equal(reply?.createdBy, "user");
+    assert.isTrue(
+      projection.turnItems.some(
+        (candidate) =>
+          candidate.type === "user_message" &&
+          candidate.messageId === reply?.id &&
+          candidate.createdBy === "user",
+      ),
     );
+    const item = projection.turnItems.find((candidate) => candidate.id === itemId);
     assert.equal(item?.type, "user_input_request");
     if (item?.type === "user_input_request") {
       assert.deepEqual(item.questionAnswer?.answers, answers);
