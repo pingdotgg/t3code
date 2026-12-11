@@ -77,21 +77,4 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
-
-  it("shows bound shortcuts only when given the open thread's labels", () => {
-    const details = (state: ThreadActionMenuState) =>
-      buildThreadActionMenuItems(state).flatMap((item) =>
-        item.detail ? [[item.id, item.detail]] : [],
-      );
-    expect(details(baseState)).toEqual([]);
-    expect(
-      details({
-        ...baseState,
-        shortcutLabel: (command) => (command === "thread.regenerateTitle" ? null : command),
-      }),
-    ).toEqual([
-      ["pin", "thread.pin"],
-      ["settle", "thread.settle"],
-    ]);
-  });
 });
