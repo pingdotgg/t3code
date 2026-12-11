@@ -178,11 +178,13 @@ export function ProjectSettingsPanel({
   environmentId = null,
   checkoutKey = null,
   unavailable,
+  children,
 }: {
   projectKey: string;
   environmentId?: EnvironmentId | null;
   checkoutKey?: string | null;
   unavailable?: ReactNode;
+  children?: ReactNode;
 }) {
   const gt = useGT();
   const groups = useSettingsProjectGroups();
@@ -258,7 +260,9 @@ export function ProjectSettingsPanel({
       group={scopedGroup}
       allMembers={selected.memberProjects}
       hasOtherMembers={members.length < selected.memberProjects.length}
-    />
+    >
+      {children}
+    </ProjectDetail>
   );
 }
 
@@ -266,11 +270,13 @@ function ProjectDetail({
   group,
   allMembers,
   hasOtherMembers,
+  children,
 }: {
   group: SidebarProjectSnapshot;
   /** Pin and archive belong to the whole project, even when one machine is picked. */
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
+  children?: ReactNode;
 }) {
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
@@ -701,6 +707,7 @@ function ProjectDetail({
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
         {checkoutChoices}
+        {children}
         <SettingsSection title={gt`Danger`}>
           <SettingsRow
             title={
