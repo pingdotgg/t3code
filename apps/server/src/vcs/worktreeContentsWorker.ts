@@ -13,10 +13,12 @@ export async function removeWorktreeFolder(worktreePath: string, aside: string) 
     (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
     process.getBuiltinModule("node:fs");
   const fs = nodeFs.promises;
-  // Unlinking needs write access to the parent folder. Windows ignores that bit on folders.
+  // Unlinking needs write access to the parent folder, so only a folder with entries needs it.
+  // Windows ignores that bit on folders.
   const checkEmptiable = async (folder: string): Promise<void> => {
-    await fs.access(folder, nodeFs.constants.W_OK | nodeFs.constants.X_OK);
-    for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+    const entries = await fs.readdir(folder, { withFileTypes: true });
+    if (entries.length > 0) await fs.access(folder, nodeFs.constants.W_OK | nodeFs.constants.X_OK);
+    for (const entry of entries) {
       if (entry.isDirectory()) await checkEmptiable(NodePath.join(folder, entry.name));
     }
   };

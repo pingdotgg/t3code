@@ -7928,6 +7928,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "removes a worktree holding an empty read-only folder",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "linked");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/empty-read-only",
+          });
+          // Removing an empty folder needs write access to its parent only.
+          const empty = pathService.join(worktreePath, "empty");
+          NodeFS.mkdirSync(empty, { mode: 0o555 });
+
+          yield* driver.removeWorktree({ cwd, path: worktreePath, force: true });
+
+          assert.isFalse(NodeFS.existsSync(worktreePath));
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "a worktree delete racing a writer inside it leaves no half-deleted checkout",
       () =>
         Effect.gen(function* () {
