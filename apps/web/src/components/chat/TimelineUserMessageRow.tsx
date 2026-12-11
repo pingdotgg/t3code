@@ -1276,7 +1276,7 @@ function UserTimelineRow({
       {!folded || expanded || note ? (
         <div
           className={cn(
-            "flex w-full max-w-[80%] min-w-0 items-center justify-end gap-x-2 pe-1",
+            "flex w-full max-w-[80%] min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1",
             floatActions && !note && "@min-[37rem]:hidden",
           )}
         >

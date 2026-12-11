@@ -706,12 +706,7 @@ export function ModelSwitchNote(props: {
   const { from, to } = props.modelSwitch;
   const label = `${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`;
   return (
-    <SharedTooltipTrigger
-      render={<span tabIndex={0} className="min-w-0 truncate text-xs text-muted-foreground" />}
-      label={label}
-    >
-      {label}
-    </SharedTooltipTrigger>
+    <span className="min-w-0 text-end text-xs text-muted-foreground wrap-break-word">{label}</span>
   );
 }
 
