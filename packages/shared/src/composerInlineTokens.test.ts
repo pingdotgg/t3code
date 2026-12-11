@@ -49,6 +49,9 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Budget is $20k tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
+    expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
+      [],
+    );
   });
 
   it("does not convert incomplete trailing tokens", () => {
@@ -224,6 +227,45 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("keeps a skill chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at $review** now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 10, end: 17 },
+    ]);
+    expect(collectComposerInlineTokens("*$review is new* now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 1, end: 8 },
+    ]);
+    expect(collectComposerInlineTokens("~~$review~~ now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 2, end: 9 },
+    ]);
+  });
+
+  it("does not read an earlier skill through an emphasised one as a formula", () => {
+    for (const text of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual([
+        "$review",
+        "$review",
+        "$review",
+      ]);
+    }
+    expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+  });
+
+  it("reads math once however many emphasised skills follow a stray dollar", () => {
+    let parses = 0;
+    const text = `$review ${"*$review text ".repeat(750)}`;
+    const tokens = collectWithoutMath(text, {
+      findMath: (source) => {
+        parses += 1;
+        return markdownMathRanges(source);
+      },
+    });
+    expect(parses).toBe(1);
+    expect(tokens).toHaveLength(751);
+  });
+
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
@@ -231,15 +273,18 @@ describe("collectComposerInlineTokens", () => {
     expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
   });
 
-  it.each(['"', "'", "“”", "‘’", "«»"])("keeps a file link chip wrapped in %s quotes", (quotes) => {
-    const [open = "", close = open] = [...quotes];
-    expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
-      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
-    ]);
-    expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
-      `See ${open}a.md${close}`,
-    );
-  });
+  it.each(['"', "'", "“”", "‘’", "«»", "»«", "„“", "‚‘", "‹›", "›‹"])(
+    "keeps a file link chip wrapped in %s quotes",
+    (quotes) => {
+      const [open = "", close = open] = [...quotes];
+      expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+      ]);
+      expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
+        `See ${open}a.md${close}`,
+      );
+    },
+  );
 
   it("leaves a context reference link alone", () => {
     expect(

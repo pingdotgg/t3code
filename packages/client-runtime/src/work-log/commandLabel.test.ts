@@ -106,6 +106,7 @@ describe("commandProgramName", () => {
     ["nice --adjustment=10 cargo test", "cargo"],
     ["nice -10 cargo test", "cargo"],
     ["nice -n 10 -- git status", "git"],
+    ["time -p -- git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

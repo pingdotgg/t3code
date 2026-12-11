@@ -3,6 +3,7 @@ import {
   collectAssistantCitations,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -82,6 +83,17 @@ const INLINE_PARENTS = new Set([
   "span",
   "sup",
   "sub",
+  // Inline raw HTML the chat keeps.
+  "b",
+  "i",
+  "s",
+  "strike",
+  "ins",
+  "kbd",
+  "q",
+  "samp",
+  "tt",
+  "var",
 ]);
 
 function markdownNodeText(node: Nodes): string {
@@ -95,6 +107,20 @@ function markdownNodeText(node: Nodes): string {
     (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
   )
     return "";
+  if (node.type === "element" && node.tagName === "blockquote") {
+    // A GitHub alert's marker shows as the callout's label, as wordsHast reads it, not as text.
+    const paragraph = node.children.find((child) => child.type === "element");
+    const first = paragraph?.type === "element" && paragraph.tagName === "p" ? paragraph : null;
+    const opening = first?.children[0];
+    const alert = opening?.type === "text" ? GITHUB_ALERT_MARKER.exec(opening.value) : null;
+    if (
+      opening?.type === "text" &&
+      alert &&
+      (alert[0].endsWith("\n") || first?.children.length === 1)
+    ) {
+      opening.value = opening.value.slice(alert[0].length);
+    }
+  }
   const separator = node.type === "element" && INLINE_PARENTS.has(node.tagName) ? "" : " ";
   const text = node.children.map(markdownNodeText).join(separator);
   // A thread autolink's only text is its URL.
