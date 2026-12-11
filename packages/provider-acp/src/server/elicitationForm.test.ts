@@ -58,7 +58,7 @@ describe("parseElicitationForm", () => {
       q0_other: "Only on Fridays",
     });
 
-    // Devin's allowOther still sends typed text to the folded companion, not the choice.
+    // With allowOther, typed text still goes to the folded companion, not the choice.
     const allowOther = parseElicitationForm(
       {
         type: "object",

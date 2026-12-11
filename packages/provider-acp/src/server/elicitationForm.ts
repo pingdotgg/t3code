@@ -247,7 +247,7 @@ export function withOptionalChoices(
 }
 
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
-// `allowOther` lets single choices take typed text, sent as the field's value.
+// `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
