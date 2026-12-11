@@ -313,3 +313,23 @@ function sameUpstreams(
 }
 
 export const layer = Layer.effect(McpGateway, make);
+
+export const layerTestWith = (
+  overrides: Partial<McpGateway["Service"]> = {},
+): Layer.Layer<McpGateway> =>
+  Layer.succeed(
+    McpGateway,
+    McpGateway.of({
+      route: (input) => Effect.succeed(input.tools),
+      signInTarget: () => Effect.undefined,
+      upstream: () => Effect.undefined,
+      signInRequired: () => Effect.succeed(false),
+      routes: () => Effect.succeed(false),
+      forgetThread: () => Effect.void,
+      revokeCredential: () => Effect.void,
+      policyChanged: Effect.void,
+      serverChanged: () => Effect.void,
+      threadsOffering: () => Effect.succeed([]),
+      ...overrides,
+    }),
+  );

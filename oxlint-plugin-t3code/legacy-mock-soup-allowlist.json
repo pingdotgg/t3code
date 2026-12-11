@@ -256,7 +256,6 @@
   "apps/server/src/orchestration-v2/ProjectSettingsUpgrade.integration.test.ts",
   "apps/server/src/orchestration-v2/ProjectionControlReads.test.ts",
   "apps/server/src/orchestration-v2/ProviderAdapterRegistry.test.ts",
-  "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts",
   "apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts",
   "apps/server/src/orchestration-v2/RuntimePolicy.test.ts",
   "apps/server/src/orchestration-v2/ThreadFind.test.ts",
