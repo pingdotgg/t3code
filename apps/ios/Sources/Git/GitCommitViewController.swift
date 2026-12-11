@@ -158,24 +158,28 @@ final class GitCommitViewController: UITableViewController {
             tableView.reloadSections([1], with: .none)
         } else {
             let index = indexPath.row - 1
-            if !included.insert(index).inserted { included.remove(index) }
+            if included.contains(index) { included.remove(index) }
+            else { included.insert(index) }
             tableView.reloadRows(at: [indexPath, IndexPath(row: 0, section: 1)], with: .none)
         }
         navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
     }
 
-    private func confirm() {
-        let selected = included.map { paths[$0] }
-        guard !selected.isEmpty else { return }
-        let draft = GitCommitDraft(
+    var draft: GitCommitDraft {
+        GitCommitDraft(
             message: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            paths: selected, allFilesListed: selected.count == paths.count, newBranch: createBranch.isOn)
+            paths: included.map { paths[$0] }, allFilesListed: included.count == paths.count, newBranch: createBranch.isOn)
+    }
+
+    private func confirm() {
+        let draft = self.draft
+        guard !draft.paths.isEmpty else { return }
         let name = visibleApprovalText(branch ?? "HEAD")
         let target =
             draft.newBranch
             ? String(localized: "Create a branch from \(name).")
             : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
-        let scope = String(localized: "Include changes in the selected files (\(selected.count)).")
+        let scope = String(localized: "Include changes in the selected files (\(draft.paths.count)).")
         let alert = paneAlert(title: action.title, message: [destination, target, scope].joined(separator: "\n"))
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(

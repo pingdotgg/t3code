@@ -6,6 +6,22 @@ final class GitReviewTests: XCTestCase, UINavigationControllerDelegate {
     @MainActor private var didShow: ((UIViewController) -> Void)?
 
     @MainActor
+    func testCommitExcludesTheUncheckedFileFromTheDraft() {
+        let paths = ["Examples/Notes/Usage.md", "Examples/main.swift", "Examples2/Usage.md"]
+        let page = GitCommitViewController(
+            destination: "Build Mac · Alpine", branch: "retry-cap", paths: paths, action: .commit,
+            isDefault: false, canCreateBranch: true, draft: nil, submit: { _ in })
+        page.loadViewIfNeeded()
+        let last = IndexPath(row: paths.count, section: 1)
+        page.tableView(page.tableView, didSelectRowAt: last)
+        XCTAssertEqual(page.draft.paths, Array(paths.dropLast()))
+        XCTAssertFalse(page.draft.allFilesListed)
+        page.tableView(page.tableView, didSelectRowAt: last)
+        XCTAssertEqual(page.draft.paths, paths)
+        XCTAssertTrue(page.draft.allFilesListed)
+    }
+
+    @MainActor
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         didShow?(viewController)
     }
