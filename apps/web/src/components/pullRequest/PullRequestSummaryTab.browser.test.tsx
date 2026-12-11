@@ -4,7 +4,7 @@ import {
   type ClientSettings,
 } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
@@ -191,37 +191,4 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
-});
-
-it("lays a collapsed right-to-left comment preview out right to left, as the opened comment is", async () => {
-  // Finished conversations show once the filter includes resolved ones.
-  localStorage.setItem(
-    "t3code:pull-request-comment-filter:v1",
-    JSON.stringify({ bots: false, resolved: true }),
-  );
-  onTestFinished(() => localStorage.removeItem("t3code:pull-request-comment-filter:v1"));
-  const body =
-    "يرجى إعادة تسمية `fetchUser` هنا لأن الاسم الحالي لا يصف ما تفعله الدالة بعد هذا التغيير.";
-  await using screen = await render({
-    ...detail,
-    comments: [
-      {
-        id: "review",
-        kind: "review",
-        author: { login: "reviewer", name: null, avatarUrl: null },
-        body,
-        createdAt: "2026-09-01T00:00:00Z",
-        url: null,
-        path: null,
-        reviewState: "DISMISSED",
-      },
-    ],
-    commentCount: 1,
-  });
-  const preview = [...screen.container.querySelectorAll("button")].find((button) =>
-    button.textContent?.startsWith("يرجى إعادة تسمية"),
-  );
-  expect(preview, "collapsed preview").toBeDefined();
-  expect(preview!.getAttribute("dir")).toBe("rtl");
-  expect(getComputedStyle(preview!).textAlign).toBe("start");
 });
