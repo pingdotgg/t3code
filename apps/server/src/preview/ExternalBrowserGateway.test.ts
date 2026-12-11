@@ -144,7 +144,6 @@ it.effect("a paired browser that says hello serves the agent's preview requests"
         operation: "open",
         input: { url: "https://example.com" },
         browserHostId: "chrome-laptop",
-        allowExternalHost: true,
       })
       .pipe(Effect.forkScoped);
     const request = yield* extension.next;

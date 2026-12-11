@@ -3,6 +3,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthStandardClientScopes,
+  authScopeDelegatedBy,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
   type EnvironmentAuthCredentialFailureReason,
@@ -523,8 +524,9 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_scope");
             }
             for (const delegatedScope of delegatedScopes) {
-              if (!session.scopes.has(delegatedScope)) {
-                return yield* failEnvironmentScopeRequired(delegatedScope);
+              const heldScope = authScopeDelegatedBy(delegatedScope);
+              if (!session.scopes.has(heldScope)) {
+                return yield* failEnvironmentScopeRequired(heldScope);
               }
             }
             const bindToSessionKey =
