@@ -140,12 +140,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
   it.live("fails when the CLI exits 0 but auth status is signed out", () =>
     Effect.gen(function* () {
       const { controller, waiting, finished } = yield* makeHarness({ statusSaysSignedOut: true });
-      yield* controller.start(owner, Effect.void, "claudeai", undefined, "client");
+      let released = false;
+      yield* controller.start(
+        owner,
+        Effect.sync(() => {
+          released = true;
+        }),
+        "claudeai",
+        undefined,
+        "client",
+      );
       const prompt = yield* waiting;
       yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
       const done = yield* finished;
       assert.strictEqual(done.phase, "failed");
       assert.include(done.message, "did not report a signed-in account");
+      assert.isTrue(released);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

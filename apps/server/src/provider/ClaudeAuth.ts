@@ -202,26 +202,21 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       env.BROWSER = "true";
     }
 
-    // Set once the CLI runs: it can save an account even when the flow is cancelled.
-    let changePending = false;
-    const reportChange = Effect.suspend(() => {
-      if (!changePending) return Effect.void;
-      changePending = false;
-      return options.onChanged;
-    });
-    // Added before the spawn, so closing the scope stops the CLI first.
-    yield* Effect.addFinalizer(() => reportChange);
+    // Close the CLI first. Cancellation can race a successful login.
+    let afterExit: Effect.Effect<void> = Effect.void;
+    yield* Effect.addFinalizer(() => afterExit);
     const child = yield* spawnClaude(["auth", "login", `--${methodId}`], env, directory).pipe(
       Effect.mapError((cause) => failure("start", "Could not start Claude Code sign-in.", cause)),
     );
-    changePending = true;
-    const exited = yield* child.exitCode.pipe(
+    const login = child.exitCode.pipe(
       Effect.map(Number),
       Effect.mapError((cause) =>
         failure("start", "Claude Code sign-in stopped unexpectedly.", cause),
       ),
-      Effect.forkScoped,
+      Effect.tap((code) => (code === 0 ? context.credentialsChanged : Effect.void)),
     );
+    afterExit = login.pipe(Effect.ignore, Effect.andThen(options.onChanged));
+    const exited = yield* login.pipe(Effect.forkScoped);
     const stdin = yield* Queue.unbounded<string>();
     yield* Stream.fromQueue(stdin).pipe(
       Stream.encodeText,
@@ -290,8 +285,6 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
 
     const exitCode = yield* Fiber.join(exited);
     yield* context.verifying;
-    // The CLI may have changed the sign-in even when a check below fails.
-    yield* reportChange;
     if (exitCode !== 0) {
       return yield* failure("start", "Claude Code could not finish sign-in. Start sign-in again.");
     }
