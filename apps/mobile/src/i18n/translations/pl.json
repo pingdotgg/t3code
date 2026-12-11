@@ -13460,6 +13460,12 @@
   "425dce3c09a657fa": "Ustaw płaszczyznę sterowania",
   "f23b399f584c9f2c": "Szukaj sandboxów",
   "c28f6f46000ec2b3": "Wyczyść wyszukiwanie sandboxów",
+  "d391461d07ee0338": "Twoje wybudzone",
+  "cc72186521e66f7e": "Twoje uśpione",
+  "ad724c9dffb3d12a": "Inne wybudzone",
+  "6cc0832099e8a29d": "Inne uśpione",
+  "00f15881481a736f": "Działa",
+  "841b636f251131b3": "Uśpione",
   "3be138755f6c4fa3": "Nie udało się zsynchronizować sesji",
   "1b8575f68cffd90d": "Współdzielone sesje",
   "ec84a10f17acbc3f": ["Współdzielone sesje nie są włączone dla ", ["host"], "."],
@@ -13472,6 +13478,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (ty)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -13515,8 +13522,10 @@
     ["host"],
     " lub ustaw płaszczyznę sterowania poniżej."
   ],
+  "823905fc2947168e": "Twoje piaskownice",
+  "b0105d82868e39b1": "Podsumowanie piaskownic",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Wszystkie",
-  "00f15881481a736f": "Działa",
   "aa1e798abc8cc7a3": "Śpi",
   "0a56d4f8d0c138ec": [
     "Z warstwy sterowania pod adresem ",
@@ -13526,8 +13535,11 @@
   "0e43a6852405d1c6": ["Z sbxctl na ", ["host"], "."],
   "dd638e9b16d7b036": "Nie ma jeszcze sandboxów. Utwórz pierwszy przyciskiem plusa.",
   "4abe0d7d7b26c7cb": "Żaden sandbox nie pasuje.",
+  "0fb9626a6e5b9e55": "Brak pasujących wybudzonych piaskownic S3 Code.",
+  "f0bc21284defc61a": "Brak wybudzonych piaskownic S3 Code. Rozwiń uśpione piaskownice poniżej, aby którąś obudzić.",
   "dc5365059eab8cc0": "Brak pasujących piaskownic S3 Code.",
   "73444e9c399b24df": "Brak piaskownic S3 Code. Rozwiń wszystkie piaskownice poniżej, aby zobaczyć istniejące.",
+  "08da5d8377be28ca": "Uśpione piaskownice",
   "a1eba088d4f3ef15": "Wszystkie piaskownice",
   "83d621e31d8dfac2": "Inne piaskownice",
   "a1d2775efd66601b": ["Płaszczyzna sterowania (", ["profile"], ")"],
@@ -13548,6 +13560,33 @@
     ]
   ],
   "dd931219f0070815": "Ładowanie sandboxów…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wybudzone ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " uśpione"
+  ],
+  "a30a80d4e77657e4": "Wszystkie piaskownice",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wybudzone ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " łącznie"
+  ],
   "0afbfa6d032d1318": "Nazwa sandboxa może mieć co najwyżej 63 znaki.",
   "615087e769d9d056": "Używaj małych liter, cyfr i łączników (na początku i na końcu litera lub cyfra).",
   "fccab7a4e9f470f9": ["Nie udało się uśpić ", ["sandbox"]],

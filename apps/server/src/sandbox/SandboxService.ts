@@ -177,6 +177,17 @@ const make = Effect.gen(function* () {
   const requireControlPlane = (controlPlane: SandboxControlPlane | undefined) =>
     controlPlane ? Effect.succeed(controlPlane) : Effect.fail(noControlPlane);
 
+  const resolveLocalOwner = Effect.fn("SandboxService.resolveLocalOwner")(
+    function* (): Effect.fn.Return<string | null> {
+      const env = yield* HostProcess.Environment;
+      const explicitOwner = env.SBX_OWNER?.trim();
+      if (explicitOwner) return explicitOwner;
+      const username = (yield* HostProcess.Username)?.trim();
+      if (username) return username;
+      return env.USER?.trim() || env.USERNAME?.trim() || null;
+    },
+  );
+
   const resolveExistingCwd = Effect.fn("SandboxService.resolveExistingCwd")(function* (
     projectCwd?: string,
   ): Effect.fn.Return<string | undefined> {
@@ -340,6 +351,7 @@ const make = Effect.gen(function* () {
     }
 
     const cwd = yield* resolveExistingCwd(input.projectCwd);
+    const currentOwner = yield* resolveLocalOwner();
     const baseLsArgs = input.refresh ? ["ls"] : ["ls", "--local"];
     const [profileRes, lsRes] = yield* Effect.all(
       [
@@ -364,6 +376,7 @@ const make = Effect.gen(function* () {
           ? `Repository sandbox config (${untrusted.file}) is not trusted on this machine. Run \`sbx trust\` first.`
           : lastMeaningfulLines(combinedProfileOut).replace(/^sbx(ctl)?:\s*/gm, "") ||
             "Failed to list sbx profiles.",
+        ...(currentOwner ? { currentOwner } : {}),
       };
     }
 
@@ -385,6 +398,7 @@ const make = Effect.gen(function* () {
       profiles: parsedProfiles.profiles,
       sandboxes,
       error: lsError,
+      ...(currentOwner ? { currentOwner } : {}),
     };
   });
 

@@ -15894,6 +15894,81 @@
     ]
   ],
   "095a31bac63ac346": "Det gick inte att uppdatera trådens pull request",
+  "a1b5f83ffbb4488e": [["name"], " · ", ["count"], " vakna"],
+  "888bfa36a90a813d": [["name"], " · ", ["count"], " sovande"],
+  "d391461d07ee0338": "Dina vakna",
+  "cc72186521e66f7e": "Dina sovande",
+  "ad724c9dffb3d12a": "Andras vakna",
+  "6cc0832099e8a29d": "Andras sovande",
+  "841b636f251131b3": "Sovande",
+  "53ae11ac35051433": ["+", ["count"], " fler"],
+  "7303eaeee297fbde": [["count"], " fler profiler"],
+  "a7fa3bb3284419c4": "Inte tilldelat",
+  "cc29cd0f294179a7": [["count"], " andra"],
+  "e4ff9b0ebc822f42": [["count"], " andra ägare"],
+  "4bbdb48e7742a221": "Sammanfattning av sandlådeanvändning",
+  "658534028671706c": "Fördelning av sandlådor",
+  "ec55161ac4c7dfa0": "Din användning per profil",
+  "15fc37720137f585": "Användning per profil",
+  "97cda14b7007f80e": "Användning per ägare",
+  "18a36ea7c8bc7242": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vakna · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sovande"
+  ],
+  "6b0d119273a66742": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " awake"
+  ],
+  "bf28f455bf534fed": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sovande"
+  ],
+  "d27f13e1e62caffb": "Inte tilldelat",
+  "e2f5a3551c85ac34": "Du",
+  "e172813d7825cf96": "Dina sandlådor",
+  "a3226c7be149fd1b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vakna · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sovande · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " totalt"
+  ],
+  "cb2edce0a1f6d5de": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "dina"
+  ],
+  "7059f70c6c1f11ef": "Sammanfattning av sandlådor",
+  "272cb9ff13423c15": "Din användning per profil",
+  "41e557a2ecb45671": "Användning per profil",
+  "8aeb38eaaf478461": "Användning per ägare",
   "ab9278401b3b4279": "Could not open sandbox in S3 Code.",
   "723b6f4ff6c104f9": ["[", ["sandbox"], "] Ansluten"],
   "b8fadd4556c35e3f": ["[", ["sandbox"], "] Misslyckades: ", ["message"]],
@@ -15959,12 +16034,12 @@
   "946196e49bad6204": "Settled",
   "115c69de3202f664": "Öppna",
   "43de9f0b791ff4ad": "Wake & open",
-  "6b0d119273a66742": [
+  "c217f072b5063a41": [
     {
       "i": 1,
       "v": "v"
     },
-    " awake"
+    " dina"
   ],
   "123b9a210fa706f6": [
     {
@@ -15994,10 +16069,15 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
+  "14ae2f2ccf650496": "Inga matchande vakna S3 Code-sandlådor",
+  "81ea8f169f0c1566": "Inga vakna S3 Code-sandlådor",
   "ea179ff1e04ed6ec": "Inga matchande S3 Code-sandlådor",
   "97cbae43346cb767": "Inga S3 Code-sandlådor ännu",
+  "b04be5034ece14d9": "Justera status-, profil- eller sökfilter, eller fäll ut sovande sandlådor nedan.",
+  "3ed4626417bc29a6": "Alla S3 Code-sandlådor sover just nu. Fäll ut sovande sandlådor nedan för att väcka en, eller skapa en ny sandlåda.",
   "f18c284be48f4d78": "Justera status-, profil- eller sökfilter, eller fäll ut alla sandlådor nedan.",
   "e55e20a8faa776a2": "Sandlådor som skapats i S3 Code visas här. Fäll ut alla sandlådor nedan för att se befintliga.",
+  "ad33f07280234bae": "Sovande sandlådor",
   "46ba1456cee8b681": "Andra sandlådor",
   "3b1b3fa4b0e42003": "Configured profiles",
   "affaa9baf4210546": "Standard",
@@ -17908,7 +17988,6 @@
   "9ccdc3db777ed5db": ["Redigera kortkommando för ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Ej tilldelat",
   "8ef4d5c2e49aae58": ["Kortkommando för ", ["command"]],
-  "a7fa3bb3284419c4": "Inte tilldelat",
   "4f66e4567e415898": ["Åtgärder för ", ["command"]],
   "d5c70a1cfaa5abc5": "Ta bort tilldelning",
   "86f7e91122095bfc": "Ta bort",

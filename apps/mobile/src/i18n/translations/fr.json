@@ -12486,6 +12486,12 @@
   "425dce3c09a657fa": "Définir le plan de contrôle",
   "f23b399f584c9f2c": "Rechercher des bacs à sable",
   "c28f6f46000ec2b3": "Effacer la recherche de bacs à sable",
+  "d391461d07ee0338": "Les vôtres éveillés",
+  "cc72186521e66f7e": "Les vôtres en veille",
+  "ad724c9dffb3d12a": "Autres éveillés",
+  "6cc0832099e8a29d": "Autres en veille",
+  "00f15881481a736f": "Éveillé",
+  "841b636f251131b3": "En veille",
   "3be138755f6c4fa3": "Impossible de synchroniser les sessions",
   "1b8575f68cffd90d": "Sessions partagées",
   "ec84a10f17acbc3f": ["Les sessions partagées ne sont pas activées sur ", ["host"], "."],
@@ -12498,6 +12504,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (vous)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12541,8 +12548,10 @@
     ["host"],
     " ou définissez un plan de contrôle ci-dessous."
   ],
+  "823905fc2947168e": "Vos sandboxes",
+  "b0105d82868e39b1": "Résumé des sandboxes",
+  "f6d4c0412ecfa239": [["label"], " : ", ["count"]],
   "cc61c0e08d01bcfe": "Tous",
-  "00f15881481a736f": "Éveillé",
   "aa1e798abc8cc7a3": "En veille",
   "0a56d4f8d0c138ec": [
     "Depuis le plan de contrôle à l’adresse ",
@@ -12552,8 +12561,11 @@
   "0e43a6852405d1c6": ["Depuis sbxctl sur ", ["host"], "."],
   "dd638e9b16d7b036": "Aucun bac à sable pour l’instant. Créez-en un avec le bouton plus.",
   "4abe0d7d7b26c7cb": "Aucun bac à sable ne correspond.",
+  "0fb9626a6e5b9e55": "Aucun sandbox S3 Code éveillé correspondant.",
+  "f0bc21284defc61a": "Aucun sandbox S3 Code éveillé. Dépliez les sandboxes en veille ci-dessous pour en réveiller un.",
   "dc5365059eab8cc0": "Aucun sandbox S3 Code correspondant.",
   "73444e9c399b24df": "Aucun sandbox S3 Code pour l’instant. Dépliez tous les sandboxes ci-dessous pour voir ceux qui existent.",
+  "08da5d8377be28ca": "Sandboxes en veille",
   "a1eba088d4f3ef15": "Tous les sandboxes",
   "83d621e31d8dfac2": "Autres sandboxes",
   "a1d2775efd66601b": ["Plan de contrôle (", ["profile"], ")"],
@@ -12574,6 +12586,33 @@
     ]
   ],
   "dd931219f0070815": "Chargement des bacs à sable…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " éveillés ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en veille"
+  ],
+  "a30a80d4e77657e4": "Tous les sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " éveillés ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " au total"
+  ],
   "0afbfa6d032d1318": "Le nom du bac à sable doit comporter 63 caractères au maximum.",
   "615087e769d9d056": "Utilisez des lettres minuscules, des chiffres et des tirets (commencez et terminez par une lettre ou un chiffre).",
   "fccab7a4e9f470f9": ["Impossible de mettre ", ["sandbox"], " en veille"],

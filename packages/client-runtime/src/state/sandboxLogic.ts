@@ -103,20 +103,138 @@ export function resolveEffectiveProfile(
   return profiles.find((profile) => profile.isDefault)?.name ?? profiles[0]?.name ?? null;
 }
 
+export interface SandboxOwnerIdentity {
+  readonly owner?: string | null | undefined;
+  readonly person?: string | null | undefined;
+  readonly email?: string | null | undefined;
+}
+
+export interface SandboxUsageCounts {
+  readonly awake: number;
+  readonly asleep: number;
+  readonly total: number;
+}
+
+export interface SandboxProfileUsageRow extends SandboxUsageCounts {
+  readonly profile: string;
+}
+
+export interface SandboxOwnerUsageRow extends SandboxUsageCounts {
+  readonly owner: string | null;
+  readonly isCurrentUser: boolean;
+}
+
+export interface SandboxUsageSummary {
+  readonly hasKnownOwner: boolean;
+  readonly currentOwnerLabel: string | null;
+  readonly hasOwnedSandboxes: boolean;
+  readonly hasOtherOwners: boolean;
+  readonly all: SandboxUsageCounts;
+  readonly yours: SandboxUsageCounts;
+  readonly others: SandboxUsageCounts;
+  readonly byProfile: ReadonlyArray<SandboxProfileUsageRow>;
+  readonly byOwner: ReadonlyArray<SandboxOwnerUsageRow>;
+}
+
+function normalizedNonEmpty(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed.toLowerCase() : null;
+}
+
+/** Picks a display label for the current sandbox user from person, owner, or email. */
+export function resolveCurrentOwnerLabel(
+  identity: SandboxOwnerIdentity | string | null | undefined,
+): string | null {
+  if (!identity) return null;
+  if (typeof identity === "string") {
+    const trimmed = identity.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  for (const candidate of [identity.person, identity.owner, identity.email]) {
+    const trimmed = candidate?.trim();
+    if (trimmed && trimmed.length > 0) return trimmed;
+  }
+  return null;
+}
+
+/** Returns whether a sandbox's `owner` field belongs to the provided local or signed-in user. */
+export function matchesSandboxOwner(
+  sandboxOwner: string | null | undefined,
+  identity: SandboxOwnerIdentity | string | null | undefined,
+): boolean {
+  const normalizedSandboxOwner = normalizedNonEmpty(sandboxOwner);
+  if (!normalizedSandboxOwner || !identity) return false;
+
+  if (typeof identity === "string") {
+    const normalizedIdentity = normalizedNonEmpty(identity);
+    if (!normalizedIdentity) return false;
+    if (normalizedSandboxOwner === normalizedIdentity) return true;
+    const atIndex = normalizedIdentity.indexOf("@");
+    return (
+      !normalizedSandboxOwner.includes("@") &&
+      atIndex > 0 &&
+      normalizedIdentity.slice(0, atIndex) === normalizedSandboxOwner
+    );
+  }
+
+  const person = normalizedNonEmpty(identity.person);
+  const owner = normalizedNonEmpty(identity.owner);
+  const email = normalizedNonEmpty(identity.email);
+
+  if (
+    normalizedSandboxOwner === person ||
+    normalizedSandboxOwner === owner ||
+    normalizedSandboxOwner === email
+  ) {
+    return true;
+  }
+
+  if (!person && !normalizedSandboxOwner.includes("@")) {
+    for (const emailCandidate of [email, owner]) {
+      if (!emailCandidate) continue;
+      const atIndex = emailCandidate.indexOf("@");
+      if (atIndex > 0 && emailCandidate.slice(0, atIndex) === normalizedSandboxOwner) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** Returns true when `sandbox.owner` matches the current user identity. */
+export function isSandboxOwnedByUser(
+  sandbox: Pick<SandboxEntry, "owner">,
+  identity: SandboxOwnerIdentity | string | null | undefined,
+): boolean {
+  return matchesSandboxOwner(sandbox.owner, identity);
+}
+
 export function rankSandboxesForProject(input: {
   readonly sandboxes: ReadonlyArray<SandboxEntry>;
   readonly projectRepoUrl?: string | null | undefined;
   readonly preferredProfile?: string | null | undefined;
   readonly preferredSandboxName?: string | null | undefined;
+  readonly preferredOwner?: SandboxOwnerIdentity | string | null | undefined;
 }): ReadonlyArray<SandboxEntry> {
-  const { sandboxes, projectRepoUrl, preferredProfile, preferredSandboxName } = input;
+  const { sandboxes, projectRepoUrl, preferredProfile, preferredSandboxName, preferredOwner } =
+    input;
   const preferredName = preferredSandboxName?.trim() || null;
+  const hasOwnerPreference = resolveCurrentOwnerLabel(preferredOwner) !== null;
   return [...sandboxes].sort((left, right) => {
     if (preferredName) {
       const leftPreferredScore = left.name === preferredName ? 0 : 1;
       const rightPreferredScore = right.name === preferredName ? 0 : 1;
       if (leftPreferredScore !== rightPreferredScore) {
         return leftPreferredScore - rightPreferredScore;
+      }
+    }
+
+    if (hasOwnerPreference) {
+      const leftOwnerScore = isSandboxOwnedByUser(left, preferredOwner) ? 0 : 1;
+      const rightOwnerScore = isSandboxOwnedByUser(right, preferredOwner) ? 0 : 1;
+      if (leftOwnerScore !== rightOwnerScore) {
+        return leftOwnerScore - rightOwnerScore;
       }
     }
 
@@ -136,6 +254,129 @@ export function rankSandboxesForProject(input: {
 
     return left.name.localeCompare(right.name);
   });
+}
+
+/** Splits sandboxes into awake and sleeping lists while preserving input order. */
+export function partitionSandboxesByStatus<T extends Pick<SandboxEntry, "status">>(
+  sandboxes: ReadonlyArray<T>,
+): {
+  readonly awakeSandboxes: ReadonlyArray<T>;
+  readonly sleepingSandboxes: ReadonlyArray<T>;
+} {
+  const awakeSandboxes: T[] = [];
+  const sleepingSandboxes: T[] = [];
+  for (const sandbox of sandboxes) {
+    if (sandbox.status === "awake") {
+      awakeSandboxes.push(sandbox);
+    } else {
+      sleepingSandboxes.push(sandbox);
+    }
+  }
+  return { awakeSandboxes, sleepingSandboxes };
+}
+
+function addSandboxCount(
+  counts: { awake: number; asleep: number; total: number },
+  status: SandboxEntry["status"],
+): void {
+  if (status === "awake") counts.awake += 1;
+  else counts.asleep += 1;
+  counts.total += 1;
+}
+
+/** Summarizes fleet counts, current-user ownership split, and profile/owner usage breakdowns. */
+export function summarizeSandboxUsage(input: {
+  readonly sandboxes: ReadonlyArray<Pick<SandboxEntry, "status" | "owner" | "profile">>;
+  readonly currentOwner?: SandboxOwnerIdentity | string | null | undefined;
+}): SandboxUsageSummary {
+  const currentOwnerLabel = resolveCurrentOwnerLabel(input.currentOwner);
+  const hasKnownOwner = currentOwnerLabel !== null;
+  const all = { awake: 0, asleep: 0, total: 0 };
+  const yours = { awake: 0, asleep: 0, total: 0 };
+  const others = { awake: 0, asleep: 0, total: 0 };
+  let hasOwnedSandboxes = false;
+  const yourSandboxes: Array<Pick<SandboxEntry, "status" | "owner" | "profile">> = [];
+  const ownerMap = new Map<
+    string,
+    { owner: string | null; isCurrentUser: boolean; awake: number; asleep: number; total: number }
+  >();
+
+  for (const sandbox of input.sandboxes) {
+    addSandboxCount(all, sandbox.status);
+    const ownerDisplay = sandbox.owner?.trim() || null;
+    if (ownerDisplay !== null) {
+      hasOwnedSandboxes = true;
+    }
+    const ownedByUser = hasKnownOwner && isSandboxOwnedByUser(sandbox, input.currentOwner);
+    if (ownedByUser) {
+      addSandboxCount(yours, sandbox.status);
+      yourSandboxes.push(sandbox);
+    } else {
+      addSandboxCount(others, sandbox.status);
+    }
+
+    const ownerKey = ownedByUser
+      ? "__current_user__"
+      : ownerDisplay
+        ? `owner:${ownerDisplay.toLowerCase()}`
+        : "__unowned__";
+    let ownerBucket = ownerMap.get(ownerKey);
+    if (!ownerBucket) {
+      ownerBucket = {
+        owner: ownedByUser ? (currentOwnerLabel ?? ownerDisplay) : ownerDisplay,
+        isCurrentUser: ownedByUser,
+        awake: 0,
+        asleep: 0,
+        total: 0,
+      };
+      ownerMap.set(ownerKey, ownerBucket);
+    } else if (ownedByUser) {
+      ownerBucket.isCurrentUser = true;
+    }
+    addSandboxCount(ownerBucket, sandbox.status);
+  }
+
+  const profileSource = hasKnownOwner && hasOwnedSandboxes ? yourSandboxes : input.sandboxes;
+  const profileMap = new Map<
+    string,
+    { profile: string; awake: number; asleep: number; total: number }
+  >();
+  for (const sandbox of profileSource) {
+    let bucket = profileMap.get(sandbox.profile);
+    if (!bucket) {
+      bucket = { profile: sandbox.profile, awake: 0, asleep: 0, total: 0 };
+      profileMap.set(sandbox.profile, bucket);
+    }
+    addSandboxCount(bucket, sandbox.status);
+  }
+
+  const byProfile = [...profileMap.values()].sort(
+    (left, right) =>
+      right.awake - left.awake ||
+      right.total - left.total ||
+      left.profile.localeCompare(right.profile),
+  );
+
+  const byOwner = [...ownerMap.values()].sort(
+    (left, right) =>
+      Number(right.isCurrentUser) - Number(left.isCurrentUser) ||
+      right.awake - left.awake ||
+      right.total - left.total ||
+      (left.owner === null ? 1 : 0) - (right.owner === null ? 1 : 0) ||
+      (left.owner ?? "").localeCompare(right.owner ?? ""),
+  );
+
+  return {
+    hasKnownOwner,
+    currentOwnerLabel,
+    hasOwnedSandboxes,
+    hasOtherOwners: others.total > 0,
+    all,
+    yours,
+    others,
+    byProfile,
+    byOwner,
+  };
 }
 
 const T3_CREATED_BY_TAG_VALUES = new Set(["t3", "s3", "t3code", "s3code"]);

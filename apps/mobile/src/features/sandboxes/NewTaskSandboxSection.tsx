@@ -74,7 +74,11 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   ]);
   const profile = resolveEffectiveProfile(profiles, effectiveDefaultProfile);
   const isProjectDefault = profile !== null && projectDefaultProfile === profile;
-  const ranked = rankSandboxesForProject({ sandboxes, projectRepoUrl: repo });
+  const ranked = rankSandboxesForProject({
+    sandboxes,
+    projectRepoUrl: repo,
+    preferredOwner: status.data.currentOwner,
+  });
   const disabled = !actions.canOperate || actions.busy || flow.switchingToEnvironmentId !== null;
 
   const pick = async (rpcInput: SandboxEnsureInput, live: PreparedSandboxWorkspace | null) => {

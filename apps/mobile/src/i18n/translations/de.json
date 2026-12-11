@@ -12468,6 +12468,12 @@
   "425dce3c09a657fa": "Steuerungsebene festlegen",
   "f23b399f584c9f2c": "Sandboxes durchsuchen",
   "c28f6f46000ec2b3": "Sandbox-Suche leeren",
+  "d391461d07ee0338": "Deine wachen",
+  "cc72186521e66f7e": "Deine schlafenden",
+  "ad724c9dffb3d12a": "Andere wache",
+  "6cc0832099e8a29d": "Andere schlafende",
+  "00f15881481a736f": "Wach",
+  "841b636f251131b3": "Schlafend",
   "3be138755f6c4fa3": "Sitzungen konnten nicht synchronisiert werden",
   "1b8575f68cffd90d": "Geteilte Sitzungen",
   "ec84a10f17acbc3f": ["Geteilte Sitzungen sind für ", ["host"], " nicht aktiviert."],
@@ -12479,6 +12485,7 @@
     ["reloaded"],
     " neu geladen."
   ],
+  "d1877606a8e3945d": [["owner"], " (du)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12522,8 +12529,10 @@
     ["host"],
     " oder lege unten eine Steuerungsebene fest."
   ],
+  "823905fc2947168e": "Deine Sandboxes",
+  "b0105d82868e39b1": "Sandbox-Übersicht",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Alle",
-  "00f15881481a736f": "Wach",
   "aa1e798abc8cc7a3": "Im Ruhezustand",
   "0a56d4f8d0c138ec": [
     "Von der Steuerungsebene unter ",
@@ -12533,8 +12542,11 @@
   "0e43a6852405d1c6": ["Von sbxctl auf ", ["host"], "."],
   "dd638e9b16d7b036": "Noch keine Sandboxes. Erstelle eine mit der Plus-Schaltfläche.",
   "4abe0d7d7b26c7cb": "Keine passenden Sandboxes.",
+  "0fb9626a6e5b9e55": "Keine passenden wachen S3 Code-Sandboxes.",
+  "f0bc21284defc61a": "Keine wachen S3 Code-Sandboxes. Klappe unten schlafende Sandboxes aus, um eine aufzuwecken.",
   "dc5365059eab8cc0": "Keine passenden S3 Code-Sandboxes.",
   "73444e9c399b24df": "Noch keine S3 Code-Sandboxes. Klappe unten alle Sandboxes aus, um vorhandene anzuzeigen.",
+  "08da5d8377be28ca": "Schlafende Sandboxes",
   "a1eba088d4f3ef15": "Alle Sandboxes",
   "83d621e31d8dfac2": "Weitere Sandboxes",
   "a1d2775efd66601b": ["Steuerungsebene (", ["profile"], ")"],
@@ -12555,6 +12567,33 @@
     ]
   ],
   "dd931219f0070815": "Sandboxes werden geladen…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wach ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " schlafend"
+  ],
+  "a30a80d4e77657e4": "Alle Sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wach ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " gesamt"
+  ],
   "0afbfa6d032d1318": "Der Sandbox-Name darf höchstens 63 Zeichen lang sein.",
   "615087e769d9d056": "Verwende Kleinbuchstaben, Ziffern und Bindestriche (beginne und ende mit einem Buchstaben oder einer Ziffer).",
   "fccab7a4e9f470f9": [["sandbox"], " konnte nicht in den Ruhezustand versetzt werden"],

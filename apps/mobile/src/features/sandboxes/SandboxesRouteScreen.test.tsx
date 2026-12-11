@@ -297,9 +297,17 @@ describe("SandboxesRouteScreen", () => {
     expect(container.textContent).toContain("api-fix");
     expect(container.textContent).toContain("team · acme/api");
     expect(container.textContent).toContain("Awake · 2h");
-    expect(container.textContent).toContain("Asleep");
+    expect(container.textContent).toContain("Sleeping sandboxes");
+    expect(container.textContent).not.toContain("docs");
     expect(container.textContent).toContain("From sbxctl on MacBook.");
     expect(container.textContent).toContain("modal · 2 sandboxes");
+
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
+    expect(container.textContent).toContain("docs");
+    expect(container.textContent).toContain("Asleep");
   });
 
   it("narrows the list to the chosen state", async () => {
@@ -307,6 +315,7 @@ describe("SandboxesRouteScreen", () => {
     await press("Show Asleep");
     expect(container.textContent).toContain("docs");
     expect(container.textContent).not.toContain("api-fix");
+    expect(container.textContent).not.toContain("Sleeping sandboxes");
   });
 
   it("wakes a sleeping sandbox through the host, then opens a new thread in it", async () => {
@@ -316,6 +325,10 @@ describe("SandboxesRouteScreen", () => {
       sandboxName: "docs",
     });
     await render();
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
     await press("Wake & open");
     expect(mocks.openSandbox).toHaveBeenCalledWith({
       hostEnvironmentId: hostId,
@@ -458,6 +471,10 @@ describe("SandboxesRouteScreen", () => {
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
       input: { name: "api-fix", profile: "team" },
     });
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
     await press("Wake & open");
     expect(mocks.openSandbox).toHaveBeenCalledWith({
       hostEnvironmentId: CONTROL_PLANE_SANDBOX_HOST,
@@ -542,5 +559,40 @@ describe("SandboxesRouteScreen", () => {
     );
     await act(async () => toggleButton!.click());
     expect(container.textContent).toContain("teammate-box");
+  });
+
+  it("puts the signed-in user's sandboxes first, shows summary counts, and toggles sleeping sandboxes", async () => {
+    mocks.status = {
+      data: status({
+        sandboxes: [
+          sandbox({ name: "alex-awake", owner: "alex", status: "awake" }),
+          sandbox({ name: "ada-awake", owner: "ada", status: "awake" }),
+          sandbox({ name: "alex-asleep", owner: "alex", status: "asleep" }),
+          sandbox({ name: "ada-asleep", owner: "ada", status: "asleep" }),
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+
+    const initialText = container.textContent ?? "";
+    expect(initialText).toContain("Your sandboxes");
+    expect(initialText).toContain("1 awake · 1 asleep");
+    expect(initialText).toContain("All sandboxes");
+    expect(initialText).toContain("2 awake · 4 total");
+    expect(initialText.indexOf("ada-awake")).toBeLessThan(initialText.indexOf("alex-awake"));
+    expect(initialText).toContain("ada (you)");
+    expect(initialText).not.toContain("ada-asleep");
+    expect(initialText).not.toContain("alex-asleep");
+
+    const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Sleeping sandboxes"),
+    );
+    await act(async () => toggleSleeping!.click());
+    const expandedText = container.textContent ?? "";
+    expect(expandedText).toContain("ada-asleep");
+    expect(expandedText).toContain("alex-asleep");
+    expect(expandedText.indexOf("ada-asleep")).toBeLessThan(expandedText.indexOf("alex-asleep"));
   });
 });

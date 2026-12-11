@@ -12233,6 +12233,12 @@
   "425dce3c09a657fa": "Set control plane",
   "f23b399f584c9f2c": "Search sandboxes",
   "c28f6f46000ec2b3": "Clear sandbox search",
+  "d391461d07ee0338": "Your awake",
+  "cc72186521e66f7e": "Your sleeping",
+  "ad724c9dffb3d12a": "Others awake",
+  "6cc0832099e8a29d": "Others sleeping",
+  "00f15881481a736f": "Awake",
+  "841b636f251131b3": "Sleeping",
   "3be138755f6c4fa3": "Could not sync sessions",
   "1b8575f68cffd90d": "Shared sessions",
   "ec84a10f17acbc3f": ["Shared sessions are not turned on for ", ["host"], "."],
@@ -12245,6 +12251,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (you)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12279,15 +12286,20 @@
     "."
   ],
   "8c83be0bee1feb7c": ["Install sbxctl on ", ["host"], " or set a control plane below."],
+  "823905fc2947168e": "Your sandboxes",
+  "b0105d82868e39b1": "Sandbox summary",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "All",
-  "00f15881481a736f": "Awake",
   "aa1e798abc8cc7a3": "Asleep",
   "0a56d4f8d0c138ec": ["From the control plane at ", ["url"], ", asked directly from this device."],
   "0e43a6852405d1c6": ["From sbxctl on ", ["host"], "."],
   "dd638e9b16d7b036": "No sandboxes yet. Create one with the plus button.",
   "4abe0d7d7b26c7cb": "No sandboxes match.",
+  "0fb9626a6e5b9e55": "No matching awake S3 Code sandboxes.",
+  "f0bc21284defc61a": "No awake S3 Code sandboxes. Expand sleeping sandboxes below to wake one.",
   "dc5365059eab8cc0": "No matching S3 Code sandboxes.",
   "73444e9c399b24df": "No S3 Code sandboxes yet. Expand all sandboxes below to view existing ones.",
+  "08da5d8377be28ca": "Sleeping sandboxes",
   "a1eba088d4f3ef15": "All sandboxes",
   "83d621e31d8dfac2": "Other sandboxes",
   "a1d2775efd66601b": ["Control plane (", ["profile"], ")"],
@@ -12308,6 +12320,33 @@
     ]
   ],
   "dd931219f0070815": "Loading sandboxes…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " awake ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " asleep"
+  ],
+  "a30a80d4e77657e4": "All sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " awake ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " total"
+  ],
   "0afbfa6d032d1318": "Sandbox name must be 63 characters or fewer.",
   "615087e769d9d056": "Use lowercase letters, numbers, and hyphens (start and end with a letter or number).",
   "fccab7a4e9f470f9": ["Could not put ", ["sandbox"], " to sleep"],

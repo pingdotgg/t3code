@@ -1,7 +1,10 @@
 import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
 import {
   isSandboxCatalogEntry,
+  isSandboxOwnedByUser,
+  resolveCurrentOwnerLabel,
   sandboxNameProblem,
+  type SandboxOwnerIdentity,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type {
   EnvironmentId,
@@ -82,13 +85,15 @@ export function resolveSandboxHost<Candidate extends SandboxHostCandidate>(input
   };
 }
 
-/** Sandboxes matching the status filter and every word of the search, awake ones first. */
+/** Sandboxes matching the status filter and every word of the search, local user's and awake ones first. */
 export function filterSandboxes(input: {
   readonly sandboxes: ReadonlyArray<SandboxEntry>;
   readonly filter: SandboxStatusFilter;
   readonly query: string;
+  readonly preferredOwner?: SandboxOwnerIdentity | string | null | undefined;
 }): ReadonlyArray<SandboxEntry> {
   const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const hasOwnerPreference = resolveCurrentOwnerLabel(input.preferredOwner) !== null;
   const matching = input.sandboxes
     .filter((sandbox) => input.filter === "all" || sandbox.status === input.filter)
     .filter((sandbox) => {
@@ -100,6 +105,10 @@ export function filterSandboxes(input: {
     });
   return matching.sort(
     (left, right) =>
+      (hasOwnerPreference
+        ? Number(isSandboxOwnedByUser(right, input.preferredOwner)) -
+          Number(isSandboxOwnedByUser(left, input.preferredOwner))
+        : 0) ||
       Number(right.status === "awake") - Number(left.status === "awake") ||
       left.name.localeCompare(right.name),
   );

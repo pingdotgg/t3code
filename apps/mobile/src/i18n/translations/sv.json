@@ -12315,6 +12315,12 @@
   "425dce3c09a657fa": "Ange kontrollplan",
   "f23b399f584c9f2c": "Sök sandlådor",
   "c28f6f46000ec2b3": "Rensa sandlådesökningen",
+  "d391461d07ee0338": "Dina vakna",
+  "cc72186521e66f7e": "Dina sovande",
+  "ad724c9dffb3d12a": "Andras vakna",
+  "6cc0832099e8a29d": "Andras sovande",
+  "00f15881481a736f": "Vaken",
+  "841b636f251131b3": "Sovande",
   "3be138755f6c4fa3": "Kunde inte synkronisera sessioner",
   "1b8575f68cffd90d": "Delade sessioner",
   "ec84a10f17acbc3f": ["Delade sessioner är inte aktiverade för ", ["host"], "."],
@@ -12327,6 +12333,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (du)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12361,15 +12368,20 @@
     "."
   ],
   "8c83be0bee1feb7c": ["Installera sbxctl på ", ["host"], " eller ange ett kontrollplan nedan."],
+  "823905fc2947168e": "Dina sandlådor",
+  "b0105d82868e39b1": "Sammanfattning av sandlådor",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Alla",
-  "00f15881481a736f": "Vaken",
   "aa1e798abc8cc7a3": "I viloläge",
   "0a56d4f8d0c138ec": ["Från kontrollplanet på ", ["url"], ", hämtat direkt från den här enheten."],
   "0e43a6852405d1c6": ["Från sbxctl på ", ["host"], "."],
   "dd638e9b16d7b036": "Inga sandlådor än. Skapa en med plusknappen.",
   "4abe0d7d7b26c7cb": "Inga sandlådor matchar.",
+  "0fb9626a6e5b9e55": "Inga matchande vakna S3 Code-sandlådor.",
+  "f0bc21284defc61a": "Inga vakna S3 Code-sandlådor. Fäll ut sovande sandlådor nedan för att väcka en.",
   "dc5365059eab8cc0": "Inga matchande S3 Code-sandlådor.",
   "73444e9c399b24df": "Inga S3 Code-sandlådor ännu. Fäll ut alla sandlådor nedan för att visa befintliga.",
+  "08da5d8377be28ca": "Sovande sandlådor",
   "a1eba088d4f3ef15": "Alla sandlådor",
   "83d621e31d8dfac2": "Andra sandlådor",
   "a1d2775efd66601b": ["Kontrollplan (", ["profile"], ")"],
@@ -12390,6 +12402,33 @@
     ]
   ],
   "dd931219f0070815": "Läser in sandlådor…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vakna ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sovande"
+  ],
+  "a30a80d4e77657e4": "Alla sandlådor",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vakna ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " totalt"
+  ],
   "0afbfa6d032d1318": "Sandlådans namn får vara högst 63 tecken.",
   "615087e769d9d056": "Använd små bokstäver, siffror och bindestreck (börja och sluta med en bokstav eller siffra).",
   "fccab7a4e9f470f9": ["Kunde inte försätta ", ["sandbox"], " i viloläge"],

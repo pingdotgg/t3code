@@ -129,12 +129,24 @@ exit 1
 
         const statusResult = yield* sandbox
           .status({ projectCwd: tempDir })
-          .pipe(Effect.provideService(HostProcess.Environment, env));
+          .pipe(
+            Effect.provideService(HostProcess.Environment, env),
+            Effect.provideService(HostProcess.Username, "cole"),
+          );
         assert.equal(statusResult.available, true);
         assert.equal(statusResult.sbxPath, fakeSbx);
         assert.equal(statusResult.defaultProfile, "dev");
+        assert.equal(statusResult.currentOwner, "cole");
         assert.equal(statusResult.profiles[0]?.hasT3Plugin, true);
         assert.equal(statusResult.sandboxes[0]?.name, "demo-1234");
+
+        const overriddenOwnerStatus = yield* sandbox
+          .status({ projectCwd: tempDir })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, { ...env, SBX_OWNER: "custom-owner" }),
+            Effect.provideService(HostProcess.Username, "cole"),
+          );
+        assert.equal(overriddenOwnerStatus.currentOwner, "custom-owner");
 
         yield* sandbox
           .status({ projectCwd: tempDir, refresh: true })

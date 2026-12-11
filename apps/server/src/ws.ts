@@ -4218,8 +4218,18 @@ export const layerWsRpc = (
           worktreeSetupTracker
             .cancel(input.threadId)
             .pipe(Effect.map((cancelled) => ({ cancelled }))),
-        [WS_METHODS.sandboxStatus]: (input) =>
-          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.status)),
+        [WS_METHODS.sandboxStatus]: Effect.fn("ws.sandboxStatus")(function* (input) {
+          const signedInput = yield* controlPlaneSignIn.withSignIn(input);
+          const result = yield* sandboxService.status(signedInput);
+          if (result.currentOwner || !signedInput.controlPlane) {
+            return result;
+          }
+          const signIn = yield* controlPlaneSignIn
+            .state(signedInput.controlPlane.url)
+            .pipe(Effect.orElseSucceed(() => null));
+          const currentOwner = signIn?.person?.trim() || signIn?.email?.trim() || null;
+          return currentOwner ? { ...result, currentOwner } : result;
+        }),
         [WS_METHODS.sandboxEnsure]: (input) =>
           Stream.unwrap(
             controlPlaneSignIn.withSignIn(input).pipe(Effect.map(sandboxService.ensure)),

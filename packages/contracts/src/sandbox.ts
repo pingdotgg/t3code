@@ -78,6 +78,8 @@ export const SandboxStatusResult = Schema.Struct({
   profiles: Schema.Array(SandboxProfileInfo),
   sandboxes: Schema.Array(SandboxEntry),
   error: Schema.NullOr(Schema.String),
+  /** The signed-in control-plane person or local host username, when known. */
+  currentOwner: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type SandboxStatusResult = typeof SandboxStatusResult.Type;
 

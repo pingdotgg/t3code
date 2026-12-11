@@ -319,6 +319,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     projectRepoUrl: target.repoUrl ?? repoUrl,
     preferredProfile: effectiveProfile,
     preferredSandboxName: activeSandboxName ?? lastCreatedSandboxName,
+    preferredOwner: statusData?.currentOwner,
   });
   const existingQuery = existingFilter.trim().toLowerCase();
   const filteredSandboxes = existingQuery

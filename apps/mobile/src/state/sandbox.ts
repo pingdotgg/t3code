@@ -412,9 +412,14 @@ function invalidateDirectSandboxStatus(): void {
 const directSandboxStatusAtom = Atom.make((get) => {
   get(directStatusRevisionAtom);
   get(controlPlaneUrlAtom);
-  return viaControlPlane((controlPlane) =>
-    ControlPlaneSandboxes.status(controlPlane, { fetch: controlPlaneFetch }),
-  ).pipe(Effect.tap((result) => Effect.sync(() => reconcileSandboxStatus(result))));
+  return viaControlPlane(async (controlPlane) => {
+    const [statusResult, signIn] = await Promise.all([
+      ControlPlaneSandboxes.status(controlPlane, { fetch: controlPlaneFetch }),
+      controlPlaneSignIns.state(controlPlane.url).catch(() => null),
+    ]);
+    const currentOwner = signIn?.person?.trim() || signIn?.email?.trim() || null;
+    return currentOwner ? { ...statusResult, currentOwner } : statusResult;
+  }).pipe(Effect.tap((result) => Effect.sync(() => reconcileSandboxStatus(result))));
 }).pipe(Atom.setIdleTTL(2 * 60_000), Atom.withLabel("sandbox:direct-status"));
 
 const directProfileSettingsAtom = Atom.family((profile: string) =>

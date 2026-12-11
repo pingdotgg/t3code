@@ -31,12 +31,17 @@ import {
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
+  isSandboxOwnedByUser,
   normalizeRepoIdentifier,
+  partitionSandboxesByStatus,
   partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
   shouldRefreshSandboxStatusOnDisconnect,
+  summarizeSandboxUsage,
+  type SandboxOwnerIdentity,
   type SandboxSleepState,
+  type SandboxUsageSummary,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import { msg } from "gt-react";
 
@@ -57,11 +62,16 @@ export {
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
+  isSandboxOwnedByUser,
+  partitionSandboxesByStatus,
   partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
   shouldRefreshSandboxStatusOnDisconnect,
+  summarizeSandboxUsage,
+  type SandboxOwnerIdentity,
   type SandboxSleepState,
+  type SandboxUsageSummary,
 };
 
 export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";

@@ -1,4 +1,4 @@
-import { EnvironmentId, type SandboxProfileInfo } from "@t3tools/contracts";
+import { EnvironmentId, type SandboxEntry, type SandboxProfileInfo } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,11 +18,17 @@ import {
   findCatalogEnvironmentForSandboxConnection,
   findSandboxEntryForEnvironment,
   isSandboxCreatedByT3,
+  isSandboxOwnedByUser,
   matchSandboxConnectedEnvironment,
+  matchesSandboxOwner,
+  partitionSandboxesByStatus,
   partitionT3Sandboxes,
+  rankSandboxesForProject,
+  resolveCurrentOwnerLabel,
   resolveEffectiveDefaultProfile,
   sandboxNameProblem,
   shouldRefreshSandboxStatusOnDisconnect,
+  summarizeSandboxUsage,
 } from "./sandboxLogic.ts";
 
 const relayEnv = EnvironmentId.make("env-relay");
@@ -444,5 +450,143 @@ describe("shouldRefreshSandboxStatusOnDisconnect", () => {
         connectionError: "No sandbox named sbxctl-3648",
       }),
     ).toBe(true);
+  });
+});
+
+function sandboxEntry(overrides: Partial<SandboxEntry> & Pick<SandboxEntry, "name">): SandboxEntry {
+  return {
+    profile: "dev",
+    status: "awake",
+    since: null,
+    owner: null,
+    repo: null,
+    branch: null,
+    kind: null,
+    sshHost: null,
+    hasT3Plugin: true,
+    hasSshPlugin: false,
+    ...overrides,
+  };
+}
+
+describe("owner matching, local-user-first ranking, status partitioning, and usage summary", () => {
+  it("matches sandbox owners case-insensitively and falls back to email local part when person is absent", () => {
+    expect(resolveCurrentOwnerLabel("  cole  ")).toBe("cole");
+    expect(resolveCurrentOwnerLabel({ person: "ada", owner: "cole", email: "a@b.c" })).toBe("ada");
+    expect(resolveCurrentOwnerLabel({ person: null, owner: " ", email: "ada@example.com" })).toBe(
+      "ada@example.com",
+    );
+    expect(resolveCurrentOwnerLabel({ person: null, owner: null, email: null })).toBeNull();
+
+    expect(matchesSandboxOwner("Cole", "cole")).toBe(true);
+    expect(matchesSandboxOwner("ada", { person: "ada", email: "ada.lovelace@example.com" })).toBe(
+      true,
+    );
+    expect(matchesSandboxOwner("ada", { person: null, email: "ada@example.com" })).toBe(true);
+    expect(
+      matchesSandboxOwner("ada.lovelace", { person: "ada", email: "ada.lovelace@example.com" }),
+    ).toBe(false);
+    expect(matchesSandboxOwner("ada", "ada@example.com")).toBe(true);
+    expect(matchesSandboxOwner(null, "cole")).toBe(false);
+    expect(isSandboxOwnedByUser(sandboxEntry({ name: "a", owner: "cole" }), "cole")).toBe(true);
+    expect(isSandboxOwnedByUser(sandboxEntry({ name: "a", owner: null }), "cole")).toBe(false);
+  });
+
+  it("ranks the local user's sandboxes first while still keeping preferredSandboxName pinned", () => {
+    const sandboxes = [
+      sandboxEntry({
+        name: "teammate-repo-match",
+        owner: "alex",
+        repo: "acme/app",
+        status: "awake",
+      }),
+      sandboxEntry({ name: "mine-asleep", owner: "cole", status: "asleep" }),
+      sandboxEntry({ name: "mine-awake", owner: "cole", status: "awake" }),
+      sandboxEntry({ name: "preferred-box", owner: "alex", status: "asleep" }),
+    ];
+
+    expect(
+      rankSandboxesForProject({
+        sandboxes,
+        projectRepoUrl: "https://github.com/acme/app.git",
+        preferredOwner: "cole",
+        preferredSandboxName: "preferred-box",
+      }).map((entry) => entry.name),
+    ).toEqual(["preferred-box", "mine-awake", "mine-asleep", "teammate-repo-match"]);
+  });
+
+  it("partitions sandboxes by awake vs sleeping while preserving input order", () => {
+    const partitioned = partitionSandboxesByStatus([
+      sandboxEntry({ name: "awake-b", status: "awake" }),
+      sandboxEntry({ name: "sleep-a", status: "asleep" }),
+      sandboxEntry({ name: "awake-a", status: "awake" }),
+      sandboxEntry({ name: "sleep-b", status: "asleep" }),
+    ]);
+    expect(partitioned.awakeSandboxes.map((entry) => entry.name)).toEqual(["awake-b", "awake-a"]);
+    expect(partitioned.sleepingSandboxes.map((entry) => entry.name)).toEqual([
+      "sleep-a",
+      "sleep-b",
+    ]);
+  });
+
+  it("summarizes fleet counts, your-vs-others split, and sorted profile/owner usage", () => {
+    const teamSummary = summarizeSandboxUsage({
+      currentOwner: { person: "cole", email: "cole@example.com" },
+      sandboxes: [
+        sandboxEntry({ name: "c1", owner: "cole", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "c2", owner: "Cole", profile: "gpu", status: "asleep" }),
+        sandboxEntry({ name: "c3", owner: "cole", profile: "gpu", status: "asleep" }),
+        sandboxEntry({ name: "a1", owner: "alex", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "a2", owner: "alex", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "u1", owner: null, profile: "dev", status: "asleep" }),
+      ],
+    });
+    expect(teamSummary.hasKnownOwner).toBe(true);
+    expect(teamSummary.currentOwnerLabel).toBe("cole");
+    expect(teamSummary.hasOwnedSandboxes).toBe(true);
+    expect(teamSummary.hasOtherOwners).toBe(true);
+    expect(teamSummary.all).toEqual({ awake: 3, asleep: 3, total: 6 });
+    expect(teamSummary.yours).toEqual({ awake: 1, asleep: 2, total: 3 });
+    expect(teamSummary.others).toEqual({ awake: 2, asleep: 1, total: 3 });
+    expect(teamSummary.byProfile).toEqual([
+      { profile: "dev", awake: 1, asleep: 0, total: 1 },
+      { profile: "gpu", awake: 0, asleep: 2, total: 2 },
+    ]);
+    expect(teamSummary.byOwner).toEqual([
+      { owner: "cole", isCurrentUser: true, awake: 1, asleep: 2, total: 3 },
+      { owner: "alex", isCurrentUser: false, awake: 2, asleep: 0, total: 2 },
+      { owner: null, isCurrentUser: false, awake: 0, asleep: 1, total: 1 },
+    ]);
+
+    const soloSummary = summarizeSandboxUsage({
+      currentOwner: "cole",
+      sandboxes: [
+        sandboxEntry({ name: "c1", owner: "cole", profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "c2", owner: "cole", profile: "gpu", status: "asleep" }),
+      ],
+    });
+    expect(soloSummary.hasOtherOwners).toBe(false);
+    expect(soloSummary.yours).toEqual({ awake: 1, asleep: 1, total: 2 });
+
+    const zeroYoursSummary = summarizeSandboxUsage({
+      currentOwner: "cole",
+      sandboxes: [sandboxEntry({ name: "a1", owner: "alex", profile: "dev", status: "awake" })],
+    });
+    expect(zeroYoursSummary.yours).toEqual({ awake: 0, asleep: 0, total: 0 });
+    expect(zeroYoursSummary.byProfile).toEqual([]);
+
+    const unknownOwnerSummary = summarizeSandboxUsage({
+      currentOwner: null,
+      sandboxes: [
+        sandboxEntry({ name: "s1", owner: null, profile: "dev", status: "awake" }),
+        sandboxEntry({ name: "s2", owner: null, profile: "gpu", status: "asleep" }),
+      ],
+    });
+    expect(unknownOwnerSummary.hasKnownOwner).toBe(false);
+    expect(unknownOwnerSummary.hasOwnedSandboxes).toBe(false);
+    expect(unknownOwnerSummary.byProfile).toEqual([
+      { profile: "dev", awake: 1, asleep: 0, total: 1 },
+      { profile: "gpu", awake: 0, asleep: 1, total: 1 },
+    ]);
   });
 });

@@ -12406,6 +12406,12 @@
   "425dce3c09a657fa": "Definir plano de controle",
   "f23b399f584c9f2c": "Pesquisar sandboxes",
   "c28f6f46000ec2b3": "Limpar pesquisa de sandboxes",
+  "d391461d07ee0338": "Seus ativos",
+  "cc72186521e66f7e": "Seus dormindo",
+  "ad724c9dffb3d12a": "Outros ativos",
+  "6cc0832099e8a29d": "Outros dormindo",
+  "00f15881481a736f": "Ativo",
+  "841b636f251131b3": "Dormindo",
   "3be138755f6c4fa3": "Não foi possível sincronizar as sessões",
   "1b8575f68cffd90d": "Sessões compartilhadas",
   "ec84a10f17acbc3f": ["As sessões compartilhadas não estão ativadas em ", ["host"], "."],
@@ -12418,6 +12424,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (você)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12457,8 +12464,10 @@
     "."
   ],
   "8c83be0bee1feb7c": ["Instale o sbxctl em ", ["host"], " ou defina um plano de controle abaixo."],
+  "823905fc2947168e": "Seus sandboxes",
+  "b0105d82868e39b1": "Resumo dos sandboxes",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Todos",
-  "00f15881481a736f": "Ativo",
   "aa1e798abc8cc7a3": "Em repouso",
   "0a56d4f8d0c138ec": [
     "Do plano de controle em ",
@@ -12468,8 +12477,11 @@
   "0e43a6852405d1c6": ["Do sbxctl em ", ["host"], "."],
   "dd638e9b16d7b036": "Nenhum sandbox ainda. Crie um com o botão de mais.",
   "4abe0d7d7b26c7cb": "Nenhum sandbox corresponde.",
+  "0fb9626a6e5b9e55": "Nenhum sandbox ativo do S3 Code correspondente.",
+  "f0bc21284defc61a": "Nenhum sandbox ativo do S3 Code. Expanda os sandboxes dormindo abaixo para acordar um.",
   "dc5365059eab8cc0": "Nenhum sandbox do S3 Code correspondente.",
   "73444e9c399b24df": "Ainda não há sandboxes do S3 Code. Expanda todos os sandboxes abaixo para ver os existentes.",
+  "08da5d8377be28ca": "Sandboxes dormindo",
   "a1eba088d4f3ef15": "Todos os sandboxes",
   "83d621e31d8dfac2": "Outros sandboxes",
   "a1d2775efd66601b": ["Plano de controle (", ["profile"], ")"],
@@ -12490,6 +12502,33 @@
     ]
   ],
   "dd931219f0070815": "Carregando sandboxes…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ativos ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " dormindo"
+  ],
+  "a30a80d4e77657e4": "Todos os sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ativos ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " no total"
+  ],
   "0afbfa6d032d1318": "O nome do sandbox deve ter no máximo 63 caracteres.",
   "615087e769d9d056": "Use letras minúsculas, números e hifens (comece e termine com uma letra ou um número).",
   "fccab7a4e9f470f9": ["Não foi possível colocar ", ["sandbox"], " em repouso"],
