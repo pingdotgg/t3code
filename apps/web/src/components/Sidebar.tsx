@@ -12,7 +12,7 @@ import {
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -179,7 +179,12 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
-import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import {
+  handoffTargetsAtom,
+  openThreadHandoffDialog,
+  readCanMoveThreads,
+  readHandoffTargets,
+} from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -973,6 +978,8 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
+  // Thread menus name linked machines without waiting for them.
+  useAtomMount(handoffTargetsAtom);
   const {
     projects,
     serverConfigs,
@@ -3105,6 +3112,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const canContinueElsewhere =
+          threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId);
+        const handoffTargets = canContinueElsewhere
+          ? readHandoffTargets(threadRef.environmentId)
+          : null;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems({
@@ -3131,9 +3143,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 thread.lineage.relationshipToParent !== "subagent" &&
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreadWorkspace(threadRef.environmentId),
-              canContinueElsewhere:
-                threadCanStartHandoff(thread.handoff) &&
-                readCanMoveThreads(threadRef.environmentId),
+              canContinueElsewhere,
+              handoffTargets,
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
@@ -3168,6 +3179,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        const handoffTarget = handoffTargets?.find(
+          (target) => clicked.value === `continue-on:${target.environmentId}`,
+        );
+        if (handoffTarget) {
+          openThreadHandoffDialog(threadRef, handoffTarget);
           return;
         }
         switch (clicked.value) {

@@ -85,6 +85,20 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  it("keeps the picker when two linked machines share a name", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canContinueElsewhere: true,
+      confirmsDelete: true,
+      handoffTargets: [
+        { environmentId: "env-desk", label: "Desk" },
+        { environmentId: "env-laptop", label: "Desk" },
+      ],
+    });
+    expect(items.some((item) => item.id === "continue-elsewhere")).toBe(true);
+    expect(JSON.stringify(items)).not.toContain("continue-on:");
+  });
+
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,
@@ -96,6 +110,10 @@ describe("buildSidebarThreadMenuItems", () => {
       canContinueElsewhere: true,
       canMoveWorkspace: true,
       confirmsDelete: true,
+      handoffTargets: [
+        { environmentId: "env-desk", label: "Desk" },
+        { environmentId: "env-laptop", label: "Laptop" },
+      ],
     });
     const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
       list.flatMap((item) => [
@@ -109,7 +127,8 @@ describe("buildSidebarThreadMenuItems", () => {
       "organize",
       "group",
       "move-workspace",
-      "continue-elsewhere",
+      "continue-on:env-desk",
+      "continue-on:env-laptop",
       "archive",
       "delete",
     ]);

@@ -10768,6 +10768,8 @@
   "5c22704c8f35eb62": "Continuar em outra máquina",
   "f174b5d3c91658f9": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
   "619892264737e0aa": "Consultando as máquinas vinculadas…",
+  "71d6b85f86f3fc7f": ["Continuar em ", ["machine"], "…"],
+  "539eb895fa7e7f0f": [["machine"], " não pode receber esta thread agora. Escolha outra máquina."],
   "560be3ec0622a04c": "em execução",
   "f854bef94bef8739": "com falha",
   "5eec9a47686ed263": "parada",

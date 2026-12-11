@@ -10693,6 +10693,8 @@
   "5c22704c8f35eb62": "Fortsätt på en annan dator",
   "f174b5d3c91658f9": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "619892264737e0aa": "Frågar länkade datorer…",
+  "71d6b85f86f3fc7f": ["Fortsätt på ", ["machine"], "…"],
+  "539eb895fa7e7f0f": [["machine"], " kan inte ta emot tråden just nu. Välj en annan dator."],
   "560be3ec0622a04c": "körs",
   "f854bef94bef8739": "misslyckad",
   "5eec9a47686ed263": "stoppad",
