@@ -360,9 +360,18 @@ export function makeCursorAgentOptions(input: {
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
+      // Every workspace folder, inside `cwd` too: the SDK loads each one's AGENTS.md and
+      // .cursor/rules only when it is a workspace dir.
       ...(input.runtimePolicy.workspace === undefined
         ? {}
-        : { dirs: [...input.runtimePolicy.workspace.extraRoots] }),
+        : {
+            dirs: [
+              ...new Set([
+                ...input.runtimePolicy.workspace.folders.map((folder) => folder.path),
+                ...input.runtimePolicy.workspace.extraRoots,
+              ]),
+            ],
+          }),
       autoReview: policy.autoReview,
       settingSources: cursorLoadsProjectConfig(input.runtimePolicy, input.platform)
         ? [...CURSOR_AGENT_SETTING_SOURCES]
