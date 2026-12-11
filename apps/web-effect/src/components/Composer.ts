@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-shortcut-context";
 import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOptions.ts";
 import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
+import { PendingQuestionDrafts, withQuestionDraft } from "./composer/questionDrafts.ts";
 import {
   shortcutValuesKey,
   ThreadShortcutContext,
@@ -9173,19 +9174,23 @@ export const ComposerNoDeps = ComposerDef.make({
     ChangedMobileViewport: ($, { mobile }) =>
       $.model.mobileViewport === mobile ? $.model : $.evolve({ mobileViewport: mobile }),
     PressedRestingPrompt: ($) => $.evolve({ composerFocused: true }).run(focusPrompt()),
-    ArrivedQuestion: ($, { requestId }) => {
+    ArrivedQuestion: ($, { requestId, stored }) => {
       // apps/web's onThreadRequestsResolved: answered questions' files go with them.
       const resolved = $.model.questionAttachments.filter((entry) => entry.requestId !== requestId);
+      const seeded =
+        stored !== undefined && $.model.questionDraft?.requestId !== requestId
+          ? $.evolve({ questionDraft: stored })
+          : $;
       const ended = $.model.questionImports.some(
         (entry) => entry.live && entry.requestId !== requestId,
       )
-        ? $.evolve({
+        ? seeded.evolve({
             questionImports: (list) =>
               list.map((entry) =>
                 entry.requestId === requestId ? entry : { ...entry, live: false },
               ),
           })
-        : $;
+        : seeded;
       const step =
         resolved.length === 0
           ? ended
@@ -10161,8 +10166,38 @@ export const ComposerNoDeps = ComposerDef.make({
       props.pendingQuestion != null &&
         props.pendingQuestion.requestId !== model.shownQuestion &&
         props.pendingQuestion.requestId !== model.heldQuestion &&
-        Subscription.make("question-arrival", props.pendingQuestion.requestId, (requestId) =>
-          Stream.succeed(ComposerMessage.ArrivedQuestion({ requestId })),
+        Subscription.make("question-arrival", props.pendingQuestion.requestId, (requestId) => {
+          const key = storageKeyOf(props);
+          return Stream.fromEffect(
+            Effect.map(AtomRegistry.AtomRegistry, (registry) => {
+              const stored =
+                key === null ? null : registry.get(PendingQuestionDrafts.family(key))[requestId];
+              return ComposerMessage.ArrivedQuestion({
+                requestId,
+                ...(stored?.draft == null ? {} : { stored: stored.draft }),
+              });
+            }),
+          );
+        }),
+      props.pendingQuestion != null &&
+        storageKeyOf(props) !== null &&
+        Subscription.make(
+          "question-draft",
+          JSON.stringify([storageKeyOf(props), props.pendingQuestion, model.questionDraft]),
+          () => {
+            const key = storageKeyOf(props);
+            const pending = props.pendingQuestion;
+            const draft = model.questionDraft;
+            return key === null || pending == null
+              ? Stream.empty
+              : Stream.fromEffect(
+                  Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+                    registry.update(PendingQuestionDrafts.family(key), (stored) =>
+                      withQuestionDraft(stored, pending, draft),
+                    ),
+                  ),
+                ).pipe(Stream.drain);
+          },
         ),
       // Only hold incoming questions while a turn is running or a question is already pending/held.
       model.typingEdits > 0 &&

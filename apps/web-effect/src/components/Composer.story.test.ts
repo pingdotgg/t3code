@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import type { CodexFeedbackSubmission } from "@t3tools/client-runtime/state/threads";
 import {
   ChatAttachmentId,
@@ -27,6 +28,7 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import {
@@ -55,6 +57,11 @@ import {
   attachmentReference,
 } from "../domain/composer/composerLogic.ts";
 import type { PendingQuestion } from "../model.ts";
+import {
+  addQuestionTranscript,
+  PendingQuestionDrafts,
+  withQuestionDraft,
+} from "./composer/questionDrafts.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -990,6 +997,48 @@ const startAsked = () => {
 };
 
 describe("Composer question", () => {
+  it("takes back the answers given before it was here", () => {
+    const typed = startAsked();
+    typed.send(ComposerMessage.EditedPrompt({ value: "MySQL", cursor: 5, textChanged: true }));
+    assert.isDefined(
+      typed.current.subscriptions().find((entry) => entry.includes("question-draft")),
+    );
+    const stored = withQuestionDraft({}, pendingQuestion, typed.current.model.questionDraft);
+
+    const back = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
+      .shared(DraftReviewComments, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of back.current.pending) back.keepPending(pending.command);
+    back.keepPending("settings").keepPending("catalog").keepPending("notices");
+    back.send(ComposerMessage.ArrivedQuestion({ requestId, stored: stored[requestId]!.draft! }));
+    assert.strictEqual(back.current.model.questionDraft?.answers["db"]?.customAnswer, "MySQL");
+  });
+
+  it.effect("keeps a late transcript for a question until the question is answered", () =>
+    Effect.gen(function* () {
+      const key = threadKey({ environmentId: memoryEnvironmentId, threadId: props.threadId });
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const drafts = PendingQuestionDrafts.family(key);
+      // As the composer's save subscription does while the question is open.
+      registry.update(drafts, (stored) => withQuestionDraft(stored, pendingQuestion, null));
+      // The suggested answer is empty, so the transcript is the whole answer.
+      assert.isTrue(yield* addQuestionTranscript(key, requestId, "db", "Postgres"));
+      assert.isTrue(yield* addQuestionTranscript(key, requestId, "db", "please"));
+      assert.strictEqual(
+        registry.get(drafts)[requestId]?.draft?.answers["db"]?.customAnswer,
+        "Postgres please",
+      );
+
+      const announce = makeThreadRequestsResolvedAnnouncer(memoryEnvironmentId, props.threadId);
+      announce([{ id: requestId, status: "pending" }]);
+      assert.isDefined(registry.get(drafts)[requestId]);
+      announce([{ id: requestId, status: "resolved" }]);
+      assert.deepStrictEqual(registry.get(drafts), {});
+      assert.isFalse(yield* addQuestionTranscript(key, requestId, "db", "late"));
+    }).pipe(Effect.provide(AtomRegistry.layer)),
+  );
+
   it("answers each question in turn and submits them together", () => {
     const s = startAsked();
     s.send(ComposerMessage.PickedQuestionOption({ value: "SQLite" }));

@@ -1304,7 +1304,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** The held send's Cancel, Escape in the prompt, or an edit: the message is not sent. */
   CancelledHeldSend: {},
   /** A pending question reached the composer, which shows it unless typing holds it back. */
-  ArrivedQuestion: { requestId: RuntimeRequestId },
+  ArrivedQuestion: {
+    requestId: RuntimeRequestId,
+    /** Its answers given before this composer was here (apps/web's pending user-input drafts). */
+    stored: Schema.optionalKey(QuestionDraft),
+  },
   /** Prompt typing paused for apps/web's COMPOSER_TYPING_IDLE_MS. */
   ElapsedTypingIdle: {},
   /** An option of the open question, pressed or picked by its number key. */

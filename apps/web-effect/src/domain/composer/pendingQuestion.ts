@@ -120,6 +120,38 @@ export const typeAnswer = (
   cursor,
 });
 
+/**
+ * The stored draft with a transcript added to the end of one question's typed answer, as
+ * apps/web's off-screen voice commit does; null when that question takes no typed answer.
+ */
+export function withAnswerTranscript(
+  pending: PendingQuestion,
+  stored: QuestionDraft | null,
+  questionId: string,
+  text: string,
+): QuestionDraft | null {
+  const question = pending.questions.find((entry) => entry.id === questionId);
+  if (question === undefined || question.allowCustomAnswer === false) return null;
+  const draft = draftFor(pending, stored);
+  const seeded: Record<string, QuestionDraftAnswer> = seedUserInputDraftAnswers(
+    pending.questions,
+    draft.answers,
+  );
+  const answer = seeded[questionId]?.customAnswer ?? "";
+  const spacer = answer.length > 0 && !/\s$/.test(answer) ? " " : "";
+  return {
+    ...draft,
+    answers: {
+      ...draft.answers,
+      [questionId]: setPendingUserInputCustomAnswer(
+        question,
+        seeded[questionId],
+        `${answer}${spacer}${text}`,
+      ),
+    },
+  };
+}
+
 export const moveToQuestion = (progress: QuestionProgress, index: number): QuestionDraft => ({
   ...progress.draft,
   index: Math.max(0, Math.min(index, progress.pending.questions.length - 1)),

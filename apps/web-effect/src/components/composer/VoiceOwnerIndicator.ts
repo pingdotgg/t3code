@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -32,6 +33,7 @@ import {
   voiceStatus,
 } from "./ComposerVoice.ts";
 import { VoiceTarget } from "./composerState.ts";
+import { addQuestionTranscript } from "./questionDrafts.ts";
 import { VoiceOwner, VoiceOwners, type VoiceOwnersService } from "./voiceOwners.ts";
 
 const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
@@ -45,22 +47,34 @@ const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
 });
 
 /** A transcript added to a field of a stored draft; null when that field is gone. */
-const withTranscript = (draft: string, target: VoiceTarget, text: string) => {
+const withTranscript = (
+  draft: string,
+  target: Exclude<VoiceTarget, { readonly _tag: "Question" }>,
+  text: string,
+) => {
   const after = (field: string) => (field.length > 0 && !/\s$/.test(field) ? " " : "");
-  switch (target._tag) {
-    case "Prompt":
-      return `${draft}${after(draft)}${text}`;
-    case "Comment": {
-      const comment = citationAt(draft, target.start)?.citation.comment ?? "";
-      return (
-        withCitationComment(draft, target.start, `${comment}${after(comment)}${text}`)?.text ?? null
-      );
-    }
-    // A question's answer lives only in its composer, as web-effect keeps no answer drafts.
-    case "Question":
-      return null;
-  }
+  if (target._tag === "Prompt") return `${draft}${after(draft)}${text}`;
+  const comment = citationAt(draft, target.start)?.citation.comment ?? "";
+  return (
+    withCitationComment(draft, target.start, `${comment}${after(comment)}${text}`)?.text ?? null
+  );
 };
+
+/** Adds a detached dictation's transcript to the stored field it was for. */
+const storeTranscript = Effect.fn("VoiceOwnerIndicator.storeTranscript")(function* (
+  api: ComposerApi.ComposerApi["Service"],
+  key: string,
+  target: VoiceTarget,
+  text: string,
+) {
+  if (target._tag === "Question") {
+    yield* addQuestionTranscript(key, target.requestId, target.questionId, text);
+    return;
+  }
+  const saved = Option.getOrNull(yield* api.loadDraft(key));
+  const next = withTranscript(saved?.text ?? "", target, text);
+  if (next !== null) yield* api.saveDraft(key, { ...(saved ?? { attachments: [] }), text: next });
+});
 
 /**
  * A detached dictation's transcript joins its draft: through the draft's composer when it is
@@ -73,11 +87,7 @@ const deliverDetached = Effect.fn("VoiceOwnerIndicator.deliverDetached")(functio
   target: VoiceTarget,
   text: string,
 ) {
-  if (!(yield* owners.deliver(key, text, target))) {
-    const saved = Option.getOrNull(yield* api.loadDraft(key));
-    const next = withTranscript(saved?.text ?? "", target, text);
-    if (next !== null) yield* api.saveDraft(key, { ...(saved ?? { attachments: [] }), text: next });
-  }
+  if (!(yield* owners.deliver(key, text, target))) yield* storeTranscript(api, key, target, text);
   yield* owners.endDetached(key);
 });
 
@@ -158,6 +168,7 @@ class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
       const owners = yield* VoiceOwners;
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ key, target, recording }) =>
         Effect.andThen(
           owners.updateDetached(key, { voice: "transcribing", error: null }),
@@ -169,7 +180,7 @@ class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
             target,
             recording === null ? finishDictation(api, core) : retryDictation(api, core, recording),
           ),
-        );
+        ).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
     }),
   );
 }
@@ -187,6 +198,7 @@ class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const toaster = yield* Toaster;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ locale, ...args }) =>
         Effect.gen(function* () {
           const draft = Option.getOrNull(yield* api.loadDraft(args.key))?.text ?? "";
@@ -201,7 +213,7 @@ class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
               selection: { start: draft.length, end: draft.length },
             }),
           );
-        });
+        }).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
     }),
   );
 }
@@ -227,6 +239,7 @@ class AdoptDetachedJob extends Command.Service<AdoptDetachedJob>()(
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const toaster = yield* Toaster;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ key, target, transcript, locale }) =>
         Effect.gen(function* () {
           const job = yield* owners.takeJob(key);
@@ -234,7 +247,7 @@ class AdoptDetachedJob extends Command.Service<AdoptDetachedJob>()(
           return transcript === null
             ? yield* afterTranscription(owners, api, core, key, target, job)
             : yield* afterCleanUp(owners, api, toaster, { key, target, transcript }, locale, job);
-        });
+        }).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
     }),
   );
 }
@@ -247,8 +260,11 @@ class DeliverDetachedVoice extends Command.Service<DeliverDetachedVoice>()(
     Effect.gen(function* () {
       const owners = yield* VoiceOwners;
       const api = yield* ComposerApi.ComposerApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ key, target, text }) =>
-        Effect.as(deliverDetached(owners, api, key, target, text), Component.noop);
+        Effect.as(deliverDetached(owners, api, key, target, text), Component.noop).pipe(
+          Effect.provideService(AtomRegistry.AtomRegistry, registry),
+        );
     }),
   );
 }
