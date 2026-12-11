@@ -284,14 +284,21 @@ const DELEGATED_TASK_THREAD_PREFIX = joinId("thread", "delegated-task", "");
 export const isDelegatedTaskThread = (threadId: ThreadId): boolean =>
   threadId.startsWith(DELEGATED_TASK_THREAD_PREFIX);
 
+// Agents quote delegated-task ids back to task and thread tools, and siblings' command
+// ids share a long prefix, so the thread and task ids share one short digest instead.
+// Stored ids are never re-derived, so existing tasks keep their legacy ids.
+const delegatedTaskDigest = (commandId: CommandId): string =>
+  NodeCrypto.createHash("sha256").update(commandId).digest("hex").slice(0, 16);
+
 export const derive: IdAllocatorV2Derive = {
   providerSession: (input) =>
     ProviderSessionId.make(
       joinId("provider-session", "provider-instance", input.providerInstanceId, "shared"),
     ),
-  delegatedTaskNode: (input) => NodeId.make(joinId("node", "delegated-task", input.commandId)),
+  delegatedTaskNode: (input) =>
+    NodeId.make(joinId("node", "delegated-task", delegatedTaskDigest(input.commandId))),
   delegatedTaskThread: (input) =>
-    ThreadId.make(`${DELEGATED_TASK_THREAD_PREFIX}${encodePart(input.commandId)}`),
+    ThreadId.make(`${DELEGATED_TASK_THREAD_PREFIX}${delegatedTaskDigest(input.commandId)}`),
   delegatedTaskMessage: (input) =>
     MessageId.make(joinId("message", "delegated-task", input.commandId)),
   delegatedTaskTurnItem: (input) =>
