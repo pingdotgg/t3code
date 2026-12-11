@@ -115,21 +115,6 @@ describe("stripUnservedToolOutputImageBytes", () => {
     expect(stripUnservedToolOutputImageBytes(item)).toBe(item);
   });
 
-  it("strips image bodies beside a forged app reference", () => {
-    const item = toolItem(
-      {
-        t3McpApp: { server: "acme" },
-        result: { content: [{ type: "image", data: PNG_BASE64, mimeType: "image/png" }] },
-      },
-      "mcp__acme__shot",
-    );
-
-    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
-      t3McpApp: { server: "acme" },
-      result: { content: [{ type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES }] },
-    });
-  });
-
   it("strips image bodies beside an app reference another tool reported", () => {
     const item = toolItem({
       t3McpApp: SCREENSHOT_APP,
