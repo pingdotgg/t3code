@@ -1,6 +1,5 @@
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { isSvgAttachment } from "@t3tools/shared/image";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
@@ -22,7 +21,6 @@ import { ComposerContextActionsContext } from "./composerContextActions";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
-import { useTheme } from "~/hooks/useTheme";
 import {
   attachmentUploadFailureText,
   type AttachmentUploadState,
@@ -263,7 +261,6 @@ function ImageContextChip(props: {
       render={
         <ImageChipButton
           name={props.record.name}
-          previewUrl={props.record.previewUrl}
           size={formatAttachmentSize(props.record.sizeBytes, messages, locale)}
           suffix={suffix}
           onClick={() => actions.expandImage(props.record.id)}
@@ -283,7 +280,6 @@ function FileContextChip(props: {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const actions = use(ComposerContextActionsContext);
-  const { resolvedTheme } = useTheme();
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
   const suffix = needsReattach ? gt`attach again` : uploadSuffix;
@@ -292,18 +288,7 @@ function FileContextChip(props: {
   return (
     <FileChip
       name={props.record.name}
-      svgPreview={
-        isSvgAttachment(props.record)
-          ? {
-              file: props.record.file,
-              environmentId: props.record.uploadEnvironmentId,
-              attachmentId: props.record.uploadedAttachmentId,
-            }
-          : undefined
-      }
-      size={size}
       isVideo={isVideo}
-      theme={resolvedTheme}
       error={props.upload?.status === "failed"}
       unresolved={needsReattach}
       suffix={suffix}
