@@ -389,6 +389,20 @@ describe("makeRevisionedAssetUrlFamily", () => {
     edited();
   });
 
+  it("releases the shown URL once the last reader closes", () => {
+    const { mount, settle, url } = setup(minted(0, "file-a"));
+
+    const viewer = mount("mutation-1");
+    settle("file-a");
+    expect(url("mutation-1")).toBe("/a/0");
+    viewer();
+
+    // The query now holds /a/2. With every reader gone, nothing may still pin /a/0.
+    const reopened = mount("mutation-1");
+    expect(url("mutation-1")).toBe("/a/2");
+    reopened();
+  });
+
   it("hands a path the contract would reject to the server instead of throwing", () => {
     const resource: AssetResource = { ...revisionedResource, path: `/${"d/".repeat(2100)}x.png` };
     const requested: Array<AssetResource> = [];
