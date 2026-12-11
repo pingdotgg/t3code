@@ -2288,7 +2288,7 @@ function scriptsRow(
                       h.span
                         .class("inline-flex size-4 shrink-0 text-muted-foreground")
                         .children(ScriptIcon(h, primary.icon, 16)),
-                      h.span.class("ml-0 truncate", LABEL).children(primary.name),
+                      h.span.class("ml-0 min-w-0 truncate", LABEL).children(primary.name),
                     ),
               }),
           h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
