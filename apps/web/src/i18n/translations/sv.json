@@ -23102,6 +23102,23 @@
   "a045b52b2f442f74": "Commit-SHA kopierat",
   "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
+  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
+  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
+  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "fa895ba7c209a3e5": [
+    "Din session på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte skapa parkopplingskoder."
+  ],
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
   "510c717265cb216b": "Kunde inte kopiera kontrolloggar",
   "0dc5827ef171d2e3": "Kontrolloggar",
   "b8c4c73097de6dac": "Kopiera",
