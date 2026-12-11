@@ -144,7 +144,7 @@ export function find(node: XmlNode, name: string, skip?: string): XmlNode[] {
 }
 export function text(node: XmlNode): string {
   if (node.name === "office:annotation") return "";
-  if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100));
+  if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100, 0));
   if (node.name === "text:tab") return "\t";
   if (node.name === "text:line-break") return "\n";
   // An XHTML line break, as in an EPUB heading or contents label, also separates words.
@@ -196,9 +196,9 @@ export function imageFits(bytes: Uint8Array) {
   return previewImageSize(bytes) !== null;
 }
 
-export function repeat(value: string | undefined, max: number) {
-  const count = Number(value ?? 1);
-  if (!Number.isSafeInteger(count) || count < 1)
+export function repeat(value: string | undefined, max: number, min = 1) {
+  const count = value === undefined ? 1 : value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(count) || count < min)
     throw new PreviewError({ code: "repeated-content-invalid" });
   return Math.min(count, max);
 }

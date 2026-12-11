@@ -257,6 +257,7 @@ const COPY_LAYOUT_30 = {
 } as const;
 const FLEX_ONE = { flex: 1 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
+const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
@@ -730,7 +731,12 @@ const RunFold = memo(function RunFold(props: {
           </Text>
           {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
         </Pressable>
-        {props.worktreeSetupFold ? <WorktreeSetupFoldChip {...props.worktreeSetupFold} /> : null}
+        {props.worktreeSetupFold ? (
+          <>
+            <View layout={FLEX_GROW} />
+            <WorktreeSetupFoldChip {...props.worktreeSetupFold} />
+          </>
+        ) : null}
       </View>
       {loading ? (
         <View layout={RUN_FOLD_SKELETON_OUTER}>

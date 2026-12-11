@@ -34,6 +34,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentSession } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -253,6 +254,14 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
   );
 }
 
+// The environment's own server serves T3 Code, so its thread routes open in the app.
+function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return connection._tag === "Some" ? [connection.value.httpBaseUrl] : [];
+}
+
 /**
  * apps/mobile's message link handling: thread links open their thread, change request links
  * their PR screen when a project here reads them, files the file viewer, other links the browser.
@@ -264,7 +273,11 @@ function openMessageLink(
   directory: string | null,
   openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
 ) {
-  const target = messageLinkTarget(href, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  const target = messageLinkTarget(
+    href,
+    readEnvironmentPreviewTunnelOff(threadRef.environmentId),
+    readEnvironmentAppOrigins(threadRef.environmentId),
+  );
   switch (target.kind) {
     case "thread":
       openThreadLink(navigation, threadRef, target.link);
@@ -404,9 +417,10 @@ function threadLinkMenusJson(
   }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   const menus = [];
   for (const [url, kindUrl] of urls) {
-    const target = messageLinkTarget(kindUrl, tunnelOff);
+    const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
     const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
     if (ids.length === 0) continue;
     menus.push({
@@ -425,12 +439,15 @@ function runLinkMenuAction(
   open: (url: string) => void,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   // A bare thread URL can arrive with the sentence's punctuation still on it (see the menus).
   const trimmed = url.replace(/[.,;:!?]+$/, "");
-  const written = messageLinkTarget(url, tunnelOff);
+  const written = messageLinkTarget(url, tunnelOff, appOrigins);
   const target =
-    written.kind !== "thread" && trimmed !== url && parseThreadLinkHref(trimmed) !== null
-      ? messageLinkTarget(trimmed, tunnelOff)
+    written.kind !== "thread" &&
+    trimmed !== url &&
+    parseThreadLinkHref(trimmed, appOrigins) !== null
+      ? messageLinkTarget(trimmed, tunnelOff, appOrigins)
       : written;
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":
