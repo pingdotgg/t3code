@@ -92,4 +92,46 @@ describe("project scratch identity", () => {
       registry.dispose();
     }
   });
+
+  it("recomputes projectsAtom once when an environment snapshot replaces many projects", () => {
+    const { registry, projects, snapshotAtom } = makeHarness();
+    const initialProjects = Array.from({ length: 10 }, (_, index) => ({
+      ...v2Project,
+      id: ProjectId.make(`project-${index}`),
+      title: `Project ${index}`,
+      workspaceRoot: `/repo-${index}`,
+    }));
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, projects: initialProjects });
+
+    let notifications = 0;
+    const unsubscribe = registry.subscribe(projects.projectsAtom, () => {
+      notifications += 1;
+    });
+    try {
+      const before = registry.get(projects.projectsAtom);
+      expect(before).toHaveLength(12);
+
+      notifications = 0;
+      const updatedProjects = initialProjects.map((project, index) => ({
+        ...project,
+        title: `Project ${index} updated`,
+      }));
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        projects: updatedProjects,
+      });
+
+      expect(notifications).toBe(1);
+      const after = registry.get(projects.projectsAtom);
+      expect(after[0]).toBe(
+        registry.get(projects.projectAtom({ environmentId, projectId: updatedProjects[0]!.id })),
+      );
+      expect(after[10]).toBe(before[10]);
+      expect(after[11]).toBe(before[11]);
+    } finally {
+      unsubscribe();
+      registry.dispose();
+    }
+  });
 });

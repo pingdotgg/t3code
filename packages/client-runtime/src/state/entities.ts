@@ -92,20 +92,6 @@ export function parseThreadKey(key: string): ScopedThreadRef {
   };
 }
 
-export function projectRefsEqual(
-  left: ReadonlyArray<ScopedProjectRef>,
-  right: ReadonlyArray<ScopedProjectRef>,
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every(
-      (ref, index) =>
-        ref.environmentId === right[index]?.environmentId &&
-        ref.projectId === right[index]?.projectId,
-    )
-  );
-}
-
 export function threadRefsEqual(
   left: ReadonlyArray<ScopedThreadRef>,
   right: ReadonlyArray<ScopedThreadRef>,

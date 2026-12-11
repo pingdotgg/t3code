@@ -1073,4 +1073,126 @@ describe("runningSubagentCount", () => {
     disposeLive();
     registry.dispose();
   });
+
+  it("recomputes quietThreadShellsAtom once per environment update and keeps quiet shells across index shifts", () => {
+    const { registry, snapshotAtom, connectionPhaseAtom, threads } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    // Even-indexed local threads run, so the phase reaches them; the idle ones ignore it.
+    const localThreads: OrchestrationV2ThreadShell[] = Array.from({ length: 20 }, (_, index) => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(`local-thread-${index}`),
+      title: `Local ${index}`,
+      ...(index % 2 === 0
+        ? {
+            latestRunId: RunId.make(`local-run-${index}`),
+            activeRunId: RunId.make(`local-run-${index}`),
+            status: "running" as const,
+          }
+        : {}),
+    }));
+    const runId = RunId.make("remote-streaming-run");
+    const remoteRunning: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-running"),
+      title: "Remote running",
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const remoteThreads: OrchestrationV2ThreadShell[] = [
+      remoteRunning,
+      ...Array.from({ length: 4 }, (_, index) => ({
+        ...v2ThreadShell,
+        id: ThreadId.make(`remote-thread-${index}`),
+        title: `Remote ${index}`,
+      })),
+    ];
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: localThreads });
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: remoteThreads });
+
+    let notifications = 0;
+    const unsubscribeQuiet = registry.subscribe(threads.quietThreadShellsAtom, () => {
+      notifications += 1;
+    });
+    const disposeNav = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      const initialQuiet = registry.get(threads.quietThreadShellsAtom);
+      const initialRemoteRunning = initialQuiet.find(
+        (thread) => thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+      );
+      expect(initialQuiet).toHaveLength(25);
+      expect(initialRemoteRunning).toBeDefined();
+
+      // A single environment phase flip must notify once, not once per thread in that environment,
+      // and must leave threads whose status ignores the phase as they were.
+      notifications = 0;
+      registry.set(connectionPhaseAtom(environmentId), "connecting");
+      expect(notifications).toBe(1);
+      const afterDisconnect = registry.get(threads.quietThreadShellsAtom);
+      afterDisconnect.forEach((thread, index) => {
+        if (thread.environmentId !== environmentId) return;
+        if (thread.runtime?.status === "running") {
+          expect(thread.connectionPhase).toBe("connecting");
+        } else {
+          expect(thread).toBe(initialQuiet[index]);
+        }
+      });
+      expect(
+        afterDisconnect.find(
+          (thread) =>
+            thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+        ),
+      ).toBe(initialRemoteRunning);
+
+      // A streaming tick on a remote thread while an earlier environment prepends a thread shifts
+      // indices; quietThreadShellsAtom and navigationThreadShellsAtom must still hold the quiet shell.
+      const prepended: OrchestrationV2ThreadShell = {
+        ...v2ThreadShell,
+        id: ThreadId.make("local-thread-prepended"),
+        title: "Prepended",
+      };
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [
+          {
+            ...remoteRunning,
+            updatedAt: DateTime.add(v2Now, { seconds: 5 }),
+            itemCount: 4,
+            visibleItemCount: 3,
+          },
+          ...remoteThreads.slice(1),
+        ],
+      });
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [prepended, ...localThreads],
+      });
+
+      const shiftedQuiet = registry.get(threads.quietThreadShellsAtom);
+      const shiftedNav = registry.get(threads.navigationThreadShellsAtom);
+      expect(shiftedQuiet).toHaveLength(26);
+      expect(
+        shiftedQuiet.find(
+          (thread) =>
+            thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+        ),
+      ).toBe(initialRemoteRunning);
+      expect(
+        shiftedNav.find(
+          (thread) =>
+            thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+        ),
+      ).toBe(initialRemoteRunning);
+    } finally {
+      unsubscribeQuiet();
+      disposeNav();
+      registry.dispose();
+    }
+  });
 });
