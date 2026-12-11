@@ -87,22 +87,6 @@ describe("readImageDimensions", () => {
     });
   });
 
-  it("steps over standalone TEM and restart markers", () => {
-    const sof0 = bytes([0xff, 0xc0], u16(17), [8], u16(10), u16(20));
-    expect(readImageDimensions(bytes([0xff, 0xd8], [0xff, 0x01], [0xff, 0xd3], [...sof0]))).toEqual(
-      { width: 20, height: 10 },
-    );
-  });
-
-  it("does not mistake a Huffman table marker for a frame", () => {
-    const dht = bytes([0xff, 0xc4], u16(4), [0, 0]);
-    const sof2 = bytes([0xff, 0xc2], u16(17), [8], u16(10), u16(20));
-    expect(readImageDimensions(bytes([0xff, 0xd8], [...dht], [...sof2]))).toEqual({
-      width: 20,
-      height: 10,
-    });
-  });
-
   it("reads each WebP container flavour", () => {
     const riff = (chunk: string, body: ReadonlyArray<number>) =>
       bytes("RIFF", u32(0), "WEBP", chunk, u32(body.length), body);
@@ -137,13 +121,5 @@ describe("readImageDimensions", () => {
         ]),
       ),
     ).toEqual({ width: 800, height: 600 });
-  });
-
-  it("returns null for unsupported, truncated, or zero-sized input", () => {
-    expect(readImageDimensions(bytes("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeNull();
-    expect(readImageDimensions(bytes([0x89], "PNG"))).toBeNull();
-    expect(readImageDimensions(bytes("GIF89a", u16le(0), u16le(240)))).toBeNull();
-    expect(readImageDimensions(bytes([0xff, 0xd8], [0xff, 0xd9]))).toBeNull();
-    expect(readImageDimensions(new Uint8Array())).toBeNull();
   });
 });

@@ -73,7 +73,13 @@ export function toggleSettingsScopeEnvironment(
   availableTargets: ReadonlyArray<SettingsTarget>,
 ): void {
   const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
-  const next = toggleSettingsEnvironment(current, availableTargets, environmentId);
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const next = toggleSettingsEnvironment(
+    current,
+    availableTargets,
+    environmentId,
+    Array.from(presentations.values(), (presentation) => presentation.entry.target),
+  );
   appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
   appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
 }

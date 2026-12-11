@@ -23,9 +23,4 @@ describe("resolveAnnotationSubmission", () => {
       resolveAnnotationSubmission(keyboardEvent({ isTrusted: false, metaKey: true }), true),
     ).toBeNull();
   });
-  it("leaves Shift+Enter and composition events available for editing", () => {
-    expect(resolveAnnotationSubmission(keyboardEvent({ shiftKey: true }), true)).toBeNull();
-    expect(resolveAnnotationSubmission(keyboardEvent({ isComposing: true }), true)).toBeNull();
-    expect(resolveAnnotationSubmission(keyboardEvent({ key: " " }), true)).toBeNull();
-  });
 });

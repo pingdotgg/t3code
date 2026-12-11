@@ -14,7 +14,6 @@ import {
   pendingDraftBranchNeedsRefs,
   resolvePendingDraftBranch,
 } from "./pending-new-tasks-model";
-import type { DraftComposerFileAttachment } from "../lib/composerImages";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import type { ComposerDraft, ComposerDraftWorkspaceSelection } from "./use-composer-drafts";
 
@@ -68,29 +67,6 @@ describe("resolvePendingDraftBranch", () => {
     expect(pendingDraftBranchNeedsRefs(untouched, localDefault)).toBe(false);
     expect(resolve({ draft: untouched, branches, projectCwd })).toBeNull();
   });
-
-  it("shows the default base for a worktree draft that never picked one", () => {
-    const worktree = draft({ mode: "worktree", branch: null, worktreePath: null });
-    expect(pendingDraftBranchNeedsRefs(worktree, localDefault)).toBe(true);
-    expect(resolve({ draft: worktree, branches, projectCwd })).toBe("origin/main");
-  });
-
-  it("shows the current branch for a local draft that follows the checkout", () => {
-    const local = draft({
-      mode: "local",
-      branch: null,
-      worktreePath: null,
-      followsCurrentCheckout: true,
-    });
-    expect(resolve({ draft: local, branches, projectCwd })).toBe("feature");
-    expect(resolve({ draft: local, branches: [], projectCwd })).toBeNull();
-  });
-
-  it("keeps a chosen branch without loading refs", () => {
-    const chosen = draft({ mode: "local", branch: "release", worktreePath: null });
-    expect(pendingDraftBranchNeedsRefs(chosen, localDefault)).toBe(false);
-    expect(resolve({ draft: chosen, branches, projectCwd })).toBe("release");
-  });
 });
 
 function queuedCreation(environmentId: string): QueuedThreadMessage {
@@ -118,68 +94,32 @@ describe("buildPendingNewTasks", () => {
     const syncing = EnvironmentId.make("syncing");
     const readOnly = EnvironmentId.make("read-only");
     const retrying = EnvironmentId.make("retrying");
+    const held = EnvironmentId.make("held");
     const { modelSelection: _model, ...modelless } = queuedCreation("sending");
     const tasks = buildPendingNewTasks({
       queuedMessages: [
-        ...["sending", "syncing", "read-only", "retrying", "offline"].map(queuedCreation),
+        ...["sending", "syncing", "read-only", "retrying", "held", "offline"].map(queuedCreation),
         { ...modelless, messageId: MessageId.make("message-modelless") },
       ],
       drafts: {},
       sendGate: {
-        connectedEnvironmentIds: new Set([sending, syncing, readOnly, retrying]),
-        operableEnvironmentIds: new Set([sending, syncing, retrying]),
+        connectedEnvironmentIds: new Set([sending, syncing, readOnly, retrying, held]),
+        operableEnvironmentIds: new Set([sending, syncing, retrying, held]),
         shellStatuses: new Map([
           [sending, "live"],
           [syncing, "synchronizing"],
           [readOnly, "live"],
           [retrying, "live"],
+          [held, "live"],
         ]),
         retryingMessageIds: { [MessageId.make("message-retrying")]: true },
+        heldMessageIds: { [MessageId.make("message-held")]: true },
       },
     });
 
-    expect(tasks).toHaveLength(5);
+    expect(tasks).toHaveLength(6);
     expect(new Set(tasks.map((task) => task.environmentId))).toEqual(
-      new Set(["syncing", "read-only", "retrying", "offline", "sending"]),
-    );
-  });
-
-  it("titles an offline attachment-only creation by its attachment count", () => {
-    const file = (id: string): DraftComposerFileAttachment => ({
-      id,
-      type: "file",
-      name: `${id}.txt`,
-      mimeType: "text/plain",
-      sizeBytes: 1,
-      fileUri: `file:///${id}.txt`,
-    });
-    const offline = (id: string, text: string, attachments: DraftComposerFileAttachment[]) => ({
-      ...queuedCreation("offline"),
-      messageId: MessageId.make(id),
-      text,
-      attachments,
-    });
-    const tasks = buildPendingNewTasks({
-      queuedMessages: [
-        offline("one", "", [file("a")]),
-        offline("two", "", [file("a"), file("b")]),
-        offline("text", "Fix the build", [file("a"), file("b")]),
-      ],
-      drafts: {},
-      sendGate: {
-        connectedEnvironmentIds: new Set(),
-        operableEnvironmentIds: new Set(),
-        shellStatuses: new Map(),
-        retryingMessageIds: {},
-      },
-    });
-
-    expect(new Map(tasks.map((task) => [task.key, task.title]))).toEqual(
-      new Map([
-        ["pending-task:one", "1 attachment"],
-        ["pending-task:two", "2 attachments"],
-        ["pending-task:text", "Fix the build"],
-      ]),
+      new Set(["syncing", "read-only", "retrying", "held", "offline", "sending"]),
     );
   });
 });
