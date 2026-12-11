@@ -65,6 +65,8 @@ export interface PlacementBook {
   readonly guessedLimitAccounts: Set<string>;
   /** When each of those refusals happened; a usage reading taken later can end it early. */
   readonly limitedSinceByAccount: Map<string, number>;
+  /** When a reading last ended a refusal early; the sweep must not record an older one again. */
+  readonly limitReleasedAtByAccount: Map<string, number>;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
   /** Entries whose provider could not route the model on a run here, until they are tried again. */
@@ -88,6 +90,7 @@ export function makePlacementBook(): PlacementBook {
     limitedUntilByAccount: new Map(),
     guessedLimitAccounts: new Set(),
     limitedSinceByAccount: new Map(),
+    limitReleasedAtByAccount: new Map(),
     spentUntilByAccount: new Map(),
     unroutableUntilByEntry: new Map(),
     peerCooldownsBySource: new Map(),
@@ -169,6 +172,7 @@ export function recordPlacementLimit(
   const reported = Number.isFinite(reportedReset) && reportedReset > failedAt;
   const until = reported ? reportedReset : failedAt + 10 * 60_000;
   const key = placementCooldownKey(selection);
+  if (failedAt <= (book.limitReleasedAtByAccount.get(key) ?? -Infinity)) return;
   if (until <= (book.limitedUntilByAccount.get(key) ?? 0)) return;
   book.limitedUntilByAccount.set(key, until);
   book.limitedSinceByAccount.set(key, failedAt);
@@ -251,6 +255,7 @@ function releaseLimitOnLaterReading(
   const reading = placementReading(entry.selection, input.providers, book.sources, input.now);
   if (since === undefined || reading === null || reading.windows.length === 0) return;
   if (!(reading.checkedAt > since)) return;
+  book.limitReleasedAtByAccount.set(key, reading.checkedAt);
   book.limitedUntilByAccount.delete(key);
   book.guessedLimitAccounts.delete(key);
   book.limitedSinceByAccount.delete(key);
