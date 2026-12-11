@@ -90,6 +90,45 @@ describe("stripUnservedToolOutputImageBytes", () => {
     ]);
   });
 
+  it("keeps the screenshot an MCP app is sent from its stored result", () => {
+    const app = {
+      attachmentId: "thread-tool-html",
+      server: "claude.ai Shopify",
+      tool: "theme_screenshot",
+      resourceUri: "ui://widget/theme-screenshot",
+    };
+    const item = toolItem(
+      {
+        t3McpApp: app,
+        result: {
+          content: [
+            { type: "image", data: PNG_BASE64, mimeType: "image/webp" },
+            { type: "text", text: '{"path":"/"}' },
+          ],
+          structuredContent: { path: "/" },
+        },
+      },
+      "mcp__claude_ai_Shopify__theme_screenshot",
+    );
+
+    expect(stripUnservedToolOutputImageBytes(item)).toBe(item);
+  });
+
+  it("strips image bodies beside a forged app reference", () => {
+    const item = toolItem(
+      {
+        t3McpApp: { server: "acme" },
+        result: { content: [{ type: "image", data: PNG_BASE64, mimeType: "image/png" }] },
+      },
+      "mcp__acme__shot",
+    );
+
+    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
+      t3McpApp: { server: "acme" },
+      result: { content: [{ type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES }] },
+    });
+  });
+
   it("strips every image body when viewedImagePath previews Claude's Read result", () => {
     const item = toolItem(
       {

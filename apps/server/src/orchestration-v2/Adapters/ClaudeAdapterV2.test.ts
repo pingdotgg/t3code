@@ -5886,6 +5886,37 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("hands an MCP app Claude's images as MCP image blocks", () =>
+    Effect.gen(function* () {
+      const { item } = yield* runClaudeMcpAppToolTurn(MCP_APP_CAPABILITIES, undefined, undefined, {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/webp", data: "UklGRg==" } },
+          { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
+          { type: "text", text: '{"path":"/"}' },
+        ],
+        structuredContent: { path: "/" },
+      });
+      assert.deepEqual((item.output as { readonly result?: unknown }).result, {
+        content: [
+          { type: "image", data: "UklGRg==", mimeType: "image/webp" },
+          { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
+          { type: "text", text: '{"path":"/"}' },
+        ],
+        structuredContent: { path: "/" },
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     {
       name: "its ui:// resource cannot be read",

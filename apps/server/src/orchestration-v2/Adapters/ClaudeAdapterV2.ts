@@ -1337,6 +1337,22 @@ function claudeMcpToolForApps(
   };
 }
 
+/**
+ * Claude reports MCP images in the Messages API shape (`source.data`, `source.media_type`); MCP apps
+ * accept only MCP's `{ data, mimeType }` and drop any other image block, so a screenshot app sees none.
+ */
+function claudeMcpContentBlock(block: unknown): unknown {
+  if (!Predicate.isObject(block) || block.type !== "image" || !Predicate.isObject(block.source)) {
+    return block;
+  }
+  const { source } = block;
+  return source.type === "base64" &&
+    typeof source.data === "string" &&
+    typeof source.media_type === "string"
+    ? { type: "image", data: source.data, mimeType: source.media_type }
+    : block;
+}
+
 /** A model-turn MCP `tool_use_result` flattens text `content` to a string; app calls return MCP's raw `CallToolResult`. */
 function claudeMcpCallToolResult(
   value: unknown,
@@ -1348,7 +1364,7 @@ function claudeMcpCallToolResult(
       typeof content === "string"
         ? [{ type: "text", text: content }]
         : Array.isArray(content)
-          ? content
+          ? content.map(claudeMcpContentBlock)
           : [],
     ...(record?.structuredContent === undefined
       ? {}

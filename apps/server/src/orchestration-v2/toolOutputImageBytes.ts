@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -102,6 +103,15 @@ function strip(
   return next ?? record;
 }
 
+/** An MCP app item stores its `CallToolResult` beside the app reference, and the app is sent that result. */
+function servedOutput(output: object): unknown {
+  return MCP_APP_OUTPUT_KEY in output &&
+    "result" in output &&
+    readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) !== undefined
+    ? output.result
+    : output;
+}
+
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
  * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
 export function stripUnservedToolOutputImageBytes(
@@ -111,6 +121,6 @@ export function stripUnservedToolOutputImageBytes(
     return item;
   }
   const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
-  const output = strip(item.output, undefined, { output: item.output, served }, 0);
+  const output = strip(item.output, undefined, { output: servedOutput(item.output), served }, 0);
   return output === item.output ? item : { ...item, output };
 }
