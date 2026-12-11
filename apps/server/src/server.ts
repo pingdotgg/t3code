@@ -130,6 +130,7 @@ import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
+import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -591,6 +592,7 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(
     ExternalBrowserGateway.layer.pipe(Layer.provideMerge(PreviewAutomationBroker.layer)),
   ),
+  Layer.provideMerge(ExternalBrowserInstaller.layer),
 );
 
 const layerDevice = DeviceService.layer.pipe(
@@ -966,6 +968,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     ExternalBrowserGateway.routeLayer,
+    ExternalBrowserInstaller.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,

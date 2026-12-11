@@ -98,6 +98,23 @@ const buildCmd = Command.make(
       } else {
         yield* Effect.logWarning("[cli] Web dist not found. Skipping client bundle.");
       }
+
+      // ExternalBrowserInstaller serves these: a folder and a zip for each browser family.
+      const extensionDir = path.join(repoRoot, "apps/browser-extension");
+      const extensionTarget = path.join(serverDir, "dist/browser-extension");
+      const extensionBuilds = { chromium: "dist", firefox: "dist-firefox", safari: "dist-safari" };
+      if (yield* fs.exists(path.join(extensionDir, "dist-zip"))) {
+        for (const [target, directory] of Object.entries(extensionBuilds)) {
+          yield* fs.copy(path.join(extensionDir, directory), path.join(extensionTarget, target));
+          yield* fs.copyFile(
+            path.join(extensionDir, "dist-zip", `${target}.zip`),
+            path.join(extensionTarget, `${target}.zip`),
+          );
+        }
+        yield* Effect.log("[cli] Bundled the browser extension into dist/browser-extension");
+      } else {
+        yield* Effect.logWarning("[cli] Browser extension build not found. Skipping it.");
+      }
     }),
 ).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
 

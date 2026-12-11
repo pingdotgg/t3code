@@ -61,6 +61,10 @@ openssl rand -hex 32
 
 Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
 
+### Browser extension
+
+`vp run --filter @t3tools/browser-extension build` writes `apps/browser-extension/dist` (Chromium), `dist-firefox` and `dist-safari`; load `dist` with **Load unpacked** on `chrome://extensions`. A server run from source hands out that build. Pair it with `vp run dev` like any environment; the dev server answers extension origins without credentials.
+
 ## Checks
 
 - `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, lint and type check of the affected packages, nearby tests, and React Compiler coverage).

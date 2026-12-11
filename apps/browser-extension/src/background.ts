@@ -1,0 +1,92 @@
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
+import * as Socket from "effect/socket/Socket";
+
+import * as Background from "./background/Background.ts";
+import * as DpopKeyStore from "./background/DpopKeyStore.ts";
+import * as Storage from "./background/Storage.ts";
+import { WebExtension, type WebExtensionApi } from "./background/WebExtension.ts";
+import { POPUP_PORT_NAME, PopupRpcs } from "./shared/PopupRpc.ts";
+import * as PortSocket from "./shared/PortSocket.ts";
+
+// The service worker's entry. The browser stops the worker when it is idle and starts it again
+// for an event, but only for a listener registered before this module finishes loading. So
+// every listener that must wake the worker goes on here, synchronously.
+
+interface WakeEvent {
+  addListener(listener: () => void): void;
+}
+
+interface WorkerGlobal extends WebExtensionApi {
+  readonly runtime: WebExtensionApi["runtime"] & {
+    readonly onConnect: {
+      addListener(
+        listener: (
+          port: PortSocket.RuntimePort & {
+            readonly name: string;
+            readonly sender?: { readonly id?: string; readonly url?: string };
+          },
+        ) => void,
+      ): void;
+    };
+    readonly onStartup: WakeEvent;
+    readonly onInstalled: WakeEvent;
+  };
+  readonly alarms?: WebExtensionApi["alarms"] & { readonly onAlarm: WakeEvent };
+  readonly storage: {
+    readonly local: Storage.StorageArea;
+    readonly session?: Storage.StorageArea;
+  };
+}
+
+// Firefox and Safari expose `browser`; Chromium exposes the same promise API as `chrome`.
+const scope = globalThis as { readonly browser?: WorkerGlobal; readonly chrome?: WorkerGlobal };
+const api = scope.browser ?? scope.chrome;
+if (api === undefined) throw new Error("The WebExtension API is missing.");
+
+const popupPorts = PortSocket.makeServer();
+const extensionPages = api.runtime.getURL("");
+
+api.runtime.onConnect.addListener((port) => {
+  // Scripts this extension injects into pages share its id; only its own pages may command it.
+  const fromOwnPage =
+    port.sender?.id === api.runtime.id && port.sender.url?.startsWith(extensionPages) === true;
+  if (port.name === POPUP_PORT_NAME && fromOwnPage) popupPorts.accept(port);
+  else port.disconnect();
+});
+// Being started is all these are for: the layers reconnect whenever the worker runs.
+const wake = () => undefined;
+api.runtime.onStartup.addListener(wake);
+api.runtime.onInstalled.addListener(wake);
+api.alarms?.onAlarm.addListener(wake);
+
+const Main = RpcServer.layer(PopupRpcs).pipe(
+  Layer.provide(RpcServer.layerProtocolSocketServer),
+  Layer.provide(RpcSerialization.layerJson),
+  Layer.provide(popupPorts.layer),
+  Layer.provide(Background.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.succeed(WebExtension)(api),
+      Storage.layer(api.storage.local),
+      // Without it, agent tabs are forgotten each time the worker stops, which only costs
+      // the agent its tabs.
+      api.storage.session === undefined
+        ? Storage.layerSessionMemory
+        : Storage.layerSession(api.storage.session),
+      DpopKeyStore.layerIndexedDb,
+      FetchHttpClient.layer,
+      Socket.layerWebSocketConstructorGlobal,
+    ),
+  ),
+);
+
+// Nothing else would report a layer that fails to build.
+Effect.runFork(
+  Layer.launch(Main).pipe(
+    Effect.tapCause((cause) => Effect.logError("the service worker stopped", cause)),
+  ),
+);

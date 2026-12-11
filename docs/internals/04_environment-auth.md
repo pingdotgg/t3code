@@ -149,6 +149,38 @@ model.
   thread's later calls go. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
   to an external browser only when a call names it.
+- **The browser extension is its own judge of what an agent may load.** The environment asks; the
+  extension ([`apps/browser-extension`](../../apps/browser-extension)) decides, because a paired
+  browser may belong to a different machine and holds the user's signed-in sessions. It acts only
+  in tabs it opened for a thread, and refuses in every case a page that is not http(s), T3 Code's
+  own pages (an agent there could answer its own approvals), and the browser's loopback and
+  private network, tailnets included, unless the user allows that network for the environment
+  ([`PagePolicy.ts`](../../apps/browser-extension/src/background/PagePolicy.ts)). That setting is
+  the user's, shown in the popup, and starts on only for a pairing through a loopback address: a
+  forwarded port looks like a local environment and is not one, so the address alone decides
+  nothing for good. It is permission to reach the browser's network and no claim about where the
+  environment runs: the extension reports `loopbackShared`, which sends the environment's own
+  `localhost` pages to this browser, only when the setting is on and the pairing address is
+  loopback. Only the per-site question is
+  the environment's to waive, through `autoAllowOrigins`; a paired environment is therefore
+  trusted with every public site, and pairing is the decision that grants it. Pairing from an
+  open tab believes the hosted app, or a page that offers its own origin, and nothing else.
+- **Keeping an agent tab off the local network has two halves, and the second is after the
+  fact.** Request rules block by the URL's text before anything is sent. A public name that
+  resolves to a private address passes them, and no WebExtension API can refuse a request by the
+  address it resolves to. So the extension reads the address each response in a protected tab
+  came from and, when it is private, blanks the tab and refuses every later request on it. The
+  request was already sent and the page's own script may have read the answer; what is prevented
+  is the agent reading it. Responses the worker was not running for go unseen, as do requests a
+  page's service or shared worker makes, which belong to no tab and so match neither the rules
+  nor the watcher, and behind a local
+  proxy Chromium reports the proxy's address, which stops every tab until the user allows the
+  local network. A browser without both halves (Safari) serves only an environment the user
+  allowed on the local network.
+- **What a user allowed belongs to the address they allowed it for.** An environment names
+  itself, so the extension refuses to pair an address that claims the id of an environment it
+  already holds at another origin, before sending it a credential. Otherwise a look-alike
+  server would take over the real one's entry and its "always allow" sites.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather

@@ -376,6 +376,9 @@ import {
   ExternalBrowserBindThreadInput,
   ExternalBrowserEvent,
   ExternalBrowserHostNotConnectedError,
+  ExternalBrowserInstallError,
+  ExternalBrowserInstallInput,
+  ExternalBrowserInstallResult,
   ExternalBrowserResolveOriginApprovalInput,
 } from "./externalBrowser.ts";
 import {
@@ -618,6 +621,7 @@ export const WS_METHODS = {
 
   externalBrowserBindThread: "externalBrowser.bindThread",
   externalBrowserResolveOriginApproval: "externalBrowser.resolveOriginApproval",
+  externalBrowserInstall: "externalBrowser.install",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2250,6 +2254,12 @@ const WsExternalBrowserResolveOriginApprovalRpc = Rpc.make(
   },
 );
 
+const WsExternalBrowserInstallRpc = Rpc.make(WS_METHODS.externalBrowserInstall, {
+  payload: ExternalBrowserInstallInput,
+  success: ExternalBrowserInstallResult,
+  error: Schema.Union([ExternalBrowserInstallError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeExternalBrowserEventsRpc = Rpc.make(WS_METHODS.subscribeExternalBrowserEvents, {
   payload: Schema.Struct({}),
   success: ExternalBrowserEvent,
@@ -2963,6 +2973,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewStopLocalServerRpc,
   WsExternalBrowserBindThreadRpc,
   WsExternalBrowserResolveOriginApprovalRpc,
+  WsExternalBrowserInstallRpc,
   WsSubscribeExternalBrowserEventsRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,

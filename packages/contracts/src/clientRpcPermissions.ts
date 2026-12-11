@@ -29,6 +29,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   [WS_METHODS.externalBrowserBindThread]: AuthPreviewOperateScope,
   [WS_METHODS.externalBrowserResolveOriginApproval]: AuthPreviewOperateScope,
+  [WS_METHODS.externalBrowserInstall]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,

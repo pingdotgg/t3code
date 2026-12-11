@@ -1,0 +1,144 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The build writes one folder per browser before any Effect runtime.
+import "vite-plus/test/config";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import JSZip from "jszip";
+import { defineConfig, type Plugin } from "vite-plus";
+
+import packageJson from "./package.json" with { type: "json" };
+
+const root = import.meta.dirname;
+const ICONS = { 16: "favicon-16x16", 32: "favicon-32x32", 128: "icon-192x192" } as const;
+const iconPaths = Object.fromEntries(Object.keys(ICONS).map((size) => [size, `icons/${size}.png`]));
+
+type Target = "chromium" | "firefox" | "safari";
+
+// Chromium drives pages through `debugger`. Firefox and Safari have no such API and inject
+// scripts instead, which takes access to the pages themselves.
+const manifest = (target: Target) => ({
+  manifest_version: 3,
+  name: "T3 Code",
+  version: packageJson.version,
+  description: "Lets T3 Code agents open and use tabs of their own in this browser.",
+  icons: iconPaths,
+  action: {
+    default_title: "T3 Code",
+    default_popup: "popup.html",
+    default_icon: { 16: iconPaths[16], 32: iconPaths[32] },
+  },
+  permissions: [
+    "activeTab",
+    "alarms",
+    "scripting",
+    "storage",
+    "tabs",
+    // Safari has neither: it serves only an environment allowed on the local network.
+    ...(target === "safari" ? [] : ["declarativeNetRequest", "webRequest"]),
+    ...(target === "chromium" ? ["debugger"] : []),
+  ],
+  // Scripting a page, and hearing from `webRequest` which address answered a tab, take access
+  // to every page. Chromium's `debugger` already asks the user for as much.
+  host_permissions: ["<all_urls>"],
+  // Firefox's default adds upgrade-insecure-requests, which turns the ws:// socket to a plain
+  // HTTP environment into wss:// and so never connects.
+  content_security_policy: { extension_pages: "script-src 'self'" },
+  background:
+    target === "firefox"
+      ? { scripts: ["background.js"], type: "module" }
+      : { service_worker: "background.js", type: "module" },
+  ...(target === "firefox"
+    ? {
+        browser_specific_settings: {
+          // 128 is the first Firefox that can run a script in the page's own world.
+          gecko: { id: "browser-extension@t3.codes", strict_min_version: "128.0" },
+        },
+      }
+    : {}),
+});
+
+const TARGET_DIRECTORIES: Record<Target, string> = {
+  chromium: "dist",
+  firefox: "dist-firefox",
+  safari: "dist-safari",
+};
+
+// One fixed date, so the same source builds the same zip.
+// oxlint-disable-next-line effecttsgo/global-date -- JSZip takes a Date.
+const ZIP_DATE = new Date("2026-01-01T00:00:00Z");
+
+const zipDirectory = async (directory: string) => {
+  const zip = new JSZip();
+  const files = NodeFS.readdirSync(directory, { recursive: true, encoding: "utf8" }).toSorted();
+  for (const file of files) {
+    const absolute = NodePath.join(directory, file);
+    if (NodeFS.statSync(absolute).isFile()) {
+      zip.file(file.replaceAll(NodePath.sep, "/"), NodeFS.readFileSync(absolute), {
+        date: ZIP_DATE,
+        createFolders: false,
+      });
+    }
+  }
+  return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+};
+
+/**
+ * Completes `dist` and copies it once per browser, each with its own manifest. The server
+ * ships these folders, and the zips for a browser on another machine.
+ */
+const extensionTargets = (): Plugin => ({
+  name: "t3code:extension-targets",
+  apply: "build",
+  async closeBundle() {
+    const dist = NodePath.join(root, TARGET_DIRECTORIES.chromium);
+    NodeFS.copyFileSync(NodePath.join(root, "src/popup.html"), NodePath.join(dist, "popup.html"));
+    NodeFS.mkdirSync(NodePath.join(dist, "icons"), { recursive: true });
+    for (const [size, name] of Object.entries(ICONS)) {
+      NodeFS.copyFileSync(
+        NodePath.join(root, `../../assets/prod/t3-black-web-${name}.png`),
+        NodePath.join(dist, iconPaths[size]!),
+      );
+    }
+    for (const [target, directory] of Object.entries(TARGET_DIRECTORIES) as Array<
+      [Target, string]
+    >) {
+      const out = NodePath.join(root, directory);
+      if (out !== dist) {
+        NodeFS.rmSync(out, { recursive: true, force: true });
+        NodeFS.cpSync(dist, out, { recursive: true });
+      }
+      NodeFS.writeFileSync(
+        NodePath.join(out, "manifest.json"),
+        `${JSON.stringify(manifest(target), null, 2)}\n`,
+      );
+      NodeFS.mkdirSync(NodePath.join(root, "dist-zip"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(root, "dist-zip", `${target}.zip`),
+        await zipDirectory(out),
+      );
+    }
+  },
+});
+
+export default defineConfig({
+  plugins: [extensionTargets()],
+  build: {
+    outDir: TARGET_DIRECTORIES.chromium,
+    emptyOutDir: true,
+    target: ["chrome125", "firefox128", "safari16.4"],
+    modulePreload: false,
+    rollupOptions: {
+      input: { background: "src/background.ts", popup: "src/popup.ts" },
+      output: {
+        // The manifest and popup.html name these files. No hashes: the browser loads them from
+        // disk, and an install written over the last one must leave no stale chunk behind.
+        entryFileNames: "[name].js",
+        chunkFileNames: "chunks/[name].js",
+        assetFileNames: "[name][extname]",
+      },
+    },
+  },
+  test: {
+    environment: "node",
+    include: ["src/**/*.test.ts"],
+  },
+});
