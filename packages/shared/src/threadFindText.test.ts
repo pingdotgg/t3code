@@ -171,6 +171,11 @@ it.each([
   },
   {
     role: "user",
+    text: 'Fix <Button\nvariant="outline">\n===',
+    expected: ["Fix <Button", ' variant="outline">'],
+  },
+  {
+    role: "user",
     text: "- <div>\n    hello\n  </div>\n\n  <!-- next -->",
     expected: [" <div>", "   hello", " </div>", " <!-- next --> "],
   },
