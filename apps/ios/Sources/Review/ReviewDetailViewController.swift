@@ -482,7 +482,10 @@ final class ReviewDetailViewController: UITableViewController {
         case .file(let location): showFile(location, head: access.head, files: files)
         case .layer(let other):
             let page = ReviewDetailViewController(rpc: rpc, environment: environment, item: other)
-            page.onChange = { [weak self] in self?.didWrite() }
+            page.onChange = { [weak self] in
+                self?.onChange?()
+                self?.load(refresh: true)
+            }
             navigationController?.pushViewController(page, animated: true)
         case .actions: showActions(at: indexPath)
         case .mutation(let mutation): confirm(mutation)
@@ -800,7 +803,8 @@ private extension ReviewDetailViewController {
 
     func didWrite() {
         onChange?()
-        load(refresh: true)
+        if item.kind == .pullRequest { loadThreads() }
+        load(refresh: item.kind == .issue)
     }
 
     func showMenu(_ menu: UIAlertController, at indexPath: IndexPath) {

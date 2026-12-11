@@ -164,7 +164,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         more.frame.size.height = 52
         more.addAction(UIAction { [weak self] _ in self?.reload(appending: true) }, for: .touchUpInside)
         refreshControl = UIRefreshControl()
-        refreshControl?.addAction(UIAction { [weak self] _ in self?.reload(refresh: true) }, for: .valueChanged)
+        refreshControl?.addAction(UIAction { [weak self] _ in self?.reload(refresh: .manual) }, for: .valueChanged)
         reload()
     }
 
@@ -413,7 +413,12 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         if (search.searchBar.text ?? "") != current.query { search.searchBar.text = current.query }
     }
 
-    private func reload(appending: Bool = false, refresh: Bool = false, debounce: Bool = false) {
+    private enum Refresh { case manual, afterWrite }
+
+    private func reload(appending: Bool = false, refresh reason: Refresh? = nil, debounce: Bool = false) {
+        let refresh = reason != nil
+        // A PR write already invalidates the host and routed readers. Keep the rows while fetching the new list.
+        let force = reason == .manual || (refresh && kind == .issue)
         loadTask?.cancel()
         if !appending && (refresh || sources.isEmpty || displayedScope != saved.current.scope) {
             if let projects {
@@ -457,7 +462,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
                 for source in targets {
                     group.addTask {
                         let list = await source.load(kind, filters: filters, existing: lists[source.id] ?? ReviewList(),
-                                                     append: appending, refresh: refresh)
+                                                     append: appending, refresh: force)
                         return (source.id, list)
                     }
                 }
@@ -574,7 +579,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private func open(_ item: ReviewItem, source: ReviewSource) {
         let detail = ReviewDetailViewController(rpc: source.rpc, environment: source.environment, item: item)
         if #available(iOS 26.0, *), !scoped { detail.navigationItem.subtitle = source.label(for: item.reference) }
-        detail.onChange = { [weak self] in self?.reload(refresh: true) }
+        detail.onChange = { [weak self] in self?.reload(refresh: .afterWrite) }
         navigationController?.pushViewController(detail, animated: true)
     }
 
@@ -596,7 +601,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             created = ReviewItem(input, kind: .issue)
         }
         editor.onSaved = { [weak self] in
-            self?.reload(refresh: true)
+            self?.reload(refresh: .afterWrite)
             if let created { self?.open(created, source: source) }
         }
         presenter.present(UINavigationController(rootViewController: editor), animated: true)
