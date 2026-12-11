@@ -495,16 +495,16 @@ describe("Sidebar", () => {
     const outside = projects[1]!.ref;
     const s = story()
       .send(SidebarMessage.SelectedProjectFilter({ project: outside }))
+      .emitted(SidebarEvents.ChangedProjectScope({ keys: [] }))
       .resolve(UpdateUiState, Component.noop);
     assert.deepStrictEqual(s.model.projectScope, [outside]);
     assert.include(
       s.subscriptions,
       `revealSelectedThread:${JSON.stringify(threadKey(first!.ref))}`,
     );
-    s.send(SidebarMessage.ChangedSelectedThread({ thread: first!.ref })).resolve(
-      UpdateUiState,
-      Component.noop,
-    );
+    s.send(SidebarMessage.ChangedSelectedThread({ thread: first!.ref }))
+      .emitted(SidebarEvents.ChangedProjectScope({ keys: [] }))
+      .resolve(UpdateUiState, Component.noop);
     assert.deepStrictEqual(s.model.projectScope, []);
   });
 
@@ -965,5 +965,7 @@ it("folders, the filter and the manual order live in apps/web's UI state, under 
   assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
     change: { _tag: "SetProjectScopeKeys", keys: [groupKey(codething!), groupKey(website!)] },
   });
-  s.resolve(UpdateUiState, Component.noop);
+  s.emitted(
+    SidebarEvents.ChangedProjectScope({ keys: [groupKey(codething!), groupKey(website!)] }),
+  ).resolve(UpdateUiState, Component.noop);
 });
