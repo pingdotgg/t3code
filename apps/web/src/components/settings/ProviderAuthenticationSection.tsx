@@ -679,7 +679,7 @@ export function ProviderAuthenticationSection({
                 <Button size="sm" onClick={() => setSession(null)}>
                   <T>Done</T>
                 </Button>
-              ) : active ? (
+              ) : active || pending ? (
                 <Button size="sm" variant="outline" onClick={() => setSession(null)}>
                   <T>Close</T>
                 </Button>
