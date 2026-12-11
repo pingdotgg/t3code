@@ -10,13 +10,14 @@ struct RPCSubscription: Equatable, Sendable {
     }
 }
 
-actor RPCClient {
+actor RPCClient: ReviewConnection {
     enum DisconnectReason: Sendable { case reconnecting, signIn, error }
     enum Status: Equatable, Sendable {
         case connecting, connected, disconnected(String, DisconnectReason), closed
     }
 
     private let environmentID: String
+    private let reviewRouting: ReviewRouting?
     private var preferred: SavedEnvironment?
     private var route: EnvironmentAuth.SocketRoute?
     private var nextRoute: URL?
@@ -59,8 +60,9 @@ actor RPCClient {
         }
     }
 
-    init(environmentID: String, preferred: SavedEnvironment? = nil) {
+    init(environmentID: String, preferred: SavedEnvironment? = nil, reviewRouting: ReviewRouting? = nil) {
         self.environmentID = environmentID
+        self.reviewRouting = reviewRouting
         self.preferred = preferred
         network.pathUpdateHandler = { [weak self] path in
             if path.status == .satisfied { Task { await self?.networkChanged() } }
@@ -97,12 +99,16 @@ actor RPCClient {
     }
 
     func call(_ method: String, _ payload: JSON = [:], whileActive subscription: RPCSubscription? = nil) async throws -> JSON {
-        try await callWithOrigin(method, payload, whileActive: subscription).value
+        if subscription == nil, let reviewRouting, method.hasPrefix("pullRequests."),
+           let operation = ReviewRouting.Operation(method), let connection {
+            return try await reviewRouting.call(operation, payload, from: self, on: connection)
+        }
+        return try await callWithOrigin(method, payload, whileActive: subscription).value
     }
 
     func call(_ method: String, _ payload: JSON, on socketID: Int) async throws -> JSON {
         guard connectedSocketID == socketID else { throw RPCSubscription.changed }
-        return try await call(method, payload)
+        return try await callWithOrigin(method, payload).value
     }
 
     func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil,

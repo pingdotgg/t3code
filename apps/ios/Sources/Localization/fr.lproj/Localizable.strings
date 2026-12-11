@@ -50,10 +50,12 @@
 "1 day" = "1 jour";
 "1 hour" = "1 heure";
 "1 token" = "1 token";
+"Actions may use broader source control permissions than the original environment." = "Les actions peuvent utiliser des autorisations de gestion de versions plus larges que celles de l’environnement d’origine.";
 "Add spacer" = "Ajouter un espace";
 "Bottom" = "Bas";
 "Branch and worktree" = "Branche et worktree";
 "Check the address and access level. Try again with a new pairing code." = "Vérifiez l’adresse et le niveau d’accès. Réessayez avec un nouveau code de jumelage.";
+"Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Choisissez les environnements auxquels vous faites confiance pour partager les données des PR et utiliser l’accès à la gestion de versions des uns et des autres. Activez les deux environnements. Ne s’applique qu’à ce client.";
 "CPU overload" = "Processeur surchargé";
 "Cancel send" = "Annuler l’envoi";
 "Changes in preview (%lld)" = "Modifications dans l’aperçu (%lld)";
@@ -65,6 +67,7 @@
 "Icon and name" = "Icône et nom";
 "Icon only" = "Icône seule";
 "Jump to current" = "Aller au passage lu";
+"Keep source control requests on this environment." = "Garder les requêtes de gestion de versions dans cet environnement.";
 "Linked issues" = "Tickets liés";
 "Linked machine" = "Machine liée";
 "Machine" = "Machine";
@@ -81,9 +84,12 @@
 "Play preview" = "Lire l’aperçu";
 "Playback speed" = "Vitesse de lecture";
 "Project icon" = "Icône du projet";
+"Pull request routing" = "Routage des pull requests";
 "Read aloud" = "Lecture à voix haute";
+"Read and act" = "Lire et agir";
 "Read code blocks in this reply?" = "Lire les blocs de code de cette réponse à voix haute ?";
 "Read from here" = "Lire à partir d'ici";
+"Read PRs" = "Lire les PR";
 "Reading aloud" = "Lecture à voix haute";
 "Reconnect to change permissions or Plan mode." = "Reconnectez-vous pour modifier les autorisations ou le mode Plan.";
 "Remove some references before sending." = "Supprimez des références avant l’envoi.";
@@ -93,6 +99,7 @@
 "Row height" = "Hauteur des lignes";
 "Running subagents" = "Sous-agents en cours";
 "Same height" = "Même hauteur";
+"Share PR data with other enabled environments." = "Partage les données des PR avec les autres environnements activés.";
 "Skip code blocks" = "Ignorer les blocs de code";
 "Skip compaction and send" = "Ignorer la compression et envoyer";
 "Spacer" = "Espacement";

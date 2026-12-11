@@ -15,7 +15,13 @@ struct RPCError: LocalizedError {
         let first = cause[0]
         let failure = first["_tag"] == "Fail" ? first["error"] : first["defect"]
         let fallback = first["_tag"] == "Interrupt" ? String(localized: "The server interrupted the request.") : String(localized: "The request failed.")
-        self.init(failure["message"].string ?? failure.string ?? failure["_tag"].string ?? fallback, detail: failure)
+        let reason: String?
+        switch failure["_tag"] {
+        case "PullRequestOperationError": reason = failure["detail"].string
+        case "PullRequestUnavailableError": reason = failure["requirement"].string
+        default: reason = failure["_tag"].string
+        }
+        self.init(failure["message"].string ?? failure.string ?? reason ?? fallback, detail: failure)
     }
 }
 

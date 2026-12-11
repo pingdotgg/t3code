@@ -70,10 +70,24 @@ final class AuthTests: XCTestCase {
             _ = try await auth.pair("https://other.invalid/pair#token=wrong", addingRouteTo: laptop.environment)
             XCTFail("A route for a different machine must fail before spending the code")
         } catch EnvironmentAuthError.differentEnvironment {}
+        func grant() async throws -> ReviewGrant {
+            let grants = try await auth.reviewGrants()
+            return try XCTUnwrap(grants["studio"])
+        }
+        let before = try await grant()
+        XCTAssertEqual(before.access, .off)
+        try await auth.setReviewRoutingPermission(.readWrite, for: "studio", replacing: before)
         let connecting = try await auth.beginConnect("studio", account: owner.account)
         let lan = try await auth.pair("http://lan.invalid/pair#token=code", addingRouteTo: cloud.environment)
         let added = try await auth.routes(for: "studio")
         XCTAssertEqual(added, [lan, cloud.environment, direct.environment])
+        let afterAdd = try await grant()
+        XCTAssertEqual(afterAdd.access, .off)
+        do {
+            try await auth.setReviewRoutingPermission(.readWrite, for: "studio", replacing: before)
+            XCTFail("An open settings page must not authorize a new address")
+        } catch EnvironmentAuthError.routeChanged {}
+        try await auth.setReviewRoutingPermission(.read, for: "studio", replacing: afterAdd)
         do {
             _ = try await auth.connect(baseURL: cloud.environment.baseURL, credential: "late-grant", for: connecting)
             XCTFail("A pending Connect grant must not take over the selected route")
@@ -82,15 +96,22 @@ final class AuthTests: XCTestCase {
         XCTAssertEqual(local.url?.absoluteString, "http://lan.invalid/test")
         XCTAssertEqual(local.value(forHTTPHeaderField: "Authorization"), "DPoP paired")
         try await auth.selectRoute(direct.environment)
+        let reordered = try await grant()
+        XCTAssertEqual(reordered.access, .read)
         let original = try await auth.request(for: "studio", path: "/test")
         XCTAssertEqual(original.url?.absoluteString, "https://studio.invalid/test")
         XCTAssertEqual(original.value(forHTTPHeaderField: "Authorization"), "DPoP fixture")
         try await auth.signOut(owner) { XCTAssertEqual($0, [direct.environment, laptop.environment]) }
         let remaining = try await auth.routes(for: "studio")
         XCTAssertEqual(remaining, [direct.environment, lan])
+        let signedOut = try await grant()
+        XCTAssertEqual(signedOut.access, .off)
+        try await auth.setReviewRoutingPermission(.readWrite, for: "studio", replacing: signedOut)
         try await auth.removeInactiveRoute(lan)
         let routes = try await auth.routes(for: "studio")
         XCTAssertEqual(routes, [direct.environment])
+        let reloaded = try await EnvironmentAuth(storageKey: store.key, read: store.read, write: store.write).reviewGrants()
+        XCTAssertEqual(reloaded["studio"]?.access, .off)
     }
 
     func testFallbackChecksTheMachineAndUsesOnlyItsOwnMatchingGrant() async throws {

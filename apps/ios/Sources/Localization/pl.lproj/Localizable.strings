@@ -50,10 +50,12 @@
 "1 day" = "1 dzień";
 "1 hour" = "1 godzina";
 "1 token" = "1 token";
+"Actions may use broader source control permissions than the original environment." = "Akcje mogą używać szerszych uprawnień kontroli wersji niż środowisko źródłowe.";
 "Add spacer" = "Dodaj odstęp";
 "Bottom" = "Dół";
 "Branch and worktree" = "Gałąź i worktree";
 "Check the address and access level. Try again with a new pairing code." = "Sprawdź adres i poziom dostępu. Spróbuj ponownie z nowym kodem parowania.";
+"Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Wybieraj środowiska, którym ufasz, aby udostępniać dane PR i korzystać z dostępu do kontroli wersji drugiej strony. Włącz oba środowiska. Dotyczy to tylko tego klienta.";
 "CPU overload" = "Przeciążenie procesora";
 "Cancel send" = "Anuluj wysyłanie";
 "Changes in preview (%lld)" = "Zmiany w podglądzie (%lld)";
@@ -65,6 +67,7 @@
 "Icon and name" = "Ikona i nazwa";
 "Icon only" = "Tylko ikona";
 "Jump to current" = "Przejdź do bieżącego miejsca";
+"Keep source control requests on this environment." = "Zachowuj żądania kontroli wersji na tym środowisku.";
 "Linked issues" = "Powiązane zgłoszenia";
 "Linked machine" = "Połączony komputer";
 "Machine" = "Maszyna";
@@ -81,9 +84,12 @@
 "Play preview" = "Odtwórz podgląd";
 "Playback speed" = "Szybkość odtwarzania";
 "Project icon" = "Ikona projektu";
+"Pull request routing" = "Routing pull requestów";
 "Read aloud" = "Czytaj na głos";
+"Read and act" = "Czytaj i działaj";
 "Read code blocks in this reply?" = "Odczytać bloki kodu w tej odpowiedzi?";
 "Read from here" = "Czytaj od tego miejsca";
+"Read PRs" = "Czytaj PR-y";
 "Reading aloud" = "Czytanie na głos";
 "Reconnect to change permissions or Plan mode." = "Połącz się ponownie, aby zmienić uprawnienia lub tryb planowania.";
 "Remove some references before sending." = "Przed wysłaniem usuń część odwołań.";
@@ -93,6 +99,7 @@
 "Row height" = "Wysokość wiersza";
 "Running subagents" = "Działające podagenty";
 "Same height" = "Ta sama wysokość";
+"Share PR data with other enabled environments." = "Udostępniaj dane PR innym włączonym środowiskom.";
 "Skip code blocks" = "Pomijaj bloki kodu";
 "Skip compaction and send" = "Pomiń kompresję i wyślij";
 "Spacer" = "Odstęp";

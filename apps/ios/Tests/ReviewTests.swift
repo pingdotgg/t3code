@@ -2,6 +2,55 @@ import XCTest
 @testable import T3Code
 
 final class ReviewTests: XCTestCase {
+    func testRoutingWithholdsCommentsFromAnotherAccountAndNeverRepeatsAnUncertainPost() async throws {
+        actor Host: ReviewConnection {
+            let connection: (socketID: Int, environment: SavedEnvironment)?
+            let account: String
+            var posts: [JSON] = []
+
+            init(_ route: SavedEnvironment, account: String) {
+                connection = (1, route)
+                self.account = account
+            }
+
+            func call(_ method: String, _ payload: JSON, on socketID: Int) async throws -> JSON {
+                switch method {
+                case "pullRequests.routing": XCTAssertNil(payload["body"].string)
+                case "pullRequests.routingIdentity": XCTAssertEqual(payload, ["host": "example.org"])
+                case "pullRequests.comment":
+                    posts.append(payload)
+                    throw URLError(.networkConnectionLost)
+                default: XCTFail("Unexpected \(method)")
+                }
+                return ["host": "EXAMPLE.ORG", "provider": "github", "accountId": .string(account),
+                        "viewer": "same-name", "projectTitle": "Docs", "workspaceRoot": "/docs"]
+            }
+        }
+        let entries = ["origin.invalid", "localhost", "127.0.0.1"].map { host in
+            let route = SavedEnvironment(id: host, name: host, baseURL: URL(string: "https://\(host)/")!, isCloud: false,
+                                         permissions: ["orchestration:read", "source-control:write"])
+            return EnvironmentAuth.Session(environment: route, token: "test", expires: .distantFuture,
+                                           reviewRoutingPermission: .readWrite)
+        }
+        let data = try JSONEncoder().encode(entries)
+        let auth = EnvironmentAuth(storageKey: UUID().uuidString, read: { _ in data }, write: { _, _ in XCTFail() })
+        let origin = Host(entries[0].environment, account: "a")
+        let other = Host(entries[1].environment, account: "b")
+        let match = Host(entries[2].environment, account: "a")
+        let router = ReviewRouting(auth: auth) { [origin, other, match] }
+        let (method, body) = ReviewReply.comment.request(for: try pullRequest(), body: "Check the examples.")
+        let op = try XCTUnwrap(ReviewRouting.Operation(method))
+        do {
+            _ = try await router.call(op, body, from: origin, on: (1, entries[0].environment))
+            XCTFail("The post lost its receipt")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let counts = await [other.posts.count, match.posts.count, origin.posts.count]
+        XCTAssertEqual(counts, [0, 1, 0])
+        let post = await match.posts.first
+        XCTAssertEqual(post?["expectedAccountId"], "a")
+        XCTAssertEqual(post?["body"], body["body"])
+    }
+
     func testPagingKeepsDistinctTrackersAndReplacesOverlappingRows() throws {
         let first: JSON = [
             "projectId": "p", "host": "example.org", "tracker": "jira", "scope": "mobile",

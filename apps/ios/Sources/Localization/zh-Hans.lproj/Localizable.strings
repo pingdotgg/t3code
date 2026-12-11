@@ -50,10 +50,12 @@
 "1 day" = "1 天";
 "1 hour" = "1 小时";
 "1 token" = "1 token";
+"Actions may use broader source control permissions than the original environment." = "操作可能使用比原始环境更广的版本控制权限。";
 "Add spacer" = "添加间隔";
 "Bottom" = "底部";
 "Branch and worktree" = "分支和工作树";
 "Check the address and access level. Try again with a new pairing code." = "检查地址和访问级别，然后使用新的配对码重试。";
+"Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "选择你信任的环境，以共享 PR 数据并使用彼此的版本控制访问权限。需在两个环境上都启用。仅对此客户端生效。";
 "CPU overload" = "CPU 过载";
 "Cancel send" = "取消发送";
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
@@ -65,6 +67,7 @@
 "Icon and name" = "图标和名称";
 "Icon only" = "仅图标";
 "Jump to current" = "跳到当前位置";
+"Keep source control requests on this environment." = "将版本控制请求保留在此环境上。";
 "Linked issues" = "关联的议题";
 "Linked machine" = "已关联的机器";
 "Machine" = "机器";
@@ -81,9 +84,12 @@
 "Play preview" = "播放试听";
 "Playback speed" = "播放速度";
 "Project icon" = "项目图标";
+"Pull request routing" = "PR 路由";
 "Read aloud" = "朗读";
+"Read and act" = "读取并操作";
 "Read code blocks in this reply?" = "要朗读此回复中的代码块吗？";
 "Read from here" = "从这里朗读";
+"Read PRs" = "读取 PR";
 "Reading aloud" = "正在朗读";
 "Reconnect to change permissions or Plan mode." = "请重新连接以更改权限或规划模式。";
 "Remove some references before sending." = "请先移除部分引用再发送。";
@@ -93,6 +99,7 @@
 "Row height" = "行高";
 "Running subagents" = "运行中的子代理";
 "Same height" = "相同高度";
+"Share PR data with other enabled environments." = "与其他已启用的环境共享 PR 数据。";
 "Skip code blocks" = "跳过代码块";
 "Skip compaction and send" = "跳过压缩并发送";
 "Spacer" = "间隔";

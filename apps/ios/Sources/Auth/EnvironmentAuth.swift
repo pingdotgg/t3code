@@ -14,6 +14,20 @@ struct SavedEnvironment: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+enum ReviewRoutingPermission: String, Codable, CaseIterable, Sendable {
+    case off, read, readWrite = "read-write"
+}
+
+struct ReviewGrant: Equatable, Sendable {
+    let routes: Set<SavedEnvironment>
+    let access: ReviewRoutingPermission
+
+    func allows(_ route: SavedEnvironment, write: Bool) -> Bool {
+        guard routes.contains(route), route.permissions.contains("orchestration:read") else { return false }
+        return write ? access == .readWrite && route.permissions.contains("source-control:write") : access != .off
+    }
+}
+
 enum EnvironmentAuthError: LocalizedError, Equatable {
     case invalidLink, missingCode, differentEnvironment, differentAddress, incompatibleServer, keychain
     case approvalPending, unauthorized, notPaired, routeChanged, invalidResponse, http(Int)
@@ -63,6 +77,7 @@ actor EnvironmentAuth {
         let environment: SavedEnvironment
         let token: String
         let expires: Date
+        var reviewRoutingPermission: ReviewRoutingPermission?
         var refreshAt: Date { expires.addingTimeInterval(-60) }
     }
 
@@ -137,6 +152,7 @@ actor EnvironmentAuth {
             let cloud = Set(entries.filter { $0.environment.isCloud }.map(\.environment.id))
             for route in renewals.keys where route.isCloud { renewals.removeValue(forKey: route)?.cancel() }
             entries.removeAll { $0.environment.isCloud }
+            for i in entries.indices where cloud.contains(entries[i].environment.id) { entries[i].reviewRoutingPermission = nil }
             pendingCloudRemoval = Array(cloud.union(pending).subtracting(entries.map(\.environment.id)))
         }
         cached = entries
@@ -144,8 +160,38 @@ actor EnvironmentAuth {
     }
 
     private func save(_ entries: [Session]) throws {
+        // Consent covers all saved endpoints together. An address change revokes it even
+        // when the new host advertises the same machine ID. Renewal and reordering keep it.
+        let previous = try reviewGrants()
+        let next = Dictionary(grouping: entries.map(\.environment), by: \.id).mapValues { Set($0) }
+        var entries = entries
+        for i in entries.indices {
+            let id = entries[i].environment.id
+            let grant = previous[id]
+            entries[i].reviewRoutingPermission = grant?.routes == next[id] ? grant?.access : nil
+        }
+        try persist(entries)
+    }
+
+    private func persist(_ entries: [Session]) throws {
         try write(entries.isEmpty ? nil : JSONEncoder().encode(entries), storageKey)
         cached = entries
+    }
+
+    func reviewGrants() throws -> [String: ReviewGrant] {
+        let available = try sessions().filter { !removing.contains($0.environment.id) }
+        return Dictionary(grouping: available, by: \.environment.id).mapValues { entries in
+            let choice = entries.first?.reviewRoutingPermission ?? .off
+            let consistent = entries.allSatisfy { ($0.reviewRoutingPermission ?? .off) == choice }
+            return ReviewGrant(routes: Set(entries.map(\.environment)), access: consistent ? choice : .off)
+        }
+    }
+
+    func setReviewRoutingPermission(_ choice: ReviewRoutingPermission, for id: String, replacing expected: ReviewGrant) throws {
+        guard try reviewGrants()[id] == expected else { throw EnvironmentAuthError.routeChanged }
+        var entries = try sessions()
+        for i in entries.indices where entries[i].environment.id == id { entries[i].reviewRoutingPermission = choice }
+        try persist(entries)
     }
 
     private func session(_ id: String, route: SavedEnvironment? = nil) throws -> Session {

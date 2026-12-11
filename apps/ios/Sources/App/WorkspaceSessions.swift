@@ -62,6 +62,7 @@ final class WorkspaceSessions {
     // or draft until a chat takes it, and is never reused after that.
     lazy var firstComposer: ComposerViewController? = ComposerViewController()
     private var inbox: MachinesViewController?
+    private lazy var reviewRouting = ReviewRouting { [weak self] in self?.machines.map(\.rpc) ?? [] }
     private var singleMachine: Bool
     var configure: ((WorkspaceController) -> Void)?
     var onActivate: ((WorkspaceController, @escaping () -> Void) -> Void)?
@@ -151,7 +152,8 @@ final class WorkspaceSessions {
             inbox = nil
         }
         func make(_ environment: SavedEnvironment, preparingLaunch: Bool = false) -> WorkspaceController {
-            let controller = WorkspaceController(environment: environment, preparingLaunch: preparingLaunch)
+            let controller = WorkspaceController(environment: environment, preparingLaunch: preparingLaunch,
+                                                 reviewRouting: reviewRouting)
             controller.sessions = self
             configure?(controller)
             return controller

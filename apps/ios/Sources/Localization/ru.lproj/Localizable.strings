@@ -50,10 +50,12 @@
 "1 day" = "1 день";
 "1 hour" = "1 час";
 "1 token" = "1 токен";
+"Actions may use broader source control permissions than the original environment." = "Действия могут использовать более широкие права контроля версий, чем у исходного окружения.";
 "Add spacer" = "Добавить разделитель";
 "Bottom" = "Низ";
 "Branch and worktree" = "Ветка и рабочее дерево";
 "Check the address and access level. Try again with a new pairing code." = "Проверьте адрес и уровень доступа. Повторите попытку с новым кодом сопряжения.";
+"Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Выберите доверенные окружения, которые делятся данными PR и используют доступ друг друга к контролю версий. Включите оба окружения. Действует только для этого клиента.";
 "CPU overload" = "Процессор перегружен";
 "Cancel send" = "Отменить отправку";
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
@@ -65,6 +67,7 @@
 "Icon and name" = "Значок и название";
 "Icon only" = "Только значок";
 "Jump to current" = "К текущему месту";
+"Keep source control requests on this environment." = "Хранить запросы контроля версий в этом окружении.";
 "Linked issues" = "Связанные задачи";
 "Linked machine" = "Связанный компьютер";
 "Machine" = "Машина";
@@ -81,9 +84,12 @@
 "Play preview" = "Воспроизвести пример";
 "Playback speed" = "Скорость воспроизведения";
 "Project icon" = "Значок проекта";
+"Pull request routing" = "Маршрутизация пул-реквестов";
 "Read aloud" = "Чтение вслух";
+"Read and act" = "Чтение и действия";
 "Read code blocks in this reply?" = "Прочитать блоки кода в этом ответе?";
 "Read from here" = "Читать отсюда";
+"Read PRs" = "Чтение PR";
 "Reading aloud" = "Чтение вслух";
 "Reconnect to change permissions or Plan mode." = "Подключитесь снова, чтобы изменить разрешения или режим планирования.";
 "Remove some references before sending." = "Удалите часть ссылок перед отправкой.";
@@ -93,6 +99,7 @@
 "Row height" = "Высота строки";
 "Running subagents" = "Работающие субагенты";
 "Same height" = "Одинаковая высота";
+"Share PR data with other enabled environments." = "Делиться данными PR с другими включёнными окружениями.";
 "Skip code blocks" = "Пропускать блоки кода";
 "Skip compaction and send" = "Пропустить сжатие и отправить";
 "Spacer" = "Разделитель";

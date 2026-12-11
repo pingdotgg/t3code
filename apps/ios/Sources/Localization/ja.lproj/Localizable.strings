@@ -50,10 +50,12 @@
 "1 day" = "1日";
 "1 hour" = "1 時間";
 "1 token" = "1 トークン";
+"Actions may use broader source control permissions than the original environment." = "操作では、元の環境より広いソース管理の権限が使われる場合があります。";
 "Add spacer" = "スペーサーを追加";
 "Bottom" = "下";
 "Branch and worktree" = "ブランチとワークツリー";
 "Check the address and access level. Try again with a new pairing code." = "アドレスとアクセス権を確認し、新しいペアリングコードでもう一度お試しください。";
+"Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "PR のデータを共有し、互いのソース管理のアクセス権を使用することを信頼する環境を選択してください。両方の環境で有効にしてください。この設定はこのクライアントにのみ適用されます。";
 "CPU overload" = "CPU の過負荷";
 "Cancel send" = "送信をキャンセル";
 "Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
@@ -65,6 +67,7 @@
 "Icon and name" = "アイコンと名前";
 "Icon only" = "アイコンのみ";
 "Jump to current" = "読み上げ中の位置へ";
+"Keep source control requests on this environment." = "ソース管理のリクエストをこの環境内にとどめます。";
 "Linked issues" = "リンクされた Issue";
 "Linked machine" = "リンク済みのマシン";
 "Machine" = "マシン";
@@ -81,9 +84,12 @@
 "Play preview" = "プレビューを再生";
 "Playback speed" = "再生速度";
 "Project icon" = "プロジェクトのアイコン";
+"Pull request routing" = "プルリクエストのルーティング";
 "Read aloud" = "読み上げ";
+"Read and act" = "読み取りと操作";
 "Read code blocks in this reply?" = "この返信のコードブロックを読み上げますか？";
 "Read from here" = "ここから読み上げ";
+"Read PRs" = "PR の読み取り";
 "Reading aloud" = "読み上げ中";
 "Reconnect to change permissions or Plan mode." = "権限またはプランモードを変更するには再接続してください。";
 "Remove some references before sending." = "参照をいくつか削除してから送信してください。";
@@ -93,6 +99,7 @@
 "Row height" = "行の高さ";
 "Running subagents" = "実行中のサブエージェント";
 "Same height" = "同じ高さ";
+"Share PR data with other enabled environments." = "有効になっている他の環境と PR のデータを共有します。";
 "Skip code blocks" = "コードブロックをスキップ";
 "Skip compaction and send" = "圧縮をスキップして送信";
 "Spacer" = "スペーサー";

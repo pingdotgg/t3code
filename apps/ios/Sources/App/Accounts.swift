@@ -151,7 +151,7 @@ final class AccountsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch sections[section] {
         case .environments: saved.count
-        case .add: 2
+        case .add: saved.isEmpty ? 2 : 3
         case .preferences: hasShares ? 5 : 4
         case .server: workspace?.environment.permissions.contains("orchestration:read") == true ? 3 : 1
         }
@@ -187,9 +187,13 @@ final class AccountsViewController: UITableViewController {
                 content.text = hasCloudRoutes ? String(localized: "Manage T3 Connect") : String(localized: "Sign in with T3 Connect")
                 content.image = UIImage(systemName: "cloud")
                 content.textProperties.font = .preferredFont(forTextStyle: .headline)
-            } else {
+            } else if path.row == 1 {
                 content.text = String(localized: "Pair with a link")
                 content.image = UIImage(systemName: "link")
+            } else {
+                content.text = String(localized: "Pull request routing")
+                content.textProperties.numberOfLines = 0
+                content.image = UIImage(systemName: "arrow.triangle.swap")
             }
             content.directionalLayoutMargins.top = 16
             content.directionalLayoutMargins.bottom = 16
@@ -223,8 +227,11 @@ final class AccountsViewController: UITableViewController {
             onConnected(saved[path.row])
             return
         case .add:
-            openConnection(cloud: path.row == 0)
-            return
+            guard path.row == 2 else {
+                openConnection(cloud: path.row == 0)
+                return
+            }
+            next = ReviewRoutingSettings(style: .insetGrouped)
         case .preferences:
             switch path.row {
             case 0: next = ReadingSettingsViewController(additionalSections: ToolVisibility.settings)

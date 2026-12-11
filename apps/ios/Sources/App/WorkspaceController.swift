@@ -256,11 +256,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private(set) var socketID: Int?
     var connected: Bool { socketID != nil }
 
-    init(environment: SavedEnvironment, preparingLaunch: Bool = false) {
+    init(environment: SavedEnvironment, preparingLaunch: Bool = false, reviewRouting: ReviewRouting? = nil) {
         preferredEnvironment = environment
         self.environment = environment
         bookmarks = ReadingPositions(environmentID: environment.id)
-        let rpc = RPCClient(environmentID: environment.id, preferred: environment)
+        let rpc = RPCClient(environmentID: environment.id, preferred: environment, reviewRouting: reviewRouting)
         self.rpc = rpc
         let data = WorkspaceData(rpc: rpc, environmentID: environment.id)
         self.data = data
