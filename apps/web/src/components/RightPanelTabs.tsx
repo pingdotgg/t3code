@@ -134,6 +134,7 @@ import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export interface RightPanelTabsHandle {
@@ -1232,7 +1233,10 @@ function RightPanelTab(
               onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
-              <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
+              <span
+                className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
+                dir={sideChatShell === null ? undefined : textDirection(title)}
+              >
                 {title}
               </span>
             </button>

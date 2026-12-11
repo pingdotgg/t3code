@@ -23347,5 +23347,15 @@
   "0f76020eb2fe072e": ["Iniciar sesión en ", ["provider"]],
   "879a3c0a70f2aa5e": "Método de inicio de sesión",
   "22942b9942375098": "Continuar inicio de sesión",
-  "ba58f96850068f18": "Cancelar inicio de sesión"
+  "ba58f96850068f18": "Cancelar inicio de sesión",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ]
 }

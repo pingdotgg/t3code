@@ -23417,5 +23417,15 @@
   "0f76020eb2fe072e": ["Bei ", ["provider"], " anmelden"],
   "879a3c0a70f2aa5e": "Anmeldemethode",
   "22942b9942375098": "Anmeldung fortsetzen",
-  "ba58f96850068f18": "Anmeldung abbrechen"
+  "ba58f96850068f18": "Anmeldung abbrechen",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ]
 }

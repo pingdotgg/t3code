@@ -23047,5 +23047,15 @@
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
   "879a3c0a70f2aa5e": "Sign-in method",
   "22942b9942375098": "Continue sign-in",
-  "ba58f96850068f18": "Cancel sign-in"
+  "ba58f96850068f18": "Cancel sign-in",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread with a pull request"],
+        "other": [["shown"], " threads with a pull request"]
+      }
+    ]
+  ]
 }

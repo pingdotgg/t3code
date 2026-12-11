@@ -24987,5 +24987,17 @@
   "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
   "879a3c0a70f2aa5e": "Metoda logowania",
   "22942b9942375098": "Kontynuuj logowanie",
-  "ba58f96850068f18": "Anuluj logowanie"
+  "ba58f96850068f18": "Anuluj logowanie",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["shown"], " wątki z pull requestem"],
+        "many": [["shown"], " wątków z pull requestem"],
+        "one": [["shown"], " wątek z pull requestem"],
+        "other": [["shown"], " wątku z pull requestem"]
+      }
+    ]
+  ]
 }
