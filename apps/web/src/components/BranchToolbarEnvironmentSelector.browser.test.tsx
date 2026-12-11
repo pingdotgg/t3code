@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useState } from "react";
+import { useImperativeHandle, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -7,9 +7,10 @@ const mocks = vi.hoisted(() => ({
   setPinnedSpy: vi.fn<(input: { environmentId: EnvironmentId; pinned: boolean }) => void>(),
 }));
 
-vi.mock(import("~/state/server"), async () => {
+vi.mock(import("~/state/server"), async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   return {
+    ...(await importOriginal<typeof import("~/state/server")>()),
     primaryServerKeybindingsAtom: Atom.make([
       {
         command: "thread.pin",
@@ -26,25 +27,23 @@ vi.mock(import("~/state/server"), async () => {
   } as never;
 });
 
-vi.mock(
-  import("~/connection/catalog"),
-  () =>
-    ({
-      environmentCatalog: { setPinned: {} },
-    }) as never,
-);
-
-vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: (() => async (input: { environmentId: EnvironmentId; pinned: boolean }) => {
-    mocks.setPinnedSpy(input);
-    return { _tag: "Success" as const };
-  }) as never,
+vi.mock(import("~/hooks/useEnvironmentPin"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSetEnvironmentPinned: () => (environmentId, pinned) => {
+    mocks.setPinnedSpy({ environmentId, pinned });
+  },
 }));
 
 import "~/index.css";
 import { render } from "../../test/render";
+import { ComposerHandleContext } from "../composerHandleContext";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+import type { ChatComposerHandle } from "./chat/ChatComposer";
+import {
+  ComposerPromptEditorTiptap,
+  type ComposerPromptEditorHandle,
+} from "./ComposerPromptEditorTiptap";
 
 const PRIMARY = EnvironmentId.make("env-primary");
 const STUDIO = EnvironmentId.make("env-studio");
@@ -159,3 +158,74 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await trigger.click();
   await expect.poll(optionLabels).toEqual(["Studio", "This machine", "VPS"]);
 });
+
+function ComposerWithEnvironmentSelector() {
+  const editor = useRef<ComposerPromptEditorHandle>(null);
+  const composer = useRef<ChatComposerHandle>(null);
+  const [draft, setDraft] = useState({ value: "hello world", cursor: 11 });
+  useImperativeHandle(composer, () => {
+    const handle: Pick<ChatComposerHandle, "focusAtEnd" | "pasteClipboardEvent"> = {
+      focusAtEnd: () => editor.current?.focusAtEnd(),
+      pasteClipboardEvent: (event, plainTextOnly = false) =>
+        editor.current?.pasteClipboardEvent(event, { plainTextOnly, foldText: () => false }) ??
+        false,
+    };
+    return handle as ChatComposerHandle;
+  }, []);
+  return (
+    <ComposerHandleContext value={composer}>
+      <ComposerPromptEditorTiptap
+        editorRef={editor}
+        value={draft.value}
+        cursor={draft.cursor}
+        richTextEnabled={false}
+        contextRecords={new Map()}
+        skills={[]}
+        disabled={false}
+        placeholder=""
+        onChange={(value, cursor) => setDraft({ value, cursor })}
+        onPaste={() => {}}
+      />
+      <button type="button" onClick={() => editor.current?.focusAt(5)}>
+        Place caret
+      </button>
+      <output data-testid="draft">{draft.value}</output>
+      <SelectorHarness onEnvironmentChange={() => {}} />
+    </ComposerHandleContext>
+  );
+}
+
+it.each([
+  { shiftKey: false, expected: "hello [there](https://example.com/) world" },
+  { shiftKey: true, expected: "hello there world" },
+])(
+  "pastes at the retained draft caret and closes the picker (Shift: $shiftKey)",
+  async ({ shiftKey, expected }) => {
+    await using screen = await render(<ComposerWithEnvironmentSelector />, { router: false });
+    await screen.getByRole("button", { name: "Place caret" }).click();
+    await screen.getByRole("combobox", { name: "Run on" }).click();
+    const option = page.getByRole("option", { name: "This machine" });
+    await expect.element(option).toHaveFocus();
+
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", " there");
+    clipboardData.setData("text/html", ' <a href="https://example.com/">there</a>');
+    option.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: shiftKey ? "V" : "v",
+        code: "KeyV",
+        ctrlKey: !/^Mac/i.test(navigator.platform),
+        metaKey: /^Mac/i.test(navigator.platform),
+        shiftKey,
+        bubbles: true,
+      }),
+    );
+    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await expect.element(option).not.toBeInTheDocument();
+    expect(screen.getByTestId("draft").element().textContent).toBe(expected);
+    expect(document.activeElement?.closest(".tiptap")).not.toBeNull();
+  },
+);

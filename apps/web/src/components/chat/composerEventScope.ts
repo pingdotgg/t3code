@@ -1,5 +1,13 @@
+import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import { useRef } from "react";
+
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { isMacPlatform } from "../../lib/utils";
+import {
+  eventPathContainsSelector,
+  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
+} from "./composerFocusRedirect";
 
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
   '[data-composer-drawer-layer="true"]',
@@ -10,9 +18,10 @@ export const composerFloatingLayerProps = {
   "data-chat-composer-floating-layer": "true",
 } as const;
 
-export function useComposerMenuProps() {
+export function useComposerMenuProps(close?: () => void) {
   const composerRef = useComposerHandleContext();
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const pasteAsText = useRef<{ target: EventTarget; until: number } | null>(null);
 
   return {
     ...composerFloatingLayerProps,
@@ -28,6 +37,34 @@ export function useComposerMenuProps() {
             return false;
           }
         : undefined,
+    onKeyDownCapture: close
+      ? (event: React.KeyboardEvent<HTMLElement>) => {
+          if (isPasteAsTextShortcut(event.nativeEvent, isMacPlatform(navigator.platform))) {
+            pasteAsText.current = { target: event.target, until: Date.now() + 1_000 };
+          } else if (event.code === "KeyV" || event.key.toLowerCase() === "v") {
+            pasteAsText.current = null;
+          }
+        }
+      : undefined,
+    onPasteCapture: close
+      ? (event: React.ClipboardEvent<HTMLElement>) => {
+          const intent = pasteAsText.current;
+          pasteAsText.current = null;
+          if (
+            event.defaultPrevented ||
+            event.clipboardData.files.length > 0 ||
+            event.clipboardData.getData("text/plain").length === 0 ||
+            eventPathContainsSelector(event.nativeEvent, TYPE_TO_FOCUS_EDITABLE_SELECTOR)
+          ) {
+            return;
+          }
+          const plainTextOnly = intent?.target === event.target && Date.now() <= intent.until;
+          if (!composerRef?.current?.pasteClipboardEvent(event.nativeEvent, plainTextOnly)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      : undefined,
   };
 }
 
