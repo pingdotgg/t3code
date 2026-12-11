@@ -113,7 +113,6 @@ effectIt.layer(NodeServices.layer)("log rotation recovery", (it) => {
         const filePath = path.join(directory, "provider.log");
         yield* fs.writeFileString(filePath, "active");
         yield* fs.writeFileString(`${filePath}.1`, "one");
-        // Something other than a log backup took the oldest slot's name.
         yield* fs.makeDirectory(`${filePath}.2`);
         yield* fs.writeFileString(path.join(`${filePath}.2`, "stray.txt"), "x");
 
@@ -122,7 +121,6 @@ effectIt.layer(NodeServices.layer)("log rotation recovery", (it) => {
 
         expect(yield* fs.readFileString(filePath)).toBe("next");
         expect(yield* fs.readFileString(`${filePath}.1`)).toBe("active");
-        // The stray directory is gone and the shifted backup now holds the oldest content.
         expect(yield* fs.readFileString(`${filePath}.2`)).toBe("one");
       }),
   );

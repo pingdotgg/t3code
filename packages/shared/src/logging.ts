@@ -103,8 +103,7 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
       const source = backup(index);
       if (!(yield* fs.exists(source))) continue;
       if (index === maxFiles && (yield* fs.isDirectory(source))) {
-        // A directory where the oldest backup belongs is not a backup, and renaming it
-        // would only move it on; drop it and leave the slot empty.
+        // Not a backup: clear the slot instead of shifting it, or the parked slot stays blocked.
         yield* fs.remove(source, { recursive: true });
         continue;
       }
