@@ -70,6 +70,8 @@ interface Outline {
   readonly differences: GroupDifferences;
   readonly active: boolean;
   readonly collapsed: boolean;
+  /** Members that stay listed while the group is collapsed. */
+  readonly pinnedKeys: ReadonlySet<string>;
   readonly sharedWakeAt: string | null;
 }
 
@@ -77,6 +79,12 @@ interface Outline {
 export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
 /** The section a heading's row id lists in. */
 export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
+/** A collapsed group still lists the open thread and the threads pinned in it. */
+export const outlineHidesRow = (
+  outline: Outline | undefined,
+  threadKey: string,
+  routeKey: string | null,
+) => outline?.collapsed === true && threadKey !== routeKey && !outline.pinnedKeys.has(threadKey);
 
 // Pinned and Active cannot list the same group together, so sharing the bare group id
 // preserves collapse state across pin/unpin and keeps existing saved entries working.
@@ -93,6 +101,7 @@ function sidebarOutlines(
   activeKey: string | null,
   projects: ReadonlyMap<string, string>,
   settledThreads: readonly Thread[],
+  groupsWithUnpinned: ReadonlySet<string>,
 ) {
   const result = new Map<string, Outline>();
   const settledGroups = threadGroups(settledThreads);
@@ -113,6 +122,12 @@ function sidebarOutlines(
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
         collapsed: collapsed.has(collapseKey(section, groupId)),
+        // Pinning every thread pins the group itself, so collapsing it hides them all.
+        pinnedKeys: new Set(
+          section === "pinned" && groupsWithUnpinned.has(groupId)
+            ? keys.filter((_, i) => members[i]!.pinnedAt != null)
+            : [],
+        ),
         differences: groupDifferences(members, projectKey),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)
@@ -144,6 +159,8 @@ export function useSidebarOutlines(input: {
   readonly projects: ReadonlyMap<string, string>;
   /** Every loaded settled thread, to tell a group the Settled page shows in part. */
   readonly settledThreads: readonly Thread[];
+  /** Groups with a thread that is not pinned, in any section or project. */
+  readonly groupsWithUnpinned: ReadonlySet<string>;
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -167,6 +184,7 @@ export function useSidebarOutlines(input: {
     routeKey,
     input.projects,
     input.settledThreads,
+    input.groupsWithUnpinned,
   );
   return {
     /** By thread key. */
@@ -181,8 +199,8 @@ export function useSidebarOutlines(input: {
     orderedThreadKeys:
       collapsed.size === 0
         ? threadKeys
-        : // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
-          threadKeys.filter((key) => key === routeKey || !outlines.get(key)?.collapsed),
+        : // Settling the open thread in a collapsed group still finds the thread after it.
+          threadKeys.filter((key) => !outlineHidesRow(outlines.get(key), key, routeKey)),
   };
 }
 
