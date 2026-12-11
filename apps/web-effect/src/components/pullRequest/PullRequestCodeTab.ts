@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1223,6 +1223,7 @@ export const PullRequestCodeTab = Html.component({
                     .children(
                       h.span
                         .class("truncate", selectedCommit ? "hidden @xl:inline" : "")
+                        .attr("dir", textDirection(scopeLabel))
                         .children(scopeLabel),
                       selectedCommit
                         ? h.span
@@ -1245,6 +1246,7 @@ export const PullRequestCodeTab = Html.component({
                               .children(
                                 h.span
                                   .class("min-w-0 truncate")
+                                  .attr("dir", textDirection(entry.messageHeadline))
                                   .attr("title", entry.messageHeadline)
                                   .children(entry.messageHeadline),
                                 h.span
