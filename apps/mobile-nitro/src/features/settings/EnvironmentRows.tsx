@@ -111,8 +111,18 @@ export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boole
  */
 // The registry refuses it for an environment that gained a T3 Connect route meanwhile.
 async function removeLocally(environmentId: EnvironmentId): Promise<boolean> {
-  const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
-  return result._tag === "Success";
+  const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+    reportFailure: false,
+  });
+  if (result._tag === "Success") return true;
+  if (!isAtomCommandInterrupted(result)) {
+    await showAlert(
+      mNow(msg("An error occurred.")),
+      errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? "",
+      [{ title: mNow(msg("OK")), style: "cancel" }],
+    );
+  }
+  return false;
 }
 
 export async function removeEnvironment(environmentId: EnvironmentId): Promise<boolean> {

@@ -72,6 +72,18 @@ async function removeFromT3Connect(target: {
   );
 }
 
+// The registry refuses it for an environment that gained a T3 Connect route meanwhile.
+async function removeOnThisDevice(environmentId: EnvironmentId) {
+  const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+    reportFailure: false,
+  });
+  if (AsyncResult.isSuccess(result) || isAtomCommandInterrupted(result)) return;
+  Dialog.alert(
+    m(msg("An error occurred.")),
+    errorDisplayMessage(squashAtomCommandFailure(result), m) ?? undefined,
+  );
+}
+
 const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:connection-pairing-url"),
@@ -266,8 +278,7 @@ export function useRemoteConnections() {
     const remove = {
       text: m(msg("Remove")),
       style: "destructive",
-      // The registry refuses it for an environment that gained a T3 Connect route meanwhile.
-      onPress: () => void controller.removeEnvironment(environmentId),
+      onPress: () => void removeOnThisDevice(environmentId),
     } as const;
     if (removal === "account" && accountId !== undefined && linkedAt !== undefined) {
       const removeFromAccount = {
