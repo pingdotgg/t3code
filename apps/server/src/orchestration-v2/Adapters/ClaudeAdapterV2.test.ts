@@ -11218,6 +11218,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           [WAKE_TASK_ID, false, false],
         ],
       );
+      const guessed = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["never-listed"],
+        awaited: true,
+      });
+      assert.deepStrictEqual(guessed, { matched: [], unmatchedKind: "never_listed" });
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({ ...wakeNotification, uuid: "00000000-0000-4000-8000-000000000306" }),
+      );
+      yield* nextRoster((tasks) => tasks.length === 1);
+      const late = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: [WAKE_TASK_ID, "never-listed"],
+        awaited: true,
+      });
+      assert.deepStrictEqual(late, { matched: [], unmatchedKind: "finished" });
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
     }).pipe(Effect.provide(layerAdapterTest)),
