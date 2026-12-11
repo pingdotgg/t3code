@@ -365,24 +365,26 @@ export const make = Effect.gen(function* () {
     })) {
       const exists = yield* fileSystem.exists(path).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForgejoCliError({
               command: "fj",
               cwd,
               reason: "authentication",
               detail: "Could not read fj authentication storage.",
+              cause,
             }),
         ),
       );
       if (!exists) continue;
       const raw = yield* fileSystem.readFileString(path).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForgejoCliError({
               command: "fj",
               cwd,
               reason: "authentication",
               detail: "Could not read fj authentication storage.",
+              cause,
             }),
         ),
       );
