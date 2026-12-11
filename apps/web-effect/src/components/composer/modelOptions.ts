@@ -64,6 +64,30 @@ export function findCatalogModel(
   return findCatalogProvider(catalog, provider)?.models.find((entry) => entry.slug === model);
 }
 
+export function selectsPlanAgent(selections: ReadonlyArray<ModelOptionSelection>): boolean {
+  return selections.some((selection) => selection.id === "agent" && selection.value === "plan");
+}
+
+/**
+ * apps/web's withoutPlanAgentOption: plan mode is the composer's own toggle, so OpenCode's plan
+ * agent is not offered as an agent. A hidden plan agent falls back only to the declared default.
+ */
+export function withoutPlanAgentOption(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  return descriptors.flatMap((descriptor) => {
+    if (descriptor.type !== "select" || descriptor.id !== "agent") return [descriptor];
+    const options = descriptor.options.filter((option) => option.id !== "plan");
+    if (options.length === 0) return [];
+    const { currentValue: storedValue, ...rest } = descriptor;
+    const currentValue =
+      storedValue && options.some((option) => option.id === storedValue)
+        ? storedValue
+        : options.find((option) => option.isDefault)?.id;
+    return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
+  });
+}
+
 /** The model's option descriptors with the composer's selections applied as current values. */
 export function currentDescriptors(
   model: ComposerCatalogModel | undefined,
@@ -71,7 +95,7 @@ export function currentDescriptors(
 ): ReadonlyArray<ProviderOptionDescriptor> {
   if (!model || model.descriptors.length === 0) return [];
   return getProviderOptionDescriptors({
-    caps: { optionDescriptors: [...model.descriptors] },
+    caps: { optionDescriptors: [...withoutPlanAgentOption(model.descriptors)] },
     selections: selections as never,
   });
 }

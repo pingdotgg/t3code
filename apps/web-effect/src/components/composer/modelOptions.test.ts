@@ -3,7 +3,9 @@ import { assert, it } from "@effect/vitest";
 
 import type { ComposerCatalog } from "../../domain/composer/composerSchemas.ts";
 import {
+  currentDescriptors,
   describeEffort,
+  explicitSelections,
   lockedOut,
   withProviderLock,
   withUnavailableSelection,
@@ -135,4 +137,36 @@ it("a thread locked to its provider lists its driver's models, other instances d
     listed.map((entry) => lockedOut(entry, locked)),
     [false, true],
   );
+});
+
+const agentModel = (options: ReadonlyArray<{ id: string; isDefault?: true }>) => ({
+  slug: "synthetic-model",
+  name: "Synthetic",
+  descriptors: [
+    {
+      id: "agent",
+      label: "Agent",
+      type: "select" as const,
+      options: options.map((option) => ({ ...option, label: option.id })),
+      currentValue: "plan",
+    },
+  ],
+});
+
+it("the agent picker hides a plan agent without picking another in its place, as apps/web (#51475)", () => {
+  const model = agentModel([{ id: "plan", isDefault: true }, { id: "reviewer" }, { id: "writer" }]);
+  const [agent] = currentDescriptors(model, []);
+  assert.deepStrictEqual(agent?.type === "select" ? agent.options.map((option) => option.id) : [], [
+    "reviewer",
+    "writer",
+  ]);
+  assert.isUndefined(agent?.currentValue);
+  assert.deepStrictEqual(explicitSelections(model, [{ id: "agent", value: "plan" }]), []);
+
+  const withDefault = agentModel([
+    { id: "plan" },
+    { id: "reviewer" },
+    { id: "writer", isDefault: true },
+  ]);
+  assert.strictEqual(currentDescriptors(withDefault, [])[0]?.currentValue, "writer");
 });

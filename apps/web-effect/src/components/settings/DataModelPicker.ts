@@ -12,6 +12,7 @@ import {
   type ProviderOptionDescriptor,
 } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import { selectsPlanAgent, withoutPlanAgentOption } from "../composer/modelOptions.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -208,8 +209,12 @@ export function modelDescriptors(
   values: ReadonlyArray<DataModelOptionValue>,
 ): ReadonlyArray<ProviderOptionDescriptor> {
   if (!option || option.descriptors.length === 0) return [];
+  // A saved plan agent stays visible, as apps/web's includePlanAgent for settings pickers.
+  const descriptors = selectsPlanAgent(values)
+    ? option.descriptors
+    : withoutPlanAgentOption(option.descriptors);
   return getProviderOptionDescriptors({
-    caps: { optionDescriptors: [...option.descriptors] },
+    caps: { optionDescriptors: [...descriptors] },
     selections: values,
   });
 }
