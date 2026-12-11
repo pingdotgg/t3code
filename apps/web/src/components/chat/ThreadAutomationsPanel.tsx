@@ -49,24 +49,24 @@ function taskScheduleLine(
   timeZone: string | undefined,
   resolve: MessageResolver,
 ) {
+  const label = scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve);
+  if (task.blockedByPolicy !== undefined) {
+    return (
+      <span className="overflow-hidden text-ellipsis">{`${label} · ${task.blockedByPolicy}`}</span>
+    );
+  }
+  // The next-run and paused labels keep their width; the cadence truncates first.
   return (
     <>
-      <span className="overflow-hidden text-ellipsis">
-        {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
-        {task.blockedByPolicy !== undefined ? ` · ${task.blockedByPolicy}` : ""}
-      </span>
-      {task.blockedByPolicy !== undefined ? (
-        ""
-      ) : task.enabled && task.nextRunAt !== null ? (
+      <span className="overflow-hidden text-ellipsis">{label}</span>
+      {task.enabled && task.nextRunAt !== null ? (
         <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
           {" · "}
           <T>
             next <ScheduledRelativeLabel value={task.nextRunAt} />
           </T>
         </span>
-      ) : task.enabled ? (
-        ""
-      ) : (
+      ) : task.enabled ? null : (
         <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
           {" · "}
           <T context="automation state">paused</T>
