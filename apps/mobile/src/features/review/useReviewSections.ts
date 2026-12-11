@@ -19,7 +19,6 @@ import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-reposit
 import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
-import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
 import {
@@ -46,9 +45,12 @@ export function useReviewSections(input: {
   readonly enabled?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
+  /** The folder whose branch and uncommitted changes are listed. */
+  readonly cwd: string | null;
+  readonly repositoryKey?: string;
   readonly reviewCache: ReviewCacheForThread;
 }) {
-  const { environmentId, reviewCache, threadId } = input;
+  const { environmentId, reviewCache, threadId, cwd: selectedThreadCwd } = input;
   const messages = useMessages();
   const enabled = input.enabled ?? true;
   const fileAccessSession = useEnvironmentQuery(
@@ -66,7 +68,6 @@ export function useReviewSections(input: {
   );
   const { canReadFiles } = fileAccess;
   const selectedThread = useSelectedThreadProjection();
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
   const { selectedThreadProject } = useThreadSelection();
   const atomRegistry = useContext(RegistryContext);
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
@@ -133,6 +134,7 @@ export function useReviewSections(input: {
       "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
     },
     ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
+    ...(input.repositoryKey === undefined ? {} : { repositoryKey: input.repositoryKey }),
     resolve: messages,
   });
   const selectedSectionId = resolveReviewSelectedSectionId(

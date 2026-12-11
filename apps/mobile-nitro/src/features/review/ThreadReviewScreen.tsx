@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  reviewTurnDiffText,
+  threadChangedRepositories,
+  threadGitRepositories,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import {
@@ -22,7 +26,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useFilesystemReadAccess } from "../../state/filesystem.ts";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -96,9 +100,37 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     environmentId,
     threadId,
   }));
-  const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
+  const { thread, cwd, projectName, worktreePath, project } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
-  const gitCwd = access.canReadFiles ? cwd : null;
+  // Like web's Diff panel, Changes and Uncommitted can read a repository the project tracks.
+  const tracksFolders = access.canReadFiles && (project?.trackedFolders?.length ?? 0) > 0;
+  const taskFolderResult = useOptionalAtomValue(
+    tracksFolders && worktreePath !== null
+      ? filesystemEnvironment.taskFolder({ environmentId, input: { worktreePath } })
+      : null,
+  );
+  const foldersResult = useOptionalAtomValue(
+    tracksFolders && worktreePath === null && project !== null
+      ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: project.id } })
+      : null,
+  );
+  const repositories = threadGitRepositories({
+    changed: thread === null ? [] : threadChangedRepositories(thread.projection),
+    taskFolder:
+      taskFolderResult === null
+        ? null
+        : (AsyncResult.getOrElse(taskFolderResult, () => null)?.taskFolder ?? null),
+    folders:
+      foldersResult === null
+        ? null
+        : (AsyncResult.getOrElse(foldersResult, () => null)?.folders ?? null),
+    threadCwd: cwd,
+  });
+  const [repositoryPath, setRepositoryPath] = useState<string | null>(null);
+  const repository = tracksFolders
+    ? (repositories.find((item) => item.repositoryPath === repositoryPath) ?? null)
+    : null;
+  const gitCwd = access.canReadFiles ? (repository?.cwd ?? cwd) : null;
   const workingTree = useGitPreview(environmentId, gitCwd, "working-tree");
   const branch = useGitPreview(environmentId, gitCwd, "branch-range");
   const previewFor = (kind: ReviewGitSectionKind) =>
@@ -132,6 +164,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       "branch-range": gitState("branch-range"),
     },
     rootName: projectName,
+    ...(repository === null ? {} : { repositoryKey: repository.repositoryPath }),
     resolve: m,
   });
   const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId);
@@ -164,7 +197,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
       : baseSection;
-  const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
+  const sectionKey = `${gitCwd ?? cwd ?? ""}:${section?.id ?? "none"}`;
   const diffText = section?.diff;
   const files = section?.files;
   const truncated = section?.truncated;
@@ -382,6 +415,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const commentCount = pending.length;
   const subtitle = [
+    repository?.name,
     section?.subtitle,
     commentCount > 0
       ? m(
@@ -430,6 +464,21 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               group: m(msg({ context: "menu section, diff selection" })`Diff`),
               on: option.id === selectedId,
             })),
+            ...(repositories.length === 0 || !tracksFolders
+              ? []
+              : [
+                  { id: "repository:", title: projectName, path: null },
+                  ...repositories.map((item) => ({
+                    id: `repository:${item.repositoryPath}`,
+                    title: item.name,
+                    path: item.repositoryPath,
+                  })),
+                ].map((option) => ({
+                  id: option.id,
+                  title: option.title,
+                  group: m(msg("Repository")),
+                  on: option.path === (repository?.repositoryPath ?? null),
+                }))),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
@@ -439,6 +488,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
           onSelect: (id) => {
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
+            if (id.startsWith("repository:")) {
+              clearSelection();
+              setRepositoryPath(id.slice("repository:".length) || null);
+              return;
+            }
             if (baseSections.some((option) => option.id === id)) {
               clearSelection();
               setStoredSectionId(id);
