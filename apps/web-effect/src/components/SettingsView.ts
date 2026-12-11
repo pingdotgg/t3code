@@ -79,6 +79,7 @@ import {
   Toast,
 } from "../ui/index.ts";
 import { keybindingsOf, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import { FORCED_COLORS_SELECTED } from "../ui/internal.ts";
 import {
   environmentPinFailedToast,
   SetEnvironmentPinned,
@@ -1345,7 +1346,7 @@ const SettingsViewBase = SettingsDef.make({
                               .class(
                                 "flex h-auto min-h-10 w-full items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs font-medium outline-hidden transition-[width,height,padding]",
                                 index === resultIndex
-                                  ? "bg-sidebar-row-selected text-sidebar-foreground"
+                                  ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
                                   : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                               )
                               .on("pointerenter", SettingsMessage.HoveredSearchResult({ index }))
@@ -1410,7 +1411,7 @@ const SettingsViewBase = SettingsDef.make({
                                   .class(
                                     "group/nav-item flex h-8 w-full items-center gap-2 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-left text-sm font-medium transition",
                                     isActive
-                                      ? "bg-sidebar-row-selected text-sidebar-foreground"
+                                      ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
                                       : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                                   )
                                   .children(
