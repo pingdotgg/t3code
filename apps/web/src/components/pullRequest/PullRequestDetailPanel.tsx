@@ -1622,9 +1622,9 @@ export function PullRequestDetailPanel({
         canEnableAutoMerge: !stackOwnsMerge && can("enable-auto-merge"),
       })
     : null;
-  // Without activity there is no review history, and an existing approval would read as missing.
+  // Without the full review history, an existing approval would read as missing or a later one as current.
   const viewerReview =
-    detail && activity !== null
+    detail && activity !== null && !detail.commentsTruncated
       ? resolvePullRequestViewerReview({
           viewer: detail.viewer,
           author: detail.author,
