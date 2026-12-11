@@ -589,6 +589,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           },
         ],
         disabledSkills: ["grill-me"],
+        disabledAgentMcpServers: ["figma"],
         fingerprint: "a",
       },
     };
@@ -624,7 +625,11 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         gmail,
         ...T3_MCP_SERVERS,
       },
-      sdkSettings: { skillOverrides: { "grill-me": "off" } },
+      sdkSettings: {
+        skillOverrides: { "grill-me": "off" },
+        // The agent's own server stays out whichever file names it.
+        deniedMcpServers: [{ serverName: "figma" }],
+      },
     });
 
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
@@ -9216,11 +9221,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             },
           }),
         );
-        const completed = yield* Effect.gen(function* () {
-          if (runtime !== harness.runtime) return yield* Queue.take(completedInNewRuntime);
+        if (runtime === harness.runtime) {
           assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-          return harness.events.findLast((event) => event.type === "provider_turn.updated");
-        });
+        }
+        const completed =
+          runtime === harness.runtime
+            ? harness.events.findLast((event) => event.type === "provider_turn.updated")
+            : yield* Queue.take(completedInNewRuntime);
         assert.include(completed?.providerTurn.turnTokenUsage ?? {}, {
           inputTokens: ownInput,
           outputTokens: ownOutput,
@@ -12595,25 +12602,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         recurring: false,
         prompt: "Start the overnight task.",
       };
-      yield* Effect.promise(() =>
-        Promise.all(
-          (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) =>
-            matcher.hooks.map((hook) =>
-              hook(
-                {
-                  hook_event_name: "Stop",
-                  session_id: WAKE_NATIVE_SESSION,
-                  transcript_path: "/tmp/transcript.jsonl",
-                  cwd: "/tmp",
-                  stop_hook_active: false,
-                  session_crons: [cron],
-                },
-                undefined,
-                { signal: new AbortController().signal },
-              ),
+      yield* Effect.forEach(
+        (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) => matcher.hooks),
+        (hook) =>
+          Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "Stop",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/tmp/transcript.jsonl",
+                cwd: "/tmp",
+                stop_hook_active: false,
+                session_crons: [cron],
+              },
+              undefined,
+              { signal: new AbortController().signal },
             ),
           ),
-        ),
+        { concurrency: "unbounded", discard: true },
       );
       yield* harness.offerAndWait(
         makeResultFrame({ uuid: "00000000-0000-4000-8000-000000013439", result: "Scheduled." }),
@@ -19291,6 +19297,72 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             }
           }),
         ),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  // Claude throttles full workflow snapshots; between them it sends only tool-count deltas.
+  it.effect("shows a running workflow member's new transcript lines without another snapshot", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWorkflowHarness;
+      const transcriptPath = NodePath.join(harness.transcriptDir, "agent-a1.jsonl");
+      NodeFS.writeFileSync(transcriptPath, memberTranscript);
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-workflow-live-delta"),
+          text: "Run the alpha workflow.",
+          attachments: [],
+        }),
+      );
+      yield* launchWorkflow({ harness, snapshotUuid: "00000000-0000-4000-8000-000000001370" });
+      const threadId = workflowMemberEvents(harness.events, 1)[0]?.subagent.childThreadId;
+      const itemsBefore = memberThreadItems(harness.events, threadId).length;
+
+      NodeFS.appendFileSync(
+        transcriptPath,
+        memberAssistantLine("line-cat", "msg_a1_cat", [
+          {
+            type: "tool_use",
+            id: "toolu_a1_cat",
+            name: "Bash",
+            input: { command: "cat README.md" },
+          },
+        ]) + memberToolResultLine("line-cat-result", "toolu_a1_cat", "hello"),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_progress",
+          task_id: WORKFLOW_TASK_ID,
+          tool_use_id: WORKFLOW_TOOL_USE_ID,
+          description: "probe",
+          usage: { total_tokens: 0, tool_uses: 2, duration_ms: 1_000 },
+          last_tool_name: "probe",
+          workflow_agent_tool_calls: [{ index: 1, toolCalls: 2 }],
+          uuid: "00000000-0000-4000-8000-000000001371",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* harness.until(
+        () => memberThreadItems(harness.events, threadId).length >= itemsBefore + 2,
+      );
+
+      assert.deepEqual(
+        memberThreadItems(harness.events, threadId).slice(itemsBefore).map(describeItem),
+        ["command running: ", "command completed: hello"],
       );
     }).pipe(
       Effect.provide(
