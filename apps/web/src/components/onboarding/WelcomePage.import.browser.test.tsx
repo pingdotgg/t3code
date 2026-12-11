@@ -611,6 +611,40 @@ it("Start free stays on Welcome with Try again when the thread cannot open", asy
   expect(state.openScratchProject).toHaveBeenCalledTimes(2);
 });
 
+it("Start free leaves setup unfinished when its first thread fails to open", async () => {
+  using _now = setupFreeStart();
+  state.onDone.mockRejectedValueOnce(new Error("navigation failed"));
+  await using _screen = await mountWelcome({ findProjects: false });
+
+  await click("Start free");
+  await openCodeReady({ auth: freeAuth, models: [freeModel] });
+  await vi.waitFor(() => button("Try again"));
+  expect(state.onDone).toHaveBeenCalledOnce();
+  expect(state.completeOnboarding).not.toHaveBeenCalled();
+
+  await click("Try again");
+  await vi.waitFor(() => expect(state.completeOnboarding).toHaveBeenCalledOnce());
+  expect(state.onDone).toHaveBeenCalledTimes(2);
+});
+
+it("Start free lands nowhere once Welcome closes while its project opens", async () => {
+  using _now = setupFreeStart();
+  const project = deferred<{ id: ProjectId; environmentId: EnvironmentId }>();
+  state.openScratchProject.mockReturnValueOnce(project.promise);
+  await using screen = await mountWelcome({ findProjects: false });
+
+  await click("Start free");
+  await openCodeReady({ auth: freeAuth, models: [freeModel] });
+  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalledOnce());
+  await screen.unmount();
+  await act(async () => {
+    project.resolve({ id: ProjectId.make("scratch"), environmentId: primaryId });
+    await project.promise;
+  });
+  expect(state.completeOnboarding).not.toHaveBeenCalled();
+  expect(state.onDone).not.toHaveBeenCalled();
+});
+
 it("turns Start free off while an import from Settings runs", async () => {
   using _now = setupFreeStart();
   const imported = deferred<{ importedCount: number; skippedCount: number }>();

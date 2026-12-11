@@ -245,16 +245,27 @@ export function WelcomePage({
       completionErrorToastIdRef.current = null;
     }
 
-    holdPageRef.current = true;
-    const completion = completeOnboarding()
-      .then(async () => {
+    let threadOpened = false;
+    const completion = (async () => {
+      if (projectRef === undefined) {
+        holdPageRef.current = true;
+        await completeOnboarding();
+        // Release before onDone so its own navigation is not blocked.
+        holdPageRef.current = false;
+        await onDone();
+        return;
+      }
+      // Setup counts as finished only once the first thread opens; onDone throws when it cannot.
+      holdPageRef.current = false;
+      await onDone(projectRef, modelSelection);
+      threadOpened = true;
+      await completeOnboarding();
+    })()
+      .then(() => {
         if (completionErrorToastIdRef.current !== null) {
           toastManager.close(completionErrorToastIdRef.current);
           completionErrorToastIdRef.current = null;
         }
-        // Release before onDone so its own navigation is not blocked.
-        holdPageRef.current = false;
-        await onDone(projectRef, modelSelection);
         if (!keepChoicesRef.current) setImportSelection(null);
         if (importWarning) {
           toastManager.add({
@@ -279,11 +290,14 @@ export function WelcomePage({
       })
       .catch(() => {
         holdPageRef.current = false;
-        const errorToast = {
-          type: "error",
-          title: gt`Could not finish setup`,
-          description: gt`Your settings could not be saved. Try again.`,
-        } as const;
+        const errorToast =
+          projectRef !== undefined && !threadOpened
+            ? ({ type: "error", title: gt`Could not create thread` } as const)
+            : ({
+                type: "error",
+                title: gt`Could not finish setup`,
+                description: gt`Your settings could not be saved. Try again.`,
+              } as const);
         if (completionErrorToastIdRef.current === null) {
           completionErrorToastIdRef.current = toastManager.add(errorToast);
         } else {
@@ -314,12 +328,13 @@ export function WelcomePage({
   const { openScratchProject } = useScratchProject();
   // Start free lands in a thread without a project on this computer, on a free OpenCode model, and
   // imports nothing, so saved picks stay. Resolves false when it could not land there.
-  const startFree = async (provider: ServerProvider) => {
+  const startFree = async (provider: ServerProvider, isCurrent: () => boolean) => {
     const model = freeStartModel(provider);
     if (model === null || isImporting) return false;
     keepChoicesRef.current = true;
     const project = await openScratchProject(environmentId);
-    if (project === null) return false;
+    // Cancelled, or Welcome closed, while the project opened: land nowhere.
+    if (project === null || !isCurrent()) return false;
     return finish(scopeProjectRef(project.environmentId, project.id), undefined, 0, {
       instanceId: provider.instanceId,
       model,
@@ -783,8 +798,9 @@ function AgentsSection({
   readonly onImportSourceEnabled: () => void;
   // An import is running; Start free would leave the page before it ends.
   readonly importing: boolean;
-  // Opens the first thread once Start free's agent is ready; false when that failed.
-  readonly onStartFree: (provider: ServerProvider) => Promise<boolean>;
+  // Opens the first thread once Start free's agent is ready; false when that failed. `isCurrent`
+  // turns false once that start is cancelled or Welcome closes.
+  readonly onStartFree: (provider: ServerProvider, isCurrent: () => boolean) => Promise<boolean>;
 }) {
   const { serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
@@ -804,6 +820,15 @@ function AgentsSection({
     () => new Set(),
   );
   const [freeStart, dispatchFreeStart] = useReducer(freeStartTransition, FREE_START_IDLE);
+  // The Start free attempt that may still open a thread; null once it is cancelled or Welcome closes.
+  const liveFreeStartRef = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending Start free when Welcome unmounts, so it cannot finish setup from another page
+  useEffect(
+    () => () => {
+      liveFreeStartRef.current = null;
+    },
+    [],
+  );
   const prerequisites = useHostPrerequisites(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
@@ -934,6 +959,7 @@ function AgentsSection({
       ),
     onCancel: (instanceId) => {
       if (freeStart.phase !== "idle" && freeStart.instanceId === instanceId) {
+        liveFreeStartRef.current = null;
         dispatchFreeStart({ type: "cancel" });
       }
       if (optionalSignInIds.has(instanceId)) {
@@ -996,7 +1022,7 @@ function AgentsSection({
     }
     if (!freeReady || freeProvider === null) return;
     dispatchFreeStart({ type: "ready", attempt });
-    void onStartFree(freeProvider).then((opened) => {
+    void onStartFree(freeProvider, () => liveFreeStartRef.current === attempt).then((opened) => {
       if (!opened) dispatchFreeStart({ type: "failed", attempt });
     });
   }, [freeEmpty, freeProvider, freeReady, freeStart, onStartFree]);
@@ -1012,6 +1038,10 @@ function AgentsSection({
   }, [freeStart]);
   const startFree = async (provider: ServerProvider) => {
     const attempt = freeStart.attempt + 1;
+    // A press while a start runs is ignored, as the transition ignores it.
+    if (freeStart.phase === "idle" || freeStart.phase === "failed") {
+      liveFreeStartRef.current = attempt;
+    }
     dispatchFreeStart({ type: "start", instanceId: provider.instanceId });
     const [installed] = await setup.start([provider.instanceId]);
     dispatchFreeStart({ type: installed ? "installed" : "failed", attempt });

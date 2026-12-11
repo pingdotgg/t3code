@@ -67,9 +67,11 @@ function WelcomeRouteView() {
       onDone={async (projectRef, modelSelection) => {
         setDismissed(true);
         if (projectRef !== undefined) {
-          const opened = await openNewThread(projectRef, { replace: true }).catch(() =>
-            navigate({ to: "/", replace: true }).then(() => null),
-          );
+          // Welcome stays, unfinished, when the thread cannot open.
+          const opened = await openNewThread(projectRef, { replace: true }).catch((error) => {
+            setDismissed(false);
+            throw error;
+          });
           if (opened && modelSelection !== undefined) {
             useComposerDraftStore
               .getState()
