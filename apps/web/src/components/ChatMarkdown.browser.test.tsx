@@ -681,6 +681,26 @@ describe("ChatMarkdown streaming", () => {
     }
   });
 
+  it("keeps a finished Mermaid block's source visible while its renderer loads", async () => {
+    setup();
+    const { promise: renderer, resolve } = Promise.withResolvers<string>();
+    renderDiagram.mockReturnValue(renderer);
+    const fence = "```mermaid\nflowchart TD\n  Start --> Finish";
+    const message = (text: string, isStreaming: boolean) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} isStreaming={isStreaming} />
+    );
+
+    await using screen = await render(message(fence, true));
+    const source = screen.getByText("Start --> Finish", { exact: false });
+    await expect.element(source).toBeVisible();
+
+    await screen.rerender(message(`${fence}\n\`\`\``, false));
+    await expect.element(source).toBeVisible();
+
+    await act(async () => resolve("Flowchart"));
+    await expect.element(screen.getByRole("img", { name: "Flowchart" })).toBeVisible();
+  });
+
   it("edits the current task text and marker after reusing a renderer", async () => {
     setup();
     let editedText: string | undefined;
