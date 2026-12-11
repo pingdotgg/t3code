@@ -592,12 +592,20 @@ export const ScheduledTasksSettings = Html.component({
         $.evolve({ secret: Redacted.value(value).trim() === "" ? null : value }),
       SelectedDraftProject: ($, { projectId }) => {
         const project = $.props.projects.find((candidate) => candidate.id === projectId);
+        const saved = $.model.tasks?.tasks.find((task) => task.id === $.model.draft?.editingId);
+        // Back in the task's own project, its saved thread returns.
+        const restored =
+          saved?.threadId &&
+          saved.projectId === projectId &&
+          $.model.draft?.threadMode !== "new_thread"
+            ? saved.threadId
+            : null;
         return $.set(
           updateDraft($.model, (draft) => ({
             ...draft,
             projectId,
-            threadId: null,
-            threadTitle: "",
+            threadId: restored,
+            threadTitle: restored === null ? "" : draft.threadTitle,
             ...(draft.editingId === null && project
               ? {
                   modelInstanceId: project.defaultProvider,
@@ -748,15 +756,9 @@ export const ScheduledTasksSettings = Html.component({
           threadQuery: "",
           threadHits: [],
         }),
+      // apps/web's destination picker: only the mode select goes back to a new thread each run.
       PressedClearThread: ($) =>
-        $.set(
-          updateDraft($.model, (draft) => ({
-            ...draft,
-            threadId: null,
-            threadTitle: "",
-            threadMode: "new_thread",
-          })),
-        ),
+        $.set(updateDraft($.model, (draft) => ({ ...draft, threadId: null, threadTitle: "" }))),
       PressedSaveTask: ($) => {
         const draft = $.model.draft;
         if (draft === null || $.model.saving) return $.model;
@@ -1218,7 +1220,7 @@ export const ScheduledTasksSettings = Html.component({
                     size: "icon-sm",
                     onPress: ScheduledTasksSettingsMessage.PressedClearThread(),
                   })
-                    .attr("aria-label", m(msg("New thread each run")))
+                    .attr("aria-label", m(msg("Choose another thread")))
                     .children(Icons.x(h, 14)),
                 )
               : h.div.class("space-y-1.5").children(

@@ -539,6 +539,11 @@ it.effect(
       yield* play.click(Locator.text("One thread, continuing the conversation"));
       yield* play.type(HtmlLocator.label("Search threads"), "rel");
       yield* play.click(Locator.text("Release notes"));
+      // Clearing the thread picks another one; only the mode goes back to a new thread each run.
+      yield* play.click(HtmlLocator.role("button", { name: "Choose another thread" }));
+      yield* play.expect(Locator.text("One thread, continuing the conversation")).toExist();
+      yield* play.type(HtmlLocator.label("Search threads"), "rel");
+      yield* play.click(Locator.text("Release notes"));
       yield* play.click(Locator.text("On webhook"));
       yield* play.click(Locator.text("Add filter"));
       yield* play.type(HtmlLocator.label("Filter 1 path"), "headers.x-github-event");
