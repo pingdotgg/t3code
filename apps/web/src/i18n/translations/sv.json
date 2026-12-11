@@ -8555,6 +8555,7 @@
   "f3d6329e49155a25": "Markera tråden som ej klar",
   "62430a10261a50af": "Markera tråden som klar",
   "b4ed06cfd051c3f4": "Väck tråd",
+  "98d20fc35db64719": "Ändra tid",
   "05c1a270adf3cba8": "Snooza",
   "c15e52da0ef2e91b": "Flytta till grupp…",
   "acddde18cffaf642": "Flytta till grupp",
@@ -8689,6 +8690,7 @@
       }
     ]
   ],
+  "d21784dd45af777c": ["Trådar med ändrad tid: ", ["count"]],
   "f7fe3cc2801edda5": [
     "Lossade ",
     [
@@ -8744,6 +8746,7 @@
       }
     ]
   ],
+  "7f93c99245d6e109": ["Trådar där tidsändringen ångrades: ", ["count"]],
   "ead08e66b5cca9e2": [
     "Ångrade lossning av ",
     [
@@ -8862,6 +8865,7 @@
   "397b79de870fa784": "Fäste 1 tråd",
   "f61766fb193b1c87": "Det gick inte att ångra lossningen",
   "94a54b6af4ff09a7": "Det gick inte att ångra markeringen som klar",
+  "7480840a30a5783b": "Det gick inte att återställa föregående väckningstid",
   "d87195520fdeccd9": "Ta bort tråden ”den här tråden”?",
   "73ea724d46b688d0": "Sidofältet visas",
   "1ed74c01ee24f8c4": "Sidofältet är dolt",
@@ -21382,6 +21386,7 @@
       }
     ]
   ],
+  "e1ff60d22c7f08f2": ["Tid ändrad ", ["count"], ","],
   "926bd643c8c1d1a2": [
     [
       "count",

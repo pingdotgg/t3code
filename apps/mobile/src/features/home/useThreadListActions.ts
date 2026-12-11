@@ -3,7 +3,7 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
@@ -334,7 +334,7 @@ export function useThreadListActions(): {
   const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
-    action: "Settled" | "Snoozed" | "Unpinned",
+    action: "Settled" | "Snoozed" | "Rescheduled" | "Unpinned",
     plan: ThreadUndo.ThreadUndoPlan,
   ) => {
     let cancelledOnDevice = false;
@@ -373,14 +373,16 @@ export function useThreadListActions(): {
           }
           case "snooze": {
             if (Date.parse(step.snoozedUntil) <= Date.now()) {
-              return action === "Snoozed" ? unsnoozeThread(thread) : true;
+              return action === "Snoozed" || action === "Rescheduled"
+                ? unsnoozeThread(thread)
+                : true;
             }
-            const failureTitle =
-              action === "Snoozed"
-                ? m(msg("Could not restore snooze"))
-                : action === "Unpinned"
-                  ? m(msg("Could not undo unpin"))
-                  : m(msg("Could not undo settle"));
+            const failureTitle = {
+              Settled: m(msg("Could not undo settle")),
+              Snoozed: m(msg("Could not restore snooze")),
+              Rescheduled: m(msg("Could not undo reschedule")),
+              Unpinned: m(msg("Could not undo unpin")),
+            }[action];
             if (!checkThreadOperationPermission(thread, failureTitle, true)) return false;
             const result = await snoozeMutation({
               environmentId: thread.environmentId,
@@ -389,7 +391,9 @@ export function useThreadListActions(): {
             if (result._tag === "Failure") {
               const error = Cause.squash(result.cause);
               if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
-                return action === "Snoozed" ? unsnoozeThread(thread) : true;
+                return action === "Snoozed" || action === "Rescheduled"
+                  ? unsnoozeThread(thread)
+                  : true;
               }
               Dialog.alert(
                 m(msg("Could not restore snooze")),
@@ -408,7 +412,7 @@ export function useThreadListActions(): {
   };
   const offerUndo = (
     thread: EnvironmentThreadShell,
-    action: "Settled" | "Snoozed" | "Unpinned",
+    action: "Settled" | "Snoozed" | "Rescheduled" | "Unpinned",
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
     sequence: number,
@@ -533,30 +537,32 @@ export function useThreadListActions(): {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("settle", key);
       const claim = ThreadUndo.begin("snooze", key);
-      const result = await withThreadDismissal(
-        key,
-        () =>
-          snoozeMutation({
-            environmentId: thread.environmentId,
-            input: {
-              threadId: thread.id,
-              snoozedUntil,
-            },
-          }),
-        (result) => result._tag === "Success",
-      );
+      const snooze = () =>
+        snoozeMutation({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            snoozedUntil,
+          },
+        });
+      // A reschedule keeps the row on the snoozed shelf, so it must not
+      // play the exit animation that a fresh snooze uses.
+      const rescheduling = effectiveSnoozed(thread, { now: new Date().toISOString() });
+      const result = rescheduling
+        ? await snooze()
+        : await withThreadDismissal(key, snooze, (result) => result._tag === "Success");
       if (result._tag === "Failure") {
         claim.finish();
         const error = Cause.squash(result.cause);
         Dialog.alert(
-          m(msg("Could not snooze thread")),
+          rescheduling ? m(msg("Could not reschedule thread")) : m(msg("Could not snooze thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
             ? (errorDisplayMessage(error, m) ?? error.message)
             : m(msg("The thread could not be snoozed.")),
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, plan, sequence);
+      offerUndo(thread, rescheduling ? "Rescheduled" : "Snoozed", claim, plan, sequence);
       return true;
     })().finally(() => {
       snoozeInFlightThreadKeys.current.delete(key);

@@ -9512,6 +9512,7 @@
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "62430a10261a50af": "Dokończ wątek",
   "b4ed06cfd051c3f4": "Wybudź wątek",
+  "98d20fc35db64719": "Zmień czas wybudzenia",
   "05c1a270adf3cba8": "Uśpij",
   "c15e52da0ef2e91b": "Przenieś do grupy…",
   "acddde18cffaf642": "Przenieś do grupy",
@@ -9659,6 +9660,17 @@
       }
     ]
   ],
+  "d21784dd45af777c": [
+    "Zmieniono czas wybudzenia ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątku"],
+        "other": [["count"], " wątków"]
+      }
+    ]
+  ],
   "f7fe3cc2801edda5": [
     "Odpięto ",
     [
@@ -9719,6 +9731,17 @@
       {
         "few": [["count"], " wątków"],
         "many": [["count"], " wątków"],
+        "one": [["count"], " wątku"],
+        "other": [["count"], " wątków"]
+      }
+    ]
+  ],
+  "7f93c99245d6e109": [
+    "Cofnięto zmianę czasu wybudzenia ",
+    [
+      "count",
+      "plural",
+      {
         "one": [["count"], " wątku"],
         "other": [["count"], " wątków"]
       }
@@ -9851,6 +9874,7 @@
   "397b79de870fa784": "Przypięto 1 wątek",
   "f61766fb193b1c87": "Nie udało się cofnąć odpięcia",
   "94a54b6af4ff09a7": "Nie udało się cofnąć dokończenia",
+  "7480840a30a5783b": "Nie udało się przywrócić poprzedniego czasu wybudzenia",
   "d87195520fdeccd9": "Usunąć wątek \\\"ten wątek\\\"?",
   "73ea724d46b688d0": "Pasek boczny pokazany",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",
@@ -23067,6 +23091,16 @@
         "few": ["Uśpione ", ["count"], ","],
         "many": ["Uśpione ", ["count"], ","],
         "other": ["Uśpione ", ["count"], ","]
+      }
+    ]
+  ],
+  "e1ff60d22c7f08f2": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Zmieniono czas wybudzenia,",
+        "other": ["Zmieniono czas wybudzenia ", ["count"], " wątków,"]
       }
     ]
   ],

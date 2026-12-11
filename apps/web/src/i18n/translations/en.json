@@ -8459,6 +8459,7 @@
   "f3d6329e49155a25": "Un-settle thread",
   "62430a10261a50af": "Settle thread",
   "b4ed06cfd051c3f4": "Wake thread",
+  "98d20fc35db64719": "Reschedule",
   "05c1a270adf3cba8": "Snooze",
   "c15e52da0ef2e91b": "Move to group…",
   "acddde18cffaf642": "Move to group",
@@ -8590,6 +8591,17 @@
       }
     ]
   ],
+  "d21784dd45af777c": [
+    "Rescheduled ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "f7fe3cc2801edda5": [
     "Unpinned ",
     [
@@ -8636,6 +8648,17 @@
   ],
   "d71cced3cd224ea9": [
     "Undid snooze of ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "7f93c99245d6e109": [
+    "Undid reschedule of ",
     [
       "count",
       "plural",
@@ -8763,6 +8786,7 @@
   "397b79de870fa784": "Pinned 1 thread",
   "f61766fb193b1c87": "Failed to undo unpin",
   "94a54b6af4ff09a7": "Failed to undo settle",
+  "7480840a30a5783b": "Failed to restore the previous wake time",
   "d87195520fdeccd9": "Delete thread \"this thread\"?",
   "73ea724d46b688d0": "Sidebar shown",
   "1ed74c01ee24f8c4": "Sidebar hidden",
@@ -21223,6 +21247,16 @@
       {
         "=1": "Snoozed,",
         "other": ["Snoozed ", ["count"], ","]
+      }
+    ]
+  ],
+  "e1ff60d22c7f08f2": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Rescheduled,",
+        "other": ["Rescheduled ", ["count"], ","]
       }
     ]
   ],
