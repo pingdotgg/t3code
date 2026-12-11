@@ -119,11 +119,12 @@ function GuestShareDialog({
   const threadShare = useThreadGuestShare(threadRef);
   const threadUpdatedAt = useThreadUpdatedAt(threadRef);
   // Once the shell row has shown a link, this server sends them, and a row without one means the
-  // link ended. The thread may not be loaded, or may be a copy that no longer updates.
+  // link ended. The thread may not be loaded, or may be a copy that no longer updates. No row
+  // proves nothing: the shell drops an old thread once its link expires, and the link stays.
   const [shellSendsLinks, setShellSendsLinks] = useState(false);
   if (shellShare != null && !shellSendsLinks) setShellSendsLinks(true);
   const activeShare: ThreadGuestShareSummary | null =
-    shellShare ?? (shellSendsLinks ? null : threadShare);
+    shellShare ?? (shell !== null && shellSendsLinks ? null : threadShare);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
