@@ -1,16 +1,34 @@
 import { ScopedThreadRef } from "@t3tools/contracts";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
+import * as ComposerApi from "../../services/ComposerApi.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, Spinner, Tooltip } from "../../ui/index.ts";
-import { MountOwnerVoiceLevel, stopGlyph, VoiceErrorPill, voiceStatus } from "./ComposerVoice.ts";
-import { VoiceOwner, VoiceOwners } from "./voiceOwners.ts";
+import {
+  cleansUp,
+  cleanUpTranscript,
+  finishDictation,
+  retryDictation,
+  voiceErrorOf,
+} from "../desktop/speech/dictation.ts";
+import {
+  MountOwnerVoiceLevel,
+  QUIET_NO_SPEECH_MS,
+  stopGlyph,
+  VoiceErrorPill,
+  voiceStatus,
+} from "./ComposerVoice.ts";
+import { VoiceOwner, VoiceOwners, type VoiceOwnersService } from "./voiceOwners.ts";
 
 const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
   ChangedOwner: { owner: Schema.NullOr(VoiceOwner) },
@@ -19,7 +37,137 @@ const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
   PressedSkip: {},
   PressedRetry: {},
   PressedDismiss: {},
+  StartedDetachedCleanUp: { key: Schema.String, transcript: Schema.String },
 });
+
+/**
+ * A detached dictation's transcript joins its draft: through the draft's composer when it is
+ * back on screen, otherwise into the stored draft, as apps/web's session commits it.
+ */
+const deliverDetached = Effect.fn("VoiceOwnerIndicator.deliverDetached")(function* (
+  owners: VoiceOwnersService,
+  api: ComposerApi.ComposerApi["Service"],
+  key: string,
+  text: string,
+) {
+  if (!(yield* owners.deliver(key, text))) {
+    const saved = Option.getOrNull(yield* api.loadDraft(key));
+    const draft = saved?.text ?? "";
+    const spacer = draft.length > 0 && !/\s$/.test(draft) ? " " : "";
+    yield* api.saveDraft(key, {
+      ...(saved ?? { attachments: [] }),
+      text: `${draft}${spacer}${text}`,
+    });
+  }
+  yield* owners.endDetached(key);
+});
+
+/** Stops, or retries, the detached dictation of `key`, as its composer's Stop would. */
+class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
+  "t3/VoiceOwnerIndicator/FinishDetachedVoice",
+  {
+    args: { key: Schema.String, recording: Schema.NullOr(Schema.String) },
+    success: Schema.Union([VoiceOwnerIndicatorMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ key, recording }) =>
+        Effect.gen(function* () {
+          yield* owners.updateDetached(key, { voice: "transcribing", error: null });
+          const text = yield* (
+            recording === null ? finishDictation(api, core) : retryDictation(api, core, recording)
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.as(
+                owners.updateDetached(key, { voice: "failed", error: voiceErrorOf(error) }),
+                null,
+              ),
+            ),
+          );
+          if (text === null) return Component.noop;
+          // Silence is not a failure: its note clears itself, as the composer's does.
+          if (text.trim().length === 0) {
+            yield* owners.updateDetached(key, {
+              voice: "failed",
+              error: {
+                message: msg("No speech was detected."),
+                code: "no-speech",
+                recording: null,
+              },
+            });
+            yield* Effect.sleep(QUIET_NO_SPEECH_MS);
+            yield* owners.endDetached(key);
+            return Component.noop;
+          }
+          if (yield* cleansUp(core, text)) {
+            yield* owners.updateDetached(key, { voice: "cleaning", error: null });
+            return VoiceOwnerIndicatorMessage.StartedDetachedCleanUp({ key, transcript: text });
+          }
+          yield* deliverDetached(owners, api, key, text);
+          return Component.noop;
+        });
+    }),
+  );
+}
+
+class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
+  "t3/VoiceOwnerIndicator/CleanUpDetachedVoice",
+  { args: { key: Schema.String, transcript: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ key, transcript }) =>
+        Effect.gen(function* () {
+          const saved = Option.getOrNull(yield* api.loadDraft(key));
+          const draft = saved?.text ?? "";
+          const text = yield* cleanUpTranscript(api, core, transcript, {
+            text: draft,
+            selection: { start: draft.length, end: draft.length },
+          }).pipe(Effect.orElseSucceed(() => transcript));
+          yield* deliverDetached(owners, api, key, text);
+          return Component.noop;
+        });
+    }),
+  );
+}
+
+class DeliverDetachedVoice extends Command.Service<DeliverDetachedVoice>()(
+  "t3/VoiceOwnerIndicator/DeliverDetachedVoice",
+  { args: { key: Schema.String, text: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ key, text }) => Effect.as(deliverDetached(owners, api, key, text), Component.noop);
+    }),
+  );
+}
+
+class CancelDetachedVoice extends Command.Service<CancelDetachedVoice>()(
+  "t3/VoiceOwnerIndicator/CancelDetachedVoice",
+  { args: { key: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ key }) =>
+        Effect.andThen(api.voice.cancel, owners.endDetached(key)).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+/** The new-thread draft a detached dictation records into, which the indicator can reopen. */
+const draftIdOf = (key: string) =>
+  key.startsWith("draft:") ? DraftId.make(key.slice("draft:".length)) : null;
 
 export const VoiceOwnerIndicatorEvents = UiSchema.TaggedEnum({
   OpenedThread: { thread: ScopedThreadRef },
@@ -42,37 +190,70 @@ const AskOwner = Command.make(
  * apps/web's GlobalVoiceInputIndicator: while the draft a dictation records into is off screen,
  * this names it so it can be stopped or returned to.
  */
-export const VoiceOwnerIndicator = Html.component({
+const VoiceOwnerIndicatorNoDeps = Html.component({
   name: "VoiceOwnerIndicator",
   props: Schema.Struct({}),
-  model: Schema.Struct({ owner: Schema.NullOr(VoiceOwner) }),
+  model: Schema.Struct({
+    owner: Schema.NullOr(VoiceOwner),
+    /** A detached dictation's transcript while it is cleaned up, which Skip adds as it is. */
+    transcript: Schema.NullOr(Schema.String),
+  }),
   message: VoiceOwnerIndicatorMessage,
   events: VoiceOwnerIndicatorEvents,
   reads: { i18n: I18n },
 }).make({
-  init: () => ({ owner: null }),
+  init: () => ({ owner: null, transcript: null }),
   update: {
     ChangedOwner: ($, { owner }) => $.evolve({ owner: () => owner }),
-    PressedOpen: ($) =>
-      $.model.owner?.thread == null
+    PressedOpen: ($) => {
+      const owner = $.model.owner;
+      if (owner === null) return $.model;
+      if (owner.thread !== null) {
+        return $.emit(VoiceOwnerIndicatorEvents.OpenedThread({ thread: owner.thread }));
+      }
+      const draftId = draftIdOf(owner.key);
+      return draftId === null
         ? $.model
-        : $.emit(VoiceOwnerIndicatorEvents.OpenedThread({ thread: $.model.owner.thread })),
+        : $.run(
+            Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop),
+          );
+    },
     PressedStop: ($) =>
       $.model.owner === null
         ? $.model
-        : $.run(AskOwner.make({ key: $.model.owner.key, request: "stop" })),
+        : $.model.owner.detached
+          ? $.run(FinishDetachedVoice.make({ key: $.model.owner.key, recording: null }))
+          : $.run(AskOwner.make({ key: $.model.owner.key, request: "stop" })),
     PressedSkip: ($) =>
       $.model.owner === null
         ? $.model
-        : $.run(AskOwner.make({ key: $.model.owner.key, request: "skip" })),
-    PressedRetry: ($) =>
-      $.model.owner === null
-        ? $.model
-        : $.run(AskOwner.make({ key: $.model.owner.key, request: "retry" })),
+        : $.model.owner.detached
+          ? $.evolve({ transcript: null }).run(
+              Command.interrupt(CleanUpDetachedVoice),
+              DeliverDetachedVoice.make({
+                key: $.model.owner.key,
+                text: $.model.transcript ?? "",
+              }),
+            )
+          : $.run(AskOwner.make({ key: $.model.owner.key, request: "skip" })),
+    PressedRetry: ($) => {
+      const owner = $.model.owner;
+      if (owner === null) return $.model;
+      if (!owner.detached) return $.run(AskOwner.make({ key: owner.key, request: "retry" }));
+      // With its composer gone there is no new recording to start, only a kept one to retry.
+      const recording = owner.error?.recording ?? null;
+      return recording === null
+        ? $.run(CancelDetachedVoice.make({ key: owner.key }))
+        : $.run(FinishDetachedVoice.make({ key: owner.key, recording }));
+    },
     PressedDismiss: ($) =>
       $.model.owner === null
         ? $.model
-        : $.run(AskOwner.make({ key: $.model.owner.key, request: "cancel" })),
+        : $.model.owner.detached
+          ? $.run(CancelDetachedVoice.make({ key: $.model.owner.key }))
+          : $.run(AskOwner.make({ key: $.model.owner.key, request: "cancel" })),
+    StartedDetachedCleanUp: ($, { key, transcript }) =>
+      $.evolve({ transcript }).run(CleanUpDetachedVoice.make({ key, transcript })),
   },
   subscriptions: () => [
     Subscription.make(
@@ -99,6 +280,7 @@ export const VoiceOwnerIndicator = Html.component({
     const m = messagesFor(h.reads.i18n.locale);
     const label = owner.label ?? m(msg("Untitled thread"));
     const recording = owner.voice === "recording";
+    const opens = owner.thread !== null || draftIdOf(owner.key) !== null;
     const stopLabel = m(msg("Stop voice input"));
     return h.div
       .attr("data-voice-owner-indicator", "")
@@ -113,7 +295,7 @@ export const VoiceOwnerIndicator = Html.component({
               ? Button(h, {
                   variant: "ghost",
                   size: "sm-pill",
-                  disabled: owner.thread === null,
+                  disabled: !opens,
                   onPress: VoiceOwnerIndicatorMessage.PressedOpen(),
                 })
                   .key("open")
@@ -128,7 +310,7 @@ export const VoiceOwnerIndicator = Html.component({
                       Button(h, {
                         variant: "ghost",
                         size: "sm-pill",
-                        disabled: owner.thread === null,
+                        disabled: !opens,
                         onPress: VoiceOwnerIndicatorMessage.PressedOpen(),
                       })
                         .class("shrink-0")
@@ -189,3 +371,14 @@ export const VoiceOwnerIndicator = Html.component({
       );
   },
 });
+
+export const VoiceOwnerIndicator = VoiceOwnerIndicatorNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      FinishDetachedVoice.layer,
+      CleanUpDetachedVoice.layer,
+      DeliverDetachedVoice.layer,
+      CancelDetachedVoice.layer,
+    ),
+  ),
+);

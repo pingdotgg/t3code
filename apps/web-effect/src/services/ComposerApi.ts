@@ -498,6 +498,8 @@ export class ComposerApi extends Context.Service<
       ) => Effect.Effect<void, VoiceCaptureError>;
       /** The running recording's level and live transcript; idle values between recordings. */
       readonly activity: Stream.Stream<VoiceActivity>;
+      /** A recording is under way, not yet stopped or cancelled. */
+      readonly recording: Effect.Effect<boolean>;
       /** A failed transcription keeps the recording; its error names it for `retry`. */
       readonly stop: Effect.Effect<string, VoiceCaptureError>;
       /** apps/web's Retry: transcribes the kept recording again instead of recording anew. */
@@ -1907,6 +1909,7 @@ const make = Effect.gen(function* () {
         (listener) => Effect.sync(() => activityListeners.delete(listener)),
       ),
     ),
+    recording: Ref.get(captureRef).pipe(Effect.map((capture) => capture !== null)),
     stopRecording,
     stop: Effect.gen(function* () {
       const capture = yield* takeCapture;

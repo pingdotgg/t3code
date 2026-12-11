@@ -126,6 +126,29 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
       // With a memory T3Server alongside, sends reach its thread so app-level tests see replies.
       const server = yield* Effect.serviceOption(T3Server.T3Server);
       let launched = 0;
+      // Whether a recording is under way, as the real service's capture: start opens it, and
+      // stopping or cancelling ends it.
+      let recording = false;
+      const voiceCapture = (voice: ComposerApiMemoryOptions["voice"]) => {
+        const ended = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.andThen(
+            Effect.sync(() => {
+              recording = false;
+            }),
+            effect,
+          );
+        return {
+          start: (...args: Parameters<ComposerApi["Service"]["voice"]["start"]>) =>
+            Effect.tap(voice?.start?.(...args) ?? Effect.void, () =>
+              Effect.sync(() => {
+                recording = true;
+              }),
+            ),
+          stop: ended(voice?.stop ?? Effect.succeed("")),
+          stopRecording: ended(voice?.stopRecording ?? Effect.succeed(null)),
+          cancel: ended(voice?.cancel ?? Effect.void),
+        };
+      };
       return {
         catalog: Stream.succeed(options?.catalog ?? MEMORY_COMPOSER_CATALOG),
         loadDraft: (key) =>
@@ -238,20 +261,18 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         voice: {
           status: () => Effect.succeed(null),
           requireCloudKey: () => Effect.void,
-          start: () => Effect.void,
           activity: Stream.succeed(IDLE_ACTIVITY),
-          stop: Effect.succeed(""),
-          stopRecording: Effect.succeed(null),
+          recording: Effect.sync(() => recording),
           retry: () => Effect.succeed(""),
           keepRecording: () => Effect.succeed("voice-recording-1"),
           takeRecording: () => Effect.succeed(null),
-          cancel: Effect.void,
           cleanUp: (request) => Effect.succeed(request.transcript),
           models: () => Effect.succeed({ models: [] }),
           downloadModel: () => Effect.succeed({ models: [] }),
           selectModel: () => Effect.void,
           cancelModelDownload: () => Effect.void,
           ...options?.voice,
+          ...voiceCapture(options?.voice),
         },
       } satisfies ComposerApi["Service"];
     }),

@@ -556,6 +556,73 @@ it.effect(
     }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
 );
 
+// A new-thread page's draft composer, which unmounts when the page is left, with App's indicator.
+const DraftComposerPage = Html.component({
+  name: "DraftComposerPage",
+  props: Schema.Struct({ shown: Schema.Boolean }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () =>
+                  h.div.children(
+                    h.props.shown &&
+                      Composer(h, {
+                        key: "draft",
+                        props: {
+                          ...threadComposerProps,
+                          threadId: undefined,
+                          sendsDirectly: false,
+                          draftKey: "draft:draft-1",
+                        },
+                      }),
+                    VoiceOwnerIndicator(h, { props: {} }),
+                  ),
+              }),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+
+it.effect(
+  "a new-thread draft's recording survives leaving its page, is taken back on return, and lands in its stored draft",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const api = yield* ComposerApi.ComposerApi;
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.expect(indicator).toExist();
+      // Back on the page, the composer holds the recording again.
+      play.root.setProps({ shown: true });
+      yield* play.expect(indicator).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      yield* play.expect(indicator).toBeAbsent();
+      const stored = yield* api.loadDraft("draft:draft-1");
+      assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
+    }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
+);
+
 it.effect("a failed transcription offers Retry, which transcribes the kept recording", () => {
   const retried: Array<string> = [];
   let starts = 0;

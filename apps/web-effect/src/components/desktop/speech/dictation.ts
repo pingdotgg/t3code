@@ -19,6 +19,7 @@ import {
   type CoreDevicePreferences,
   DEFAULT_CORE_DEVICE_PREFERENCES,
 } from "../../../domain/settings/CoreSettingsDomain.ts";
+import type { VoiceError } from "../../composer/composerState.ts";
 import { AppleSpeechError, appleSpeechBridge, transcribeWithAppleSpeech } from "./appleSpeech.ts";
 
 /**
@@ -413,4 +414,43 @@ export const preferredSpeechLanguages = () => {
     if (locale) system = [locale];
   }
   return [...system, ...navigator.languages].map((tag) => tag.toLowerCase().split(/[-_]/)[0]!);
+};
+
+/**
+ * apps/web's controller failures: a failed transcription keeps its recording for Retry, the
+ * microphone and start failures offer Record again.
+ */
+export const voiceErrorOf = (
+  error: ComposerApi.VoiceCaptureError | AppleSpeechError,
+): VoiceError => {
+  const recording = error.recording ?? null;
+  if (error._tag === "AppleSpeechError") {
+    return {
+      message: error.message,
+      code:
+        error.reason === "failed"
+          ? "transcription-failed"
+          : error.reason === "unsupported-locale"
+            ? "language-unsupported"
+            : "unavailable",
+      recording,
+    };
+  }
+  switch (error.stage) {
+    // A destination to fix in Settings (a missing key or model) has no short label.
+    case "prepare":
+      return {
+        message: error.message,
+        code: error.reason === undefined ? "start-failed" : null,
+        recording,
+      };
+    case "microphone":
+      return { message: error.message, code: "microphone-blocked", recording };
+    case "record":
+      return { message: error.message, code: "start-failed", recording };
+    case "transcribe":
+      return { message: error.message, code: "transcription-failed", recording };
+    default:
+      return { message: error.message, code: null, recording };
+  }
 };

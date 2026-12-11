@@ -1173,6 +1173,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** This device's voice choice changed (in Settings, or another tab): what the mic offers now. */
   ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
   ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
+  /** This draft's composer came back while its detached recording still runs, and takes it. */
+  AdoptedVoice: { draftHadText: Schema.Boolean },
+  /** The transcript of this draft's detached dictation, finished while its composer is here. */
+  ReceivedVoiceTranscript: { text: Schema.String },
   ElapsedQuietNoSpeech: {},
   /** Voice input is off on this device, so nothing recorded. */
   FoundVoiceOff: {},

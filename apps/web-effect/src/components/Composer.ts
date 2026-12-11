@@ -158,8 +158,8 @@ import {
   preferredSpeechLanguages,
   retryDictation,
   startDictation,
+  voiceErrorOf,
 } from "./desktop/speech/dictation.ts";
-import type { AppleSpeechError } from "./desktop/speech/appleSpeech.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
   ListMentionablePullRequests,
@@ -303,7 +303,6 @@ import {
   type QuestionAttachment,
   type QuestionImport,
   type SetAsideAnswer,
-  type VoiceError,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import {
@@ -1112,43 +1111,6 @@ class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", 
     }),
   );
 }
-
-/**
- * apps/web's controller failures: a failed transcription keeps its recording for Retry, the
- * microphone and start failures offer Record again.
- */
-const voiceErrorOf = (error: ComposerApi.VoiceCaptureError | AppleSpeechError): VoiceError => {
-  const recording = error.recording ?? null;
-  if (error._tag === "AppleSpeechError") {
-    return {
-      message: error.message,
-      code:
-        error.reason === "failed"
-          ? "transcription-failed"
-          : error.reason === "unsupported-locale"
-            ? "language-unsupported"
-            : "unavailable",
-      recording,
-    };
-  }
-  switch (error.stage) {
-    // A destination to fix in Settings (a missing key or model) has no short label.
-    case "prepare":
-      return {
-        message: error.message,
-        code: error.reason === undefined ? "start-failed" : null,
-        recording,
-      };
-    case "microphone":
-      return { message: error.message, code: "microphone-blocked", recording };
-    case "record":
-      return { message: error.message, code: "start-failed", recording };
-    case "transcribe":
-      return { message: error.message, code: "transcription-failed", recording };
-    default:
-      return { message: error.message, code: null, recording };
-  }
-};
 
 /** Transcribes the recording a failed transcription kept, as finishing it did. */
 class RetryVoice extends Command.Service<RetryVoice>()("t3/ComposerRetryVoice", {
@@ -7397,6 +7359,7 @@ const voiceOwnerSubscription = (model: ComposerView, props: ComposerProps) => {
     voice: model.voice,
     error: model.voiceError,
     presented: props.onScreen !== false,
+    detached: false,
   };
   return Subscription.make(
     "voice-owner",
@@ -7419,11 +7382,36 @@ const voiceBusyMessages = (key: string) =>
   Stream.unwrap(
     Effect.map(VoiceOwners, (owners) =>
       owners.owner.pipe(
-        Stream.map((owner) => owner !== null && owner.key !== key && dictating(owner)),
+        // This draft's own detached dictation holds it too, until its transcript lands.
+        Stream.map(
+          (owner) => owner !== null && (owner.key !== key || owner.detached) && dictating(owner),
+        ),
         Stream.changes,
         Stream.map((busy) => ComposerMessage.ChangedVoiceBusyElsewhere({ busy })),
       ),
     ),
+  );
+
+/** A draft composer's part in its draft's detached dictation, as `VoiceOwners.draft`. */
+const voiceDraftMessages = (key: string) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      return owners.draft(key, api.voice.recording).pipe(
+        Stream.mapEffect((delivery) =>
+          delivery._tag === "Transcript"
+            ? Effect.succeed<ComposerMessage>(
+                ComposerMessage.ReceivedVoiceTranscript({ text: delivery.text }),
+              )
+            : Effect.map(api.loadDraft(key), (draft) =>
+                ComposerMessage.AdoptedVoice({
+                  draftHadText: Option.exists(draft, (saved) => saved.text.trim().length > 0),
+                }),
+              ),
+        ),
+      );
+    }),
   );
 
 /** Recording, transcribing, cleaning up, or showing its error pill: the pill holds the mic's place. */
@@ -9358,6 +9346,17 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "failed" && $.model.voiceError?.code === "no-speech"
         ? $.evolve(VOICE_IDLE)
         : $.model,
+    // Before the destination check the mic reads unavailable; the recording proves otherwise.
+    AdoptedVoice: ($, { draftHadText }) =>
+      $.model.voice === "idle" || $.model.voice === "unavailable"
+        ? $.evolve({ ...VOICE_IDLE, voice: "recording", voiceDraftHadText: draftHadText })
+        : $.model,
+    ReceivedVoiceTranscript: ($, { text }) => {
+      const draft = $.model.draft;
+      const spacer = draft.length > 0 && !/\s$/.test(draft) ? " " : "";
+      const next = `${draft}${spacer}${text}`;
+      return editPrompt($, next, next.length);
+    },
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
     ChangedVoiceDestination: ($, { available, noDestination }) =>
@@ -10306,6 +10305,11 @@ export const ComposerNoDeps = ComposerDef.make({
       // apps/web: a dictation keeps recording into its draft when the thread is switched away
       // from; the only hidden composer with work here is the one that owns it.
       voiceShown(model) && voiceOwnerSubscription(model, props),
+      // apps/web: a draft with no thread keeps its recording when its page is left, and takes
+      // it back on return.
+      props.threadId === undefined &&
+        storageKeyOf(props) !== null &&
+        Subscription.make("voice-draft", storageKeyOf(props) ?? "", voiceDraftMessages),
       // apps/web's useQuietNoSpeech: silence is not a failure, so its note clears itself.
       model.voice === "failed" &&
         model.voiceError?.code === "no-speech" &&
