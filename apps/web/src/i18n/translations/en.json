@@ -8350,6 +8350,7 @@
   "2015dc02d7941a79": "Screenshot unavailable",
   "2011a2b6ad6ad620": [["label"], ". Show details"],
   "235efc13ab0959f1": ["Open ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Image attachment, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Image attachment, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Unavailable context, ", ["label"]],
   "37f1cbba3275d771": "This install is using the correct architecture.",

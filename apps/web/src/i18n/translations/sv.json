@@ -8430,6 +8430,7 @@
   "2015dc02d7941a79": "Skärmbilden är inte tillgänglig",
   "2011a2b6ad6ad620": [["label"], ". Visa detaljer"],
   "235efc13ab0959f1": ["Öppna ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Bildbilaga, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Bildbilaga, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Otillgänglig kontext, ", ["label"]],
   "37f1cbba3275d771": "Den här installationen använder rätt arkitektur.",
