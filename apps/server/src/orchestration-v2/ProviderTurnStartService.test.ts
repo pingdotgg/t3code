@@ -396,6 +396,35 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
   }).pipe(Effect.provide(layerRestoreLeaseTest())),
 );
 
+effectIt.effect("a second thread waits for setup another thread runs in a shared checkout", () =>
+  Effect.gen(function* () {
+    const worktreePath = `${managedWorktreesDir}/project/feature-shared-setup`;
+    const projectId = ProjectId.make("project_shared_setup");
+    const { markSetupPending, pendingSetup, runSetupOnce, setupDone } =
+      yield* ThreadWorktreeRestore;
+    yield* markSetupPending(worktreePath);
+    const releaseSetup = yield* Deferred.make<void>();
+    yield* runSetupOnce(
+      worktreePath,
+      Deferred.await(releaseSetup).pipe(Effect.andThen(setupDone(worktreePath))),
+      { recreated: true },
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    // The second thread's turn start: look up pending setup, then run or await it.
+    const secondThread = yield* pendingSetup({ projectId, worktreePath }).pipe(
+      Effect.flatMap((pending) =>
+        pending === undefined
+          ? Effect.void
+          : runSetupOnce(pending.worktreePath, Effect.void, { recreated: false }),
+      ),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.yieldNow;
+    expect(secondThread.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(releaseSetup, undefined);
+    yield* Fiber.join(secondThread);
+  }).pipe(Effect.provide(layerRestoreLeaseTest())),
+);
+
 effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
   const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
   let checkedOut = false;
