@@ -319,8 +319,12 @@ export function ProviderAuthenticationSection({
     </T>
   ) : null;
 
+  // A failed or cancelled account change leaves the old account signed in; it is not a success.
   const showSignedInConfirmation =
-    signedIn && !active && (dialogSession?.mode !== "change-account" || dialogSession.sawActive);
+    signedIn &&
+    !active &&
+    (dialogSession?.mode !== "change-account" ||
+      (dialogSession.sawActive && auth?.phase !== "failed" && auth?.phase !== "cancelled"));
   const effectiveError = error ?? query.error ?? (!active ? statusMessage : null);
 
   const methodPicker = hasMultipleMethods ? (
@@ -746,7 +750,11 @@ export function ProviderAuthenticationSection({
                   disabled={disabled}
                   onClick={() => {
                     setError(null);
-                    setDialogSession({ mode: "sign-in", sawActive: true });
+                    // Resuming keeps the account-change context, so a later failure offers a retry.
+                    setDialogSession({
+                      mode: signedIn ? "change-account" : "sign-in",
+                      sawActive: true,
+                    });
                   }}
                 >
                   <T>Continue sign-in</T>

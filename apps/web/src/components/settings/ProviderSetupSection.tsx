@@ -389,7 +389,10 @@ function ProviderSetupActions({
                     <Text variant="label" tone="strong" render={<p />}>
                       {gt`Runtime`}
                     </Text>
-                    <p className="text-meta text-muted-foreground">{runtimeDescription}</p>
+                    {/* A status region, so a finished install is announced. */}
+                    <p role="status" className="text-meta text-muted-foreground">
+                      {runtimeDescription}
+                    </p>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -420,7 +423,11 @@ function ProviderSetupActions({
                 <AntigravityInstallProgressPanel installation={installation} name={name} />
               ) : null}
               {!installActive && installation?.message ? (
-                <Alert variant={installation.phase === "failed" ? "error" : "default"}>
+                <Alert
+                  variant={installation.phase === "failed" ? "error" : "default"}
+                  // Only a failure interrupts; a cancelled install or a note is read politely.
+                  role={installation.phase === "failed" ? "alert" : "status"}
+                >
                   <AlertDescription>{installation.message}</AlertDescription>
                 </Alert>
               ) : null}
@@ -501,7 +508,8 @@ function ProviderSetupActions({
       ) : null}
       <SettingsRow
         title={gt`Runtime`}
-        description={runtimeDescription}
+        // A status region, so a finished install is announced once its progress line is gone.
+        description={<span role="status">{runtimeDescription}</span>}
         control={
           installActive && installation?.operationId ? (
             <Button
@@ -561,7 +569,11 @@ function ProviderSetupActions({
           </div>
         ) : !installActive && installation?.message ? (
           <div className="pt-2 pb-2">
-            <Alert variant={installation.phase === "failed" ? "error" : "default"}>
+            <Alert
+              variant={installation.phase === "failed" ? "error" : "default"}
+              // Only a failure interrupts; a cancelled install or a note is read politely.
+              role={installation.phase === "failed" ? "alert" : "status"}
+            >
               <AlertDescription>{installation.message}</AlertDescription>
             </Alert>
           </div>
