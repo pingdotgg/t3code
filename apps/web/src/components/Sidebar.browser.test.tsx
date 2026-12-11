@@ -1312,4 +1312,64 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
+
+  // regression: #53887 grouped rows showed the project icon after it was hidden in row settings
+  it.each([
+    { name: "shown", sidebarRowLayout: {}, iconShown: true },
+    { name: "hidden", sidebarRowLayout: { hidden: ["projectIcon"] }, iconShown: false },
+  ])("project icon $name in sidebar rows", async ({ sidebarRowLayout, iconShown }) => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout });
+    const previousCollapsed = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem("t3code:sidebar:collapsed-groups")
+        : window.localStorage.setItem("t3code:sidebar:collapsed-groups", previousCollapsed),
+    );
+    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+
+    const proj = { ...project("t3code"), projectIcon: { kind: "emoji" as const, emoji: "🧪" } };
+    const group = { id: "icon-group", name: "Icon Group" };
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      ["grouped-1", "grouped-2"].map((id) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(id),
+          projectId: proj.id,
+          title: id,
+          group,
+        }),
+      ),
+    );
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("grouped-1")).toBeVisible();
+    const row = screen.container.querySelector<HTMLElement>('[data-thread-item$="grouped-1"]')!;
+    expect(row.textContent?.includes("🧪")).toBe(iconShown);
+  });
 });
