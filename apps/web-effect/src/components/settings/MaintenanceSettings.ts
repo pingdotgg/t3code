@@ -503,7 +503,7 @@ export const MaintenanceSettings = Html.component({
                           h.div
                             .key(rule.key)
                             .class(
-                              "flex items-center justify-between gap-3 border-b px-4 py-3 last:border-b-0 sm:border-r sm:even:border-r-0",
+                              "flex items-center justify-between gap-3 border-b px-4 py-3 last:border-b-0 sm:border-r sm:even:border-r-0 sm:nth-last-2:odd:border-b-0",
                             )
                             .children(
                               h.span.class("text-sm font-medium").children(m(rule.label)),
