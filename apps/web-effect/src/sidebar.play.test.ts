@@ -182,7 +182,10 @@ it.effect("filters threads by search and project, and moves between threads by k
     assert.strictEqual(router.location().url, "/local/thread-2");
 
     yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
+    yield* play.expect(HtmlLocator.role("option", { name: "All projects" })).toExist();
     yield* play.type(HtmlLocator.label("Search projects"), "nothing-like-this");
+    yield* play.expect(HtmlLocator.role("option", { name: "Add project" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("option", { name: "All projects" })).toBeAbsent();
     yield* play.expect(Locator.text("No matching projects.")).toExist();
     yield* play.type(HtmlLocator.label("Search projects"), "codething");
     yield* play.click(HtmlLocator.label("codething-mvp"));

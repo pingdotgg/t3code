@@ -233,7 +233,9 @@ export function ProjectScopePopover(
   const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings });
   const scope = model.projectScope;
   const inScope = (project: SidebarProject) => includesProject(scope, project.ref);
-  const rowKeys = [ADD_ROW, ALL_ROW, ...visible.map((project) => projectKey(project.ref))];
+  // apps/web: a typed search shows only the matching projects.
+  const fixedRows = model.projectQuery.trim().length > 0 ? [] : [ADD_ROW, ALL_ROW];
+  const rowKeys = [...fixedRows, ...visible.map((project) => projectKey(project.ref))];
   const activeIndex = active === null ? -1 : rowKeys.indexOf(active);
   const addRow = () =>
     model.addProjectPath !== null
@@ -466,7 +468,9 @@ export function ProjectScopePopover(
                   virtualList.items.map((index) => {
                     const key = rowKeys[index]!;
                     const project =
-                      key === ADD_ROW || key === ALL_ROW ? undefined : visible[index - 2];
+                      key === ADD_ROW || key === ALL_ROW
+                        ? undefined
+                        : visible[index - fixedRows.length];
                     return virtualList.item({
                       element:
                         key === ADD_ROW
