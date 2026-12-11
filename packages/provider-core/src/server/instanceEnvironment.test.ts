@@ -190,20 +190,24 @@ describe("withVendorCliInstallPath", () => {
     {
       label: "appends them after the user's entries",
       path: "/usr/bin",
-      expected: "/usr/bin:/home/ada/.local/bin",
+      expected: "/usr/bin:/home/ada/.local/bin:/home/ada/.opencode/bin",
     },
     {
       label: "keeps an entry the user already has",
       path: "/home/ada/.local/bin/:/usr/bin",
-      expected: "/home/ada/.local/bin/:/usr/bin",
+      expected: "/home/ada/.local/bin/:/usr/bin:/home/ada/.opencode/bin",
     },
     // An empty POSIX PATH entry means the working directory, so it stays.
-    { label: "keeps an empty PATH entry", path: "", expected: ":/home/ada/.local/bin" },
+    {
+      label: "keeps an empty PATH entry",
+      path: "",
+      expected: ":/home/ada/.local/bin:/home/ada/.opencode/bin",
+    },
     {
       label: "follows the instance's HOME, where its installer writes",
       path: "/usr/bin",
       home: "/srv/work",
-      expected: "/usr/bin:/srv/work/.local/bin",
+      expected: "/usr/bin:/srv/work/.local/bin:/srv/work/.opencode/bin",
     },
   ])("puts vendor CLI install folders on PATH: $label", ({ path, home, expected }) =>
     Effect.gen(function* () {
@@ -226,7 +230,7 @@ describe("withVendorCliInstallPath", () => {
           LOCALAPPDATA: "D:\\Local",
         }),
       ).toEqual({
-        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin",
+        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin;C:\\Users\\ada\\AppData\\Roaming\\npm",
         USERPROFILE: "C:\\Users\\ada",
         LOCALAPPDATA: "D:\\Local",
       });

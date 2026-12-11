@@ -134,8 +134,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
-  // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  // Ends with the vendor CLI folders, so the driver appends nothing whatever the host PATH holds.
+  const home = baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory);
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${home}/.local/bin:${home}/.opencode/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (

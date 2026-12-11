@@ -56,6 +56,8 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   readonly methods: Effect.Effect<ReadonlyArray<ProviderAuthMethod>, ProviderSetupError>;
   readonly defaultMethodId?: string;
   readonly refreshMethodsAfterAuth?: boolean;
+  /** False when reading the methods starts the provider; its check refreshes them instead. */
+  readonly refreshMethodsOnCreate?: boolean;
   /** Fail with ProviderSetupError containing safe text for the user, never native token data. */
   readonly authenticate: (
     methodId: string,
@@ -141,7 +143,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       })),
     ),
   );
-  yield* refreshMethods.pipe(Effect.forkIn(scope));
+  if (options.refreshMethodsOnCreate !== false) yield* refreshMethods.pipe(Effect.forkIn(scope));
 
   const controller: ProviderAuth.ProviderAuthController = {
     credentialBinding: options.credentialBinding,

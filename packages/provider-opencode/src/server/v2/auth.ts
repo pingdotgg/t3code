@@ -393,6 +393,7 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
     credentialBinding: { owner: "provider", key: options.credentialKey },
     methods,
     refreshMethodsAfterAuth: true,
+    refreshMethodsOnCreate: false,
     timeoutMs: 15 * 60_000,
     authenticate,
     logout: logout.pipe(Effect.as("Signed out of OpenCode.")),
