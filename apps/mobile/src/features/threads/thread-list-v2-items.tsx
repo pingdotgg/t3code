@@ -1912,6 +1912,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const cardLayout = props.outline?.differences.layout ?? rowLayout;
+  const statusNameHidden = (["top", "middle", "bottom", "hidden"] as const).some((line) =>
+    cardLayout[line].some((token) => token.id === "time" && token.form === "compact"),
+  );
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -1926,7 +1930,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       selected={selected}
       value={{
         kind: "run",
-        label: statusEntry,
+        label: statusNameHidden ? { ...statusEntry, label: null } : statusEntry,
         timerStartedAt:
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
@@ -1939,7 +1943,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={props.outline?.differences.layout ?? rowLayout}
+      layout={cardLayout}
       error={
         showsError
           ? {
