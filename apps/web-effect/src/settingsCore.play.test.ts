@@ -348,6 +348,27 @@ it.effect("the theme editor's Filter colors ignores accents; Escape clears it (#
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("the theme editor spotlights a color's uses and arms Inspect, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    yield* play.expect(Locator.text("Select a color below")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Show Background usage" }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Hide Background usage" }))
+      .toHaveAttribute("aria-pressed", "true");
+    yield* play
+      .expect(HtmlLocator.role("dialog", { name: "Create theme" }))
+      .toHaveText(/Background · \d+ uses?/);
+    yield* play.click(HtmlLocator.role("button", { name: "Inspect app colors" }));
+    yield* play.expect(Locator.text("Select an element · Esc to cancel")).toExist();
+    // Cancel leaves Inspect and clears the selection.
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel inspecting app colors" }));
+    yield* play.expect(Locator.text("Select a color below")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Show Background usage" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("a new theme named like an installed one adds its other palette, as apps/web", () =>
   Effect.gen(function* () {
     const api = yield* SettingsCoreApi.SettingsCoreApi;
