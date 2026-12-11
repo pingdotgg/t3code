@@ -175,6 +175,10 @@ it.effect("the move dialog searches projects by name or folder, accents however 
     yield* play.type(search, "nothing here");
     yield* play.expect(Locator.text("No matching projects.")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Move thread" })).toBeDisabled();
+
+    // Escape clears the search before it closes the dialog, as apps/web.
+    yield* play.keydown(search, "Escape");
+    yield* play.expect(HtmlLocator.role("radio", { name: "No project" })).toExist();
   }).pipe(Effect.provide(appLayer(sidebarApi({ capable: true }), Layer.empty))),
 );
 

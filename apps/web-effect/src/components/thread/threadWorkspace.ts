@@ -371,6 +371,7 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                   placeholder: searchLabel,
                   disabled: model.pending,
                   autoFocus: true,
+                  clearOnEscape: true,
                   resolve: m,
                 }),
             ),
