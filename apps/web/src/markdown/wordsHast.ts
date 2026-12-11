@@ -274,7 +274,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const element: Element = {
       type: "element",
-      tagName: inSvg ? match[2]! : tagName,
+      // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
+      tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
       properties: properties(match[3], inSvg),
       children: [],
     };

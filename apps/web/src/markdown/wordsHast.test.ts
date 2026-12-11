@@ -130,6 +130,13 @@ describe("wordsHast", () => {
   });
 
   it.each([
+    '<SVG width="16"><circle r="4"/></SVG> Status\n\n- [x] done\n- [ ] open\n\n<ul><li>one<li>two</ul>',
+    '<p align="center"><Svg height="20"></Svg></p>\n\n<table><tr><td>a<td>b<tr><td>c<td>d</table>',
+  ])("reads an svg tag name in any case, as an HTML parser does: %j", (markdown) => {
+    expect(wordsHtml(markdown)).toBe(wordsHtml(markdown.replace(/svg/gi, "svg")));
+  });
+
+  it.each([
     [
       "<p align=center><img src=https://img.shields.io/badge/ci-passing-green?style=flat alt=CI></p>",
       '<p align="center"><img src="https://img.shields.io/badge/ci-passing-green?style=flat" alt="CI"></p>',
