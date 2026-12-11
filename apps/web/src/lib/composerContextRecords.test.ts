@@ -3,6 +3,7 @@ import {
   MessageId,
   OrchestrationMessageContext,
   ThreadId,
+  type PreviewAnnotationContextRecord,
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -182,6 +183,18 @@ describe("composerContextRecords", () => {
     expect(restored.elements[0]?.id).toBe("el_1");
   });
 
+  it.each([
+    ["a joined emoji", "\u{1F469}\u200D\u{1F4BB}"],
+    ["combining marks", "e\u0301\u0302"],
+  ])("drops %s that would cross the annotation label limit whole", (_name, cluster) => {
+    const prefix = "a".repeat(45);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${prefix}${cluster} and make the button bigger`,
+    });
+    expect(record.label).toBe(`${prefix}…`);
+  });
+
   it("keeps an annotation whose element metadata exceeds the contract limits", () => {
     const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
     const longTagName = `custom-${"x".repeat(260)}`;
@@ -233,6 +246,28 @@ describe("composerContextRecords", () => {
     expect(record.styleChanges[0]).toBe(`font-size: ${longStyleValue.slice(0, 2_036)}…`);
   });
 
+  it("keeps an annotation with more selected elements and style changes than a record holds", () => {
+    // Each Region drag adds up to 20 elements to the selection, so three drags pass 50.
+    const elements = Array.from({ length: 60 }, (_, index) => ({
+      ...annotation.elements[0]!,
+      id: `el_${index}`,
+    }));
+    const styleChanges = elements.flatMap((target) =>
+      ["font-size", "color", "padding", "margin"].map((property) => ({
+        targetId: target.id,
+        selector: "#pay",
+        property,
+        previousValue: "",
+        value: "1px",
+      })),
+    );
+    const record = previewAnnotationContextRecord({ ...annotation, elements, styleChanges });
+
+    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+    expect(record.elementIds).toHaveLength(50);
+    expect(record.elementIds?.[49]).toBe("el_49");
+  });
+
   it("clamps oversized review and terminal selections so the records still encode", () => {
     const build = (diffLength: number) =>
       reviewCommentContextRecord({
@@ -277,6 +312,17 @@ describe("composerContextRecords", () => {
       "1 selected element, 2 marked regions, 3 drawings",
     );
     expect(targetText("1 marked region, 1 drawing.")).toBe("1 marked region, 1 drawing");
+
+    const { elements: _e, elementIds: _ids, ...older } = previewAnnotationContextRecord(annotation);
+    const pasted = (fields: Partial<PreviewAnnotationContextRecord>) =>
+      previewAnnotationContextRecord(previewAnnotationFromRecord({ ...older, ...fields }))
+        .targetSummary;
+    expect(pasted({ targetSummary: "1 selected element, 2 marked regions, 3 drawings." })).toBe(
+      "2 marked regions, 3 drawings",
+    );
+    expect(
+      pasted({ targetSummary: `${"9".repeat(400)} marked regions`, strokeCount: 2 ** 31 }),
+    ).toBe("500 marked regions, 500 drawings");
   });
 
   it("resolves structured context directly and upgrades legacy text otherwise", () => {

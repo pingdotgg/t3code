@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as NodeUtil from "node:util";
 import {
   GitActionProgressEvent,
   GitActionProgressPhase,
@@ -232,6 +233,14 @@ export class GitManager extends Context.Service<
         readonly includeHeadRepository?: boolean;
       },
     ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
+    /**
+     * The pull request whose head the primary remote publishes at this commit, for a checkout
+     * that is on no branch. Null when the host publishes no such ref or none is at the commit.
+     */
+    readonly commitPullRequest: (input: {
+      readonly cwd: string;
+      readonly commit: string;
+    }) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
     /** Whether T3 checked this pull request out onto the branch, which ties it to later threads. */
     readonly checkedOutPullRequest: (input: {
       readonly cwd: string;
@@ -738,7 +747,8 @@ function sanitizeCommitMessage(
 }
 
 function sanitizeProgressText(value: string): string | null {
-  const trimmed = value.trim();
+  // Hooks often colour their output; the progress line shows plain text.
+  const trimmed = NodeUtil.stripVTControlCharacters(value).trim();
   if (trimmed.length === 0) {
     return null;
   }
@@ -783,7 +793,11 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 
   return {
     subject,
-    body: rest.join("\n").trim(),
+    // Drop blank lines around the body, but keep its first line's indentation (indented code).
+    body: rest
+      .join("\n")
+      .replace(/^(?:[ \t]*\n)+/, "")
+      .trimEnd(),
   };
 }
 
@@ -1949,26 +1963,25 @@ export const make = Effect.gen(function* () {
           )
         : { pr: null, headSha: null };
     // Squash and rebase merges land new commits, so HEAD never becomes reachable from the base.
-    const shippedByMergedPr =
-      pr?.state === "merged" &&
-      headSha !== null &&
-      (yield* Effect.gen(function* () {
-        const defaultBranch =
-          details.defaultBranch ??
-          (yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(
-            Effect.flatMap((remoteName) => gitCore.resolveDefaultBranchName(cwd, remoteName)),
-            Effect.orElseSucceed(() => null),
-          ));
-        const mergedIntoDefault =
-          defaultBranch === null
-            ? pr.baseRef === "main" || pr.baseRef === "master"
-            : pr.baseRef === defaultBranch;
-        if (!mergedIntoDefault) return false;
-        return yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
+    let shippedByMergedPr = false;
+    if (pr?.state === "merged" && headSha !== null) {
+      const defaultBranch =
+        details.defaultBranch ??
+        (yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(
+          Effect.flatMap((remoteName) => gitCore.resolveDefaultBranchName(cwd, remoteName)),
+          Effect.orElseSucceed(() => null),
+        ));
+      const mergedIntoDefault =
+        defaultBranch === null
+          ? pr.baseRef === "main" || pr.baseRef === "master"
+          : pr.baseRef === defaultBranch;
+      if (mergedIntoDefault) {
+        shippedByMergedPr = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
           Effect.map(({ commitSha }) => commitSha === headSha),
           Effect.orElseSucceed(() => false),
         );
-      }));
+      }
+    }
 
     return {
       hasUpstream: details.hasUpstream,
@@ -2284,34 +2297,32 @@ export const make = Effect.gen(function* () {
     preferredRemoteName: string | null,
   ) {
     if (branch.length === 0) return null;
-    return yield* Effect.gen(function* () {
-      const remoteNames = yield* readLookupRemotes(
+    const remoteNames = yield* readLookupRemotes(
+      cwd,
+      "GitManager.findRemoteTrackingRemote.remotes",
+    );
+    if (remoteNames.length === 0) return null;
+    const refs = new Set(
+      (yield* gitCore.execute({
+        operation: "GitManager.findRemoteTrackingRemote.refs",
         cwd,
-        "GitManager.findRemoteTrackingRemote.remotes",
-      );
-      if (remoteNames.length === 0) return null;
-      const refs = new Set(
-        (yield* gitCore.execute({
-          operation: "GitManager.findRemoteTrackingRemote.refs",
-          cwd,
-          args: [
-            "for-each-ref",
-            "--format=%(refname)",
-            ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
-          ],
-          timeoutMs: 5_000,
-        })).stdout
-          .split("\n")
-          .map(trimAsciiWhitespace)
-          .filter((ref) => ref.length > 0),
-      );
-      const matching = remoteNames.filter((name) => refs.has(`refs/remotes/${name}/${branch}`));
-      if (preferredRemoteName !== null && matching.includes(preferredRemoteName)) {
-        return preferredRemoteName;
-      }
-      if (matching.includes("origin")) return "origin";
-      return matching[0] ?? null;
-    });
+        args: [
+          "for-each-ref",
+          "--format=%(refname)",
+          ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
+        ],
+        timeoutMs: 5_000,
+      })).stdout
+        .split("\n")
+        .map(trimAsciiWhitespace)
+        .filter((ref) => ref.length > 0),
+    );
+    const matching = remoteNames.filter((name) => refs.has(`refs/remotes/${name}/${branch}`));
+    if (preferredRemoteName !== null && matching.includes(preferredRemoteName)) {
+      return preferredRemoteName;
+    }
+    if (matching.includes("origin")) return "origin";
+    return matching[0] ?? null;
   });
 
   const findPublishedBranchRemote = Effect.fn("findPublishedBranchRemote")(function* (
@@ -2520,6 +2531,7 @@ export const make = Effect.gen(function* () {
       | "remoteName"
     >,
     ownerHeadSelector?: string,
+    baseBranch?: string,
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2528,12 +2540,15 @@ export const make = Effect.gen(function* () {
         cwd,
         headSelector,
         state: "open",
-        limit: probe.limit,
+        // Filtering by base happens after the host's limit, so one result can hide the match.
+        limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
-      const firstPullRequest = normalizedPullRequests.find((pullRequest) =>
-        matchesBranchHeadContext(pullRequest, headContext),
+      const firstPullRequest = normalizedPullRequests.find(
+        (pullRequest) =>
+          matchesBranchHeadContext(pullRequest, headContext) &&
+          (baseBranch === undefined || pullRequest.baseRefName === baseBranch),
       );
       if (firstPullRequest) {
         return {
@@ -3062,7 +3077,8 @@ export const make = Effect.gen(function* () {
       pushRemoteRef ? { branch, ...pushRemoteRef } : { branch, upstreamRef: details.upstreamRef },
     );
 
-    const existing = yield* findOpenPr(cwd, headContext);
+    // A head can have open PRs into several bases; only one into the requested base is this PR.
+    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase);
     if (existing) {
       return {
         status: "opened_existing" as const,
@@ -3133,7 +3149,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext).pipe(
+    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
       Effect.catch((error) =>
         Effect.logWarning("GitManager.runPrStep lookup after create failed", {
           provider: provider.kind,
@@ -3924,6 +3940,45 @@ export const make = Effect.gen(function* () {
     };
   }, withBranchPullRequestGitReads);
 
+  const commitPullRequest: GitManager["Service"]["commitPullRequest"] = Effect.fn(
+    "GitManager.commitPullRequest",
+  )(function* ({ cwd, commit }) {
+    const provider = yield* sourceControlProvider(cwd);
+    const headRef = sourceControlDefinitions.get(provider.kind).changeRequestHeadRef;
+    if (headRef === undefined) return null;
+    let number: number | null = null;
+    // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
+    yield* gitCore.execute({
+      operation: "GitManager.commitPullRequest.remoteRefs",
+      cwd,
+      args: ["ls-remote", "--refs", "--", yield* gitCore.resolvePrimaryRemoteName(cwd)],
+      timeoutMs: 20_000,
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+      keepLineCallbacksAfterTruncation: true,
+      progress: {
+        onStdoutLine: (line) =>
+          Effect.sync(() => {
+            const [objectName, ref] = line.trim().split("\t");
+            if (number !== null || objectName !== commit || ref === undefined) return;
+            const candidate = Number(/\d+/.exec(ref)?.[0]);
+            if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) number = candidate;
+          }),
+      },
+    });
+    if (number === null) return null;
+    const pullRequest = toPullRequestInfo(
+      yield* provider.getChangeRequest({ cwd, reference: String(number) }),
+    );
+    return {
+      ...toStatusPr(pullRequest),
+      closedAt: pullRequest.closedAt ?? null,
+      mergedAt: pullRequest.mergedAt ?? null,
+      headSha: pullRequest.headSha ?? null,
+      repositoryKey: pullRequestRepositoryKey(pullRequest.url),
+    };
+  });
+
   const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
@@ -4223,7 +4278,7 @@ export const make = Effect.gen(function* () {
           // since the source branch can move on after a merge, and an open one on the
           // remote-tracking branch, taken only where it is the head branch's own rather than
           // whatever the checkout was cut from. Recorded heads of open requests can lag a push.
-          Effect.catch(() =>
+          Effect.catch((cause) =>
             Effect.gen(function* () {
               const recordedHead = pullRequestSummary.headSha;
               if (pullRequest.state !== "open") {
@@ -4237,6 +4292,7 @@ export const make = Effect.gen(function* () {
                   operation: "preparePullRequestThread",
                   cwd: worktreePath,
                   detail: "The settled pull request has no recorded head for this checkout.",
+                  cause,
                 });
               }
               const expectedBranchRef = `refs/heads/${localPullRequestBranch}`;
@@ -4264,6 +4320,7 @@ export const make = Effect.gen(function* () {
                   operation: "preparePullRequestThread",
                   cwd: worktreePath,
                   detail: "The pull request head could not be resolved for this checkout.",
+                  cause,
                 });
               }
               return yield* gitCore.resolveCommit({
@@ -4893,6 +4950,7 @@ export const make = Effect.gen(function* () {
     remoteStatus,
     status,
     branchPullRequest,
+    commitPullRequest,
     checkedOutPullRequest,
     pullRequestDetail,
     invalidateLocalStatus,
