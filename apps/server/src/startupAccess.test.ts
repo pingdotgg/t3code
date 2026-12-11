@@ -14,6 +14,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -193,6 +194,47 @@ describe("headlessServeOutput", () => {
       expect(issued).toBe(1);
       expect(text).toContain("Token: FIXTURECODE1");
       expect(text).toContain("#token=FIXTURECODE1");
+    }),
+  );
+
+  it.effect("prints the Tailscale Serve address when Serve publishes this server", () =>
+    Effect.gen(function* () {
+      const servedUrl = "https://devbox.tail1234.ts.net:8443";
+      const text = yield* headlessServeOutput({ serviceManaged: false }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+              issueStartupPairingCredential: () =>
+                Effect.succeed({
+                  id: "startup",
+                  credential: "FIXTURECODE1",
+                  expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
+                }),
+            }),
+            Layer.mock(HttpServer.HttpServer)({
+              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+            }),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({
+              resolve: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
+              resolveAvailable: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
+            }),
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.gen(function* () {
+                const config = yield* ServerConfig.ServerConfig;
+                return { ...config, tailscaleServeEnabled: true, tailscaleServePort: 8443 };
+              }),
+            ).pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3code-startup-access-test-",
+                }).pipe(Layer.provide(NodeServices.layer)),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(text).toContain(`Pairing URL: ${servedUrl}/pair#token=FIXTURECODE1`);
     }),
   );
 
