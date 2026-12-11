@@ -140,8 +140,13 @@ export function ProviderAuthenticationSection({
       : usesCredentials
         ? gt`Connect`
         : gt`Sign in`;
+  // A failed or cancelled account change leaves the old account signed in; it is not a success.
   const showSignedIn =
-    signedIn && !active && session !== null && (!session.changingAccount || session.sawActive);
+    signedIn &&
+    !active &&
+    session !== null &&
+    (!session.changingAccount ||
+      (session.sawActive && auth?.phase !== "failed" && auth?.phase !== "cancelled"));
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
