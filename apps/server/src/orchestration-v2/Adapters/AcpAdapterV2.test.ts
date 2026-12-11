@@ -3279,6 +3279,36 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a named pre-tool status message out of the final answer", () =>
+    Effect.gen(function* () {
+      const status =
+        "I'll add the comment above foo() in bar.ts, verify formatting and tests, and push.";
+      const reply = "Added the comment above foo() in bar.ts and pushed.";
+      const events = yield* runScriptedTextTurn([
+        answer("msg-1", status),
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "named-pre-tool-1",
+          title: "git push",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "git push" },
+        },
+        { sessionUpdate: "tool_call_update", toolCallId: "named-pre-tool-1", status: "completed" },
+        answer("msg-2", reply),
+      ]);
+      const phaseByText = new Map<string, unknown>();
+      for (const event of events) {
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+          continue;
+        }
+        phaseByText.set(event.turnItem.text, event.turnItem.phase);
+      }
+      assert.deepEqual([...phaseByText.keys()], [status, reply]);
+      assert.notEqual(phaseByText.get(status), "final_answer");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("replaces and removes identified ACP plans across turns", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-cross-turn-plans");
