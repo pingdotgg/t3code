@@ -334,6 +334,12 @@ function PullRequestRowImpl({
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
               {showProjectTitle ? <span className="truncate">{entry.repository}</span> : null}
+              <SharedTooltipTrigger
+                render={<span className="min-w-12 truncate font-mono" />}
+                label={entry.headBranch}
+              >
+                {entry.headBranch}
+              </SharedTooltipTrigger>
               {environmentLabel ? (
                 <span className="min-w-0 max-w-32 truncate">{environmentLabel}</span>
               ) : null}
