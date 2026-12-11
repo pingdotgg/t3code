@@ -1017,11 +1017,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 grid.topAnchor.constraint(equalTo: text.topAnchor),
                 grid.bottomAnchor.constraint(equalTo: text.bottomAnchor),
             ])
-            grid.open = { [weak self] heading, contents in
-                guard let self else { return }
-                let value = AgentTextController(title: heading ?? title ?? "", text: contents)
-                navigationController?.pushViewController(value, animated: true)
-            }
+            grid.openCells(in: self)
             grid.didStop = { [weak self] in self?.refreshChangedFile() }
             table = grid
         }
@@ -1088,7 +1084,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let sizes = ReadingSizes.current
         let font = sizes.codeFont(for: category, base: 14)
         if prefersTable, edit == nil, let file {
-            let content = await DelimitedTable.read(file, tsv: ext == "tsv", font: font)
+            let content = await DelimitedTable.read(file.text, tsv: ext == "tsv", complete: !file.truncated, font: font)
             guard !Task.isCancelled, edit == nil, prefersTable else { return }
             if let next {
                 guard !saving, !openingEditor else { return }

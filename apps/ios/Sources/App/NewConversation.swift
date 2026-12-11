@@ -546,7 +546,7 @@ private final class LocalDraftViewController: UITableViewController {
         case .copy:
             navigationController?.pushViewController(workspace.copyDestination(for: saved, messageAt: path.section), animated: true)
         case .file(let file):
-            let viewer = AssetViewer(name: file.name) {
+            let viewer = AssetViewer(name: file.name, mime: file.mimeType) {
                 try await Task.detached(priority: .userInitiated) { try LocalAsset.copy(file) }.value
             }
             viewer.open(from: self, machine: machine)

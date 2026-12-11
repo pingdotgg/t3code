@@ -9,8 +9,8 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
         let heading: UIFont
     }
 
-    @concurrent static func read(_ document: WorkspaceDocument, tsv: Bool, font: UIFont) async -> Content {
-        let preview = DelimitedPreview(document.text, tsv: tsv, complete: !document.truncated)
+    @concurrent static func read(_ text: String, tsv: Bool, complete: Bool, font: UIFont) async -> Content {
+        let preview = DelimitedPreview(text, tsv: tsv, complete: complete)
         let heading = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
         let limit = ceil(font.pointSize * 16)
         var widths = Array(repeating: CGFloat(80), count: preview.rows.map(\.count).max() ?? 0)
@@ -54,6 +54,14 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
         content = next
         grid.set(widths: next.widths, heights: next.heights)
         reloadData()
+    }
+
+    func openCells(in page: UIViewController) {
+        open = { [weak page] heading, contents in
+            guard let page else { return }
+            let value = AgentTextController(title: heading ?? page.title ?? "", text: contents)
+            page.navigationController?.pushViewController(value, animated: true)
+        }
     }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { rows.count }

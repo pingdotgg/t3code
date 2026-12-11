@@ -126,7 +126,7 @@ enum AttachmentPreview {
         rpc: RPCClient, machine: String, from source: UIViewController
     ) {
         let zip = LocalAsset.isZIP(name, mime: mime)
-        let viewer = AssetViewer(name: name) {
+        let viewer = AssetViewer(name: name, mime: mime) {
             if zip, let size, size > ArchiveEntry.limit { throw ArchiveEntry.Problem.tooLarge }
             return try await download(resource, name: name, mime: mime, rpc: rpc, checkSize: zip && (size ?? 0) <= 0)
         }
@@ -163,7 +163,27 @@ enum AttachmentPreview {
 final class LocalAsset: Sendable {
     let url: URL
     let type: UTType?
+    let tableFormat: TableFormat?
     private let directory: URL
+
+    enum TableFormat {
+        case csv, tsv
+
+        init?(name: String, mime: String?) {
+            let ext = (name as NSString).pathExtension.lowercased()
+            switch mime?.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "text/csv": self = .csv
+            case "text/tab-separated-values": self = .tsv
+            case "application/vnd.ms-excel" where ext == "csv": self = .csv
+            case nil, "", "text/plain", "application/octet-stream", "binary/octet-stream", "application/unknown",
+                 "video/mp2t", "video/vnd.dlna.mpeg-tts":
+                if ext == "csv" { self = .csv }
+                else if ext == "tsv" { self = .tsv }
+                else { return nil }
+            default: return nil
+            }
+        }
+    }
 
     static func isZIP(_ name: String, mime: String?) -> Bool {
         mime == "application/zip" || mime == "application/x-zip-compressed" || (name as NSString).pathExtension.lowercased() == "zip"
@@ -171,6 +191,7 @@ final class LocalAsset: Sendable {
 
     private init(name: String, mime: String?, prepare: (URL) throws -> Void) throws {
         let filename = Self.filename(name, mime: mime)
+        tableFormat = TableFormat(name: filename, mime: mime)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.url = directory.appendingPathComponent(filename, isDirectory: false)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -222,6 +243,7 @@ final class LocalAsset: Sendable {
     }
 
     var prefersText: Bool {
+        if tableFormat != nil { return true }
         guard let type else { return false }
         return type.conforms(to: .plainText) || type.conforms(to: .json) || type.conforms(to: .yaml)
     }
@@ -284,8 +306,61 @@ final class LocalAsset: Sendable {
     }
 }
 
+private final class AttachmentTable: UIViewController {
+    private let contents: String
+    private let format: LocalAsset.TableFormat
+    private let grid = DelimitedTable()
+    private let notice = UILabel()
+    private var layout: Task<Void, Never>?
+
+    init(contents: String, format: LocalAsset.TableFormat) {
+        self.contents = contents
+        self.format = format
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    deinit { layout?.cancel() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        grid.openCells(in: self)
+        notice.isHidden = true
+        notice.text = String(localized: "Partial table. Choose Show Source to see more.")
+        notice.textAlignment = .center
+        notice.font = .preferredFont(forTextStyle: .footnote)
+        notice.adjustsFontForContentSizeCategory = true
+        notice.numberOfLines = 0
+        notice.textColor = .secondaryLabel
+        let stack = UIStackView(arrangedSubviews: [grid, notice])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: safe.topAnchor), stack.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor), stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+        ])
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)
+        updateFont()
+    }
+
+    @objc private func updateFont() {
+        layout?.cancel()
+        let font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 14)
+        layout = Task { [weak self, contents, format] in
+            let content = await DelimitedTable.read(contents, tsv: format == .tsv, complete: true, font: font)
+            guard !Task.isCancelled, let self else { return }
+            grid.show(content)
+            notice.isHidden = !grid.limited
+        }
+    }
+}
+
 final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private let download: @Sendable () async throws -> LocalAsset
+    private let prefersTable: Bool
     fileprivate var downloadForSharing: (@Sendable () async throws -> LocalAsset)?
     private var asset: LocalAsset?
     private var machine: String?
@@ -297,8 +372,9 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private var insert: Insertion?
     private var replace: Insertion?
 
-    init(name: String, download: @escaping @Sendable () async throws -> LocalAsset) {
+    init(name: String, mime: String? = nil, download: @escaping @Sendable () async throws -> LocalAsset) {
         self.download = download
+        prefersTable = LocalAsset.TableFormat(name: name, mime: mime) != nil
         super.init(nibName: nil, bundle: nil)
         title = name
     }
@@ -316,7 +392,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
         if let chat, rpc == nil || rpc === chat.rpc {
             insert = chat.composer.archiveInsertion()
             if let archive { replace = chat.composer.archiveInsertion(replacing: archive) }
-            if archive != nil || downloadForSharing != nil, let workspace = chat.workspace,
+            if archive != nil || downloadForSharing != nil || prefersTable, let workspace = chat.workspace,
                workspace.chat === chat, !workspace.requiresSignIn, workspace.canShowInspector,
                workspace.sessions == nil || workspace.sessions?.active?.visibleWorkspace === workspace,
                workspace.presentedViewController == nil, source.presentedViewController == nil {
@@ -420,6 +496,11 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                     preview.dataSource = self
                     embed(preview)
                 } else if file.type != .zip, let contents = await file.readText() {
+                    guard !Task.isCancelled else { return }
+                    if let format = file.tableFormat, !contents.isEmpty {
+                        showTable(contents, format: format)
+                        return
+                    }
                     let reader = OutputReaderController()
                     embed(reader)
                     reader.display(contents)
@@ -461,6 +542,24 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                 contentUnavailableConfiguration = state
             }
         }
+    }
+
+    private func showTable(_ contents: String, format: LocalAsset.TableFormat) {
+        let page = AttachmentTable(contents: contents, format: format)
+        embed(page)
+        let source = UIAction(title: String(localized: "Show Source"), image: UIImage(systemName: "doc.text")) { [weak self] _ in
+            guard let self else { return }
+            let reader = OutputReaderController()
+            reader.display(contents)
+            reader.navigationItem.rightBarButtonItem = reader.searchButton
+            if let machine, let title { reader.navigationItem.setTitle(title, machine: machine) }
+            else { reader.title = title }
+            navigationController?.pushViewController(reader, animated: true)
+        }
+        let button = UIBarButtonItem(primaryAction: source)
+        button.accessibilityLabel = source.title
+        navigationItem.rightBarButtonItems?.append(button)
+        navigationItem.titleMenuProvider = { _ in UIMenu(children: [source]) }
     }
 
     private func browse(_ entries: [ArchiveEntry]) {
