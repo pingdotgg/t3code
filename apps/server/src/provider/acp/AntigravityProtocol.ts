@@ -1301,14 +1301,19 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
  */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyOpen = false;
+  // The first reply after a steer that ends in text answers it; later tool calls must not fold it.
+  let answeringSteer = false;
+  let replyEndsInText = false;
   return {
     onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
       if (!replyOpen && !hasPendingSteers && hasAssistantReply) {
+        answeringSteer = true;
         return "finalize_prior_reply";
       }
       if (replyOpen || hasPendingSteers || !previousPromptSettled) {
         return "defer";
       }
+      answeringSteer = true;
       return "none";
     },
     onSessionUpdate: ({
@@ -1321,7 +1326,12 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       const update = notification.update;
       if (update.sessionUpdate === "usage_update") {
         replyOpen = false;
-        return hasPendingSteers ? "mark_reply_complete" : "none";
+        const answered = replyEndsInText;
+        replyEndsInText = false;
+        if (hasPendingSteers) return "mark_reply_complete";
+        if (!answeringSteer || !answered) return "none";
+        answeringSteer = false;
+        return "finalize_reply";
       }
       if (
         !ingestsOutput ||
@@ -1331,16 +1341,26 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         return "none";
       }
       replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+      if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        replyEndsInText = false;
+      }
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
     },
     onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
       if (isKnownToolCall) return "none";
       replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
     },
     onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
       replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
     },
     onReplyResumed: () => {
       replyOpen = true;
