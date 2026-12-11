@@ -1028,10 +1028,11 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     });
   }
   if (commandPaths.some(isPnpmGlobalCommandPath)) {
-    // pnpm 10 skips unapproved scripts; the approval flag requires 10.4+.
+    // pnpm 10 skips unapproved scripts; the approval flag requires 10.4+, and a prerelease counts as its release.
     const pnpmVersion = yield* runProbe("pnpm", ["--version"], context.env);
     const allowBuild =
-      pnpmVersion !== null && satisfiesSemverRange(pnpmVersion, ">=10.4.0")
+      pnpmVersion !== null &&
+      satisfiesSemverRange(pnpmVersion.trim().replace(/[-+].*$/, ""), ">=10.4.0")
         ? [`--allow-build=${packageName}`]
         : [];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
