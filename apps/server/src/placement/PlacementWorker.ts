@@ -23,6 +23,7 @@ import {
   sameEntry,
 } from "@t3tools/shared/placement";
 import { isUsageSpent } from "@t3tools/shared/usageLimits";
+import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -56,6 +57,7 @@ import {
   placementLimitedUntil,
   recordPlacementLimit,
   recordSessionSample,
+  recordUnroutableEntry,
 } from "./PlacementBook.ts";
 
 const SWEEP_EVERY_MS = 30_000;
@@ -104,6 +106,13 @@ export function parentNoticeText(
 ) {
   return `Placement moved delegated thread ${child} from ${label(from)} to ${label(to)} (${reason.replace(/\.$/, "")}). It continues on its own with its context handed over; no action is needed. Its result arrives as usual.`;
 }
+
+const isUnroutable = (thread: OrchestrationV2ThreadShell) =>
+  thread.status === "failed" && thread.lastErrorCode === MODEL_NOT_FOUND_FAILURE_CODE;
+
+/** A failed run placement continues elsewhere: its account ran out of usage or could not route its model. */
+const failedOnItsAccount = (thread: OrchestrationV2ThreadShell) =>
+  (thread.status === "failed" && thread.lastErrorClass === "usage_limit") || isUnroutable(thread);
 
 // The shell's status is its newest unheld run's: a message queued behind the active run takes it
 // over while that run still works. The active run's own status says whether it is live.
@@ -647,11 +656,13 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (waitingForCapacity.get(thread.id) !== thread.latestRunId) {
         waitingForCapacity.delete(thread.id);
       }
+      const failedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+      if (isUnroutable(thread)) recordUnroutableEntry(book, thread.modelSelection, failedAt);
       if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit") continue;
       recordPlacementLimit(
         book,
         thread.modelSelection,
-        DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+        failedAt,
         Date.parse(thread.usageLimitResetAt ?? ""),
       );
     }
@@ -732,11 +743,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
 
     for (const thread of shell.threads) {
-      if (
-        !isLive(thread) &&
-        (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit")
-      )
-        continue;
+      if (!isLive(thread) && !failedOnItsAccount(thread)) continue;
       const profileId = placementProfileOfTags(thread.tags);
       if (profileId === null || thread.archivedAt !== null || queuedMoves.has(thread.id)) continue;
       // Stopped delegates follow the restart policy below, whatever stopped them.
@@ -809,11 +816,10 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         continue;
       }
 
-      // A run that just failed on a usage limit continues on the next account straight away.
+      // A run that just failed on its account continues on the next one straight away.
       if (
         !isLive(thread) &&
-        thread.status === "failed" &&
-        thread.lastErrorClass === "usage_limit" &&
+        failedOnItsAccount(thread) &&
         thread.latestRunId !== null &&
         thread.pendingRuntimeRequest === null &&
         thread.settledOverride !== "settled" &&
@@ -825,15 +831,22 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       ) {
         const failureKey = `${thread.id}:${thread.latestRunId}`;
         if (handledFailures.has(failureKey)) continue;
-        const exhausted = {
+        const unroutable = isUnroutable(thread);
+        const failed = {
           ...decision,
           ranked: decision.ranked.map((entry) =>
             sameEntry(entry.selection, thread.modelSelection)
-              ? { ...entry, state: "exhausted" as const, reason: "It hit its usage limit." }
+              ? unroutable
+                ? {
+                    ...entry,
+                    state: "unavailable" as const,
+                    reason: `Its provider could not route ${thread.modelSelection.model}.`,
+                  }
+                : { ...entry, state: "exhausted" as const, reason: "It hit its usage limit." }
               : entry,
           ),
         };
-        const target = placementMoveTarget(exhausted, thread.modelSelection);
+        const target = placementMoveTarget(failed, thread.modelSelection);
         if (target === null) {
           waitingForCapacity.set(thread.id, thread.latestRunId);
           continue;

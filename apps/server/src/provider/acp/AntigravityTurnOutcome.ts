@@ -4,7 +4,10 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  makeProviderFailure,
+  MODEL_NOT_FOUND_FAILURE_CODE,
+} from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -50,6 +53,14 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
       Schema.NullOr(Schema.Struct({ validation_url: Schema.optionalKey(Schema.Unknown) })),
     ),
   }),
+);
+// A gateway in front of Google (CLIProxyAPI) answers in OpenAI's shape, with a string code.
+const decodeGatewayError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({ message: Schema.String, code: Schema.optional(Schema.String) }),
+    }),
+  ),
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
@@ -208,6 +219,16 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
+function gatewayError(text: string) {
+  for (const match of text.matchAll(ERROR_JSON_START)) {
+    const json = balancedJsonObject(text, match.index);
+    const response =
+      json === undefined ? undefined : Option.getOrUndefined(decodeGatewayError(json));
+    if (response !== undefined && response.error.message.trim()) return response.error;
+  }
+  return undefined;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -265,10 +286,13 @@ function turnFailure(
     );
   }
   if (apiError === null) {
+    const gateway = gatewayError(text);
     return reusable(
       makeProviderFailure({
         class: "provider_error",
-        message: "Antigravity stopped this turn because of an error.",
+        message: gateway?.message.trim() ?? "Antigravity stopped this turn because of an error.",
+        code: gateway?.code ?? null,
+        ...(gateway?.code === MODEL_NOT_FOUND_FAILURE_CODE ? { retryable: false } : {}),
       }),
     );
   }

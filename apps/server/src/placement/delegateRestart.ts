@@ -14,6 +14,7 @@ import {
   sameEntry,
 } from "@t3tools/shared/placement";
 import { isUsageSpent } from "@t3tools/shared/usageLimits";
+import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
 
 /** Restarts of one delegate counted against the cap fall in this rolling window. */
 const RESTART_WINDOW_MS = 60 * 60_000;
@@ -27,6 +28,7 @@ const USAGE_LIMIT_SAME_ACCOUNT_COOLDOWN_MS = 10 * 60_000;
 
 export type RestartCause =
   | "usage_limit"
+  | "unroutable_model"
   | "provider_error"
   | "transport_error"
   | "host_restart"
@@ -35,6 +37,7 @@ export type RestartCause =
 
 const CAUSE_LABELS: Record<RestartCause, string> = {
   usage_limit: "usage limit",
+  unroutable_model: "a model its provider could not route",
   provider_error: "provider error",
   transport_error: "transport error",
   host_restart: "host restart",
@@ -120,8 +123,15 @@ const isHostRestartError = (lower: string) =>
  * stalling arrive here as transport or provider failures.
  */
 export function classifyRestartCause(
-  thread: Pick<OrchestrationV2ThreadShell, "status" | "lastErrorClass" | "lastError">,
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "status" | "lastErrorClass" | "lastErrorCode" | "lastError"
+  >,
 ): RestartCause | null {
+  // Another account can run it, though the request reads as a non-retryable bad request.
+  if (thread.status === "failed" && thread.lastErrorCode === MODEL_NOT_FOUND_FAILURE_CODE) {
+    return "unroutable_model";
+  }
   const error = typeof thread.lastError === "string" ? thread.lastError : "";
   if (isNonRetryableError(error)) return null;
   const lower = error.toLowerCase();
@@ -265,7 +275,7 @@ function restartTarget(input: {
 export function evaluateDelegateRestart(input: {
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
-    "status" | "lastErrorClass" | "lastError" | "latestRunId" | "modelSelection"
+    "status" | "lastErrorClass" | "lastErrorCode" | "lastError" | "latestRunId" | "modelSelection"
   >;
   readonly failedAt: number;
   readonly usageLimitResetAt: number;
