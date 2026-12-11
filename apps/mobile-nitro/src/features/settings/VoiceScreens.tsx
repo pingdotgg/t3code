@@ -394,7 +394,6 @@ function EnvironmentVoiceStatus(props: {
     >,
     modelId: string,
   ) => {
-    if (requested !== null) return;
     setRequested(modelId);
     setError(null);
     const result = await runAtomCommand(appAtomRegistry, command, {
@@ -475,7 +474,10 @@ function EnvironmentVoiceStatus(props: {
         benchmarkTier={status.benchmarkTier}
         locale={locale}
         disabled={requested !== null}
-        onDownload={(modelId) => void run(installVoiceModel, modelId)}
+        // One install at a time; Cancel still has to get through while it runs.
+        onDownload={(modelId) => {
+          if (requested === null) void run(installVoiceModel, modelId);
+        }}
         onOpenModels={props.onOpenModels}
       />
       {errorNote}
