@@ -3842,3 +3842,103 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+describe("finished subagent rounds while the parent run is still active", () => {
+  const runId = RunId.make("active-run");
+  const threadId = ThreadId.make("active-thread");
+  const providerTurnId = ProviderTurnId.make("active-provider-turn");
+  const at = (second: number) =>
+    DateTime.makeUnsafe(`2026-10-06T10:00:${String(second).padStart(2, "0")}Z`);
+  const base = (id: string, second: number) => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: second,
+    title: null,
+    startedAt: at(second),
+    completedAt: at(second),
+    updatedAt: at(second),
+  });
+  const command = (id: string, second: number): OrchestrationV2TurnItem => ({
+    ...base(id, second),
+    status: "completed",
+    type: "command_execution",
+    input: "pwd",
+    output: "/repo",
+    exitCode: 0,
+  });
+  const child = (
+    id: string,
+    second: number,
+    status: OrchestrationV2TurnItem["status"],
+  ): OrchestrationV2TurnItem => ({
+    ...base(id, second),
+    status,
+    completedAt: status === "running" ? null : at(second),
+    type: "subagent",
+    subagentId: NodeId.make(id),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    childThreadId: ThreadId.make(`${id}-thread`),
+    prompt: `Review round ${id}`,
+    result: null,
+  });
+
+  it("folds finished tool groups and finished subagent cards above the live work", () => {
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("user", 0),
+        status: "completed",
+        type: "user_message",
+        messageId: MessageId.make("user"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Review this in rounds",
+        attachments: [],
+      },
+      command("command-1", 1),
+      child("round-1", 2, "completed"),
+      command("command-2", 3),
+      child("round-2", 4, "completed"),
+      command("command-3", 5),
+      child("round-3", 6, "completed"),
+      command("command-4", 7),
+      child("round-4", 8, "running"),
+    ];
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item) => ({
+          position: item.ordinal,
+          visibility: "local" as const,
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: null,
+      },
+      runningRunId: runId,
+      isWorking: true,
+      activeTurnStartedAt: DateTime.formatIso(at(0)),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const visibleIds = rows.map((row) => row.id);
+    for (const finished of ["round-1", "round-2", "round-3"]) {
+      expect(visibleIds).not.toContain(finished);
+    }
+    expect(visibleIds).toContain("round-4");
+  });
+});
