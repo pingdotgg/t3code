@@ -2,6 +2,7 @@ import type { Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
@@ -410,16 +411,12 @@ export function readAloudSpeech(
   };
   const block = (node: Root | RootContent) => {
     if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
-    else if (node.type === "tableRow")
-      speak(
-        concat(
-          node.children
-            .map((cell) => trim(inline(cell)))
-            .filter((cell) => cell.text)
-            .flatMap((cell, index) => (index ? [added(", "), cell] : [cell])),
-        ),
-        node,
-      );
+    else if (node.type === "table")
+      for (const row of node.children) {
+        const cells = row.children.slice(0, node.align?.length || undefined);
+        const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
+        speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
+      }
     else if (node.type === "math" || (speakMath && node.type === "code" && node.lang === "math"))
       speak(spread(formula(node.value, node), node), node);
     else if (node.type === "code") {
@@ -429,11 +426,12 @@ export function readAloudSpeech(
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
-  block(
+  const tree =
     speakMath && mayContainMath(markdown)
       ? parseMarkdownWithMath(markdown)
-      : parser.parse(markdown),
-  );
+      : parser.parse(markdown);
+  remarkGithubAlerts()(tree);
+  block(tree);
   return { text, sources, blocks, formulas, named };
 }
 
