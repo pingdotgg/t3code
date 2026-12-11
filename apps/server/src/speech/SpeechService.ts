@@ -386,11 +386,12 @@ const make = Effect.gen(function* () {
       requestedAcceleration === "auto" && autoCpuModel === definition.id
         ? "cpu"
         : requestedAcceleration;
+    // A prewarm may be loading another model or acceleration; wait for it, then check again.
+    for (let pending = loading; pending; pending = loading) await pending.catch(() => undefined);
     if (model && loadedModelId === definition.id && loadedAcceleration === acceleration) {
       scheduleUnload();
       return model;
     }
-    if (loading) return loading;
     await disposeModel();
     signal.throwIfAborted();
     const pending = loadNativeSpeechModel(modelPath, signal, undefined, acceleration, vadPath).then(
@@ -797,8 +798,9 @@ const make = Effect.gen(function* () {
     const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
     let correct = makeSpeechTextCorrector(customWords, dictionary);
     const modelPath = yield* installedModelPath(definition);
+    const installedVadPath = yield* store.installedPath(SILERO_VAD);
     let streamModel = yield* attempt(operation, () =>
-      loadModel(modelPath, definition, signal, settings.speechAcceleration),
+      loadModel(modelPath, definition, signal, settings.speechAcceleration, installedVadPath),
     );
     loaded = streamModel;
     const vadPath = yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
