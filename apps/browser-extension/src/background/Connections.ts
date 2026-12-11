@@ -5,6 +5,7 @@ import {
   ExternalBrowserWsServerMessage,
   type PreviewAutomationRequest,
 } from "@t3tools/contracts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -39,7 +40,12 @@ const REVOKED_CLOSE_CODE = 4401;
 const SILENCE_LIMIT = "25 seconds";
 // The environment drops a socket that sends a frame over 6 MiB; only a screenshot comes close.
 const MAX_FRAME_BYTES = 5_500_000;
-const MAX_STATE_URL_CHARS = 2_048;
+// The environment drops a state frame over 64 KiB and keeps showing the last one that fit,
+// which would hide a site waiting for the user's answer. So approvals go in whole, and tabs
+// fill what is left: these bounds keep the approvals alone well under the limit.
+const MAX_STATE_FRAME_BYTES = 56 * 1024;
+const MAX_STATE_APPROVALS = 16;
+const MAX_STATE_URL_CHARS = 512;
 const MAX_STATE_TITLE_CHARS = 256;
 const REDIAL = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -146,21 +152,24 @@ export const layer = Layer.effect(
         ),
       }));
 
-    // The environment drops a state frame over 256 KiB, and a `data:` URL alone can be larger.
-    const stateFrame = (current: State, environmentId: EnvironmentId) =>
-      encodeMessage({
-        type: "state",
-        paused: false,
-        tabs: tabSummaries(current, environmentId).map((tab) => ({
-          ...tab,
-          url: tab.url === null ? null : tab.url.slice(0, MAX_STATE_URL_CHARS),
-          title: tab.title === null ? null : tab.title.slice(0, MAX_STATE_TITLE_CHARS),
-        })),
-        pendingApprovals: approvalSummaries(current, environmentId).map((approval) => ({
-          ...approval,
-          url: approval.url.slice(0, MAX_STATE_URL_CHARS),
-        })),
-      });
+    const stateFrame = (current: State, environmentId: EnvironmentId) => {
+      const pendingApprovals = approvalSummaries(current, environmentId)
+        .slice(0, MAX_STATE_APPROVALS)
+        .map((approval) => ({ ...approval, url: approval.url.slice(0, MAX_STATE_URL_CHARS) }));
+      const tabs = tabSummaries(current, environmentId).map((tab) => ({
+        ...tab,
+        url: tab.url === null ? null : tab.url.slice(0, MAX_STATE_URL_CHARS),
+        title: tab.title === null ? null : tab.title.slice(0, MAX_STATE_TITLE_CHARS),
+      }));
+      for (let count = tabs.length; ; count = Math.floor(count / 2)) {
+        const frame = encodeMessage({
+          type: "state",
+          tabs: tabs.slice(0, count),
+          pendingApprovals,
+        });
+        if (count === 0 || textEncoder.encode(frame).length <= MAX_STATE_FRAME_BYTES) return frame;
+      }
+    };
 
     const saveToken = (environment: PairedEnvironment) =>
       patchEnvironment(environment.environmentId, {
@@ -211,7 +220,11 @@ export const layer = Layer.effect(
         label: browser.label,
         browserName: browser.browserName,
         os: browser.os,
-        loopbackShared: environment.localNetwork,
+        // "This machine's localhost is the environment's" takes both: the environment was
+        // paired at a loopback address, and the user lets its agents reach this machine.
+        loopbackShared:
+          environment.localNetwork &&
+          isLocalLoopbackHost(new URL(environment.httpBaseUrl).hostname),
         // None, where this browser cannot protect the user from the environment's pages.
         supportedOperations: canServe(environment, api) ? engine.operations : [],
       });

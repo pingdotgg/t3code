@@ -90,7 +90,12 @@ const make = Effect.gen(function* () {
   const locate = Effect.fn("ExternalBrowserInstaller.locate")(function* (
     target: ExternalBrowserTarget,
   ) {
-    const bundled = path.join(import.meta.dirname, "browser-extension");
+    // Electron reads files inside its archive but cannot copy a folder out of one or open a
+    // handle there, so the desktop build keeps the extension unpacked beside the archive.
+    const bundled = path.join(
+      import.meta.dirname.replace(/\.asar(?=[\\/])/, ".asar.unpacked"),
+      "browser-extension",
+    );
     const source = path.join(import.meta.dirname, "../../../browser-extension");
     const candidates = [
       { directory: path.join(bundled, target), archive: path.join(bundled, `${target}.zip`) },

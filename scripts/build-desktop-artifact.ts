@@ -1032,7 +1032,10 @@ export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
+// The server copies and serves these from disk; see ExternalBrowserInstaller.
+const BROWSER_EXTENSION_ASAR_UNPACK_GLOB = "apps/server/dist/browser-extension/**";
 export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
+  BROWSER_EXTENSION_ASAR_UNPACK_GLOB,
   "**/*.dll",
   "**/*.exe",
   "**/*.so",
@@ -2858,6 +2861,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+            BROWSER_EXTENSION_ASAR_UNPACK_GLOB,
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
               ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
