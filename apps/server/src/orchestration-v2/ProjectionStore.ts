@@ -2024,10 +2024,21 @@ function pendingRuntimeRequestSummary(
   };
 }
 
+/** Cards an agent leaves for the user without waiting in its run: they ask after it ends. */
+const AFTER_RUN_CARD_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "link_request",
+  "handoff_request",
+  "feedback_request",
+]);
+
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
-  if ((item?.type !== "secret_request" && item?.type !== "link_request") || item.nodeId === null)
+  if (
+    item === null ||
+    (item.type !== "secret_request" && !AFTER_RUN_CARD_TYPES.has(item.type)) ||
+    item.nodeId === null
+  )
     return null;
   return {
     id: RuntimeRequestId.make(item.id),
@@ -2039,23 +2050,24 @@ function secretRequestAsPendingInput(
 }
 
 /**
- * A secret card is answered while its agent waits in the run. A link card's
- * agent asked without waiting, so the card waits on the user after its run,
- * until the user writes in the thread again or a later run completes, either of
- * which moves past it. The shell SQL checks the later run in its link queries.
+ * A secret card is answered while its agent waits in the run. The other cards wait on the user
+ * after their run, until the user writes in the thread again or a later run completes. The
+ * shell SQL checks the later run in its waiting card queries.
  */
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
   liveRunIds: ReadonlySet<RunId>,
+  rolledBackRunIds: ReadonlySet<RunId>,
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
-  (item.type === "link_request" &&
-    linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
-    linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
+  (AFTER_RUN_CARD_TYPES.has(item.type) &&
+    (item.runId === null || !rolledBackRunIds.has(item.runId)) &&
+    cardStillAsks(item, latestUserAuthoredMessageAt) &&
+    cardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
 
-const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
+const cardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
 export function threadShellFromProjection(
@@ -2085,6 +2097,9 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const rolledBackRunIds = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
   let pendingRuntimeRequest = pendingRuntimeRequestSummary(
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
@@ -2121,6 +2136,7 @@ export function threadShellFromProjection(
             waitsOnUser(
               item,
               liveRunIds,
+              rolledBackRunIds,
               latestUserAuthoredMessageAt,
               latestCompletedRunRequestedAt,
             ),
@@ -10434,6 +10450,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
+    // Mirrors AFTER_RUN_CARD_TYPES. The repeated status term matches the active item index.
+    const isWaitingAfterRunCard = (alias: string) => {
+      const item = sql.literal(alias);
+      return sql`(
+        ${item}.type IN ('link_request', 'handoff_request', 'feedback_request')
+        AND ${item}.status IN ('pending', 'running', 'waiting')
+        AND ${item}.status = 'waiting'
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs owner
+          WHERE owner.run_id = ${item}.run_id AND owner.status = 'rolled_back'
+        )
+      )`;
+    };
     // The newest run not held or outlived before it started, matching latestUnheldRun.
     const presentedShellRunId = (threadId: Statement.Fragment) => sql`(
       SELECT candidate.run_id
@@ -10625,10 +10654,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (
                 SELECT link.payload_json
                 FROM orchestration_v2_projection_turn_items link
-                  INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
                 WHERE link.thread_id = t.thread_id
-                  AND link.type = 'link_request' AND link.status = 'waiting'
-                  -- linkCardStillAsks: a later completed run has moved past the card.
+                  AND ${isWaitingAfterRunCard("link")}
+                  -- cardStillAsks: a later completed run has moved past the card.
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs later
                     WHERE later.thread_id = t.thread_id AND later.status = 'completed'
@@ -11085,10 +11114,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
-                  INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
                 WHERE link.thread_id = t.thread_id
-                  AND link.type = 'link_request' AND link.status = 'waiting'
-                  -- linkCardStillAsks: once the user writes or a later run completes after the
+                  AND ${isWaitingAfterRunCard("link")}
+                  -- cardStillAsks: once the user writes or a later run completes after the
                   -- card, it stops asking.
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs later
@@ -11335,7 +11364,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           .filter((item) => item !== null)
           .filter(
             (item) =>
-              item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
+              !AFTER_RUN_CARD_TYPES.has(item.type) ||
+              cardStillAsks(item, latestUserAuthoredMessageAt),
           );
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
@@ -11710,8 +11740,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
       )
       OR t.thread_id IN (
-        SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
-        WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
+        SELECT card.thread_id FROM orchestration_v2_projection_turn_items card
+        WHERE ${isWaitingAfterRunCard("card")}
       )
       OR t.thread_id IN (
         SELECT provider_thread.thread_id

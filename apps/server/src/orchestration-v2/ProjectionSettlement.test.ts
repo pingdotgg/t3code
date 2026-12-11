@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -519,5 +520,145 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
       }
     }
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a move or feedback card left for the user keeps a delegated thread open", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const askedAt = DateTime.add(old, { minutes: 1 });
+    for (const type of ["handoff_request", "feedback_request"] as const) {
+      const threadId = yield* createThread(`card-${type}`, {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:coordinator"),
+          threadId: ThreadId.make("thread:coordinator"),
+          title: "Coordinator",
+        },
+      });
+      const runId = yield* createRun(threadId);
+      const cardId = TurnItemId.make(`item:${type}`);
+      const recordCard = (answered: boolean) =>
+        store.apply({
+          id: EventId.make(`event:settlement:${type}:${answered}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: askedAt,
+          payload: {
+            id: cardId,
+            threadId,
+            runId,
+            nodeId: NodeId.make(`node:${type}`),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: answered ? "completed" : "waiting",
+            title: null,
+            startedAt: askedAt,
+            completedAt: answered ? askedAt : null,
+            updatedAt: askedAt,
+            ...(type === "handoff_request"
+              ? {
+                  type,
+                  handoffStatus: answered ? ("accepted" as const) : ("pending" as const),
+                }
+              : {
+                  type,
+                  preview: {
+                    kind: "bug" as const,
+                    subject: "Subject",
+                    expected: "Expected",
+                    actual: "Actual",
+                    workaround: "None",
+                    trace: null,
+                  },
+                  feedbackStatus: answered ? ("sent" as const) : ("pending" as const),
+                }),
+          },
+        });
+      const isCandidate = () =>
+        store
+          .getSettlementCandidates(threadId)
+          .pipe(
+            Effect.map((rows) =>
+              rows.some(
+                (row) =>
+                  row.id === threadId &&
+                  isAutoSettlementCandidate(row, DateTime.toEpochMillis(now)),
+              ),
+            ),
+          );
+      const shells = Effect.gen(function* () {
+        const snapshot = yield* store.getShellSnapshot();
+        return [
+          snapshot.threads.find((thread) => thread.id === threadId),
+          ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+        ];
+      });
+
+      assert.isTrue(yield* isCandidate(), type);
+      yield* recordCard(false);
+      assert.isFalse(yield* isCandidate(), type);
+      assert.isTrue(
+        (yield* store.listActiveShellIndex()).some((entry) => entry.id === threadId),
+        type,
+      );
+      for (const shell of yield* shells) {
+        assert.equal(shell?.pendingRuntimeRequest?.id, RuntimeRequestId.make(cardId), type);
+        assert.isTrue(shell?.pendingRuntimeRequest?.userOnly, type);
+      }
+
+      yield* recordCard(true);
+      assert.isTrue(yield* isCandidate(), type);
+      for (const shell of yield* shells) assert.isNull(shell?.pendingRuntimeRequest ?? null, type);
+    }
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a card from a rolled-back run does not keep its thread open", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const askedAt = DateTime.add(old, { minutes: 1 });
+    const threadId = yield* createThread("card-rolled-back");
+    const runId = yield* createRun(threadId, "rolled_back");
+    yield* store.apply({
+      id: EventId.make("event:settlement:rolled-back-card"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: askedAt,
+      payload: {
+        id: TurnItemId.make("item:rolled-back-card"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("node:rolled-back-card"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "waiting",
+        title: null,
+        startedAt: askedAt,
+        completedAt: null,
+        updatedAt: askedAt,
+        type: "handoff_request",
+        handoffStatus: "pending",
+      },
+    });
+
+    const rows = yield* store.getSettlementCandidates(threadId);
+    assert.isTrue(
+      rows.some(
+        (row) => row.id === threadId && isAutoSettlementCandidate(row, DateTime.toEpochMillis(now)),
+      ),
+    );
+    const snapshot = yield* store.getShellSnapshot();
+    for (const shell of [
+      snapshot.threads.find((thread) => thread.id === threadId),
+      ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+    ]) {
+      assert.isNull(shell?.pendingRuntimeRequest ?? null);
+    }
   }).pipe(Effect.provide(layerSql)),
 );

@@ -3070,6 +3070,102 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("settling a thread closes the move and feedback cards left for the user", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("runtime-settle-cards-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-settle-cards-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-settle-cards-project"),
+        title: "Cards",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const card = (id: string, ordinal: number) => ({
+        id: TurnItemId.make(id),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make(`${id}-node`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "waiting" as const,
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      });
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-settle-cards-seed"),
+        events: [
+          {
+            id: EventId.make("runtime-settle-cards-move"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...card("runtime-settle-cards-move", 0),
+              type: "handoff_request",
+              handoffStatus: "pending",
+            },
+          },
+          {
+            id: EventId.make("runtime-settle-cards-feedback"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...card("runtime-settle-cards-feedback", 1),
+              type: "feedback_request",
+              preview: {
+                kind: "bug",
+                subject: "Subject",
+                expected: "Expected",
+                actual: "Actual",
+                workaround: "None",
+                trace: null,
+              },
+              feedbackStatus: "pending",
+              conversationTrace: { turns: 1, textTurns: 1, truncated: false, entries: [] },
+            },
+          },
+        ],
+      });
+      assert.isTrue(
+        (yield* orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest?.userOnly,
+      );
+
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("runtime-settle-cards-settle"),
+        threadId,
+      });
+      const items = (yield* orchestrator.getThreadProjection(threadId)).turnItems;
+      assert.deepInclude(
+        items.find((item) => item.type === "handoff_request"),
+        {
+          status: "cancelled",
+          handoffStatus: "cancelled",
+        },
+      );
+      const feedback = items.find((item) => item.type === "feedback_request");
+      assert.deepInclude(feedback, { status: "cancelled", feedbackStatus: "cancelled" });
+      assert.notProperty(feedback, "conversationTrace");
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest ?? null);
+    }),
+  );
+
   it.effect("refuses busy merge-back targets without blocking the queue", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
