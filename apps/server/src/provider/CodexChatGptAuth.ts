@@ -804,8 +804,10 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
             sharingEnabled,
           );
         }),
+      ).pipe(
+        Effect.tap((changed) => (changed ? context.credentialsChanged : Effect.void)),
+        Effect.uninterruptible,
       );
-      if (active) yield* context.credentialsChanged;
       if (!sharingEnabled)
         return yield* failure(
           "sharing",
