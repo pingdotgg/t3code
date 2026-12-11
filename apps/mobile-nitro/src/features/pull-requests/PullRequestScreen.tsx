@@ -1,4 +1,3 @@
-import { changeRequestTitleLinkHtml } from "@t3tools/client-runtime/change-request-links";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -58,7 +57,7 @@ import {
   useCanUseSplitInspector,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
-import { copyLink, openUrl } from "../../platform/native.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -72,7 +71,13 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { isListScrolling, shareUrl, showAlert, waitForScrollIdle } from "../../ui/uikit.ts";
+import {
+  copyText,
+  isListScrolling,
+  shareUrl,
+  showAlert,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
@@ -1039,7 +1044,7 @@ export function PullRequestScreen() {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () => copyLink(identity.url, changeRequestTitleLinkHtml(identity)),
+            onPress: () => copyText(identity.url),
           },
           {
             id: "share",

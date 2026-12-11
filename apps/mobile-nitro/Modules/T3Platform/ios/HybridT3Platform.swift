@@ -238,15 +238,6 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
-  func copyLink(url: String, html: String) throws {
-    DispatchQueue.main.async {
-      var item: [String: Any] = ["public.html": html, "public.utf8-plain-text": url]
-      if let link = URL(string: url) { item["public.url"] = link }
-      UIPasteboard.general.items = [item]
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
-    }
-  }
-
   func getAppBuild() throws -> AppBuild {
     let info = Bundle.main.infoDictionary ?? [:]
     #if DEBUG

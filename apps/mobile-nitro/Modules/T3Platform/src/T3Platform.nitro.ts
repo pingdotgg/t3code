@@ -157,9 +157,6 @@ export declare class T3Platform extends HybridObject {
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
 
-  /** Copies `url` as plain text plus `html` as rich text, so chat apps paste a titled link. */
-  copyLink(url: string, html: string): void;
-
   /** The clipboard's text, or undefined when it holds none (iOS may ask the user first). */
   pastedText(): Promise<string | undefined>;
 
