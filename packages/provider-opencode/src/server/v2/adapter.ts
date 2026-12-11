@@ -962,82 +962,64 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
-    const runModelRefresh = Effect.fnUntraced(
-      function* (key: string, directory: string, done: Deferred.Deferred<void>) {
-        while (true) {
-          modelStale.delete(key);
-          const currentClient = client;
-          yield* currentClient.model.list({ location: { directory } }).pipe(
-            Effect.timeout("5 seconds"),
-            Effect.tap((models) =>
-              Effect.sync(() => {
-                if (client !== currentClient || models.data.length === 0) return;
-                const windows = new Map<string, number>();
-                const variants = new Map<string, ReadonlySet<string>>();
-                for (const model of models.data) {
-                  const slug = `${model.providerID}/${model.id}`;
-                  windows.set(slug, model.limit.input ?? model.limit.context);
-                  variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
-                }
-                contextWindows.set(key, windows);
-                modelVariants.set(key, variants);
-              }),
-            ),
-            Effect.ignore({ log: true }),
-          );
-          const shouldContinue = yield* Effect.sync(() => {
-            if (modelStale.delete(key)) return true;
-            if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
-            return false;
-          });
-          if (!shouldContinue) break;
+    const runModelRefresh = Effect.fnUntraced(function* (
+      key: string,
+      directory: string,
+      done: Deferred.Deferred<void>,
+    ) {
+      // A model.updated during a list means the reply may predate discovery; list again.
+      while (true) {
+        modelStale.delete(key);
+        const currentClient = client;
+        yield* currentClient.model.list({ location: { directory } }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.tap((models) =>
+            Effect.sync(() => {
+              // Cold servers answer with an empty startup snapshot; keep it uncached.
+              if (client !== currentClient || models.data.length === 0) return;
+              const windows = new Map<string, number>();
+              const variants = new Map<string, ReadonlySet<string>>();
+              for (const model of models.data) {
+                const slug = `${model.providerID}/${model.id}`;
+                windows.set(slug, model.limit.input ?? model.limit.context);
+                variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
+              }
+              contextWindows.set(key, windows);
+              modelVariants.set(key, variants);
+            }),
+          ),
+          Effect.ignore({ log: true }),
+        );
+        // Retire in the same step as the stale check so a later model.updated starts a new list.
+        if (!modelStale.has(key)) {
+          if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
+          return;
         }
-      },
-      (effect, key, _directory, done) =>
-        effect.pipe(
+      }
+    });
+    const startModelRefresh = (directory: string, markStaleIfInFlight = false) =>
+      Effect.suspend(() => {
+        const key = directoryKey(directory);
+        if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
+        const inFlight = modelRefreshes.get(key);
+        if (inFlight !== undefined) {
+          if (markStaleIfInFlight) modelStale.add(key);
+          return Effect.succeed(inFlight);
+        }
+        const done = Deferred.makeUnsafe<void>();
+        modelRefreshes.set(key, done);
+        return runModelRefresh(key, directory, done).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (modelRefreshes.get(key) === done) {
-                modelStale.delete(key);
-                modelRefreshes.delete(key);
-              }
+              if (modelRefreshes.get(key) !== done) return;
+              modelStale.delete(key);
+              modelRefreshes.delete(key);
             }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
           ),
-        ),
-    );
-    const startModelRefresh = (
-      directory: string,
-      markStaleIfInFlight = false,
-    ): Effect.Effect<Deferred.Deferred<void>> =>
-      Effect.uninterruptible(
-        Effect.suspend(() => {
-          const key = directoryKey(directory);
-          if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
-          const inFlight = modelRefreshes.get(key);
-          if (inFlight !== undefined) {
-            if (markStaleIfInFlight) modelStale.add(key);
-            return Effect.succeed(inFlight);
-          }
-          return Deferred.make<void>().pipe(
-            Effect.flatMap((done) => {
-              const existing = modelRefreshes.get(key);
-              if (existing !== undefined) {
-                if (markStaleIfInFlight) modelStale.add(key);
-                return Effect.succeed(existing);
-              }
-              modelRefreshes.set(key, done);
-              return Effect.forkIn(runModelRefresh(key, directory, done), sessionScope).pipe(
-                Effect.onError(() =>
-                  Effect.sync(() => {
-                    if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
-                  }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
-                ),
-                Effect.as(done),
-              );
-            }),
-          );
-        }),
-      );
+          Effect.forkIn(sessionScope),
+          Effect.as(done),
+        );
+      });
     const readModels = (directory: string) =>
       startModelRefresh(directory).pipe(Effect.flatMap(Deferred.await));
     const readModelsOnce = (cwd: string | null | undefined) => {
