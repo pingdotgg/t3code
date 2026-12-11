@@ -107,7 +107,7 @@ final class PressureDetails: UITableViewController {
                     button.isEnabled = !busy
                     button.setTitle(busy ? String(localized: "Stopping…") : String(localized: "Force stop"), for: .normal)
                     button.accessibilityLabel = busy ? String(localized: "Stopping…") : String(localized: "Force stop \(name)")
-                    button.tintColor = .systemRed
+                    button.tintColor = .deletionInk
                     button.sizeToFit()
                     if !busy && button.bounds.width > tableView.bounds.width * 0.36 {
                         button.setTitle(nil, for: .normal)

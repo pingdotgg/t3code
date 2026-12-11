@@ -60,7 +60,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         clearHighlight(keepPosition: follow || target?.distance != nil)
         let span = parts?.show(result) ?? result
         textStorage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue,
-                                   .underlineColor: UIColor.systemOrange,
+                                   .underlineColor: UIColor.warningInk,
                                    .backgroundColor: UIColor.systemOrange.withAlphaComponent(0.25)], range: span)
         highlightRange = span
         guard follow else { return }

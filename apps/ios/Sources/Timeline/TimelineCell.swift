@@ -226,7 +226,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 config.imagePadding = 6
                 config.titleLineBreakMode = header.disclosure != nil || header.title.contains("/") ? .byTruncatingMiddle : .byTruncatingTail
                 config.attributedTitle = AttributedString(header.title, attributes: AttributeContainer().font(metrics.headerFont))
-                config.baseForegroundColor = header.failed ? .systemRed : header.action ? .appAccent : header.active ? .label : .secondaryLabel
+                config.baseForegroundColor = header.failed ? .deletionInk : header.action ? .appAccent : header.active ? .label : .secondaryLabel
                 headerButton.contentHorizontalAlignment = item?.kind == .user ? .trailing : .leading
                 headerButton.configuration = config
                 let labelOnly = !header.enabled && !header.action

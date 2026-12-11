@@ -557,7 +557,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             }
         } else if case .damage = row {
             content.image = UIImage(systemName: "exclamationmark.triangle")
-            content.imageProperties.tintColor = .systemOrange
+            content.imageProperties.tintColor = .warningInk
             content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
             content.secondaryText = previewChanges
         } else if case .result = row {

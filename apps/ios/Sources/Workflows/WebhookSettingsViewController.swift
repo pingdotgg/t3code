@@ -174,7 +174,7 @@ private final class FilterEditor: UIViewController {
                 self?.finish(nil)
                 self?.dismiss(animated: true)
             })
-            remove.tintColor = .systemRed
+            remove.tintColor = .deletionInk
             stack.addArrangedSubview(remove)
         }
         stack.axis = .vertical

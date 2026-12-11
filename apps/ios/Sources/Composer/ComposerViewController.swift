@@ -1214,7 +1214,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     @objc private func clearError() { error(nil) }
 
-    private func error(_ message: String?) { showNotice(message, color: .systemRed) }
+    private func error(_ message: String?) { showNotice(message, color: .deletionInk) }
 
     private func showNotice(_ message: String?, color: UIColor) {
         notice.textColor = color
@@ -1583,7 +1583,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             title.append(NSAttributedString(string: " "))
         }
         if fullAccess, let lock = UIImage(systemName: "lock.open") {
-            icon(lock.withTintColor(.systemOrange, renderingMode: .alwaysOriginal))
+            icon(lock.withTintColor(.warningInk, renderingMode: .alwaysOriginal))
         }
         if plan {
             title.append(NSAttributedString(string: String(localized: "Plan") + "  ", attributes: [.foregroundColor: UIColor.systemBlue]))
@@ -2002,7 +2002,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 }
                 let receipt = id.wholeMatch(of: #/[A-Za-z0-9_-]{1,128}/#) != nil
                     ? String(localized: "Feedback sent to OpenAI. Thread ID \(id)") : String(localized: "Feedback sent")
-                showNotice(receipt, color: .systemGreen)
+                showNotice(receipt, color: .additionInk)
             } catch {
                 guard self.draftIdentity == draftIdentity else { return }
                 self.error((error as? RPCError)?.detail["_tag"] == "ProviderUploadFeedbackError"

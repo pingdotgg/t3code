@@ -148,7 +148,7 @@ final class AgentPanel: UITableViewController {
                 bar.confirm(target, name: title ?? "", from: self)
             })
             button.accessibilityLabel = String(localized: "Stop")
-            button.tintColor = .systemRed
+            button.tintColor = .deletionInk
             button.isEnabled = !bar.stopping.contains(target)
             return button
         }
@@ -216,10 +216,10 @@ final class AgentPanel: UITableViewController {
         content.textProperties.numberOfLines = 2
         content.secondaryText = row.subtitle
         content.secondaryTextProperties.numberOfLines = 3
-        content.secondaryTextProperties.color = row.failed ? .systemRed : .secondaryLabel
+        content.secondaryTextProperties.color = row.failed ? .deletionInk : .secondaryLabel
         if let icon = row.icon { content.image = UIImage(systemName: icon) }
-        content.imageProperties.tintColor = row.failed ? .systemRed : row.active ? .systemBlue : .secondaryLabel
-        if case .stop = row.action { content.textProperties.color = .systemRed }
+        content.imageProperties.tintColor = row.failed ? .deletionInk : row.active ? .systemBlue : .secondaryLabel
+        if case .stop = row.action { content.textProperties.color = .deletionInk }
         cell.contentConfiguration = content
         cell.selectionStyle = row.action == nil ? .none : .default
         cell.accessibilityTraits = row.action == nil ? .staticText : .button
@@ -243,7 +243,7 @@ final class AgentPanel: UITableViewController {
                 bar.confirm(target, name: row.title, from: self)
             })
             stop.accessibilityLabel = String(localized: "Stop \(row.title)")
-            stop.tintColor = .systemRed
+            stop.tintColor = .deletionInk
             stop.isEnabled = !bar.stopping.contains(target)
             stop.widthAnchor.constraint(equalToConstant: 44).isActive = true
             stop.heightAnchor.constraint(equalToConstant: 44).isActive = true

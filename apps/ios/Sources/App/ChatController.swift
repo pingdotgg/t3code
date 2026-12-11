@@ -1012,7 +1012,7 @@ final class ChatController: UIViewController {
             badge?.backgroundColor = .systemOrange
             actionButton.badge = badge
         } else {
-            actionButton.tintColor = warning == nil ? nil : .systemOrange
+            actionButton.tintColor = warning == nil ? nil : .warningInk
         }
         updateHeading()
     }
@@ -1184,7 +1184,7 @@ final class ChatController: UIViewController {
         var config = UIButton.Configuration.plain()
         config.title = allowed ? String(localized: "Not responding to Stop · Force stop") :
             stop.unresponsive && !stopping ? String(localized: "Not responding to Stop") : String(localized: "Stopping…")
-        config.baseForegroundColor = allowed ? .systemRed : .secondaryLabel
+        config.baseForegroundColor = allowed ? .deletionInk : .secondaryLabel
         stopNotice.configuration = config
         stopNotice.isUserInteractionEnabled = allowed
         stopNotice.accessibilityTraits = allowed ? .button : .staticText

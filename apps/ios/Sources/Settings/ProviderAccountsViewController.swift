@@ -284,12 +284,12 @@ final class ProviderAccountViewController: UIViewController {
                     run("provider.auth.removeMethod", ["instanceId": .string(id), "methodId": .string(methodID)])
                 }
             }
-            button.tintColor = .systemRed
+            button.tintColor = .deletionInk
             actions.addArrangedSubview(button)
         }
         if account.canLogout {
             let button = promptButton(String(localized: "Sign out")) { [weak self] in self?.signOut() }
-            button.tintColor = .systemRed
+            button.tintColor = .deletionInk
             actions.addArrangedSubview(button)
         }
     }

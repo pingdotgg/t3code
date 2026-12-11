@@ -18,9 +18,9 @@ extension SidebarList {
 extension SidebarList.State {
     var appearance: (symbol: String?, color: UIColor, label: String?) {
         switch self {
-        case .attention: ("exclamationmark.bubble.fill", .systemOrange, String(localized: "Needs attention"))
-        case .working: ("circle.fill", .systemGreen, String(localized: "Working"))
-        case .failed: ("exclamationmark.triangle", .systemRed, String(localized: "Failed"))
+        case .attention: ("exclamationmark.bubble.fill", .warningInk, String(localized: "Needs attention"))
+        case .working: ("circle.fill", .additionInk, String(localized: "Working"))
+        case .failed: ("exclamationmark.triangle", .deletionInk, String(localized: "Failed"))
         case .snoozed: ("moon", .systemIndigo, String(localized: "Snoozed"))
         case .unread: ("circle.fill", .systemBlue, String(localized: "Unread"))
         case .pinned: ("pin.fill", .secondaryLabel, String(localized: "Pinned"))
@@ -110,7 +110,7 @@ final class SidebarCell: UITableViewCell {
                 if detail.length > 0 { detail.append(NSAttributedString(string: "\n")) }
                 let role = excerpt.byUser ? String(localized: "You") : String(localized: "Agent")
                 detail.append(NSAttributedString(string: role + "  ", attributes: [
-                    .foregroundColor: excerpt.byUser ? UIColor.secondaryLabel : UIColor.systemGreen
+                    .foregroundColor: excerpt.byUser ? UIColor.secondaryLabel : UIColor.additionInk
                 ]))
                 let match = NSMutableAttributedString(string: excerpt.text)
                 let bold = UIFont.boldSystemFont(ofSize: content.secondaryTextProperties.font.pointSize)

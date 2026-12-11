@@ -66,7 +66,7 @@ extension HostPressure.Agent {
         let item = UIBarButtonItem(image: UIImage(systemName: "exclamationmark.triangle.fill"),
             primaryAction: UIAction { [weak self] _ in self?.show() })
         item.accessibilityIdentifier = "machines.pressure"
-        item.tintColor = .systemOrange
+        item.tintColor = .warningInk
         return item
     }()
 

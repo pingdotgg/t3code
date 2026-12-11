@@ -270,7 +270,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         case let .note(text, error):
             content.text = text
             content.textProperties.font = .preferredFont(forTextStyle: .footnote)
-            content.textProperties.color = error ? .systemRed : .secondaryLabel
+            content.textProperties.color = error ? .deletionInk : .secondaryLabel
             content.textProperties.numberOfLines = 0
             cell.accessoryType = .none
             cell.selectionStyle = .none

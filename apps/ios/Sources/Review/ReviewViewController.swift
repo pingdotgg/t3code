@@ -628,7 +628,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         switch item.category {
         case "merged": config.imageProperties.tintColor = .systemPurple
         case "closed": config.imageProperties.tintColor = .secondaryLabel
-        default: config.imageProperties.tintColor = item.isDraft ? .secondaryLabel : .systemGreen
+        default: config.imageProperties.tintColor = item.isDraft ? .secondaryLabel : .additionInk
         }
         cell.backgroundColor = .appBackground
         cell.contentConfiguration = config

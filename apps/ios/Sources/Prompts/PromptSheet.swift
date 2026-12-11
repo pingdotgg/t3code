@@ -168,7 +168,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
                 let feedback = self.draft.feedback.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.send(.approve(decision, feedback: decision == "decline" && !feedback.isEmpty ? feedback : nil))
             }
-            if decision == "decline" || decision == "cancel" { button.tintColor = .systemRed }
+            if decision == "decline" || decision == "cancel" { button.tintColor = .deletionInk }
             stack.addArrangedSubview(button)
         }
     }

@@ -165,7 +165,7 @@ final class LinkReviewViewController: UITableViewController, UISearchResultsUpda
         content.secondaryTextProperties.numberOfLines = 0
         content.secondaryTextProperties.color = .secondaryLabel
         content.image = row.icon.flatMap { UIImage(systemName: $0) }
-        content.imageProperties.tintColor = row.action == nil ? .systemOrange : .secondaryLabel
+        content.imageProperties.tintColor = row.action == nil ? .warningInk : .secondaryLabel
         cell.contentConfiguration = content
         cell.backgroundColor = .appBackground
         cell.accessoryType = row.action == nil ? .none : .disclosureIndicator

@@ -1332,7 +1332,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             file.text.insertBlock(source)
             file.text.scrollRangeToVisible(file.text.selectedRange)
         }
-        action.subtitle = "\(file.machine) · \(file.fileLocation) · \(file.displayPath)" + (file.text.selectedLine.map { ":\($0)" } ?? "")
+        let target = visibleApprovalText("\(file.machine) · \(file.fileLocation)\n\(file.displayPath)")
+        action.title = title + "\n" + target + (file.text.selectedLine.map { ":\($0)" } ?? "")
         return action
     }
 
