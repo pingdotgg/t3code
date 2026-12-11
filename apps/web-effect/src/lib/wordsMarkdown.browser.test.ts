@@ -15,18 +15,20 @@ const Host = Html.component({
   props: Schema.Struct({ markdown: Schema.String }),
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      view: () =>
-        WordsMarkdown(h, {
-          props: { markdown: h.props.markdown, theme: "light", className: "" },
-        }),
-    }),
-}).pipe(Component.provide(ImageLightbox.layer));
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          WordsMarkdown(h, {
+            props: { markdown: h.props.markdown, theme: "light", className: "" },
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
 
 const mount = Effect.fnUntraced(function* (markdown: string) {
   const container = yield* Effect.acquireRelease(
@@ -59,5 +61,22 @@ it.live("labels a gitignore fence as gitignore while it highlights as ini, as ap
       "gitignore",
     );
     expect(container.querySelector("[aria-label='Language: ini']")).toBeNull();
+  }),
+);
+
+it.live("keeps the punctuation after a file chip on the chip's line, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("Open /Users/me/b.ts:3. Then `/Users/me/c.ts`, done");
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelectorAll(".t3-chat-file-link").length).toBe(2),
+    );
+    expect(
+      Array.from(container.querySelectorAll(".t3-chat-file-link"), (chip) => {
+        const group = chip.parentElement;
+        return group !== null && getComputedStyle(group).whiteSpace === "nowrap"
+          ? group.textContent?.slice(-1)
+          : null;
+      }),
+    ).toEqual([".", ","]);
   }),
 );

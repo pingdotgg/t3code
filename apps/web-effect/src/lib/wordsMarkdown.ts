@@ -96,6 +96,7 @@ import {
   codexDirectivesHtml,
   drawArtifactTemplates,
 } from "./markdown/codexDirectives.ts";
+import { groupChipPunctuation } from "./markdown/chipPunctuation.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
   drawMentionChips,
@@ -1543,6 +1544,7 @@ function renderMarkdown(
     if (input.userMessage !== true) tagSpeechMath(node, input.markdown);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
+    groupChipPunctuation(node);
     // Ahead of file chips, which would read a citation's path as a file.
     for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href^='t3-citation:']")) {
       const citation = parseAssistantCitationHref(anchor.getAttribute("href") ?? "");
