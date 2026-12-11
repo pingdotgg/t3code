@@ -1210,7 +1210,6 @@ export class BoundedTerminalHistory {
   private lastCodeUnit: number | undefined;
   // The terminal parser's state at the first retained code unit, which is where a replay starts.
   private sequenceState = TERMINAL_SEQUENCE_GROUND;
-  private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
 
@@ -1223,7 +1222,6 @@ export class BoundedTerminalHistory {
   append(text: string): void {
     if (text.length === 0) return;
     this.appendedLength += text.length;
-    this.cachedValue = null;
     if (this.maxBytes <= 0 || this.maxLines <= 0) {
       this.clear();
       if (this.maxBytes > 0 && text.endsWith("\n")) this.appendChunk("\n");
@@ -1286,7 +1284,6 @@ export class BoundedTerminalHistory {
     this.byteLength += byteLength;
     this.lineBreaks += lineBreaks;
     this.lastCodeUnit = data.charCodeAt(data.length - 1);
-    this.cachedValue = null;
   }
 
   private discardChunk(): void {
@@ -1376,7 +1373,6 @@ export class BoundedTerminalHistory {
     this.lineBreaks = 0;
     this.lastCodeUnit = undefined;
     this.sequenceState = TERMINAL_SEQUENCE_GROUND;
-    this.cachedValue = "";
   }
 
   persistenceUpdate(previous?: TerminalHistoryPersistenceCursor) {
@@ -1412,12 +1408,12 @@ export class BoundedTerminalHistory {
   }
 
   value(): string {
-    if (this.cachedValue !== null) return this.cachedValue;
-    this.cachedValue = this.chunks
-      .slice(this.start)
-      .map((chunk) => chunk!.data)
-      .join("");
-    return this.cachedValue;
+    if (this.start >= this.chunks.length) return "";
+    const parts: string[] = [];
+    for (let index = this.start; index < this.chunks.length; index += 1) {
+      parts.push(this.chunks[index]!.data);
+    }
+    return parts.join("");
   }
 }
 
