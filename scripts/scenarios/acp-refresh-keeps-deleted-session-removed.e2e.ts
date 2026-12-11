@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario supplies a local ACP agent with a gated list.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario supplies a local ACP agent with a gated list.
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 

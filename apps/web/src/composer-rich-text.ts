@@ -31,6 +31,12 @@ const EMPHASIS_ALTERNATIVES = /^_[^/]+_(?:\/_[^/]+_)+$/;
 // Word characters in any script; callers pass two code units so a letter outside the BMP matches whole.
 const WORD_CHARACTER_BEFORE = /[\p{L}\p{M}\p{N}_]$/u;
 const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
+// CommonMark punctuation; U+FFFC stands in for a chip, which reads as a word.
+const PUNCTUATION = /^(?!\uFFFC)[\p{P}\p{S}]/u;
+// The renderer's `remark-cjk-friendly` treats CJK punctuation as a letter and lets a CJK neighbour
+// stand in for space, so `**重要。**请` stays bold.
+const CJK =
+  /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u;
 
 /**
  * Starts of underscore runs that belong to a URL, path, or filename, not to emphasis.
@@ -104,19 +110,30 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       }
     }
     if (char === "`") {
-      const run = text.slice(index).match(/^`+/)![0];
-      const close = text.indexOf(run, index + run.length);
-      if (
-        run.length === 1 &&
-        close > index + 1 &&
-        !text.slice(index, close).includes("\n") &&
-        text[close + 1] !== "`"
-      ) {
-        push(index + 1, close, ["code"]);
+      let open = index;
+      while (text[open] === "`") open += 1;
+      const length = open - index;
+      // A code span closes at the next run of exactly as many backticks on the line.
+      let close = -1;
+      for (let at = open; at < text.length && text[at] !== "\n";) {
+        let end = at;
+        while (text[end] === "`") end += 1;
+        if (end - at === length) {
+          close = at;
+          break;
+        }
+        at = Math.max(end, at + 1);
+      }
+      if (close === -1) {
+        push(index, open);
+        index = open;
+      } else if (length === 1) {
+        push(open, close, ["code"]);
         index = close + 1;
       } else {
-        push(index, index + run.length);
-        index += run.length;
+        // The composer only styles single-backtick code; longer spans stay literal source.
+        push(index, close + length);
+        index = close + length;
       }
       continue;
     }
@@ -127,17 +144,31 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     }
     let end = index;
     while (text[end] === char) end += 1;
-    if (literalRuns.has(index)) {
+    if (literalRuns.has(index) || (char === "~" && end - index !== 2)) {
       push(index, end);
       index = end;
       continue;
     }
-    const before = text[index - 1] ?? "";
-    const after = text[end] ?? "";
-    const wordAfter = WORD_CHARACTER_AFTER.test(text.slice(end, end + 2));
-    const wordBefore = WORD_CHARACTER_BEFORE.test(text.slice(Math.max(0, index - 2), index));
-    const canClose = before !== "" && !/\s/.test(before) && (char !== "_" || !wordAfter);
-    const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !wordBefore);
+    const beforeUnits = text.slice(Math.max(0, index - 2), index);
+    const afterUnits = text.slice(end, end + 2);
+    const before = Array.from(beforeUnits).at(-1) ?? "";
+    const after = Array.from(afterUnits)[0] ?? "";
+    const wordAfter = WORD_CHARACTER_AFTER.test(afterUnits);
+    const wordBefore = WORD_CHARACTER_BEFORE.test(beforeUnits);
+    // A run between a word and punctuation only closes after it or opens before it, as in `2*(a+b)*c`.
+    const punctuation = (c: string) => PUNCTUATION.test(c) && !CJK.test(c);
+    const flanksPunctuation = (c: string) =>
+      c === "" || /\s/.test(c) || PUNCTUATION.test(c) || CJK.test(c);
+    const canClose =
+      before !== "" &&
+      !/\s/.test(before) &&
+      (!punctuation(before) || flanksPunctuation(after)) &&
+      (char !== "_" || !wordAfter);
+    const canOpen =
+      after !== "" &&
+      !/\s/.test(after) &&
+      (!punctuation(after) || flanksPunctuation(before)) &&
+      (char !== "_" || !wordBefore);
     const runStart = index;
     while (index < end) {
       const top = stack.at(-1);
@@ -174,8 +205,8 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         stack.pop();
         for (const piece of top.pieces) push(piece.start, piece.end, [top.mark, ...piece.marks]);
         index += top.delimiter.length;
-      } else if (canOpen && (char !== "~" || end - index >= 2)) {
-        const length = char === "~" || end - index >= 2 ? 2 : 1;
+      } else if (canOpen) {
+        const length = end - index >= 2 ? 2 : 1;
         const mark = char === "~" ? "strike" : length === 2 ? "bold" : "italic";
         // Prevent self-nesting, including alternate delimiters, to bound the stack by supported styles.
         if (stack.some((frame) => frame.mark === mark)) {
