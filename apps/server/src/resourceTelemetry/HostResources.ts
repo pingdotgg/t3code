@@ -200,6 +200,11 @@ export interface PressureSample {
   readonly agentsMemoryFull: number | null;
   /** Linux available memory share: host MemAvailable/MemTotal, tightened by any server cgroup limit. */
   readonly memoryAvailableShare: number | null;
+  /**
+   * Unused share of the tightest memory limit on the agents slice or its ancestors,
+   * up to the first ancestor below 10%; 1 without one, null if unread or not sampled.
+   */
+  readonly agentsMemoryAvailableShare: number | null;
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   readonly darwinMemoryLevel: number | null;
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
@@ -248,6 +253,9 @@ function grade(
 const cpuPsiLevel = (previous: HostPressureLevel, cpuSome: number) =>
   grade(previous, cpuSome, 25, 60);
 
+const agentsMemoryPsiLevel = (previous: HostPressureLevel, agentsMemoryFull: number | null) =>
+  grade(previous, agentsMemoryFull, 5, 20);
+
 /**
  * Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
  * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside T3 held at
@@ -273,8 +281,9 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
- * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
- * only while memory is short. An unreadable kind keeps its level.
+ * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, and the
+ * slice's for swap-ins under host reclaim, so each counts only while memory is short: the host's,
+ * or for the slice also its slice or ancestor limits. An unreadable kind keeps its level.
  */
 export function nextPressureLevels(
   previous: PressureLevels,
@@ -285,16 +294,19 @@ export function nextPressureLevels(
     sample.memoryFull !== null ||
     sample.agentsMemoryFull !== null ||
     sample.darwinMemoryLevel !== null;
-  // No hysteresis: a raised memory level must not hold this gate open.
-  const hostMemoryCounts =
-    sample.memoryAvailableShare === null || sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
+  // No hysteresis: the memory level follows what these gates let through, so it cannot hold one open.
+  const short = (share: number | null) => share === null || !(share >= SHORT_MEMORY_SHARE);
+  const hostMemoryCounts = short(sample.memoryAvailableShare);
+  const agentsMemoryCounts = hostMemoryCounts || short(sample.agentsMemoryAvailableShare);
   const memory = memoryRead
     ? worst([
         hostMemoryCounts
           ? grade(previous.memory, sample.memorySome, 10, Number.POSITIVE_INFINITY)
           : "none",
         hostMemoryCounts ? grade(previous.memory, sample.memoryFull, 2, 10) : "none",
-        grade(previous.memory, sample.agentsMemoryFull, 5, 20),
+        agentsMemoryCounts
+          ? agentsMemoryPsiLevel(previous.memory, sample.agentsMemoryFull)
+          : "none",
         sample.darwinMemoryLevel === null
           ? "none"
           : sample.darwinMemoryLevel >= 4
@@ -702,6 +714,33 @@ function cgroup2MountPoint(mountInfo: string): string {
   return mounts.includes(CGROUP_ROOT) ? CGROUP_ROOT : (mounts[0] ?? CGROUP_ROOT);
 }
 
+/** A cgroup's unused share of its tightest memory limit, from memory.current, .high and .max. */
+function cgroupLimitAvailableShare(
+  current: string,
+  high: string,
+  max: string,
+  inactive = 0,
+): number | null {
+  const scalar = (text: string) => {
+    const trimmed = text.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const value = Number(trimmed);
+    return Number.isFinite(value) ? value : null;
+  };
+  const limit = (text: string) => (text.trim() === "max" ? Number.POSITIVE_INFINITY : scalar(text));
+  const used = scalar(current);
+  const highLimit = limit(high);
+  const maxLimit = limit(max);
+  if (used === null || highLimit === null || maxLimit === null) return null;
+  const tightest = Math.min(highLimit, maxLimit);
+  if (!Number.isFinite(tightest)) return 1;
+  const effectiveUsed = Math.max(
+    0,
+    used - (Number.isFinite(inactive) && inactive > 0 ? inactive : 0),
+  );
+  return tightest === 0 ? 0 : Math.max(0, tightest - effectiveUsed) / tightest;
+}
+
 const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
@@ -727,6 +766,16 @@ const make = Effect.fn("makeHostResources")(function* () {
   } | null>(null);
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+
+  // Returns null only on NotFound so root-cgroup absence stays distinct from read errors.
+  const readOptionalFile = (path: string) =>
+    fs.readFileString(path).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.succeed<string | null>(null),
+      ),
+      Effect.orElseSucceed(() => ""),
+    );
 
   const cgroupRoot = yield* Effect.cached(
     readFile("/proc/self/mountinfo").pipe(Effect.map(cgroup2MountPoint)),
@@ -1095,6 +1144,57 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { hasLimit, availableShare: lowestShare };
   });
 
+  // Ancestor memory limits throttle the whole subtree, so check each level up to the cgroup root.
+  const readAgentsMemoryAvailableShare = Effect.fnUntraced(function* (root: string, slice: string) {
+    const baseRoot = root.replace(/\/+$/, "");
+    const leaf = `${baseRoot}${slice.replace(/\/+$/, "")}`;
+    let minShare: number | null = 1;
+    for (let dir = leaf; ;) {
+      const isRoot = dir === baseRoot;
+      const isAncestor = dir !== leaf;
+      const high = isRoot
+        ? yield* readOptionalFile(`${dir}/memory.high`)
+        : yield* readFile(`${dir}/memory.high`);
+      const max = isRoot
+        ? yield* readOptionalFile(`${dir}/memory.max`)
+        : yield* readFile(`${dir}/memory.max`);
+      // The real host cgroup v2 root has no memory.high/.max; a container's own root may.
+      if (isRoot && isAncestor && high === null && max === null) break;
+      const highText = high ?? "";
+      const maxText = max ?? "";
+      if (isAncestor && highText.trim() === "max" && maxText.trim() === "max") {
+        if (isRoot) break;
+      } else {
+        const inactive = isAncestor
+          ? (cgroupNumber(yield* readFile(`${dir}/memory.stat`), /^inactive_file (\d+)$/m) ?? 0)
+          : 0;
+        const share = cgroupLimitAvailableShare(
+          yield* readFile(`${dir}/memory.current`),
+          highText,
+          maxText,
+          inactive,
+        );
+        if (share === null) {
+          if (isAncestor) return { share: null, ancestorShort: true };
+          minShare = null;
+        } else {
+          if (isAncestor && share < SHORT_MEMORY_SHARE) {
+            return {
+              share: minShare === null ? null : Math.min(minShare, share),
+              ancestorShort: true,
+            };
+          }
+          if (minShare !== null) minShare = Math.min(minShare, share);
+        }
+        if (isRoot) break;
+      }
+      const slash = dir.lastIndexOf("/");
+      if (slash < baseRoot.length) break;
+      dir = dir.slice(0, slash);
+    }
+    return { share: minShare, ancestorShort: false };
+  });
+
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
@@ -1116,6 +1216,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
+    const agentsMemoryFull = psiAverage(agentsPsi, "full", "avg10");
     const cgroupMemory =
       serverCgroupPath !== null
         ? yield* cgroupMemoryAvailableShare(serverCgroupPath, root)
@@ -1145,6 +1246,13 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? probes.loadavg()[0]! / Math.max(1, probes.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
+    const agentsMemory =
+      agents !== undefined &&
+      memoryAvailableShare !== null &&
+      memoryAvailableShare >= SHORT_MEMORY_SHARE &&
+      agentsMemoryPsiLevel(previous.memory, agentsMemoryFull) !== "none"
+        ? yield* readAgentsMemoryAvailableShare(root, agents.slice)
+        : { share: null, ancestorShort: false };
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
     // would raise is checked against the CPUs and the quotas the server itself has.
     const cgroup =
@@ -1178,8 +1286,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
       memoryFull: psiAverage(memoryPsi, "full", "avg10"),
-      agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
+      agentsMemoryFull,
       memoryAvailableShare,
+      agentsMemoryAvailableShare: agentsMemory.share,
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
@@ -1204,6 +1313,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const cachePressure =
       graded.memory === "elevated" &&
       agents !== undefined &&
+      !agentsMemory.ancestorShort &&
       sample.agentsMemoryFull !== null &&
       sample.memoryAvailableShare !== null &&
       sample.memoryAvailableShare >= SHORT_MEMORY_SHARE &&
