@@ -7443,8 +7443,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.file !== undefined && input.includeFileFingerprints
         ? ["--patch", "--full-index"]
         : ["--patch"];
-    // Whether a patch section diffed exactly the paths, blobs and modes a fingerprint hashed. A
-    // section without an `index` line (pure rename, mode-only change) names no blobs to check.
+    // Whether a patch section diffed exactly the paths, blobs and modes a fingerprint hashed. Git
+    // omits the `index` line only when both sides hold the same blob (a pure rename or mode-only
+    // change); such a section's text is fixed by its paths and modes alone.
     const patchShowsContent = Effect.fnUntraced(function* (
       file: ReviewDiffFileStat,
       content: FingerprintedContent | undefined,
@@ -7457,8 +7458,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       let modes: [string | null, string | null] = [null, null];
       const renamed: [string | null, string | null] = [null, null];
       let binary = false;
+      let hunks = false;
       for (const line of section.split("\n")) {
-        if (line.startsWith("@@")) break;
+        if (line.startsWith("@@")) {
+          hunks = true;
+          break;
+        }
         const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: ([0-7]+))?$/.exec(line);
         const mode = /^(old|new|new file|deleted file) mode ([0-7]+)$/.exec(line);
         if (index !== null) {
@@ -7474,7 +7479,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           renamed[1] = unquoteGitPath(line.slice("rename to ".length));
         } else if (/^Binary files .* differ$/.test(line)) binary = true;
       }
-      if (binary !== content.binary || oids === null) return false;
+      if (binary !== content.binary || (oids === null && hunks)) return false;
       const [renamedFrom, renamedTo] = renamed;
       if (
         file.previousPath === null
@@ -7487,7 +7492,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const [oldMode, newMode] =
         modes[0] === null && modes[1] === null ? [meta.oldMode, meta.oldMode] : modes;
       if (oldMode !== meta.oldMode || newMode !== meta.newMode) return false;
-      const [oldOid, newOid] = oids;
+      const [oldOid, newOid] = oids ?? [meta.oldOid, meta.oldOid];
       if (oldOid !== meta.oldOid) return false;
       if (typeof content.newContent === "string") return newOid === content.newContent;
       const { bytes, path: filterPath } = content.newContent;

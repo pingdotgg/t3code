@@ -3016,6 +3016,39 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps a file read's fingerprint for a pure rename", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "old.txt", "same\n");
+        yield* git(cwd, ["add", "old.txt"]);
+        yield* git(cwd, ["commit", "-m", "Add old"]);
+        yield* git(cwd, ["mv", "old.txt", "new.txt"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+          includeFileFingerprints: true,
+        });
+        const stat = preview.sources[0]!.files?.find((file) => file.path === "new.txt");
+        assert.equal(stat?.changeType, "rename-pure");
+        assert.isDefined(stat?.fingerprint);
+        const patch = yield* driver.getReviewDiffPreview({
+          cwd,
+          includeFileFingerprints: true,
+          file: {
+            sourceKind: "working-tree",
+            path: "new.txt",
+            previousPath: "old.txt",
+            changeType: "rename-pure",
+          },
+        });
+        assert.notInclude(patch.sources[0]!.diff, "\nindex ");
+        assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat!.fingerprint);
+      }),
+    );
+
     it.effect("keeps a file read's fingerprint for a rename between C-quoted paths", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
