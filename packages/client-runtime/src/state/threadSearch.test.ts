@@ -32,6 +32,18 @@ it("matches thread titles regardless of accents and case, like the server search
   expect(threadTitleMatchesQuery("Cafe\u0301 menu", "café")).toBe(true);
   expect(threadTitleMatchesQuery("Anything", "")).toBe(true);
   expect(threadTitleMatchesQuery("Résumé draft", "invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix scroll")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "sidebar  fix")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "'mobile sidebar'")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"mobile  sidebar"')).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"fix scroll"')).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix invoice")).toBe(false);
+  expect(threadTitleMatchesQuery('Fix "foo"', '"foo" fix')).toBe(true);
+  expect(threadTitleMatchesQuery("Julius\u2019s PR", "julius's")).toBe(true);
+  expect(threadTitleMatchesQuery("Julius's PR", "julius\u2019s")).toBe(true);
+  expect(threadTitleMatchesQuery("Οδυσσέας", "οδυσσεασ")).toBe(true);
+  expect(threadTitleMatchesQuery("Straße", "strasse")).toBe(true);
+  expect(threadTitleMatchesQuery("Anything", '""')).toBe(true);
 
   const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
   String.prototype.toLocaleLowerCase = function () {
