@@ -21,8 +21,10 @@ import {
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import {
+  EDITORS,
   EnvironmentId,
   ScopedThreadRef,
+  type ServerConfig,
   WorkflowRequestError,
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
@@ -52,6 +54,19 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
 import { Icons } from "./Icons.ts";
 import { WorkflowDefinitions } from "./workflows/WorkflowDefinitions.ts";
+import {
+  FileTitleMenu,
+  fileTitleMenuAction,
+  fileTitleMenuActions,
+  LoadFileTitleMenu,
+  nativeFileTitleMenuItems,
+  pageFileTitleMenuItems,
+} from "./workflows/fileTitleMenu.ts";
+import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
+import { OpenFileInEditor, workspaceHostPath } from "./files/fileActions.ts";
+import { CopyText } from "./panel/clipboard.ts";
+import { RowContextMenu } from "./pullRequest/listShared.ts";
+import * as FilesApi from "../services/FilesApi.ts";
 import { WorkflowFilterSelect } from "./workflows/WorkflowFilterSelect.ts";
 import { WorkflowLinkedItem, workflowReferencePage } from "./workflows/WorkflowLinkedItem.ts";
 import {
@@ -98,6 +113,7 @@ import {
   PlainButton,
   Spinner,
   Textarea,
+  Toast,
   VirtualList,
 } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
@@ -249,6 +265,8 @@ export const WorkflowsModel = Schema.Struct({
   /** Showing the definition files instead of the runs; `file` is the one open in the editor. */
   editing: Schema.Boolean,
   file: Schema.NullOr(Schema.String),
+  /** The open file's title menu, while it shows. */
+  fileMenu: Schema.NullOr(FileTitleMenu),
   /** The linked item over the detail, as the address writes it. */
   pane: Schema.NullOr(Schema.String),
   tab: Schema.NullOr(Schema.String),
@@ -309,6 +327,11 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   PressedOpenDefinitions: {},
   PressedBackToRuns: {},
   RequestedOpenFileDefinitions: { name: Schema.NullOr(Schema.String) },
+  OpenedFileTitleMenu: { x: Schema.Number, y: Schema.Number },
+  LoadedFileTitleMenu: { menu: Schema.NullOr(FileTitleMenu) },
+  PickedFileTitleMenuItem: { value: Schema.String },
+  DismissedFileTitleMenu: {},
+  FailedFileTitleMenuAction: { title: Schema.String, message: Schema.String },
   RequestedOpenRunFeed: { runId: Schema.String },
   FocusedArea: { area: FocusArea, layer: Schema.NullOr(Schema.Literals(["run", "viewer"])) },
   FocusedReason: {},
@@ -382,6 +405,25 @@ export class DecideWorkflowQuestion extends Command.Service<DecideWorkflowQuesti
     ),
   );
 }
+
+/** The shown environment's server config, once it has loaded. */
+const configOf = (
+  queries: {
+    readonly configs: {
+      readonly get: (args: {
+        readonly environmentId: EnvironmentId;
+      }) => Option.Option<{ readonly result: AsyncResult.AsyncResult<ServerConfig, unknown> }>;
+    };
+  },
+  environmentId: EnvironmentId,
+) =>
+  Option.getOrNull(
+    Option.flatMap(queries.configs.get({ environmentId }), (entry) =>
+      AsyncResult.value(entry.result),
+    ),
+  );
+
+const editorName = (id: string) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
 /** What is open: from the address when the page has one, else from the Model. */
 const opened = (model: WorkflowsModel, props: WorkflowsProps): WorkflowsModel => {
@@ -1115,6 +1157,7 @@ const WorkflowsViewBase = Html.component({
       selectedRunId: run,
       editing: false,
       file: null,
+      fileMenu: null,
       pane: null,
       tab: null,
       queue: false,
@@ -1379,6 +1422,72 @@ const WorkflowsViewBase = Html.component({
       const plan = address(r, { editing: true, file: name, ...NO_PANE }, "push");
       return $.evolve(plan.patch).emit(...plan.events);
     },
+    OpenedFileTitleMenu: ($, { x, y }) =>
+      $.model.file === null
+        ? $
+        : $.run(
+            LoadFileTitleMenu.make({ x, y }).pipe(
+              Command.map((menu) => WorkflowsMessage.LoadedFileTitleMenu({ menu })),
+            ),
+          ),
+    // apps/web's Workflows file title menu: Copy path, then the file's Open, Reveal and Open with.
+    LoadedFileTitleMenu: ($, { menu }) => {
+      if (menu === null || $.model.file === null) return $;
+      const actions = fileTitleMenuActions(configOf($.queries, $.props.environmentId));
+      return $.evolve({ fileMenu: menu }).run(
+        ...nativeMenu(
+          nativeFileTitleMenuItems(actions, messagesFor($.reads.i18n.locale)),
+          menu,
+          (value) =>
+            value === null
+              ? WorkflowsMessage.DismissedFileTitleMenu()
+              : WorkflowsMessage.PickedFileTitleMenuItem({ value }),
+        ),
+      );
+    },
+    DismissedFileTitleMenu: ($) => $.evolve({ fileMenu: null }),
+    PickedFileTitleMenuItem: ($, { value }) => {
+      const menu = $.model.fileMenu;
+      const file = $.model.file;
+      if (menu === null || file === null) return $;
+      const step = $.evolve({ fileMenu: null });
+      const actions = fileTitleMenuActions(configOf($.queries, $.props.environmentId));
+      const action = fileTitleMenuAction(value, actions);
+      if (action === null) return step;
+      if (action._tag === "copy") {
+        return step.run(CopyText.make({ text: workspaceHostPath(menu.directory, file) }));
+      }
+      const m = messagesFor($.reads.i18n.locale);
+      const title =
+        value === "open"
+          ? m(msg("Could not open file"))
+          : action.reveal
+            ? m(msg("Unable to reveal file"))
+            : m(msg`Could not open in ${{ editor: editorName(action.editor) }}`);
+      return step.run(
+        OpenFileInEditor.make({
+          cwd: menu.directory,
+          relativePath: file,
+          editor: action.editor,
+          line: 0,
+          reveal: action.reveal,
+        }).pipe(
+          Command.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              WorkflowsMessage.FailedFileTitleMenuAction({
+                title,
+                message: FilesApi.filesErrorText(error),
+              }),
+          }),
+        ),
+      );
+    },
+    FailedFileTitleMenuAction: ($, { title, message }) =>
+      $.send(
+        Toast.Owner,
+        Toast.add({ id: "workflow-file-menu", variant: "error", title, description: message }),
+      ),
     RequestedOpenRunFeed: ($, { runId }) => {
       const r = resolve($.model, $.props, $.queries);
       // Another run, such as the one this one was started by, opens among all runs.
@@ -1603,7 +1712,26 @@ const WorkflowsViewBase = Html.component({
                   .children(
                     h.h1
                       .class("min-w-0")
+                      .on(
+                        "contextmenu",
+                        ({ x, y }) => WorkflowsMessage.OpenedFileTitleMenu({ x, y }),
+                        { preventDefault: true },
+                      )
                       .children(Breadcrumb.Text(h).class("font-mono").children(model.file)),
+                    model.fileMenu === null
+                      ? null
+                      : RowContextMenu(h, {
+                          key: "workflow-file-menu",
+                          label: model.file,
+                          x: model.fileMenu.x,
+                          y: model.fileMenu.y,
+                          items: pageFileTitleMenuItems(
+                            fileTitleMenuActions(configOf(h.queries, h.props.environmentId)),
+                            m,
+                          ),
+                          onPick: (value) => WorkflowsMessage.PickedFileTitleMenuItem({ value }),
+                          onClose: () => WorkflowsMessage.DismissedFileTitleMenu(),
+                        }),
                   ),
           ],
         }).class("flex-1"),
@@ -2807,7 +2935,16 @@ const WorkflowsViewBase = Html.component({
  * use the root's services.
  */
 export const WorkflowsView = Component.provide(
-  WorkflowsViewBase.pipe(Component.provide(DecideWorkflowQuestion.layer)),
+  WorkflowsViewBase.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        DecideWorkflowQuestion.layer,
+        LoadFileTitleMenu.layer,
+        OpenFileInEditor.layer,
+        ShowNativeMenu.layer,
+      ),
+    ),
+  ),
   {
     key: (props) => props.environmentId,
     layer: EnvironmentServices.environmentLayer,

@@ -943,6 +943,28 @@ it.effect("a hosted pairing link opens its own page even in a paired browser", (
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect(
+  "right-clicking the open workflow file's name offers its path, as apps/web (#51940)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
+      yield* play.click(HtmlLocator.role("button", { name: /nightly-review\.ts/ }));
+      const title = HtmlLocator.role("heading", { name: "nightly-review.ts" });
+      yield* play.fire(title, "contextmenu", {
+        button: 2,
+        x: 40,
+        y: 40,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+      });
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Copy path" }));
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy path" })).toBeAbsent();
+    }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 it.effect("leaving a workflow file with unsaved changes asks first", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
