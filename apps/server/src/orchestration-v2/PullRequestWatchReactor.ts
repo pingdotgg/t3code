@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,
@@ -53,6 +54,28 @@ import {
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
+
+const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof value === "object" && value !== null
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+
+/**
+ * The pull requests a `pull_request_merge` call merges, or undefined for any other tool or an
+ * `auto` merge, which the host makes later. Some providers nest the arguments under `args`.
+ */
+const changeRequestsMergedByTool = (
+  toolName: string | null,
+  input: unknown,
+): ReadonlySet<number> | "any" | undefined => {
+  if (resolveT3McpToolId(toolName) !== "pull_request_merge") return undefined;
+  const fields = fieldsOf(fieldsOf(input)?.args) ?? fieldsOf(input);
+  if (fields?.auto === true) return undefined;
+  // A stack merge also merges the layers below the one it names.
+  return typeof fields?.number === "number" && fields.stack !== true
+    ? new Set([fields.number])
+    : "any";
+};
 
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
@@ -936,16 +959,19 @@ export const make = Effect.gen(function* () {
         }
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
-        if (
-          item.type !== "command_execution" ||
-          finished.has(item.id) ||
-          !isChangeRequestCloseCommand(item.input)
-        ) {
-          return Effect.void;
-        }
+        if (finished.has(item.id)) return Effect.void;
+        const closes =
+          item.type === "command_execution"
+            ? isChangeRequestCloseCommand(item.input)
+              ? changeRequestsClosedBy(item.input)
+              : undefined
+            : item.type === "dynamic_tool"
+              ? changeRequestsMergedByTool(item.toolName, item.input)
+              : undefined;
+        if (closes === undefined) return Effect.void;
         const commands = agentEnds.get(event.threadId) ?? new Map();
         agentEnds.set(event.threadId, commands);
-        commands.set(item.id, changeRequestsClosedBy(item.input));
+        commands.set(item.id, closes);
         if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
         finished.add(item.id);
         const done = Effect.sync(() => {
@@ -956,7 +982,10 @@ export const make = Effect.gen(function* () {
         });
         // Some providers report a command that failed as completed.
         return Effect.andThen(
-          item.status === "completed" && !commandIndicatesFailure(item) ? Effect.void : done,
+          item.status === "completed" &&
+            (item.type !== "command_execution" || !commandIndicatesFailure(item))
+            ? Effect.void
+            : done,
           FiberMap.run(
             agentReads,
             item.id,
