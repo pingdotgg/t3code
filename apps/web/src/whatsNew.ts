@@ -1,6 +1,7 @@
 import {
   latestWhatsNewEntry,
   parseWhatsNewManifest,
+  withoutShownWhatsNewEntries,
   type WhatsNewEntry,
   type WhatsNewManifest,
   type WhatsNewSurface,
@@ -38,6 +39,28 @@ export function openWhatsNewDialog(request: WhatsNewDialogRequest): void {
 
 export function closeWhatsNewDialog(): void {
   appAtomRegistry.set(whatsNewDialogAtom, null);
+}
+
+/** The automatic announcement waiting for a free moment. */
+export const whatsNewPendingAtom = Atom.make<WhatsNewDialogRequest | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("whats-new:pending"),
+);
+
+export function setPendingWhatsNew(request: WhatsNewDialogRequest | null): void {
+  appAtomRegistry.set(whatsNewPendingAtom, request);
+}
+
+/** Opens entries from Settings; they leave the automatic queue, which counts as seen once empty. */
+export function showWhatsNewByHand(request: WhatsNewDialogRequest): void {
+  const pending = appAtomRegistry.get(whatsNewPendingAtom);
+  const rest = pending && withoutShownWhatsNewEntries(pending, request.entries);
+  setPendingWhatsNew(pending && rest && { ...pending, ...rest });
+  const seen = pending
+    ? rest === null
+    : request.entries.some((entry) => entry.version === APP_VERSION);
+  if (seen) markWhatsNewSeen();
+  openWhatsNewDialog(request);
 }
 
 function readStorage(key: string): string | null {

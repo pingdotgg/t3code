@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { decideWhatsNewLaunch, decideWhatsNewOpen } from "@t3tools/shared/whatsNew";
 import * as Schema from "effect/Schema";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect } from "react";
 
 import { APP_VERSION, WHATS_NEW_URL } from "~/branding";
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
@@ -13,12 +13,13 @@ import {
   markWhatsNewSeen,
   openWhatsNewDialog,
   readWhatsNewLastSeen,
+  setPendingWhatsNew,
   useWhatsNewPolicy,
   WHATS_NEW_AFTER_UPDATES_KEY,
   WHATS_NEW_EXISTING_INSTALL,
   WHATS_NEW_SURFACE,
   whatsNewDialogAtom,
-  type WhatsNewDialogRequest,
+  whatsNewPendingAtom,
 } from "~/whatsNew";
 
 const LazyWhatsNewDialog = lazy(() =>
@@ -63,7 +64,7 @@ export function WhatsNewCoordinator() {
         : threadRuntimeIsActive(routeThread.runtime)
           ? "busy"
           : "idle";
-  const [pending, setPending] = useState<WhatsNewDialogRequest | null>(null);
+  const pending = useAtomValue(whatsNewPendingAtom);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads stored versions and fetches the manifest once per launch
   useEffect(() => {
@@ -85,7 +86,7 @@ export function WhatsNewCoordinator() {
         surface: WHATS_NEW_SURFACE,
       });
       if (decision.kind === "show" && manifest) {
-        setPending({ ...decision.selection, releasesUrl: manifest.releasesUrl });
+        setPendingWhatsNew({ ...decision.selection, releasesUrl: manifest.releasesUrl });
       }
     });
     return () => {
@@ -102,11 +103,12 @@ export function WhatsNewCoordinator() {
         lastSeen: readWhatsNewLastSeen(),
         current: APP_VERSION,
         appFocused: document.visibilityState === "visible" && document.hasFocus(),
-        popupOpen: document.querySelector(OPEN_POPUP_SELECTOR) !== null,
+        // The dialog itself may still be loading, so its atom counts before its popup mounts.
+        popupOpen: request !== null || document.querySelector(OPEN_POPUP_SELECTOR) !== null,
         thread,
       });
       if (decision === "wait") return;
-      setPending(null);
+      setPendingWhatsNew(null);
       if (decision === "drop") return;
       markWhatsNewSeen();
       openWhatsNewDialog(pending);
@@ -130,7 +132,7 @@ export function WhatsNewCoordinator() {
       portals.disconnect();
       retained.disconnect();
     };
-  }, [pending, thread, policy.off]);
+  }, [pending, request, thread, policy.off]);
 
   if (request === null) return null;
   return (

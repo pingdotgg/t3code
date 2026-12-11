@@ -6,7 +6,7 @@ import { WHATS_NEW_URL } from "~/branding";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import {
   loadLatestWhatsNew,
-  openWhatsNewDialog,
+  showWhatsNewByHand,
   useWhatsNewPolicy,
   WHATS_NEW_AFTER_UPDATES_KEY,
 } from "~/whatsNew";
@@ -35,7 +35,7 @@ export function WhatsNewSettingsRow() {
     const request = await loadLatestWhatsNew(url);
     setLoading(false);
     if (request) {
-      openWhatsNewDialog(request);
+      showWhatsNewByHand(request);
     } else {
       toastManager.add({ type: "error", title: unavailable });
     }
