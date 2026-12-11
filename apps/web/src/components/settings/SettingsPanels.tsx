@@ -2327,6 +2327,22 @@ export function ThreadsSettingsPanel() {
             )
           }
         />
+        <SettingsRow
+          serverScoped
+          settingKeys={["preferThreadModelsForGeneratedText"]}
+          {...setting("prefer-thread-models")}
+          description={gt`Use each thread's selected model for generated text. When this is off, use the text generation model above.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["preferThreadModelsForGeneratedText"]}
+              checked={settings.preferThreadModelsForGeneratedText}
+              onCheckedChange={(checked) =>
+                updateSettings({ preferThreadModelsForGeneratedText: Boolean(checked) })
+              }
+              aria-label={gt`Prefer the thread's selected model`}
+            />
+          }
+        />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >

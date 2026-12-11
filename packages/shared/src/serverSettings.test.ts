@@ -23,6 +23,7 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
+  resolveGeneratedTextModelSelection,
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
@@ -732,5 +733,98 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("resolveGeneratedTextModelSelection", () => {
+  const picker = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+  const threadModel = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-sonnet");
+  const dedicated = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku");
+
+  it("keeps the text generation model while the preference is off", () => {
+    expect(
+      resolveGeneratedTextModelSelection({
+        settings: { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: picker },
+        threadModel,
+      }),
+    ).toBe(picker);
+  });
+
+  it("follows the thread's model while the preference is on", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerationModelSelection: picker,
+      preferThreadModelsForGeneratedText: true,
+    };
+    expect(resolveGeneratedTextModelSelection({ settings, threadModel })).toBe(threadModel);
+  });
+
+  it("falls back to the text generation model when the thread model is absent", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerationModelSelection: picker,
+      preferThreadModelsForGeneratedText: true,
+    };
+    expect(resolveGeneratedTextModelSelection({ settings, threadModel: null })).toBe(picker);
+  });
+
+  it("drops a thread model whose instance was removed or disabled", () => {
+    const instanceId = ProviderInstanceId.make("local_api");
+    const custom = createModelSelection(instanceId, "qwen-local");
+    const base = {
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerationModelSelection: picker,
+      preferThreadModelsForGeneratedText: true,
+    };
+    // No settings entry: the provider instance was removed after the thread picked its model.
+    expect(resolveGeneratedTextModelSelection({ settings: base, threadModel: custom })).toBe(
+      picker,
+    );
+    expect(
+      resolveGeneratedTextModelSelection({
+        settings: {
+          ...base,
+          providerInstances: {
+            [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false, config: {} },
+          },
+        },
+        threadModel: custom,
+      }),
+    ).toBe(picker);
+  });
+
+  it("lets a usable dedicated model win with the preference off or on", () => {
+    const base = { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: picker };
+    for (const preferThreadModelsForGeneratedText of [false, true]) {
+      expect(
+        resolveGeneratedTextModelSelection({
+          settings: { ...base, preferThreadModelsForGeneratedText },
+          dedicated,
+          threadModel,
+        }),
+      ).toBe(dedicated);
+    }
+  });
+
+  it("drops an unusable dedicated model to the thread model or the picker", () => {
+    const instanceId = ProviderInstanceId.make("codex_writer");
+    const writer = createModelSelection(instanceId, "gpt-5.4-mini");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerationModelSelection: picker,
+      providerInstances: {
+        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false, config: {} },
+      },
+    };
+    expect(resolveGeneratedTextModelSelection({ settings, dedicated: writer, threadModel })).toBe(
+      picker,
+    );
+    expect(
+      resolveGeneratedTextModelSelection({
+        settings: { ...settings, preferThreadModelsForGeneratedText: true },
+        dedicated: writer,
+        threadModel,
+      }),
+    ).toBe(threadModel);
   });
 });

@@ -2,6 +2,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveGeneratedTextModelSelection } from "@t3tools/shared/serverSettings";
 import {
   CommandId,
   type ChatAttachment,
@@ -139,7 +140,12 @@ export interface ThreadLaunchInput {
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "linkOrigin"
+  | "commandId"
+  | "projectId"
+  | "workspaceStrategy"
+  | "initialMessage"
+  | "linkOrigin"
+  | "modelSelection"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -696,14 +702,18 @@ const make = Effect.gen(function* () {
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
-          const modelSelection =
+          const providers =
             settings.sourceControlWriterModelSelection === null
-              ? settings.textGenerationModelSelection
-              : ServerSettings.resolveSourceControlWriterModelSelection(
-                  settings,
-                  yield* providerRegistry.getProviders,
-                  input.projectId,
-                );
+              ? undefined
+              : yield* providerRegistry.getProviders;
+          const modelSelection = resolveGeneratedTextModelSelection({
+            settings,
+            providers,
+            projectId: input.projectId,
+            dedicated: settings.sourceControlWriterModelSelection,
+            // The launching thread's model is already in hand; no read is needed.
+            threadModel: input.modelSelection,
+          });
           return yield* textGeneration
             .generateBranchName({
               naming: {
@@ -1918,6 +1928,7 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: thread.projectId,
+        modelSelection: thread.modelSelection,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),

@@ -647,6 +647,8 @@ function makeManager(input?: {
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Records getThreadShell reads so tests can tell whether a feature consulted the thread. */
+  threadShellReads?: string[];
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
   gitCommands?: string[];
@@ -785,9 +787,27 @@ function makeManager(input?: {
     if (input?.seed !== undefined) {
       yield* input.seed.pipe(Effect.provideContext(stores), Effect.orDie);
     }
+    const threadShellReads = input?.threadShellReads;
+    const managerContext =
+      threadShellReads === undefined
+        ? stores
+        : Context.add(
+            stores,
+            ProjectionStore.ProjectionStoreV2,
+            (() => {
+              const shell = Context.get(stores, ProjectionStore.ProjectionStoreV2);
+              return {
+                ...shell,
+                getThreadShell: (threadId: ThreadId) => {
+                  threadShellReads.push(threadId);
+                  return shell.getThreadShell(threadId);
+                },
+              };
+            })(),
+          );
     const manager = yield* GitManager.make.pipe(
       Effect.provide(layerManager),
-      Effect.provideContext(stores),
+      Effect.provideContext(managerContext),
     );
     return { manager, providerCalls };
   });
@@ -2354,6 +2374,120 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(generatedModelSelection?.instanceId).toBe(ProviderInstanceId.make("claudeAgent"));
     }),
+  );
+
+  it.effect(
+    "follows the thread's model for generated commit text only while the preference is on",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nthread model\n");
+        const threadId = ThreadId.make("thread:generated-commit-text");
+        const seededProjectId = ProjectId.make("project:generated-commit-text");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
+        let generatedModelSelection:
+          | TextGeneration.CommitMessageGenerationInput["modelSelection"]
+          | undefined;
+        const threadShellReads: string[] = [];
+        const seedThread = Effect.gen(function* () {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          yield* store.apply({
+            id: EventId.make("event:generated-commit-text:thread"),
+            type: "thread.created",
+            threadId,
+            providerInstanceId,
+            occurredAt: createdAt,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: seededProjectId,
+              title: "Generated commit text",
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: repoDir,
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: threadId,
+              },
+              forkedFrom: null,
+              createdAt,
+              updatedAt: createdAt,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+        });
+        const harness = (
+          preferThreadModelsForGeneratedText: boolean,
+          projectSettingsOverrides: Record<ProjectId, { threadTitleInstructions: string }> = {},
+        ) =>
+          makeManager({
+            serverSettings: { preferThreadModelsForGeneratedText, projectSettingsOverrides },
+            threadShellReads,
+            seed: seedThread,
+            textGeneration: {
+              generateCommitMessage: (input) => {
+                generatedModelSelection = input.modelSelection;
+                return Effect.succeed({ subject: "Thread model commit", body: "" });
+              },
+            },
+          });
+
+        const { manager } = yield* harness(false);
+        yield* manager.runStackedAction({
+          actionId: "test-generated-commit-text:off",
+          cwd: repoDir,
+          action: "commit",
+          threadId,
+        });
+        expect(generatedModelSelection).toEqual(
+          DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+        );
+        expect(threadShellReads).toEqual([]);
+
+        const { manager: preferredManager } = yield* harness(true);
+        // The first phase committed the change; stage new work for the second.
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nthread model again\n");
+        yield* preferredManager.runStackedAction({
+          actionId: "test-generated-commit-text:on",
+          cwd: repoDir,
+          action: "commit",
+          threadId,
+        });
+        expect(generatedModelSelection).toEqual({
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+        });
+        expect(threadShellReads).toEqual([threadId]);
+
+        // Project settings resolve the thread once; generated text reuses that read.
+        const { manager: overriddenManager } = yield* harness(true, {
+          [seededProjectId]: { threadTitleInstructions: "ignored" },
+        });
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\noverrides again\n");
+        yield* overriddenManager.runStackedAction({
+          actionId: "test-generated-commit-text:on-overrides",
+          cwd: repoDir,
+          action: "commit",
+          threadId,
+        });
+        expect(generatedModelSelection).toEqual({
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+        });
+        expect(threadShellReads).toEqual([threadId, threadId]);
+      }),
   );
 
   it.effect.each([undefined, ["README.md"]])(

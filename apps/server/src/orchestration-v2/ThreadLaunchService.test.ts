@@ -3026,6 +3026,33 @@ it.effect("names a new worktree thread's branch while its worktree is being crea
   }),
 );
 
+it.effect("names a launch branch from the launching model while the preference is on", () =>
+  Effect.gen(function* () {
+    const named = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      serverSettings: { preferThreadModelsForGeneratedText: true },
+      generateBranchName: () =>
+        Effect.succeed({ branch: "generated-branch" }).pipe(
+          Effect.tap(() => Deferred.succeed(named, undefined)),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(
+        launchInput({
+          command: "launch:branch-model:on",
+          thread: "thread:branch-model:on",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(named);
+      const call = harness.generateBranchName.mock.calls[0]?.[0];
+      assert.equal(call?.modelSelection?.model, "gpt-5.1-codex");
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("starts the agent on the temporary branch when branch naming hangs", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();

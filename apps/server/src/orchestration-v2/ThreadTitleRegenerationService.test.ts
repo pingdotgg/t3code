@@ -53,6 +53,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -62,7 +63,7 @@ function makeHarness(
     layerRegistry,
     { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerServerSettings = ServerSettings.layerTest({});
+  const layerServerSettings = ServerSettings.layerTest(options.settings ?? {});
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerServerSettings),
@@ -490,6 +491,37 @@ describe("ThreadTitleRegenerationService", () => {
             status: "renamed",
           });
         }
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("titles with the thread's model while the preference is on", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ settings: { preferThreadModelsForGeneratedText: true } });
+      yield* Effect.gen(function* () {
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:prefer:create",
+          thread: "thread:title:prefer",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:prefer:message",
+          threadId,
+          text: "Investigate the flaky login test",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:prefer:1",
+          threadId,
+        });
+
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId,
+          kind: { type: "regenerate" },
+        });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.deepEqual(call?.modelSelection, modelSelection);
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

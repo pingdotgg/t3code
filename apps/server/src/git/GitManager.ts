@@ -53,6 +53,7 @@ import {
   hasProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import { resolveGeneratedTextModelSelection } from "@t3tools/shared/serverSettings";
 import {
   mergeGitStatusParts,
   resolveAutoFeatureBranchName,
@@ -948,22 +949,37 @@ export const make = Effect.gen(function* () {
   }) {
     const settings = yield* serverSettingsService.getSettings;
     if (!hasProjectSettingsOverrides(settings))
-      return { settings, projectId: null as ProjectId | null };
-    const threadProjectId =
+      return { settings, projectId: null as ProjectId | null, threadShell: null };
+    // The shell also serves the generated-text model preference, so it is read once here.
+    const threadShell =
       input.threadId === undefined
         ? null
-        : yield* threads.getThreadShell(input.threadId).pipe(
-            Effect.map((thread) => thread?.projectId ?? null),
-            Effect.orElseSucceed(() => null),
-          );
+        : yield* threads.getThreadShell(input.threadId).pipe(Effect.orElseSucceed(() => null));
     const projectId =
-      threadProjectId ??
+      threadShell?.projectId ??
       input.projectId ??
       (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
         Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
         Effect.orElseSucceed(() => null),
       ));
-    return { settings: resolveProjectSettings(settings, projectId).settings, projectId };
+    return {
+      settings: resolveProjectSettings(settings, projectId).settings,
+      projectId,
+      threadShell,
+    };
+  });
+  // Best-effort: a missing thread or a failed read leaves generated text on its configured model.
+  const threadModelForGeneratedText = Effect.fnUntraced(function* (
+    preferThreadModels: boolean,
+    threadId: ThreadId | undefined,
+    threadShell: { readonly modelSelection: ModelSelection } | null,
+  ) {
+    if (!preferThreadModels || threadId === undefined) return null;
+    if (threadShell !== null) return threadShell.modelSelection;
+    return yield* threads.getThreadShell(threadId).pipe(
+      Effect.map((shell) => shell?.modelSelection ?? null),
+      Effect.orElseSucceed(() => null),
+    );
   });
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
@@ -4758,24 +4774,29 @@ export const make = Effect.gen(function* () {
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
         const textGenerationSettings = yield* projectSettingsFor(input).pipe(
-          Effect.flatMap(({ settings, projectId }) =>
-            settings.sourceControlWriterModelSelection === null
-              ? Effect.succeed({
-                  modelSelection: settings.textGenerationModelSelection,
+          Effect.flatMap(({ settings, projectId, threadShell }) =>
+            Effect.gen(function* () {
+              const threadModel = yield* threadModelForGeneratedText(
+                settings.preferThreadModelsForGeneratedText,
+                input.threadId,
+                threadShell,
+              );
+              const providers =
+                settings.sourceControlWriterModelSelection === null
+                  ? undefined
+                  : yield* providerRegistry.getProviders;
+              return {
+                modelSelection: resolveGeneratedTextModelSelection({
+                  settings,
+                  providers,
                   projectId,
-                  style: settings.sourceControlWritingStyle,
-                })
-              : providerRegistry.getProviders.pipe(
-                  Effect.map((providers) => ({
-                    modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
-                      settings,
-                      providers,
-                      projectId,
-                    ),
-                    projectId,
-                    style: settings.sourceControlWritingStyle,
-                  })),
-                ),
+                  dedicated: settings.sourceControlWriterModelSelection,
+                  threadModel,
+                }),
+                projectId,
+                style: settings.sourceControlWritingStyle,
+              };
+            }),
           ),
           Effect.mapError(
             (cause) =>

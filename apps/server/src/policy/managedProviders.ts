@@ -408,6 +408,8 @@ export function makeManagedProviders(
       providerInstances: providerInstances as ServerSettings["providerInstances"],
       // An allow-list names agent drivers; text generators would send code to any other API.
       ...(allowed === undefined ? {} : { textGenerators: {} }),
+      // A thread can still run a model on a refused driver; generated text must stay inside the allow-list.
+      ...(allowed === undefined ? {} : { preferThreadModelsForGeneratedText: false }),
       sourceControlWriterModelSelection: allowedSelection(
         settings,
         settings.sourceControlWriterModelSelection,

@@ -395,6 +395,29 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("keeps generated text inside the provider allow-list", () =>
+    Effect.gen(function* () {
+      const preferred = { ...DEFAULT_SERVER_SETTINGS, preferThreadModelsForGeneratedText: true };
+      // A thread can still run a model on a driver the allow-list refuses.
+      const restricted = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { providers: { allowedDrivers: ["claudeAgent", "codex"] } },
+        }),
+      );
+      assert.isFalse(
+        restricted.providers.applyLimits(preferred).preferThreadModelsForGeneratedText,
+      );
+      const unrestricted = yield* loadFrom(
+        JSON.stringify({ schemaVersion: 1, organization: "Example Corp" }),
+      );
+      assert.isTrue(
+        unrestricted.providers.applyLimits(preferred).preferThreadModelsForGeneratedText,
+      );
+    }),
+  );
+
   it.effect(
     "tells clients how updates are managed and refuses an update feed it cannot trust",
     () =>
