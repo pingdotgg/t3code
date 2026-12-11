@@ -1,0 +1,321 @@
+import {
+  type EnvironmentId,
+  EXTERNAL_BROWSER_PROTOCOL_VERSION,
+  ExternalBrowserWsClientMessage,
+  ExternalBrowserWsServerMessage,
+  type PreviewAutomationRequest,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Socket from "effect/socket/Socket";
+
+import { Automation } from "./Automation.ts";
+import { Dpop } from "./Dpop.ts";
+import { PageEngine } from "./PageEngine.ts";
+import * as Pairing from "./Pairing.ts";
+import { call, WebExtension } from "./WebExtension.ts";
+import {
+  approvalSummaries,
+  type PairedEnvironment,
+  type State,
+  tabSummaries,
+  WorkerState,
+} from "./WorkerState.ts";
+import type { PopupConnection } from "../shared/PopupRpc.ts";
+
+/** The environment closes a socket with this code once its session is revoked. */
+const REVOKED_CLOSE_CODE = 4401;
+// The environment pings every ten seconds; this long without a frame means the line is dead.
+const SILENCE_LIMIT = "25 seconds";
+// The environment drops a socket that sends a frame over 6 MiB; only a screenshot comes close.
+const MAX_FRAME_CHARS = 5_500_000;
+const REDIAL = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+  Schedule.jittered,
+);
+
+const decodeMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ExternalBrowserWsServerMessage),
+);
+const encodeMessage = Schema.encodeSync(Schema.fromJsonString(ExternalBrowserWsClientMessage));
+const textDecoder = new TextDecoder();
+
+class SocketSilent extends Schema.TaggedError<SocketSilent>()("SocketSilent", {}) {}
+
+const OS_NAMES: Record<string, string> = {
+  mac: "macOS",
+  win: "Windows",
+  linux: "Linux",
+  cros: "ChromeOS",
+  android: "Android",
+  ios: "iOS",
+};
+
+/** The browser's name from its user agent; a fork is named before the engine it builds on. */
+const browserNameOf = (userAgent: string) =>
+  (
+    [
+      [/Edg\//, "Edge"],
+      [/OPR\//, "Opera"],
+      [/Vivaldi\//, "Vivaldi"],
+      [/Zen\//, "Zen"],
+      [/Firefox\//, "Firefox"],
+      [/Chrome\//, "Chrome"],
+      [/Safari\//, "Safari"],
+    ] as const
+  ).find(([pattern]) => pattern.test(userAgent))?.[1] ?? "Browser";
+
+/** How this browser introduces itself to an environment and its user. */
+export const describeBrowser = Effect.gen(function* () {
+  const api = yield* WebExtension;
+  const platform = yield* call("runtime.getPlatformInfo", () => api.runtime.getPlatformInfo()).pipe(
+    Effect.map(({ os }) => OS_NAMES[os] ?? os),
+    Effect.orElseSucceed(() => "unknown"),
+  );
+  const browserName = browserNameOf(globalThis.navigator?.userAgent ?? "");
+  return { browserName, os: platform, label: `${browserName} on ${platform}` };
+});
+
+/** Keeps one socket to each enabled environment, redialing until its session is revoked. */
+export class Connections extends Context.Service<
+  Connections,
+  {
+    /** Dials the environment, replacing any socket it has. */
+    readonly connect: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    readonly disconnect: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  }
+>()("@t3tools/browser-extension/background/Connections") {}
+
+export const layer = Layer.effect(
+  Connections,
+  Effect.gen(function* () {
+    const api = yield* WebExtension;
+    const state = yield* WorkerState;
+    const automation = yield* Automation;
+    const engine = yield* PageEngine;
+    const dpop = yield* Dpop;
+    const httpClient = yield* HttpClient.HttpClient;
+    const webSocket = yield* Socket.WebSocketConstructor;
+    const browser = yield* describeBrowser;
+    const sockets = yield* FiberMap.make<EnvironmentId>();
+
+    const setConnection = (environmentId: EnvironmentId, connection: PopupConnection) =>
+      state.update((current) =>
+        current.connections[environmentId] === connection
+          ? current
+          : { ...current, connections: { ...current.connections, [environmentId]: connection } },
+      );
+
+    const patchEnvironment = (environmentId: EnvironmentId, patch: Partial<PairedEnvironment>) =>
+      state.update((current) => ({
+        ...current,
+        environments: current.environments.map((paired) =>
+          paired.environmentId === environmentId ? { ...paired, ...patch } : paired,
+        ),
+      }));
+
+    const stateFrame = (current: State, environmentId: EnvironmentId) =>
+      encodeMessage({
+        type: "state",
+        paused: false,
+        tabs: tabSummaries(current, environmentId),
+        pendingApprovals: approvalSummaries(current, environmentId),
+      });
+
+    const saveToken = (environment: PairedEnvironment) =>
+      patchEnvironment(environment.environmentId, {
+        accessToken: environment.accessToken,
+        expiresAtMs: environment.expiresAtMs,
+      });
+
+    /** Keeps the session's token ahead of its end for as long as the socket is open. */
+    const keepRenewed = Effect.fnUntraced(function* (paired: PairedEnvironment) {
+      let environment = paired;
+      while (true) {
+        const now = yield* Clock.currentTimeMillis;
+        yield* Effect.sleep(
+          Math.max(5_000, environment.expiresAtMs - Pairing.RENEW_BEFORE_EXPIRY_MS - now),
+        );
+        // The network may be down for a moment; only a refusal ends the session.
+        const renewed = yield* Pairing.renew(environment).pipe(
+          Effect.provideService(Dpop, dpop),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.catchIf(
+            (error) => !error.refused,
+            () => Effect.succeed(environment),
+          ),
+        );
+        if (renewed !== environment) yield* saveToken(renewed);
+        environment = renewed;
+      }
+    });
+
+    /** Runs until the socket ends. It fails when the environment never welcomed this browser. */
+    // Untraced: its span would stay open for the socket's life.
+    const serve = Effect.fnUntraced(function* (
+      socket: Socket.Socket,
+      environment: PairedEnvironment,
+    ) {
+      const { environmentId } = environment;
+      const reader = yield* socket.reader;
+      const writer = yield* socket.writer;
+      const send = (message: ExternalBrowserWsClientMessage) =>
+        writer.write(encodeMessage(message));
+      let welcomed = false;
+
+      yield* send({
+        type: "hello",
+        protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+        clientId: state.clientId,
+        label: browser.label,
+        browserName: browser.browserName,
+        os: browser.os,
+        loopbackShared: environment.loopbackShared,
+        supportedOperations: engine.operations,
+      });
+
+      const answer = Effect.fnUntraced(function* (request: PreviewAutomationRequest) {
+        const response = yield* automation.execute(environmentId, request);
+        const frame = encodeMessage(response);
+        yield* frame.length <= MAX_FRAME_CHARS
+          ? writer.write(frame)
+          : send({
+              type: "response",
+              requestId: request.requestId,
+              ok: false,
+              error: {
+                _tag: "PreviewAutomationResultTooLargeError",
+                message: "The result is too large to send.",
+                detail: { maximumBytes: MAX_FRAME_CHARS },
+              },
+            });
+      });
+
+      const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
+        const message = Option.getOrUndefined(
+          decodeMessage(typeof chunk === "string" ? chunk : textDecoder.decode(chunk)),
+        );
+        if (message === undefined) return;
+        switch (message.type) {
+          case "welcome": {
+            if (welcomed) return;
+            welcomed = true;
+            yield* setConnection(environmentId, "connected");
+            // Each state replaces the last, so only a change is worth a frame.
+            yield* state.changes.pipe(
+              Stream.map((current) => stateFrame(current, environmentId)),
+              Stream.changes,
+              Stream.runForEach((frame) => writer.write(frame)),
+              Effect.ignore,
+              Effect.forkScoped,
+            );
+            return;
+          }
+          case "ping":
+            // Calling an extension API is what tells every browser this worker is still in use.
+            yield* call("runtime.getPlatformInfo", () => api.runtime.getPlatformInfo()).pipe(
+              Effect.ignore,
+            );
+            return yield* send({ type: "pong" });
+          case "pong":
+            return;
+          case "request":
+            yield* answer(message.request).pipe(Effect.ignore, Effect.forkScoped);
+            return;
+          case "originDecision":
+            return yield* automation.decide(message.approvalId, message.decision);
+        }
+      });
+
+      const ended = yield* reader.pull.pipe(
+        Effect.timeoutOrElse({
+          duration: SILENCE_LIMIT,
+          orElse: () => Effect.fail(new SocketSilent()),
+        }),
+        Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
+        Effect.forever,
+        Effect.raceFirst(keepRenewed(environment)),
+        Effect.flip,
+      );
+      if (
+        (ended._tag === "SocketError" &&
+          ended.reason._tag === "SocketCloseError" &&
+          ended.reason.code === REVOKED_CLOSE_CODE) ||
+        (ended._tag === "PairingError" && ended.refused)
+      ) {
+        return "revoked" as const;
+      }
+      if (welcomed) return "closed" as const;
+      return yield* ended;
+    });
+
+    /** One socket, from dialing to its end. It fails when it never connected. */
+    const dial = Effect.fn("Connections.dial")(function* (environmentId: EnvironmentId) {
+      const paired = (yield* state.get).environments.find(
+        (candidate) => candidate.environmentId === environmentId,
+      );
+      if (paired === undefined || !paired.enabled || paired.revoked) return "stopped" as const;
+      yield* setConnection(environmentId, "connecting");
+      const opened = yield* Effect.gen(function* () {
+        const environment = yield* Pairing.renew(paired);
+        if (environment !== paired) yield* saveToken(environment);
+        const url = yield* Pairing.socketUrl(environment);
+        return { environment, socket: yield* Socket.makeWebSocket(url) };
+      }).pipe(
+        Effect.provideService(Dpop, dpop),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(Socket.WebSocketConstructor, webSocket),
+        Effect.catchIf(
+          (error) => error.refused,
+          () => Effect.succeed("revoked" as const),
+        ),
+      );
+      return opened === "revoked" ? opened : yield* serve(opened.socket, opened.environment);
+    }, Effect.scoped);
+
+    const run = (environmentId: EnvironmentId) =>
+      dial(environmentId).pipe(
+        Effect.tapError(() => setConnection(environmentId, "offline")),
+        Effect.retry(REDIAL),
+        Effect.tap((outcome) =>
+          outcome === "revoked"
+            ? patchEnvironment(environmentId, { revoked: true })
+            : setConnection(environmentId, "offline"),
+        ),
+        // A socket that had connected and dropped is dialed again, from a short wait.
+        Effect.repeat({
+          schedule: Schedule.spaced("1 second"),
+          while: (outcome) => outcome === "closed",
+        }),
+        Effect.ensuring(setConnection(environmentId, "offline")),
+      );
+
+    const connect = Effect.fn("Connections.connect")(function* (environmentId: EnvironmentId) {
+      yield* FiberMap.run(sockets, environmentId, run(environmentId));
+    });
+
+    yield* Effect.forEach(
+      (yield* state.get).environments,
+      (paired) => connect(paired.environmentId),
+      { discard: true },
+    );
+
+    return Connections.of({
+      connect,
+      disconnect: Effect.fn("Connections.disconnect")(function* (environmentId) {
+        yield* FiberMap.remove(sockets, environmentId);
+      }),
+    });
+  }),
+);
