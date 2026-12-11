@@ -82,7 +82,7 @@ export function SecretRequestCard(props: {
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
-const VARIABLE_NAME = /^[A-Z][A-Z0-9_]{1,47}$/;
+const VARIABLE_NAME = /^[A-Z][A-Z0-9_]{0,47}$/;
 
 /** The host as a text link inside the reason; the full address shows on hover and focus. */
 function HostLink(props: { readonly href: string; readonly host: string }) {
