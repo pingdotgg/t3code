@@ -19,7 +19,11 @@ import { openOnProviderLabel, pullRequestActionLabel } from "./pullRequestAction
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { scopedPullRequestListKey, type EnvironmentPullRequestListEntry } from "./pullRequestList";
-import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
+import {
+  copyPullRequestTitleLink,
+  copyPullRequestUrl,
+  sharePullRequestLink,
+} from "./pullRequestLink";
 import { pullRequestTarget } from "./usePullRequestDiff";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
@@ -153,7 +157,11 @@ export function usePullRequestListActions(
       return;
     }
     if (action === "copy") {
-      copyPullRequestLink(entry);
+      copyPullRequestTitleLink(entry);
+      return;
+    }
+    if (action === "copy-url") {
+      copyPullRequestUrl(entry);
       return;
     }
     if (action === "provider") {
@@ -225,12 +233,13 @@ export function usePullRequestListActions(
               },
             ]
           : []),
+      { id: "copy", title: gt`Copy link`, image: "link" },
+      { id: "copy-url", title: gt`Copy URL`, image: "doc.on.doc" },
       {
         id: "share",
         title: gt`Share…`,
         image: "square.and.arrow.up",
       },
-      { id: "copy", title: gt`Copy link`, image: "link" },
       {
         id: "provider",
         title: openOnProviderLabel(entry.provider, m),

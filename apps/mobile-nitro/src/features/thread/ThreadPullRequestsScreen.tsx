@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { changeRequestTitleLinkHtml } from "@t3tools/client-runtime/change-request-links";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pullRequestLinkProject,
@@ -31,7 +32,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
+import { copyLink, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -269,7 +270,9 @@ export function ThreadPullRequestsScreen() {
   };
 
   const onMenu = (link: ThreadPullRequestLink, id: string) => {
-    if (id === "copy") copyText(link.url);
+    if (id === "copy")
+      if (link.snapshot === null) copyText(link.url);
+      else copyLink(link.url, changeRequestTitleLinkHtml({ ...link, title: link.snapshot.title }));
     else if (id === "browser") openUrl(link.url);
     else if (id === "unlink") setLinked(link, false);
     else if (id === "watch" && thread !== null)
