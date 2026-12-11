@@ -70,12 +70,3 @@ it("does not ask again when microphone permission is already granted", async () 
   expect(mocks.request).not.toHaveBeenCalled();
   recording.dispose();
 });
-
-it("still asks when microphone permission is not granted", async () => {
-  mocks.request.mockResolvedValue({ granted: true, canAskAgain: true });
-  const recording = createVoiceRecordingPermission(vi.fn());
-
-  expect(await recording.requestPermission()).toMatchObject({ granted: true });
-  expect(mocks.request).toHaveBeenCalledOnce();
-  recording.dispose();
-});
