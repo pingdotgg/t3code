@@ -130,8 +130,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd: workspaceRoot }),
   );
   const promoting =
-    rootActionState.isRunning &&
-    rootActionState.actionId === promotionActionId(threadRef.threadId);
+    rootActionState.isRunning && rootActionState.actionId === promotionActionId(threadRef.threadId);
   const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
