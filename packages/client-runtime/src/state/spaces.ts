@@ -14,6 +14,7 @@ import { createSpacesDatabaseAtoms } from "./spacesDatabases.ts";
 import { createSpacesCommentAtoms } from "./spacesComments.ts";
 import { createSpacesAgentAtoms } from "./spacesAgent.ts";
 import { createSpacesContentAtoms } from "./spacesContent.ts";
+import { createSpacesRowAgentAtoms } from "./spacesRowAgent.ts";
 import { createSpacesPageAtoms } from "./spacesPages.ts";
 import { createSpacesLibraryAtoms, searchRequest, spacesFeature } from "./spacesLibrary.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
@@ -116,6 +117,10 @@ export function createSpacesEnvironmentAtoms<R, E>(
     ...createSpacesContentAtoms(runtime, {
       ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
       pageLive: pages.pageLive,
+    }),
+    ...createSpacesRowAgentAtoms(runtime, {
+      ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
+      dataSourceLive: databases.dataSourceLive,
     }),
     /**
      * The page's current share link as last read or written here: undefined before the first

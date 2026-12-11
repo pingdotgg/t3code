@@ -96,13 +96,19 @@ export function createSpacesContentAtoms<R, E>(
       label: "environment-data:spaces:restore-page-revision",
       tag: WS_METHODS.spacesPagesRestoreRevision,
       execute: (input, registry, environmentId) =>
-        Effect.suspend(() =>
-          spacesFeature(capabilityOf(registry, environmentId), "pageHistory")
-            ? requestGuarded(WS_METHODS.spacesPagesRestoreRevision, input)
-            : Effect.fail(
-                unavailable(environmentId, msg("This server can't restore earlier versions.")),
-              ),
-        ),
+        Effect.suspend(() => {
+          const capability = capabilityOf(registry, environmentId);
+          if (!spacesFeature(capability, "pageHistory"))
+            return Effect.fail(
+              unavailable(environmentId, msg("This server can't restore earlier versions.")),
+            );
+          const partial = input.throughRevision !== undefined || input.blockIds !== undefined;
+          return partial && !spacesFeature(capability, "agentReview")
+            ? Effect.fail(
+                unavailable(environmentId, msg("This server can't review agent changes.")),
+              )
+            : requestGuarded(WS_METHODS.spacesPagesRestoreRevision, input);
+        }),
       onSuccess: (target, registry) =>
         Effect.sync(() =>
           registry.update(

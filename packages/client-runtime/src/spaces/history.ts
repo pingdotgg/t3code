@@ -4,6 +4,7 @@ import {
   SpaceMutationId,
   SpaceServiceError,
   SpaceValidationError,
+  type SpaceBlockId,
   type SpacePageGetResult,
   type SpacePageRestoreRevisionInput,
   type SpacePageRestoreRevisionResult,
@@ -86,6 +87,8 @@ export async function restoreSpacePageRevision(
     readonly pageId: SpacePageRestoreRevisionInput["pageId"];
     readonly revision: number;
     readonly expectedRevision: number;
+    readonly throughRevision?: number;
+    readonly blockIds?: readonly SpaceBlockId[];
   },
   deps: RestoreSpacePageRevisionDeps,
 ): Promise<SpacePageRestoreRevisionResult> {

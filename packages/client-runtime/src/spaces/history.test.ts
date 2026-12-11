@@ -186,6 +186,16 @@ describe("restoreSpacePageRevision", () => {
     });
   });
 
+  it("passes a partial restore's keys through unchanged", async () => {
+    const { deps, sent } = harness([]);
+    const blockIds = [SpaceBlockId.make("b1")];
+    await restoreSpacePageRevision({ ...request, throughRevision: 4, blockIds }, deps);
+    expect(sent[0]).toMatchObject({ throughRevision: 4, blockIds });
+    await restoreSpacePageRevision(request, deps);
+    expect(sent[1]).not.toHaveProperty("throughRevision");
+    expect(sent[1]).not.toHaveProperty("blockIds");
+  });
+
   it("retries once with the same request after a transport failure", async () => {
     const { deps, sent, admissions } = harness([new Error("socket closed")]);
     await restoreSpacePageRevision(request, deps);

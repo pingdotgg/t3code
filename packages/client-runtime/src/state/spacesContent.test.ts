@@ -8,6 +8,7 @@ import {
   type AuthSessionState,
 } from "@t2code/contracts";
 import {
+  SpaceBlockId,
   SpaceMutationId,
   SpacePageId,
   SpaceReceiptEpoch,
@@ -162,6 +163,45 @@ describe("spaces content atoms", () => {
         expect(restored._tag).toBe("Failure");
         expect(previewed._tag).toBe("Failure");
         expect(stats).toEqual({ backlinks: 0, diffs: 0, restores: 0, previews: 0 });
+      }),
+    ),
+  );
+
+  it.effect("sends a partial restore only to a server with agentReview", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, capability, content, stats } = yield* harness;
+        registry.mount(capability);
+        const partial = { ...restore, throughRevision: 2, blockIds: [SpaceBlockId.make("b")] };
+        const refused = yield* Effect.promise(() =>
+          runAtomCommand(registry, content.restorePageRevision, {
+            environmentId: env,
+            input: partial,
+          }),
+        );
+        expect(refused._tag).toBe("Failure");
+        expect(stats.restores).toBe(0);
+
+        registry.set(capability, {
+          version: 2,
+          limits: {},
+          features: { pageHistory: true, agentReview: true },
+        } as SpaceCapability);
+        const allowed = yield* Effect.promise(() =>
+          runAtomCommand(registry, content.restorePageRevision, {
+            environmentId: env,
+            input: partial,
+          }),
+        );
+        const whole = yield* Effect.promise(() =>
+          runAtomCommand(registry, content.restorePageRevision, {
+            environmentId: env,
+            input: restore,
+          }),
+        );
+        expect(allowed._tag).toBe("Success");
+        expect(whole._tag).toBe("Success");
+        expect(stats.restores).toBe(2);
       }),
     ),
   );
