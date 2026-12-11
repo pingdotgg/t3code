@@ -25,36 +25,11 @@ const HighlightedLine = memo(function HighlightedLine({ node }: { node: Highligh
 });
 
 /** Preserve completed lines' DOM to avoid reparsing unchanged tokens. */
-export function HighlightedCodeLines({
-  root,
-  trailingCode = "",
-}: {
-  root: HighlightedRoot;
-  trailingCode?: string | undefined;
-}) {
-  const trailing = trailingCode.length > 0 ? trailingCode : null;
+export function HighlightedCodeLines({ root }: { root: HighlightedRoot }) {
   const pre = root.children[0];
-  if (pre?.type !== "element" || pre.tagName !== "pre") {
-    return trailing === null ? (
-      toJsxRuntime(root, runtime)
-    ) : (
-      <>
-        {toJsxRuntime(root, runtime)}
-        {trailing}
-      </>
-    );
-  }
+  if (pre?.type !== "element" || pre.tagName !== "pre") return toJsxRuntime(root, runtime);
   const code = pre.children[0];
-  if (code?.type !== "element" || code.tagName !== "code") {
-    return trailing === null ? (
-      toJsxRuntime(root, runtime)
-    ) : (
-      <>
-        {toJsxRuntime(root, runtime)}
-        {trailing}
-      </>
-    );
-  }
+  if (code?.type !== "element" || code.tagName !== "code") return toJsxRuntime(root, runtime);
   return cloneElement(
     elementShell(pre),
     undefined,
@@ -66,7 +41,6 @@ export function HighlightedCodeLines({
         // oxlint-disable-next-line react/no-array-index-key
         <HighlightedLine key={index} node={node} />
       )),
-      trailing,
     ),
   );
 }

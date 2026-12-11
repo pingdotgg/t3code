@@ -28,10 +28,7 @@ import { environmentFileAttachmentBytes } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
-import {
-  OptimisticBlobPreviewsContext,
-  useAttachmentPreviewHandoff,
-} from "./chat/useAttachmentPreviewHandoff";
+import { useAttachmentPreviewHandoff } from "./chat/useAttachmentPreviewHandoff";
 import {
   applyOptimisticUserMessagesAction,
   createOptimisticBlobPreviews,
@@ -170,7 +167,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -848,10 +845,7 @@ export default function ChatView(props: ChatViewProps) {
     return accepted;
   });
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
-  const hostedBlobPreviews = use(OptimisticBlobPreviewsContext);
-  const [localBlobPreviews] = useState(createOptimisticBlobPreviews);
-  const useHostedBlobPreviews = hostedBlobPreviews !== null;
-  const optimisticBlobPreviews = useHostedBlobPreviews ? hostedBlobPreviews : localBlobPreviews;
+  const [optimisticBlobPreviews] = useState(createOptimisticBlobPreviews);
   const [heldOptimisticUserMessages, setHeldOptimisticUserMessages] = useState(() =>
     emptyOptimisticUserMessages(threadId),
   );
@@ -1860,7 +1854,6 @@ export default function ChatView(props: ChatViewProps) {
     serverVisibleTurnItems,
     handoff: optimisticState.handoff,
     blobPreviews: optimisticBlobPreviews,
-    revokeOnCleanup: !useHostedBlobPreviews,
     setOptimisticUserMessages: setHeldOptimisticUserMessages,
   });
   const anchoredTimelineMessages = feedbackSubmissions.flatMap((submission) =>
@@ -2012,7 +2005,6 @@ export default function ChatView(props: ChatViewProps) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = useOwnerWindow().document;
-  const hiddenThread = use(HiddenThreadContext);
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
@@ -2218,11 +2210,8 @@ export default function ChatView(props: ChatViewProps) {
   const onInterruptStable = useStableCallback(onInterrupt);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
   useEffect(
-    () =>
-      embedded || backgroundThread
-        ? undefined
-        : subscribeSnapShotComposerFocus(focusComposerStable),
-    [backgroundThread, embedded, focusComposerStable],
+    () => (embedded ? undefined : subscribeSnapShotComposerFocus(focusComposerStable)),
+    [embedded, focusComposerStable],
   );
   const insertArtifactTemplate = (template: CodexArtifactTemplate) => {
     const composer = composerRef.current;
@@ -2313,7 +2302,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef &&
     activePreviewMiniPlayer &&
     previewMiniPlayerVisible &&
-    !hiddenThread &&
     (activePreviewMiniPlayer.source.kind === "device" || canOperatePreview)
       ? activePreviewMiniPlayer
       : null;
@@ -2569,7 +2557,7 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded && !backgroundThread,
+    !embedded,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
   );
@@ -2578,7 +2566,6 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (
       embedded ||
-      backgroundThread ||
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
       isMobileViewport ||
@@ -2610,7 +2597,6 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [
     activeThread?.id,
-    backgroundThread,
     embedded,
     focusComposerStable,
     isCoarsePointer,
@@ -3328,7 +3314,7 @@ export default function ChatView(props: ChatViewProps) {
     copyActiveThreadReferenceStable,
   ]);
 
-  usePasteToFocusComposer(embedded || backgroundThread ? null : activeThreadId, composerRef);
+  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
@@ -3522,7 +3508,6 @@ export default function ChatView(props: ChatViewProps) {
     optimisticBlobPreviews: {
       track: (message) => optimisticBlobPreviews.track(threadId, message),
       release: (message) => optimisticBlobPreviews.release(threadId, message),
-      isRetained: () => hostedBlobPreviews?.isThreadRetained(threadId) === true,
     },
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
@@ -3854,7 +3839,7 @@ export default function ChatView(props: ChatViewProps) {
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
       environmentId={activeThread.environmentId}
-      visible={rightPanelOpen && !hiddenThread}
+      visible={rightPanelOpen}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
       previewScripts={activeProject ? activeProjectScripts : undefined}
@@ -4551,11 +4536,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
 
-            {canOperatePreview &&
-            activeThreadRef &&
-            activeEnvironmentServerBrowser &&
-            !embedded &&
-            !hiddenThread ? (
+            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
@@ -4674,7 +4655,7 @@ export default function ChatView(props: ChatViewProps) {
             onAddTerminalContext={addTerminalContextToDraftStable}
           />
         )}
-        {activeThreadRef && !embedded && !hiddenThread ? (
+        {activeThreadRef && !embedded ? (
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
@@ -4761,9 +4742,9 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
-      {embedded || hiddenThread ? null : <LinkPullRequestDialogHost />}
+      {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
-      {hiddenThread ? null : <ThreadVisitWatermark threadRef={routeThreadRef} />}
+      <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}

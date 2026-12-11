@@ -85,18 +85,12 @@ export interface OptimisticBlobPreviews {
   readonly handOff: (state: OptimisticUserMessages) => void;
   readonly revoke: (threadId: ThreadId, previewUrls: ReadonlyArray<string>) => void;
   readonly release: (threadId: ThreadId, message: ChatMessage) => void;
-  readonly attachChild: (parentThreadId: ThreadId, childThreadId: ThreadId) => void;
-  readonly setRetainedThreads: (retainedThreadIds: ReadonlySet<ThreadId>) => void;
-  readonly isThreadRetained: (threadId: ThreadId) => boolean;
-  readonly revokeThread: (threadId: ThreadId, retainedThreadIds?: ReadonlySet<ThreadId>) => void;
-  readonly revokeAll: () => void;
+  readonly revokeThread: (threadId: ThreadId) => void;
 }
 
 export function createOptimisticBlobPreviews(): OptimisticBlobPreviews {
   const ownedByThread = new Map<ThreadId, Set<string>>();
-  const childrenByParent = new Map<ThreadId, Set<ThreadId>>();
   const handedOff = new Set<string>();
-  let retainedThreads = new Set<ThreadId>();
   const revoke = (threadId: ThreadId, previewUrls: ReadonlyArray<string>) => {
     const owned = ownedByThread.get(threadId);
     for (const previewUrl of previewUrls) {
@@ -104,47 +98,6 @@ export function createOptimisticBlobPreviews(): OptimisticBlobPreviews {
       handedOff.delete(previewUrl);
       if (typeof URL !== "undefined") URL.revokeObjectURL(previewUrl);
     }
-  };
-  const detachChildFromParents = (childThreadId: ThreadId) => {
-    for (const [parentId, children] of childrenByParent) {
-      if (children.delete(childThreadId) && children.size === 0) {
-        childrenByParent.delete(parentId);
-      }
-    }
-  };
-  const collectProtectedThreads = (retainedThreadIds?: ReadonlySet<ThreadId>): Set<ThreadId> => {
-    const protectedThreads = new Set<ThreadId>();
-    if (retainedThreadIds === undefined || retainedThreadIds.size === 0) return protectedThreads;
-    const queue = Array.from(retainedThreadIds);
-    for (const rootId of queue) {
-      if (protectedThreads.has(rootId)) continue;
-      protectedThreads.add(rootId);
-      const children = childrenByParent.get(rootId);
-      if (children !== undefined) {
-        for (const childId of children) {
-          if (!protectedThreads.has(childId)) queue.push(childId);
-        }
-      }
-    }
-    return protectedThreads;
-  };
-  const revokeThread = (threadId: ThreadId, retainedThreadIds?: ReadonlySet<ThreadId>) => {
-    const protectedThreads = collectProtectedThreads(retainedThreadIds);
-    const revokeSubtree = (currentThreadId: ThreadId, visited: Set<ThreadId>) => {
-      if (visited.has(currentThreadId) || protectedThreads.has(currentThreadId)) return;
-      visited.add(currentThreadId);
-      revoke(currentThreadId, Array.from(ownedByThread.get(currentThreadId) ?? []));
-      ownedByThread.delete(currentThreadId);
-      detachChildFromParents(currentThreadId);
-      const children = childrenByParent.get(currentThreadId);
-      if (children !== undefined) {
-        childrenByParent.delete(currentThreadId);
-        for (const childThreadId of children) {
-          revokeSubtree(childThreadId, visited);
-        }
-      }
-    };
-    revokeSubtree(threadId, new Set());
   };
   return {
     track: (threadId, message) => {
@@ -165,23 +118,9 @@ export function createOptimisticBlobPreviews(): OptimisticBlobPreviews {
         threadId,
         collectUserMessageBlobPreviewUrls(message).filter((url) => !handedOff.has(url)),
       ),
-    attachChild: (parentThreadId, childThreadId) => {
-      if (parentThreadId === childThreadId) return;
-      const children = childrenByParent.get(parentThreadId) ?? new Set<ThreadId>();
-      children.add(childThreadId);
-      childrenByParent.set(parentThreadId, children);
-    },
-    setRetainedThreads: (retainedThreadIds) => {
-      retainedThreads = new Set(retainedThreadIds);
-    },
-    isThreadRetained: (threadId) => collectProtectedThreads(retainedThreads).has(threadId),
-    revokeThread,
-    revokeAll: () => {
-      retainedThreads = new Set();
-      for (const threadId of Array.from(ownedByThread.keys())) {
-        revokeThread(threadId);
-      }
-      childrenByParent.clear();
+    revokeThread: (threadId) => {
+      revoke(threadId, [...(ownedByThread.get(threadId) ?? [])]);
+      ownedByThread.delete(threadId);
     },
   };
 }

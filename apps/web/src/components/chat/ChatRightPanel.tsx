@@ -1,8 +1,6 @@
-import { use } from "react";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
-import { HiddenThreadContext } from "./backgroundThread";
 
 type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
   readonly sheet: boolean;
@@ -29,7 +27,6 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     layoutControls,
     ...tabs
   } = props;
-  const hiddenThread = use(HiddenThreadContext);
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
     widthStorageKey,
@@ -37,16 +34,14 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   if (!sheet) {
     return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
   }
-  const sheetOpen = tabs.open === true && !hiddenThread;
   return (
     <RightPanelSheet
       animationDurationMs={sheetAnimationDurationMs}
-      open={sheetOpen}
+      open={tabs.open === true}
       onClose={onCloseSheet}
     >
       <RightPanelTabs
         {...tabs}
-        open={sheetOpen}
         mode="sheet"
         inlineSize={inlineSize}
         layoutControls={layoutControls}

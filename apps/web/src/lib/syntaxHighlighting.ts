@@ -2,12 +2,18 @@ import "@t3tools/client-runtime/highlighting-extensions";
 import {
   getSharedHighlighter,
   type DiffsHighlighter,
+  type HighlighterTypes,
   type SupportedLanguages,
 } from "@pierre/diffs";
 
-import { DIFF_THEME_NAMES, PREFERRED_HIGHLIGHTER } from "./readableSyntaxTheme";
+import { DIFF_THEME_NAMES } from "./diffRendering";
 
-export { PREFERRED_HIGHLIGHTER };
+/**
+ * Highlights' hand-written WASM lexers tokenize large files 10-40x faster than
+ * Shiki and never backtrack like Shiki's JS regex engine. Only one highlighter
+ * type can be active per thread, so every creation site must pass this value.
+ */
+export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 

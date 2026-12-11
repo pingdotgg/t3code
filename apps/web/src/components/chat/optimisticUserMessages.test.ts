@@ -1,10 +1,9 @@
 import { MessageId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import type { ChatMessage } from "../../types";
 import {
   applyOptimisticUserMessagesAction,
-  createOptimisticBlobPreviews,
   dropOptimisticHandoff,
   emptyOptimisticUserMessages,
   reconcileOptimisticUserMessages,
@@ -78,55 +77,5 @@ describe("optimistic user messages", () => {
       ids(),
     );
     expect(applyOptimisticUserMessagesAction(state, threadA, [message("a2")])).toBe(state);
-  });
-});
-
-describe("createOptimisticBlobPreviews", () => {
-  const threadC = ThreadId.make("thread-c");
-
-  it("tracks retained warm threads and their attached descendants until eviction or revokeAll", () => {
-    using revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    const previews = createOptimisticBlobPreviews();
-    previews.attachChild(threadA, threadB);
-    previews.attachChild(threadB, threadC);
-    previews.setRetainedThreads(new Set([threadA]));
-
-    expect(previews.isThreadRetained(threadA)).toBe(true);
-    expect(previews.isThreadRetained(threadB)).toBe(true);
-    expect(previews.isThreadRetained(threadC)).toBe(true);
-
-    previews.track(threadA, message("a1", "blob:a1"));
-    previews.track(threadB, message("b1", "blob:b1"));
-    previews.track(threadC, message("c1", "blob:c1"));
-
-    const retainedAfterParentEviction = new Set([threadB]);
-    previews.setRetainedThreads(retainedAfterParentEviction);
-    previews.revokeThread(threadA, retainedAfterParentEviction);
-
-    expect(previews.isThreadRetained(threadA)).toBe(false);
-    expect(previews.isThreadRetained(threadB)).toBe(true);
-    expect(previews.isThreadRetained(threadC)).toBe(true);
-    expect(revokeSpy).toHaveBeenCalledTimes(1);
-    expect(revokeSpy).toHaveBeenCalledWith("blob:a1");
-
-    previews.revokeAll();
-    expect(previews.isThreadRetained(threadB)).toBe(false);
-    expect(previews.isThreadRetained(threadC)).toBe(false);
-    expect(revokeSpy).toHaveBeenCalledWith("blob:b1");
-    expect(revokeSpy).toHaveBeenCalledWith("blob:c1");
-  });
-
-  it("detaches an explicitly revoked child thread from its still-retained parent", () => {
-    using revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    const previews = createOptimisticBlobPreviews();
-    previews.attachChild(threadA, threadB);
-    previews.setRetainedThreads(new Set([threadA]));
-    previews.track(threadB, message("b1", "blob:b1"));
-
-    previews.revokeThread(threadB);
-
-    expect(previews.isThreadRetained(threadA)).toBe(true);
-    expect(previews.isThreadRetained(threadB)).toBe(false);
-    expect(revokeSpy).toHaveBeenCalledWith("blob:b1");
   });
 });

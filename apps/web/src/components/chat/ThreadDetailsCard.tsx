@@ -1,7 +1,6 @@
 import { useGT } from "gt-react";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
-  use,
   useLayoutEffect,
   useState,
   type MouseEventHandler,
@@ -20,7 +19,6 @@ import {
 } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { HiddenThreadContext } from "./backgroundThread";
 
 export function ThreadDetailsCard({
   threadRef,
@@ -39,7 +37,6 @@ export function ThreadDetailsCard({
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
-  const hiddenThread = use(HiddenThreadContext);
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
@@ -139,7 +136,7 @@ export function ThreadDetailsCard({
   return (
     <Popover
       handle={handle}
-      open={mode === "popover" && popoverOpen && !hiddenThread}
+      open={mode === "popover" && popoverOpen}
       onOpenChange={(open, details) => {
         // Escape during a block drag cancels the drag, which listens on the document.
         if (
