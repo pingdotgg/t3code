@@ -309,11 +309,12 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   );
 
   if (state._tag === "NotSymlink" && windows) {
-    const isFile = (filePath: string) =>
+    const isFile = Effect.fn("CodexHomeLayout.isFile")((filePath: string) =>
       input.fileSystem.stat(filePath).pipe(
         Effect.map((info) => info.type === "File"),
         Effect.orElseSucceed(() => false),
-      );
+      ),
+    );
     // A hard link or copy from an earlier setup; replace it so the shared file wins again.
     if ((yield* isFile(link)) && (yield* isFile(target))) {
       yield* input.fileSystem.remove(link).pipe(
