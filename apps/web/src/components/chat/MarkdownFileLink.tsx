@@ -53,6 +53,8 @@ interface MarkdownFileLinkProps {
   openInEditorMenuLabel: string;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
+  /** Opens an HTML file full screen; the side panel stays in the context menu. */
+  onOpenFullscreen?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   revealLabel?: string | undefined;
   onDownload?: (() => void) | undefined;
@@ -79,6 +81,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   openInEditorMenuLabel,
   onOpenInBrowser,
   onOpenMedia,
+  onOpenFullscreen,
   onReveal,
   revealLabel,
   onDownload,
@@ -265,6 +268,12 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt`Preview media` }] as const) : []),
+          ...(onOpenFullscreen
+            ? ([{ id: "open-fullscreen", label: gt`Open full screen` }] as const)
+            : []),
+          ...(onOpenFullscreen && threadRef && panelPath
+            ? ([{ id: "open-in-panel", label: gt`Open in side panel` }] as const)
+            : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
@@ -283,6 +292,14 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
       if (clicked === "preview-media") {
         onOpenMedia?.();
+        return;
+      }
+      if (clicked === "open-fullscreen") {
+        onOpenFullscreen?.();
+        return;
+      }
+      if (clicked === "open-in-panel") {
+        handleOpenInFilePreview();
         return;
       }
       if (clicked === "open") {
@@ -338,7 +355,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     canOpenInEditor,
     canOpenInBrowser,
     canOpenInPanel,
-    canOpenMedia: onOpenMedia !== undefined,
+    canOpenMedia: onOpenMedia !== undefined || onOpenFullscreen !== undefined,
   });
   const useBrowserPrimaryAction = shouldUseMarkdownFileBrowserPrimaryAction({
     canOpenInEditor,
@@ -369,6 +386,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         event.stopPropagation();
         if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
           handleOpenInEditor();
+          return;
+        }
+        if (onOpenFullscreen) {
+          onOpenFullscreen();
           return;
         }
         if (useBrowserPrimaryAction) {
@@ -454,6 +475,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
     previous.onOpenMedia === next.onOpenMedia &&
+    previous.onOpenFullscreen === next.onOpenFullscreen &&
     previous.onReveal === next.onReveal &&
     previous.resolveCopyPaths === next.resolveCopyPaths &&
     previous.resolveDragPath === next.resolveDragPath &&
