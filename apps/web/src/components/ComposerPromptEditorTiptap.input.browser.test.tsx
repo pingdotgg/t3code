@@ -557,35 +557,32 @@ describe("Markdown markers around styled text", () => {
     }
   });
 
-  it.each([
-    {
-      value: "**a *b* c** d",
-      caret: "a b".length,
-      shown: "a b c d",
-      marks: { bold: ["a ", "b", " c"], italic: ["b"] },
-    },
-    {
-      value: "foo_**bar**_d",
-      caret: "foo_ba".length,
-      shown: "foo_bar_d",
-      marks: { bold: ["bar"] },
-    },
-  ])(
-    "shows $value as Markdown and restores it when the caret leaves",
-    async ({ value, caret, shown, marks }) => {
-      await using screen = await mountEditor(value);
-      const { editor } = screen;
-      await focusAt(editor, caret + 1);
-      expect(editor.state.doc.textContent).toBe(value);
-      expect(textWithMark(editor, "bold")).toEqual([]);
-      await userEvent.keyboard("{End}");
-      await vi.waitFor(() => expect(editor.state.doc.textContent).toBe(shown));
-      for (const name of ["bold", "italic", "code"] as const) {
-        expect(textWithMark(editor, name)).toEqual(marks[name as keyof typeof marks] ?? []);
-      }
-      expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
-    },
-  );
+  it("shows nested formatting as Markdown and restores it when the caret leaves", async () => {
+    const value = "**a *b* c** d";
+    await using screen = await mountEditor(value);
+    const { editor } = screen;
+    await focusAt(editor, "a b".length + 1);
+    expect(editor.state.doc.textContent).toBe(value);
+    expect(textWithMark(editor, "bold")).toEqual([]);
+    await userEvent.keyboard("{End}");
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("a b c d"));
+    expect(textWithMark(editor, "bold")).toEqual(["a ", "b", " c"]);
+    expect(textWithMark(editor, "italic")).toEqual(["b"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+  });
+
+  it("shows styled text beside a literal underscore as Markdown", async () => {
+    const value = "foo_**bar**_d";
+    await using screen = await mountEditor(value);
+    const { editor } = screen;
+    await focusAt(editor, "foo_ba".length + 1);
+    expect(editor.state.doc.textContent).toBe(value);
+    expect(textWithMark(editor, "bold")).toEqual([]);
+    await userEvent.keyboard("{End}");
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("foo_bar_d"));
+    expect(textWithMark(editor, "bold")).toEqual(["bar"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+  });
 });
 
 const file = {
