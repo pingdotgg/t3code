@@ -145,9 +145,9 @@ export class ThreadCompletionWatches extends Context.Service<
   ThreadCompletionWatches,
   {
     /**
-     * Watches `target` for the calling thread, unless `taskId` is the caller's own task, whose
-     * completion already wakes it. Watching a run again changes nothing, but a late wait (`again`)
-     * revives one cancelled or dropped unsent. Whether a wake is still owed: false once its notice
+     * Watches `target` for the calling thread, unless `taskId` or the linked run is the caller's
+     * own task, whose completion already wakes it. Watching a run again changes nothing, but a
+     * late wait (`again`) revives one cancelled or dropped unsent. Whether a wake is still owed: false once its notice
      * was sent, cancelled or dropped, or the task's result was delivered.
      */
     readonly watch: (
@@ -297,12 +297,13 @@ const cancelWait = Effect.fnUntraced(function* (input: OrchestratorMcpThreadWait
   } satisfies OrchestratorMcpThreadWaitResult;
 });
 
+/** What a local wait reports: `taskId` is the caller's own task carrying the run. */
+type LocalWaitResult = OrchestratorMcpThreadWaitResult & { readonly taskId?: NodeId | undefined };
+
 /** The local half of a `t3_thread_wait`, with `notifyOnCompletion` handled here. */
 export const waitHere = <E, R>(
   input: OrchestratorMcpThreadWaitInput,
-  wait: (
-    input: OrchestratorMcpThreadWaitInput,
-  ) => Effect.Effect<OrchestratorMcpThreadWaitResult, E, R>,
+  wait: (input: OrchestratorMcpThreadWaitInput) => Effect.Effect<LocalWaitResult, E, R>,
 ) =>
   input.notifyOnCompletion === "cancel"
     ? cancelWait(input)
@@ -313,14 +314,17 @@ export const waitHere = <E, R>(
 
 /**
  * Finishes a `t3_thread_wait` that `quickWait` shaped: the settled result, or a watch the caller
- * hears from once the work settles. An owned task's wait keeps its own `next`.
+ * hears from once the work settles. An owned task's wait keeps its own `next`, or none while
+ * the task waits on an answer: its completion wakes the caller either way.
  */
 export const finishWait = Effect.fnUntraced(function* (
   input: OrchestratorMcpThreadWaitInput,
   environmentId: EnvironmentId | undefined,
-  now: OrchestratorMcpThreadWaitResult,
+  { taskId, ...now }: LocalWaitResult,
 ) {
-  if (input.notifyOnCompletion !== true || now.next !== undefined) return now;
+  if (input.notifyOnCompletion !== true || now.next !== undefined || taskId !== undefined) {
+    return now;
+  }
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const watches = yield* requireWatches;
   if (now.runId === null) {
@@ -1073,14 +1077,18 @@ const make = Effect.gen(function* () {
 
   /**
    * Whether a task of the caller's on the target still owes the caller its own completion wake:
-   * false once delivered, undefined when no such task holds one (a watch covers it then).
+   * false once delivered, undefined when no such task holds one (a watch covers it then). With
+   * no `taskId`, a linked task is found by the run it launched there; a local wait names its own.
    */
-  const ownTaskWake = (callerThreadId: ThreadId, target: WatchTarget, taskId: NodeId) =>
-    threads.getThreadRecords(callerThreadId, ["subagents"], { subagentIds: [taskId] }).pipe(
+  const ownTaskWake = (callerThreadId: ThreadId, target: WatchTarget, taskId?: NodeId) => {
+    const filter = taskId === undefined ? undefined : { subagentIds: [taskId] };
+    return threads.getThreadRecords(callerThreadId, ["subagents"], filter).pipe(
       Effect.map(({ subagents }) => {
         const task = subagents.find(
           (task) =>
-            task.id === taskId &&
+            (taskId === undefined
+              ? task.remoteChild?.runId === target.runId
+              : task.id === taskId) &&
             task.threadId === callerThreadId &&
             task.origin === "app_owned" &&
             (target.environmentId === hereId
@@ -1093,6 +1101,7 @@ const make = Effect.gen(function* () {
         return state !== "delivered" && state !== "acknowledged";
       }),
     );
+  };
 
   const watch: ThreadCompletionWatches["Service"]["watch"] = Effect.fn(
     "ThreadCompletionWatches.watch",
@@ -1101,7 +1110,9 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       const taskId = options?.taskId;
       const owed =
-        taskId === undefined ? undefined : yield* ownTaskWake(callerThreadId, target, taskId);
+        taskId === undefined && target.environmentId === hereId
+          ? undefined
+          : yield* ownTaskWake(callerThreadId, target, taskId);
       if (owed !== undefined) return owed;
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       const key = { ...target, callerThreadId };

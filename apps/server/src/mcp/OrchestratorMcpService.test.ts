@@ -644,6 +644,8 @@ describe("OrchestratorMcpService", () => {
         const asking = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(asking.timedOut);
         assert.notProperty(asking, "next");
+        // Still its task, whose completion wakes the parent: no completion watch on top.
+        assert.equal(asking.taskId, taskId);
 
         // A question answered by message does not stop the child.
         pendingRequest = "message";

@@ -267,10 +267,14 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
   ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
+  /** `taskId`: the caller's own task carrying the run, kept from the agent by `finishWait`. */
   readonly waitForThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadWaitInput,
-  ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<
+    OrchestratorMcpThreadWaitResult & { readonly taskId?: NodeId | undefined },
+    OrchestratorMcpFailure
+  >;
   readonly interruptThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadInterruptInput,
@@ -4108,7 +4112,6 @@ const make = Effect.gen(function* () {
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
       const ownedTask =
         result.timedOut &&
-        status !== "waiting" &&
         parent !== undefined &&
         taskId !== undefined &&
         (yield* loadTasks(parent.thread.id, [taskId])).some(
@@ -4128,6 +4131,7 @@ const make = Effect.gen(function* () {
         : [];
       const wakesCaller =
         ownedTask &&
+        status !== "waiting" &&
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
@@ -4137,13 +4141,14 @@ const make = Effect.gen(function* () {
         status,
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
+        ...(ownedTask ? { taskId } : {}),
         ...(result.resultRun === undefined
           ? {}
           : {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
-      } satisfies OrchestratorMcpThreadWaitResult;
+      } satisfies OrchestratorMcpThreadWaitResult & { readonly taskId?: NodeId | undefined };
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
