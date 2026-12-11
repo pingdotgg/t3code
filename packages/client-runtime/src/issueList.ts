@@ -246,6 +246,8 @@ export function groupIssues(
       rows: EnvironmentIssueEntry[];
       errors: Array<{ projectTitle: string; message: string; environmentId: EnvironmentId }>;
       more: EnvironmentId[];
+      /** The cursors each button in `more` carries on: the ones no earlier environment holds. */
+      moreCursors: Map<EnvironmentId, IssueListCursors>;
     }
   >();
   const listed = new Set<string>();
@@ -267,19 +269,25 @@ export function groupIssues(
       `${page.answer.viewers[cursor.split(" ")[0]!] ?? ""} ${cursor}`;
     for (const tracker of page.answer.trackers) {
       const key = issueTrackerKey(tracker);
-      if (!byTracker.has(key)) byTracker.set(key, { tracker, rows: [], errors: [], more: [] });
+      if (!byTracker.has(key))
+        byTracker.set(key, { tracker, rows: [], errors: [], more: [], moreCursors: new Map() });
       const group = byTracker.get(key)!;
       if (!group.tracker.configured && tracker.configured) group.tracker = tracker;
-      if (
-        Object.keys(page.nextCursors).some(
-          (c) => c.startsWith(`${tracker.host} `) && !carried.has(carriedKey(c)),
-        )
-      )
+      const cursors = Object.fromEntries(
+        Object.entries(issueCursorsForHost(page.nextCursors, tracker.host)).filter(
+          ([c]) => !carried.has(carriedKey(c)),
+        ),
+      );
+      if (Object.keys(cursors).length > 0) {
         group.more.push(environmentId);
+        group.moreCursors.set(environmentId, cursors);
+      }
     }
     // The first environment to hold a repository pages it, also once it has read it to the end.
+    // A cursor whose last continuation failed stays open, so another environment can still carry on.
     for (const cursor of [...Object.keys(page.nextCursors), ...Object.keys(page.depth)])
-      if (repositories.has(cursor)) carried.add(carriedKey(cursor));
+      if (repositories.has(cursor) && !(cursor in page.moreFailures))
+        carried.add(carriedKey(cursor));
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);

@@ -302,6 +302,30 @@ describe("groupIssues", () => {
     expect(groupIssues(held, "", projects)[0]!.more).toEqual([second]);
   });
 
+  it("carries on only the repositories no earlier environment pages", () => {
+    const held = both(
+      answer({ trackers, nextCursors: { "github.com acme/api": "c1" } }),
+      answer({
+        trackers,
+        nextCursors: { "github.com acme/api": "c1", "github.com acme/web": "w1" },
+      }),
+    );
+    const [group] = groupIssues(held, "", projects);
+    expect(group!.more).toEqual([environmentId, second]);
+    expect(group!.moreCursors.get(environmentId)).toEqual({ "github.com acme/api": "c1" });
+    expect(group!.moreCursors.get(second)).toEqual({ "github.com acme/web": "w1" });
+  });
+
+  it("lets another environment carry on a repository whose next page failed", () => {
+    const first = answer({ trackers, nextCursors: { "github.com acme/api": "c1" } });
+    const held = both(first, first);
+    held.set(
+      environmentId,
+      continueIssuePage(held.get(environmentId)!, { failure: "offline" }, first.nextCursors),
+    );
+    expect(groupIssues(held, "", projects)[0]!.more).toEqual([environmentId, second]);
+  });
+
   it("keeps both next pages when the two environments may list different issues", () => {
     // A tracker bound in settings: each server's ENG team may be another workspace's.
     const linear = answer({
