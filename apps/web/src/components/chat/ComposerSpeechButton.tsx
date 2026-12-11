@@ -8,6 +8,7 @@ import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
   useRetainedVoiceInputSession,
@@ -225,8 +226,14 @@ export function ComposerSpeechDownload(props: {
  * While a draft records, a full row of level bars stands in for its text. It subscribes to the
  * level itself, so the editor around it does not re-render many times a second.
  */
-export function ComposerDictationLevel(props: { ownerKey: string }) {
+export function ComposerDictationLevel(props: { ownerKey: string; live: boolean }) {
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { level } = useVoiceInputSessionActivity(session, props.ownerKey);
-  return <VoiceLevelLine level={level} className="h-5 w-full text-muted-foreground" />;
+  // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
+  return (
+    <VoiceLevelLine
+      level={props.live ? level : 0}
+      className={cn("h-8 w-full text-muted-foreground", !props.live && "opacity-50")}
+    />
+  );
 }

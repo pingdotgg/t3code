@@ -689,6 +689,8 @@ export function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
+  // The bars cover the draft until the transcript lands, so stopping never flashes the placeholder.
+  const coversDraft = recording || transcribing;
   const dictationBusy = phase === "preparing" || transcribing;
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
@@ -1461,10 +1463,10 @@ export function Composer(props: {
                       ),
                     );
                   }}
-                  style={recording ? HIDDEN_EDITOR_STYLE : undefined}
+                  style={coversDraft ? HIDDEN_EDITOR_STYLE : undefined}
                   layout={EDITOR_FILL_LAYOUT}
                 />
-                {recording ? (
+                {coversDraft ? (
                   <Waveform
                     levels={dictation.levels}
                     width={editorWidth}

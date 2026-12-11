@@ -6,6 +6,8 @@ import { cn } from "~/lib/utils";
 const BAR_WIDTH = 2;
 const BAR_PITCH = 5;
 const MIN_BAR_HEIGHT = 2;
+const LEVEL_GAIN = 2.5;
+const LEVEL_CURVE = 0.75;
 // More than any editor shows at once, so a resize never runs out of history.
 const HISTORY = 512;
 
@@ -25,8 +27,8 @@ export function VoiceLevelLine(props: { level: number; className?: string }) {
     if (!canvas || !context) return;
     const history = historyRef.current;
     history.copyWithin(0, 1);
-    // The curve spreads the loud end, where speech levels bunch up.
-    history[HISTORY - 1] = Math.min(1, Math.max(0, props.level)) ** 1.5;
+    // Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
+    history[HISTORY - 1] = Math.min(1, Math.max(0, props.level) * LEVEL_GAIN) ** LEVEL_CURVE;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     const scale = window.devicePixelRatio || 1;

@@ -2354,6 +2354,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The mic shares the send button's capsule. An error keeps its own capsule, and a pending
   // question's text Submit stays apart.
   const joinsSpeechControls = speechInput.state.phase !== "error" && pendingPrimaryAction === null;
+  // The level row covers the draft from the first sound until the transcript lands, so stopping
+  // never flashes the placeholder.
+  const dictationCoversDraft =
+    speechInput.state.phase === "recording" ||
+    speechInput.state.phase === "transcribing" ||
+    speechInput.state.phase === "post-processing";
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
   const speechControls = speechDownload ? (
     <ComposerSpeechDownload
@@ -4669,18 +4675,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviewFileIdChange={setPreviewFileId}
                   />
                 ) : null}
-                {speechInput.state.phase === "recording" ? (
+                {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"
                     className="pointer-events-none absolute inset-0 z-10 flex items-center px-3 sm:px-4"
                   >
                     <ComposerDictationLevel
                       ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+                      live={speechInput.state.phase === "recording"}
                     />
                   </div>
                 ) : null}
                 {/* The draft keeps its place and height under the level row; only its text hides. */}
-                <div className={cn(speechInput.state.phase === "recording" && "invisible")}>
+                <div className={cn(dictationCoversDraft && "invisible")}>
                   <ComposerContextActionsContext value={composerContextActions}>
                     <ComposerPromptEditor
                       draftKey={composerDraftTargetKey}

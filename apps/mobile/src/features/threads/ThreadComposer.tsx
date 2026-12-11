@@ -470,6 +470,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, 0, messages);
   const isRecordingDictation = voiceInput.state.phase === "recording";
+  // The bars cover the draft until the transcript lands, so stopping never flashes the placeholder.
+  const dictationCoversDraft =
+    isRecordingDictation ||
+    voiceInput.state.phase === "transcribing" ||
+    voiceInput.state.phase === "post-processing";
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -912,17 +917,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               ></Animated.View>
               {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
               <Animated.View
-                accessible={isRecordingDictation || undefined}
-                accessibilityLabel={isRecordingDictation ? editorAccessibilityLabel : undefined}
+                accessible={dictationCoversDraft || undefined}
+                accessibilityLabel={dictationCoversDraft ? editorAccessibilityLabel : undefined}
                 style={compactEditor.editorStyle}
               >
-                {/* Keep the editor mounted at opacity 0 while recording so its draft, height, and focus stay intact. */}
+                {/* Keep the editor mounted at opacity 0 under the bars so its draft, height, and focus stay intact. */}
                 <View
                   collapsable={false}
-                  accessibilityElementsHidden={isRecordingDictation}
-                  importantForAccessibility={isRecordingDictation ? "no-hide-descendants" : "auto"}
-                  pointerEvents={isRecordingDictation ? "none" : "auto"}
-                  style={{ flex: 1, minHeight: 0, opacity: isRecordingDictation ? 0 : 1 }}
+                  accessibilityElementsHidden={dictationCoversDraft}
+                  importantForAccessibility={dictationCoversDraft ? "no-hide-descendants" : "auto"}
+                  pointerEvents={dictationCoversDraft ? "none" : "auto"}
+                  style={{ flex: 1, minHeight: 0, opacity: dictationCoversDraft ? 0 : 1 }}
                 >
                   <ComposerEditor
                     hidden={props.hidden}
@@ -1072,7 +1077,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }}
                   />
                 </View>
-                {isRecordingDictation ? (
+                {dictationCoversDraft ? (
                   <View
                     accessibilityElementsHidden
                     importantForAccessibility="no-hide-descendants"
