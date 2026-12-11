@@ -10030,8 +10030,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existingSubagent === undefined
                 ? (input.toolUseId ?? null)
                 : (resumeToolUseId ?? existingSubagent.runToolUseId),
+            // A start repeated for a task this turn already runs is the same launch, so a Stop of
+            // it still holds.
             launch:
-              existingSubagent === undefined || movesToCurrentRun
+              existingSubagent === undefined ||
+              (movesToCurrentRun &&
+                (isReopen || existingSubagent.providerTurnId !== input.context.providerTurnId))
                 ? claudeSubagentLaunch(input.context)
                 : existingSubagent.launch,
             childThread: existingSubagent?.childThread ?? null,
@@ -12438,6 +12442,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       ? {}
                       : { resultNativeItemId: `task:${message.task_id}:result:${message.run_id}` }),
                     resultItemOrdinal: null,
+                    // A new run under the same policy: a Stop of the last run does not hold it, and
+                    // a workflow member has to report its start again.
+                    launch: { ...registered.launch },
+                    startedWorkflowRuns: new Map(),
                     task: {
                       ...priorTask,
                       status: "running",
