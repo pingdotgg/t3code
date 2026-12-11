@@ -10029,6 +10029,11 @@
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "7833bb766b06f6d4": "No volver a preguntar",
+  "6a8ce5846e51d3bd": ["Desactivar ", ["server"], " para los agentes en T3 Code"],
+  "34866ffe6c166212": "Desactivar",
+  "f43fa890850a3e27": "Desactivado",
+  "2354a8fa6832f30f": ["Volver a activar ", ["server"], " para los agentes en T3 Code"],
+  "6e033e6754f40bdd": "Activar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
@@ -23260,5 +23265,22 @@
   "2c3e0ec0fbb00819": "Copiar SHA del commit",
   "a045b52b2f442f74": "SHA del commit copiado",
   "04e228d8ab05eeb2": "No se pudo copiar el SHA del commit",
-  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo"
+  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo",
+  "0f383e3376d7de0b": ["Comprobando el acceso en ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desactivado en esta app."],
+  "99cddd640ca89e9f": "Actívalo para vincular sin un código de emparejamiento.",
+  "36f90da0385c22bf": ["Conectando con ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
+  "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
+  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "fa895ba7c209a3e5": [
+    "Tu sesión en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no puede crear códigos de emparejamiento."
+  ],
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
 }
