@@ -374,6 +374,10 @@ describe("pools", () => {
       "env-0",
       "env-1",
     ]);
+    const keychainFirst = collectLimitAccounts(
+      machines(antigravity(undefined, reset, 88), antigravity("a@example.com", reset, 88)),
+    );
+    expect(keychainFirst.map((account) => account.email)).toEqual(["a@example.com"]);
     expect(
       collectLimitAccounts(
         machines(antigravity(undefined, reset, 88), antigravity(undefined, reset, 88)),
