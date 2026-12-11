@@ -269,9 +269,9 @@ function SidebarProvider({
             "group/sidebar-wrapper flex min-h-svh w-full",
             "[--workspace-inset-controls-right:var(--workspace-controls-right)]",
             "[&[data-sidebar-side=right]]:[--workspace-inset-controls-right:0.75rem]",
-            "[&[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.5rem)]",
-            "[&[data-sidebar-side=right][data-sidebar-drag-state=collapsed]]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.5rem)]",
-            "max-md:[&[data-sidebar-side=right]]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.5rem)]",
+            "[&[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.375rem)]",
+            "[&[data-sidebar-side=right][data-sidebar-drag-state=collapsed]]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.375rem)]",
+            "max-md:[&[data-sidebar-side=right]]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.375rem)]",
             className,
           )}
           data-sidebar-side={side}

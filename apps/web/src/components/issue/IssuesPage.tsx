@@ -82,7 +82,10 @@ import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPan
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
-import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
+import {
+  CollapsedRightSidebarDivider,
+  PanelLayoutControls,
+} from "~/components/chat/PanelLayoutControls";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -771,6 +774,7 @@ export function IssuesPage() {
                 onToggleTerminal={() => undefined}
                 onToggleRightPanel={toggleRightPanel}
               />
+              <CollapsedRightSidebarDivider />
             </div>
           </WorkspacePageHeader>
 

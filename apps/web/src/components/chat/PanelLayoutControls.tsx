@@ -219,6 +219,15 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
   );
 }
 
+export function CollapsedRightSidebarDivider() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none ml-0.5 hidden h-3.5 w-px shrink-0 bg-border [[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:block [[data-sidebar-side=right][data-sidebar-drag-state=collapsed]_&]:block max-md:[[data-sidebar-side=right]_&]:block"
+    />
+  );
+}
+
 /** The window's top-right panel controls, with the maximize toggle while the panel is open. */
 export function WorkspaceTitlebarControls(props: {
   readonly showMaximizeControl: boolean;
@@ -284,6 +293,7 @@ export function WorkspaceTitlebarControls(props: {
         </span>
       ) : null}
       <div className="pointer-events-auto flex h-full items-center">{props.children}</div>
+      <CollapsedRightSidebarDivider />
     </div>
   );
 }

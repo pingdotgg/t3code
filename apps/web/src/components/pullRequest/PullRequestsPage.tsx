@@ -101,7 +101,11 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
-import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
+import {
+  CollapsedRightSidebarDivider,
+  PanelLayoutControls,
+  RightPanelMaximizeControl,
+} from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -1293,6 +1297,7 @@ export function PullRequestsPage() {
         />
       ) : null}
       {panelToggleControls}
+      <CollapsedRightSidebarDivider />
     </div>
   );
   const listError = listQuery.error
