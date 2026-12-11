@@ -230,7 +230,22 @@ export function createFileMetadataAtoms<R, E>(
     }: {
       environmentId: EnvironmentId;
       input: FileMetadataInput;
-    }) => revision(environmentId, input.path),
+    }) =>
+      Atom.make((get) => {
+        // A mounted query may outlive its cached value. Follow the revisions of
+        // its path components so a folder mutation still refreshes that query.
+        const path = input.path;
+        const separator = isWindowsAbsolutePath(path) ? "\\" : "/";
+        let version = get(revision(environmentId, path));
+        for (
+          let end = path.lastIndexOf(separator);
+          end > 0;
+          end = path.lastIndexOf(separator, end - 1)
+        ) {
+          version += get(revision(environmentId, path.slice(0, end)));
+        }
+        return version;
+      }),
   });
   const refreshMissing = Atom.family((query: ReturnType<typeof metadataFamily>) => {
     const retry = query.pipe(Atom.withRefresh(METADATA_STALE_TIME_MS), Atom.setIdleTTL(0));
@@ -292,7 +307,7 @@ export function createFileMetadataAtoms<R, E>(
     const session = yield* SubscriptionRef.get(supervisor.session);
     const key = normalizeFileMetadataPath(path);
     const affected = new Set([key]);
-    if (session._tag === "None") return affected;
+    if (session._tag === "None") return;
     const current = session.value;
     invalidationVersions.set(current, (invalidationVersions.get(current) ?? 0) + 1);
     const requests = inFlight.get(current);
@@ -310,7 +325,6 @@ export function createFileMetadataAtoms<R, E>(
       cached?.delete(path);
       for (const entries of retained) entries?.delete(path);
     }
-    return affected;
   });
 
   const rememberFile = Effect.fnUntraced(function* (

@@ -12,6 +12,7 @@ import type {
   ProjectDeleteEntryInput,
   ProjectEntryMutationResult,
   ProjectMoveEntryInput,
+  ProjectMoveEntryResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
@@ -178,7 +179,7 @@ export class WorkspaceFileSystem extends Context.Service<
     /** Renames or moves an entry within the workspace without replacing an existing one. */
     readonly moveEntry: (
       input: ProjectMoveEntryInput,
-    ) => Effect.Effect<ProjectEntryMutationResult, WorkspaceEntryMutationError>;
+    ) => Effect.Effect<ProjectMoveEntryResult, WorkspaceEntryMutationError>;
     /** Deletes a file, or a folder and its contents. A link is removed, never its target. */
     readonly deleteEntry: (
       input: ProjectDeleteEntryInput,
@@ -299,15 +300,35 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  // Scan the real source once. Dirents let us skip symlinks and avoid a stat
+  // for every file in large folders, including dependency trees.
+  const containsRepository = async (root: string) => {
+    const pending = [root];
+    while (pending.length > 0) {
+      const folder = pending.pop()!;
+      const entries = await NodeFSP.readdir(folder, { withFileTypes: true });
+      let head = false,
+        common = false,
+        objects = false,
+        refs = false;
+      for (const entry of entries) {
+        if (isGitMetadataName(entry.name)) return true;
+        if (entry.name === "HEAD") head = true;
+        if (entry.name === "commondir") common = true;
+        if (entry.name === "objects") objects = true;
+        if (entry.name === "refs") refs = true;
+        if (entry.isDirectory()) pending.push(path.join(folder, entry.name));
+      }
+      if (head && (common || (objects && refs))) return true;
+    }
+    return false;
+  };
+
   // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
   // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
-  const isInGitFolder = async (absolutePath: string, includeDirectory: boolean) => {
+  const isInGitFolder = async (absolutePath: string) => {
     if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
-    for (
-      let folder = includeDirectory ? absolutePath : path.dirname(absolutePath);
-      ;
-      folder = path.dirname(folder)
-    ) {
+    for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
       const [head, commondir, objects, refs, dotGit] = await Promise.all(
         ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
           NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
@@ -317,7 +338,6 @@ export const make = Effect.gen(function* () {
           }),
         ),
       );
-      if (folder === absolutePath && dotGit) return true;
       // Git recognizes HEAD with commondir or objects/refs as a repository.
       if (head && (commondir || (objects && refs))) return true;
       if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
@@ -672,7 +692,11 @@ export const make = Effect.gen(function* () {
         : undefined;
     const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolder")((checkedPath: string) =>
       Effect.tryPromise({
-        try: () => isInGitFolder(checkedPath, sourceKind === "directory"),
+        try: async () =>
+          (await isInGitFolder(checkedPath)) ||
+          (checkedPath === realTargetPath &&
+            sourceKind === "directory" &&
+            (await containsRepository(checkedPath))),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -688,7 +712,7 @@ export const make = Effect.gen(function* () {
       !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
       (yield* isServerInternalPath(realTargetPath, sourceKind)) ||
       (yield* inGitFolder(realTargetPath)) ||
-      (yield* inGitFolder(namedTargetPath))
+      (namedTargetPath !== realTargetPath && (yield* inGitFolder(namedTargetPath)))
     ) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
@@ -784,6 +808,21 @@ export const make = Effect.gen(function* () {
         cause,
       });
 
+  const exclusiveEntryError =
+    (
+      input: { readonly cwd: string; readonly relativePath: string },
+      realPath: string,
+      operation: "write-file" | "make-directory" | "rename",
+    ) =>
+    (cause: unknown) =>
+      typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EEXIST"
+        ? new WorkspaceEntryExistsError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realPath,
+          })
+        : operationError(input, realPath, operation)(cause);
+
   // A case-only rename on a case-insensitive disk finds the source itself at the destination.
   const assertAbsent = Effect.fn("WorkspaceFileSystem.assertAbsent")(function* (
     input: { readonly cwd: string; readonly relativePath: string },
@@ -840,7 +879,7 @@ export const make = Effect.gen(function* () {
                 NodeFS.constants.O_EXCL |
                 (NodeFS.constants.O_NOFOLLOW ?? 0),
             }),
-      catch: operationError(
+      catch: exclusiveEntryError(
         input,
         target.realTargetPath,
         input.kind === "directory" ? "make-directory" : "write-file",
@@ -874,20 +913,27 @@ export const make = Effect.gen(function* () {
     yield* makeParentDirectory(destinationInput, destination.realTargetPath);
     yield* Effect.tryPromise({
       try: () => renameExclusive(source.realTargetPath, destination.realTargetPath),
-      catch: operationError(input, source.realTargetPath, "rename"),
+      catch: exclusiveEntryError(destinationInput, destination.realTargetPath, "rename"),
     });
     yield* workspaceEntries.refresh(input.cwd);
-    return { relativePath: destination.relativePath };
+    return { relativePath: destination.relativePath, sourcePath: source.relativePath };
   }, inKnownWorkspace);
 
   const deleteEntry: WorkspaceFileSystem["Service"]["deleteEntry"] = Effect.fn(
     "WorkspaceFileSystem.deleteEntry",
   )(function* (input) {
     const target = yield* resolveWriteTarget(input, { keepLeafLink: true, mutatingSource: true });
+    const stat = target.sourceStat!;
+    if (!stat.isSymbolicLink() && stat.isDirectory() !== (input.kind === "directory")) {
+      return yield* operationError(
+        input,
+        target.realTargetPath,
+        "remove",
+      )(new Error("The entry type changed since deletion was requested."));
+    }
     yield* Effect.tryPromise({
-      // A stale file row must never authorize deleting a replacement folder and its contents.
       try: () =>
-        input.kind === "directory"
+        stat.isDirectory()
           ? NodeFSP.rm(target.realTargetPath, { recursive: true, force: true })
           : NodeFSP.unlink(target.realTargetPath),
       catch: operationError(input, target.realTargetPath, "remove"),

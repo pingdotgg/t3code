@@ -538,7 +538,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const cwd = yield* makeTempDir;
-          const outsideDir = (yield* ServerConfig.ServerConfig).secretsDir;
+          const outsideDir = yield* makeTempDir;
           yield* writeTextFile(outsideDir, "existing.md", "outside\n");
           yield* fileSystem.symlink(outsideDir, path.join(cwd, "linked-dir"));
           yield* fileSystem.symlink(
@@ -568,25 +568,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           );
           expect(danglingError).toMatchObject({ operation: "realpath-target" });
 
-          yield* workspaceFileSystem.moveEntry({
-            cwd,
-            relativePath: "linked-dir",
-            destinationPath: "renamed-link",
-          });
-          expect(yield* fileSystem.readLink(path.join(cwd, "renamed-link"))).toBe(outsideDir);
-          yield* workspaceFileSystem.deleteEntry({
-            cwd,
-            relativePath: "renamed-link",
-            kind: "directory",
-          });
-          expect(yield* fileSystem.exists(path.join(cwd, "renamed-link"))).toBe(false);
+          const { secretsDir } = yield* ServerConfig.ServerConfig;
+          yield* writeTextFile(secretsDir, "kept.md", "protected");
+          yield* fileSystem.symlink(secretsDir, path.join(cwd, "secret-link"));
+          const renamed = "renamed-link";
+          const link = { cwd, relativePath: "secret-link" };
+          yield* workspaceFileSystem.moveEntry({ ...link, destinationPath: renamed });
+          expect(yield* fileSystem.readLink(path.join(cwd, renamed))).toBe(secretsDir);
+          yield* workspaceFileSystem.deleteEntry({ cwd, relativePath: renamed, kind: "directory" });
+          expect(yield* fileSystem.exists(path.join(cwd, renamed))).toBe(false);
 
-          yield* fileSystem.symlink(cwd, path.join(outsideDir, "inside-link"));
+          const kept = path.join(secretsDir, "kept.md");
+          expect(yield* fileSystem.readFileString(kept)).toBe("protected");
+          yield* fileSystem.symlink(cwd, path.join(secretsDir, "inside-link"));
           const blocked = yield* workspaceFileSystem
-            .deleteEntry({ cwd: outsideDir, relativePath: "inside-link", kind: "file" })
+            .deleteEntry({ cwd: secretsDir, relativePath: "inside-link", kind: "file" })
             .pipe(Effect.flip);
           expect(blocked).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
-          expect(yield* fileSystem.readLink(path.join(outsideDir, "inside-link"))).toBe(cwd);
+          expect(yield* fileSystem.readLink(path.join(secretsDir, "inside-link"))).toBe(cwd);
           expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.md"))).toBe(
             "outside\n",
           );
@@ -680,11 +679,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
         }
 
-        yield* writeTextFile(cwd, "nested/.git/config");
+        yield* writeTextFile(cwd, "nested/tools/.git/config");
         yield* writeTextFile(cwd, "notes.md");
         for (const action of [
           workspaceFileSystem.deleteEntry({ cwd, relativePath: ".bare", kind: "directory" }),
           workspaceFileSystem.moveEntry({ cwd, relativePath: "nested", destinationPath: "moved" }),
+          workspaceFileSystem.deleteEntry({ cwd, relativePath: "nested", kind: "directory" }),
           workspaceFileSystem.moveEntry({
             cwd,
             relativePath: "notes.md",
@@ -744,9 +744,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "source", "source");
         yield* writeTextFile(cwd, "out", "other writer");
         yield* Effect.promise(() =>
-          expect(renameExclusive(path.join(cwd, "source"), path.join(cwd, "out"))).rejects.toThrow(
-            "without replacing",
-          ),
+          expect(
+            renameExclusive(path.join(cwd, "source"), path.join(cwd, "out")),
+          ).rejects.toMatchObject({ code: "EEXIST" }),
         );
         expect(yield* fs.readFileString(path.join(cwd, "source"))).toBe("source");
         expect(yield* fs.readFileString(path.join(cwd, "out"))).toBe("other writer");
@@ -778,21 +778,19 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect(
-      "refuses to overwrite a file or recursively delete a folder from a stale file row",
-      () =>
-        Effect.gen(function* () {
-          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const cwd = yield* makeTempDir;
-          yield* writeTextFile(cwd, "src/kept.ts", "kept");
-          yield* service
-            .createEntry({ cwd, relativePath: "src/kept.ts", kind: "file" })
-            .pipe(Effect.flip);
-          yield* service.deleteEntry({ cwd, relativePath: "src", kind: "file" }).pipe(Effect.flip);
-          expect(yield* fs.readFileString(path.join(cwd, "src/kept.ts"))).toBe("kept");
-        }),
+    it.effect("keeps file contents on create conflicts and stale delete requests", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = { cwd, relativePath: "src/kept.ts" };
+        yield* writeTextFile(cwd, file.relativePath, "kept");
+        yield* service.createEntry({ ...file, kind: "file" }).pipe(Effect.flip);
+        yield* service.deleteEntry({ cwd, relativePath: "src", kind: "file" }).pipe(Effect.flip);
+        yield* service.deleteEntry({ ...file, kind: "directory" }).pipe(Effect.flip);
+        expect(yield* fs.readFileString(path.join(cwd, file.relativePath))).toBe("kept");
+      }),
     );
   });
 });

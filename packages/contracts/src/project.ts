@@ -597,6 +597,12 @@ export const ProjectEntryMutationResult = Schema.Struct({
 });
 export type ProjectEntryMutationResult = typeof ProjectEntryMutationResult.Type;
 
+export const ProjectMoveEntryResult = Schema.Struct({
+  ...ProjectEntryMutationResult.fields,
+  sourcePath: Schema.NonEmptyString,
+});
+export type ProjectMoveEntryResult = typeof ProjectMoveEntryResult.Type;
+
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });

@@ -18,6 +18,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
+import { fileMutationKey } from "./filePath";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 
 const EMPTY_PROJECT_FILE_PATH = "";
@@ -39,9 +40,7 @@ export function optimisticFileAtom(
 const unsavedFileMounts = new Map<
   ReturnType<typeof optimisticFileAtom>,
   {
-    environmentId: EnvironmentId;
-    cwd: string;
-    relativePath: string;
+    mutationKey: string;
     unmount: () => void;
   }
 >();
@@ -51,13 +50,9 @@ export function hasUnsavedProjectFiles(
   cwd: string,
   path: string,
 ): boolean {
-  for (const draft of unsavedFileMounts.values()) {
-    if (
-      draft.environmentId === environmentId &&
-      draft.cwd === cwd &&
-      (draft.relativePath === path || draft.relativePath.startsWith(path + "/"))
-    )
-      return true;
+  const key = fileMutationKey({ environmentId, cwd, relativePath: path });
+  for (const { mutationKey } of unsavedFileMounts.values()) {
+    if (mutationKey === key || mutationKey.startsWith(key + "/")) return true;
   }
   return false;
 }
@@ -116,9 +111,7 @@ export function setProjectFileQueryData(
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, {
-      environmentId,
-      cwd,
-      relativePath,
+      mutationKey: fileMutationKey({ environmentId, cwd, relativePath }),
       unmount: appAtomRegistry.mount(atom),
     });
   }

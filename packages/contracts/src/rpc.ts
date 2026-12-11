@@ -340,6 +340,7 @@ import {
   ProjectWriteFileResult,
   ProjectCreateEntryInput,
   ProjectMoveEntryInput,
+  ProjectMoveEntryResult,
   ProjectDeleteEntryInput,
   ProjectEntryMutationResult,
 } from "./project.ts";
@@ -1814,7 +1815,7 @@ const WsProjectsCreateEntryRpc = Rpc.make(WS_METHODS.projectsCreateEntry, {
 
 const WsProjectsMoveEntryRpc = Rpc.make(WS_METHODS.projectsMoveEntry, {
   payload: ProjectMoveEntryInput,
-  success: ProjectEntryMutationResult,
+  success: ProjectMoveEntryResult,
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 

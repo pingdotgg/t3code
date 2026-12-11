@@ -84,9 +84,9 @@ const contains = (path: Path.Path, parent: string, child: string) => {
 };
 
 const conflicts = (path: Path.Path, a: Reservation, b: Reservation) =>
-  (a.kind === "file-mutation" || b.kind === "file-mutation"
-    ? a.kind === b.kind
-    : a.kind === "restore" || b.kind === "restore") &&
+  (a.kind === "restore" ||
+    b.kind === "restore" ||
+    (a.kind === "file-mutation" && b.kind === "file-mutation")) &&
   (contains(path, a.cwd, b.cwd) || contains(path, b.cwd, a.cwd));
 
 const reserve = (
@@ -159,5 +159,5 @@ export const withCheckpointRestoreReservation = withReservation("restore");
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
 
-/** Serialize writes through nested workspaces and symlink aliases, independently of Git. */
+/** Serialize writes with overlapping file mutations and checkpoint restores. */
 export const withFileMutationLease = withReservation("file-mutation");

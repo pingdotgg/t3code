@@ -63,7 +63,7 @@ describe("project files queries", () => {
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
     ).toBe(false);
 
-    expect(hasUnsavedProjectFiles(environmentId, "/repo", "convex.json")).toBe(true);
+    expect(hasUnsavedProjectFiles(environmentId, "/", "repo/convex.json")).toBe(true);
     expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
       relativePath: "convex.json",
       contents: '{"nodeVersion":"22"}',
@@ -75,7 +75,7 @@ describe("project files queries", () => {
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}'),
     ).toBe(true);
     drainRegistryTasks();
-    expect(hasUnsavedProjectFiles(environmentId, "/repo", "convex.json")).toBe(false);
+    expect(hasUnsavedProjectFiles(environmentId, "/", "repo/convex.json")).toBe(false);
     // With no preview open, the saved overlay stays after its unsaved mount is released.
     expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
       '{"nodeVersion":"22"}',

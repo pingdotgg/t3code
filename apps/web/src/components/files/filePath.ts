@@ -1,5 +1,27 @@
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { isWindowsAbsolutePath, isHostPath } from "@t3tools/shared/path";
+
+// The same file may be open through a project and one of its subfolders.
+// Keep POSIX backslashes literal, but fold Windows drive and separator variants.
+export function fileMutationKey({
+  environmentId,
+  cwd,
+  relativePath,
+}: {
+  environmentId: EnvironmentId;
+  cwd: string;
+  relativePath: string;
+}): string {
+  const windows = isWindowsAbsolutePath(cwd);
+  const segments: string[] = [];
+  const absolute = `${cwd}/${relativePath}`;
+  for (const part of (windows ? absolute.replaceAll("\\", "/") : absolute).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") segments.pop();
+    else segments.push(windows ? part.toLowerCase() : part);
+  }
+  return `${environmentId}\u0000${windows ? "win" : "posix"}/${segments.join("/")}`;
+}
 
 export interface FileBreadcrumb {
   label: string;

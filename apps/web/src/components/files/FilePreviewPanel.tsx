@@ -88,7 +88,11 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import {
+  isHostPath,
+  resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -1345,11 +1349,20 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
 
 // Closed panels can still hold file tabs. Resolve their current worktree rather
 // than assuming that all threads in the project share a checkout.
-function workspacePanels(origin: ScopedThreadRef, cwd: string) {
+function reconcileWorkspacePanels(origin: ScopedThreadRef, cwd: string, from: string, to?: string) {
   const host = rightPanelHostRef(origin);
-  const refs = [host];
-  const root = normalizeProjectPathForComparison(cwd);
-  for (const [key, panel] of Object.entries(useRightPanelStore.getState().byThreadKey)) {
+  const store = useRightPanelStore.getState();
+  const source = resolveWorkspaceFilePath(from, cwd);
+  const destination = to ? resolveWorkspaceFilePath(to, cwd) : null;
+  const update = (ref: ScopedThreadRef, workspace: string) => {
+    const oldPath = workspaceRelativeFilePath(source, workspace);
+    if (!oldPath || oldPath === ".") return;
+    const newPath = destination && workspaceRelativeFilePath(destination, workspace);
+    if (newPath && newPath !== ".") store.renameFileSurfaces(ref, oldPath, newPath);
+    else store.closeFileSurfaces(ref, oldPath);
+  };
+  update(host, cwd);
+  for (const [key, panel] of Object.entries(store.byThreadKey)) {
     if (
       key === scopedThreadKey(host) ||
       !panel.surfaces.some((s) => s.kind === "file" || s.kind === "files")
@@ -1363,9 +1376,8 @@ function workspacePanels(origin: ScopedThreadRef, cwd: string) {
     const workspace =
       owner.worktreePath ??
       readProject(scopeProjectRef(ref.environmentId, owner.projectId))?.workspaceRoot;
-    if (workspace && normalizeProjectPathForComparison(workspace) === root) refs.push(ref);
+    if (workspace) update(ref, workspace);
   }
-  return refs;
 }
 
 function FilePreviewPanelContent({
@@ -2132,12 +2144,10 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onEntryMoved={(fromPath, toPath) => {
-                  for (const ref of workspacePanels(threadRef, cwd))
-                    useRightPanelStore.getState().renameFileSurfaces(ref, fromPath, toPath);
+                  reconcileWorkspacePanels(threadRef, cwd, fromPath, toPath);
                 }}
                 onEntryDeleted={(path) => {
-                  for (const ref of workspacePanels(threadRef, cwd))
-                    useRightPanelStore.getState().closeFileSurfaces(ref, path);
+                  reconcileWorkspacePanels(threadRef, cwd, path);
                 }}
                 onOpenFilePreview={(path) => {
                   setRenderMarkdownPreferred(true);

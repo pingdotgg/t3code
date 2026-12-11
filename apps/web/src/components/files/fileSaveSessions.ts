@@ -16,6 +16,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
+import { fileMutationKey } from "./filePath";
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
   confirmProjectFileQueryData,
@@ -54,6 +55,7 @@ export interface FileSaveSessionDeps {
 }
 
 interface FileSaveSession {
+  readonly mutationKey: string;
   readonly coordinator: FileSaveCoordinator;
   /** Lease count per listener; surfaces may share one listener. */
   readonly listeners: Map<FilePendingListener, number>;
@@ -120,6 +122,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     });
     const unsubscribeWritable = deps.subscribeWritable(target, () => recover(target, coordinator));
     const session: FileSaveSession = {
+      mutationKey: fileMutationKey(target),
       coordinator,
       listeners,
       unsubscribeWritable,
@@ -159,8 +162,9 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 
   return {
     hasPending(target: FileSaveTarget): boolean {
-      const key = fileSaveKey(target);
-      for (const [path, session] of sessions) {
+      const key = fileMutationKey(target);
+      for (const session of sessions.values()) {
+        const path = session.mutationKey;
         if (
           (path === key || path.startsWith(key + "/")) &&
           session.coordinator.unconfirmedContents !== null
@@ -179,6 +183,8 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   };
 }
 
+// A session confirms the exact query that supplied its draft, even when
+// another workspace has an editor for the same path on disk.
 function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
@@ -269,7 +275,7 @@ export function useFileMutationPending(
     subscribeReservations,
     () =>
       relativePath !== null &&
-      intersectsReservation(fileSaveKey({ environmentId, cwd, relativePath }), false),
+      intersectsReservation(fileMutationKey({ environmentId, cwd, relativePath }), false),
   );
 }
 
@@ -278,11 +284,11 @@ export function reserveFileMutation(targets: readonly FileSaveTarget[]): (() => 
     if (
       fileSaveSessions.hasPending(target) ||
       hasUnsavedProjectFiles(target.environmentId, target.cwd, target.relativePath) ||
-      intersectsReservation(fileSaveKey(target), true)
+      intersectsReservation(fileMutationKey(target), true)
     )
       return null;
   }
-  const keys = targets.map(fileSaveKey);
+  const keys = targets.map(fileMutationKey);
   for (const key of keys) reservedPaths.add(key);
   for (const listener of listeners) listener();
   return () => {

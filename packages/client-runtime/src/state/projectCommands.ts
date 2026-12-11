@@ -107,14 +107,9 @@ export function createProjectEnvironmentAtoms<R, E>(
     relativePaths: readonly string[],
     registry: AtomRegistry.AtomRegistry,
   ) {
-    const affected = new Set<string>();
-    for (const path of relativePaths) {
-      const keys = yield* fileMetadata.invalidate(resolveWorkspaceFilePath(path, cwd), {
-        descendants: true,
-      });
-      for (const key of keys) affected.add(key);
-    }
-    for (const key of affected) fileMetadata.refreshPath(environmentId, key, registry);
+    const paths = new Set(relativePaths.map((path) => resolveWorkspaceFilePath(path, cwd)));
+    for (const path of paths) yield* fileMetadata.invalidate(path, { descendants: true });
+    for (const path of paths) fileMetadata.refreshPath(environmentId, path, registry);
   });
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
@@ -295,8 +290,8 @@ export function createProjectEnvironmentAtoms<R, E>(
       concurrency: entryMutationConcurrency,
       execute: (input, registry, environmentId) =>
         requestGuarded(WS_METHODS.projectsCreateEntry, input).pipe(
-          Effect.tap(() =>
-            refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+          Effect.tap((result) =>
+            refreshEntryMetadata(environmentId, input.cwd, [result.relativePath], registry),
           ),
         ),
     }),
@@ -307,11 +302,11 @@ export function createProjectEnvironmentAtoms<R, E>(
       concurrency: entryMutationConcurrency,
       execute: (input, registry, environmentId) =>
         requestGuarded(WS_METHODS.projectsMoveEntry, input).pipe(
-          Effect.tap(() =>
+          Effect.tap((result) =>
             refreshEntryMetadata(
               environmentId,
               input.cwd,
-              [input.relativePath, input.destinationPath],
+              [result.sourcePath, result.relativePath],
               registry,
             ),
           ),
@@ -324,8 +319,8 @@ export function createProjectEnvironmentAtoms<R, E>(
       concurrency: entryMutationConcurrency,
       execute: (input, registry, environmentId) =>
         requestGuarded(WS_METHODS.projectsDeleteEntry, input).pipe(
-          Effect.tap(() =>
-            refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+          Effect.tap((result) =>
+            refreshEntryMetadata(environmentId, input.cwd, [result.relativePath], registry),
           ),
         ),
     }),

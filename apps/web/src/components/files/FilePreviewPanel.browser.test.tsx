@@ -688,7 +688,7 @@ describe("rendered Markdown task saves", () => {
     const tasks = screen.getByRole("checkbox");
     await expect.element(tasks).toBeEnabled();
     const release = reserveFileMutation([
-      { environmentId, cwd: "/workspace", relativePath: "src" },
+      { environmentId, cwd: "/", relativePath: "workspace/src" },
     ]);
     try {
       await expect.element(tasks).toBeDisabled();
