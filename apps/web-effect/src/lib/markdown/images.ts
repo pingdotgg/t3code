@@ -499,6 +499,17 @@ const setAttribute = (element: Element, name: string, value: string) => {
 };
 
 /**
+ * apps/web InlineAudioPreview: a replaced file gets a new revision, which goes in the URL since
+ * two mints in the same millisecond sign identical URLs and the chip would not reload.
+ */
+export const audioSrc = (media: MintedMedia) =>
+  media.url === null
+    ? ""
+    : media.fileRevision === undefined
+      ? media.url
+      : `${media.url}${media.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(media.fileRevision)}`;
+
+/**
  * Gives waiting images, videos and audio their minted URLs; returns the image and video paths
  * still without one. Audio is left out: it asks for its URL once it is in view.
  */
@@ -526,7 +537,7 @@ export function applyImages(
   for (const audio of root.querySelectorAll<HTMLElement>(AUDIO_SELECTOR)) {
     const media = images[audio.getAttribute(AUDIO_PATH_ATTR) ?? ""];
     if (media === undefined) continue;
-    setAttribute(audio, "src", media.url ?? "");
+    setAttribute(audio, "src", audioSrc(media));
     setAttribute(audio, "unavailable", media.url === null ? "true" : "false");
   }
   for (const img of root.querySelectorAll<HTMLImageElement>(`img[${PATH_ATTR}]:not([src])`)) {

@@ -1,8 +1,9 @@
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { audioSrc } from "../../lib/markdown/images.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { AttachAudio, MarkdownAudio, MarkdownAudioEvents, ObserveInView } from "./MarkdownAudio.ts";
 
@@ -87,3 +88,20 @@ it.effect("a host audio file opens in Files from its name, and when its URL can'
       .emitted(MarkdownAudioEvents.RequestedAudioOpen());
   }),
 );
+
+it("a replaced recording's chip gets a new URL even when the mint signs the same one (#52406)", () => {
+  const url = "http://localhost:5963/assets/voice.mp3?sig=a";
+  assert.strictEqual(
+    audioSrc({ url, fileRevision: "r1" }),
+    "http://localhost:5963/assets/voice.mp3?sig=a&file-revision=r1",
+  );
+  assert.notStrictEqual(
+    audioSrc({ url, fileRevision: "r1" }),
+    audioSrc({ url, fileRevision: "r2" }),
+  );
+  assert.strictEqual(
+    audioSrc({ url: "http://localhost:5963/voice.mp3" }),
+    "http://localhost:5963/voice.mp3",
+  );
+  assert.strictEqual(audioSrc({ url: null }), "");
+});
