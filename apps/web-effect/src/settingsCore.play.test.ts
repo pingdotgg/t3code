@@ -292,6 +292,24 @@ it.effect("a new theme's name field suggests Rosewood, as apps/web", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("the theme editor's Filter colors ignores accents; Escape clears it (#52320)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    const filter = HtmlLocator.label("Filter colors");
+    const role = (name: string) => Locator.attr("data-theme-color-role", name);
+    yield* play.type(filter, "Bördér");
+    yield* play.expect(role("border")).toExist();
+    yield* play.expect(role("canvas")).toBeAbsent();
+    yield* play.type(filter, "zzz");
+    yield* play.expect(Locator.text("No matches.")).toExist();
+    yield* play.keydown(filter, "Escape");
+    yield* play.expect(filter).toHaveValue("");
+    yield* play.expect(role("canvas")).toExist();
+    yield* play.expect(HtmlLocator.label("Theme name")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("a new theme named like an installed one adds its other palette, as apps/web", () =>
   Effect.gen(function* () {
     const api = yield* SettingsCoreApi.SettingsCoreApi;

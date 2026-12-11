@@ -154,6 +154,8 @@ export const CoreThemeDialog = Schema.Union([
     ),
     /** The source theme's code colors for `appearance`, kept when the theme saves. */
     syntax: Schema.optionalKey(CoreThemeSyntax),
+    /** The "Filter colors" field's text. */
+    colorQuery: Schema.optionalKey(Schema.String),
     error: Schema.NullOr(Schema.String),
   }),
 ]);
@@ -232,6 +234,7 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   UpdatedThemeEditorName: { value: Schema.String },
   SelectedThemeEditorAppearance: { appearance: Schema.Literals(["light", "dark"]) },
   UpdatedThemeEditorColor: { role: Schema.String, value: Schema.String },
+  UpdatedThemeColorFilter: { value: Schema.String },
   PressedSaveTheme: {},
   ClosedThemeDialog: {},
   PressedRemoveTheme: { id: Schema.String },
@@ -1146,6 +1149,11 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               dialog?._tag === "Editor"
                 ? { ...dialog, colors: { ...dialog.colors, [role]: value } }
                 : dialog,
+          }),
+        UpdatedThemeColorFilter: ($, { value }) =>
+          $.evolve({
+            themeDialog: (dialog) =>
+              dialog?._tag === "Editor" ? { ...dialog, colorQuery: value } : dialog,
           }),
         PressedSaveTheme: ($) => {
           const dialog = $.model.themeDialog;

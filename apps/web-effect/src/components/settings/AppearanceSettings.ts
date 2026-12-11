@@ -62,7 +62,6 @@ import { CoreIcon } from "./CoreSettingsIcons.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import {
-  EDITABLE_THEME_ROLES,
   findTheme,
   resolveCoreTheme,
   serializeThemeFile,
@@ -71,6 +70,7 @@ import {
   themeDefinitions,
   themeMergeTarget,
   themeModes,
+  themeRolesMatching,
   type CoreAppearanceMode,
   type CoreThemeDefinition,
   type CoreThemeHalves,
@@ -662,6 +662,8 @@ function ThemeEditorDialog(
   dialog: Extract<CoreThemeDialog, { _tag: "Editor" }>,
 ) {
   const colors = { ...standardColors(dialog.appearance), ...dialog.colors } as ThemeColors;
+  const colorQuery = dialog.colorQuery ?? "";
+  const roles = themeRolesMatching(colorQuery, m);
   const mergeTarget = themeMergeTarget(state, dialog.name, dialog.editingId);
   const appearanceOption = (appearance: ThemeAppearance, label: string) => {
     const lock = themeEditorLock(state, dialog, appearance);
@@ -732,8 +734,29 @@ function ThemeEditorDialog(
                 ),
               ),
               ThemeWireframe(h, [{ colors }]),
+              Input(h, {
+                value: colorQuery,
+                size: "sm",
+                onUpdate: (value) => CoreFormMessage.UpdatedThemeColorFilter({ value }),
+              })
+                .attr("aria-label", m(msg("Filter colors")))
+                .attr("placeholder", m(msg("Filter colors")))
+                .on(
+                  "keydown",
+                  ({ key, composing, alt, ctrl, meta, shift }) =>
+                    key === "Escape" &&
+                    colorQuery.length > 0 &&
+                    !composing &&
+                    !(alt || ctrl || meta || shift)
+                      ? CoreFormMessage.UpdatedThemeColorFilter({ value: "" })
+                      : undefined,
+                  { preventDefault: true },
+                ),
+              roles.length === 0
+                ? h.p.class("text-xs text-muted-foreground").children(m(msg("No matches.")))
+                : null,
               h.div.class("grid gap-2 sm:grid-cols-2").children(
-                EDITABLE_THEME_ROLES.map(([role, label]) =>
+                roles.map(([role, label]) =>
                   h.div
                     .key(role)
                     .attr("data-theme-color-role", role)

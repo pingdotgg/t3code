@@ -9,8 +9,9 @@ import {
   type ThemeColors,
   type ThemeSyntax,
 } from "@t3tools/shared/themePalettes";
+import { foldSearchText } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
+import { msg, type M } from "gt-i18n";
 import { m } from "../../i18n/messages.ts";
 import type { Marked } from "@t3tools/client-runtime/errors";
 
@@ -419,3 +420,11 @@ export const EDITABLE_THEME_ROLES: ReadonlyArray<readonly [ThemeColorRole, Marke
   ["sidebarForeground", msg({ context: "theme color role" })`Sidebar text`],
   ["codeBackground", msg("Code surface")],
 ];
+
+/** apps/web's theme editor "Filter colors": the roles whose name has the text, accents aside. */
+export function themeRolesMatching(query: string, resolve: M) {
+  const folded = foldSearchText(query.trim());
+  return folded === ""
+    ? EDITABLE_THEME_ROLES
+    : EDITABLE_THEME_ROLES.filter(([, label]) => foldSearchText(resolve(label)).includes(folded));
+}
