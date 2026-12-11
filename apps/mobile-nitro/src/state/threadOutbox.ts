@@ -204,12 +204,13 @@ export function withLaunchingThreads(
 
 let writes: Promise<void> = Promise.resolve();
 
+/** A chat's thread key; passing the chat itself would key by its project. */
+const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) =>
+  scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId });
+
 function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
   // Keys first: setting the outbox can drain and deliver synchronously, publishing a newer list.
-  appAtomRegistry.set(
-    undeliveredThreadKeysAtom,
-    new Set(chats.map((chat) => scopedThreadKey(chat))),
-  );
+  appAtomRegistry.set(undeliveredThreadKeysAtom, new Set(chats.map(chatThreadKey)));
   appAtomRegistry.set(threadOutboxAtom, chats);
 }
 
@@ -256,7 +257,7 @@ export type PendingThreadMessage = DeliveredChat;
  */
 export const threadPendingMessageAtom = Atom.family((key: string) =>
   Atom.make((get): PendingThreadMessage | null => {
-    const matches = (chat: DeliveredChat) => scopedThreadKey(chat) === key;
+    const matches = (chat: DeliveredChat) => chatThreadKey(chat) === key;
     const queued = get(threadOutboxAtom).find(matches);
     if (queued !== undefined) return queued;
     return get(deliveredChatsAtom).find(matches) ?? null;
@@ -276,7 +277,7 @@ function pruneDelivered() {
     ),
   );
   const delivered = appAtomRegistry.get(deliveredChatsAtom);
-  const pending = delivered.filter((chat) => !listed.has(scopedThreadKey(chat)));
+  const pending = delivered.filter((chat) => !listed.has(chatThreadKey(chat)));
   if (pending.length !== delivered.length) appAtomRegistry.set(deliveredChatsAtom, pending);
   if (pending.length === 0) {
     stopPruningDelivered?.();
