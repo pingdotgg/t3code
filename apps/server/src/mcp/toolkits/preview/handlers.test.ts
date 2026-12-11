@@ -161,6 +161,7 @@ const withThreadRun = (origin: {
 const connectRecordingHost = Effect.fn(function* (
   clientId: string,
   options: PreviewAutomationBroker.PreviewAutomationConnectOptions = {},
+  beforeResponding: Effect.Effect<void> = Effect.void,
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -170,20 +171,23 @@ const connectRecordingHost = Effect.fn(function* (
   yield* Stream.runForEach(events, (event) => {
     if (event.type === "connected") return Deferred.succeed(connected, undefined);
     requests.push(event.request);
-    return broker.respond({
-      clientId,
-      connectionId: event.connectionId,
-      requestId: event.request.requestId,
-      ok: true,
-      result: {
-        available: true,
-        visible: false,
-        tabId: PreviewTabId.make(options.external ? `ext:${clientId}` : "tab-1"),
-        url: "https://example.com/",
-        title: "Example",
-        loading: false,
-      },
-    });
+    return Effect.andThen(
+      beforeResponding,
+      broker.respond({
+        clientId,
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+        ok: true,
+        result: {
+          available: true,
+          visible: false,
+          tabId: PreviewTabId.make(options.external ? `ext:${clientId}` : "tab-1"),
+          url: "https://example.com/",
+          title: "Example",
+          loading: false,
+        },
+      }),
+    );
   }).pipe(Effect.forkScoped);
   yield* Deferred.await(connected);
   return requests;
@@ -191,7 +195,7 @@ const connectRecordingHost = Effect.fn(function* (
 
 const externalBrowser = (label: string) =>
   ({
-    external: { label, browserName: "Chrome", os: "mac", loopbackShared: false, paused: false },
+    external: { label, browserName: "Chrome", os: "mac", loopbackShared: false },
   }) satisfies PreviewAutomationBroker.PreviewAutomationConnectOptions;
 
 const operations = (requests: ReadonlyArray<PreviewAutomationRequest>) =>
@@ -255,6 +259,16 @@ it.effect(
       expect(offline.message).toContain("chrome-offline");
       expect(operations(builtIn)).toEqual(["open", "open", "open"]);
       expect(work).toEqual([]);
+
+      // The user choosing the built-in preview while a browser opens the page keeps their choice.
+      yield* broker.bindThread(threadId, null);
+      yield* connectRecordingHost(
+        "chrome-slow",
+        externalBrowser("Slow Chrome"),
+        broker.bindThread(threadId, "builtin"),
+      );
+      yield* callTool("preview_open", { url, browserHostId: "chrome-slow" });
+      expect(yield* broker.getThreadBinding(threadId)).toBe("builtin");
     }).pipe(withThreadRun({})),
 );
 

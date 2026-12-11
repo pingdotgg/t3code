@@ -61,7 +61,7 @@ const encodeThreadBindings = Schema.encodeSync(ThreadBindingsJson);
 /** What a browser of the user's says about itself; the built-in preview hosts have none. */
 export type ExternalBrowserHost = Pick<
   ExternalBrowserHostSummary,
-  "label" | "browserName" | "os" | "loopbackShared" | "paused"
+  "label" | "browserName" | "os" | "loopbackShared"
 >;
 
 export interface PreviewAutomationInvokeInput {
@@ -107,16 +107,16 @@ export class PreviewAutomationBroker extends Context.Service<
         }
       >
     >;
-    readonly setExternalHostPaused: (
-      host: Pick<ClientConnection, "clientId" | "connectionId">,
-      paused: boolean,
-    ) => Effect.Effect<void>;
     /**
      * Where a thread's preview calls go, kept across restarts: a browser's id, or
-     * `BUILTIN_BROWSER_HOST_ID` for a thread told to stay in T3's own preview. `null` forgets
-     * the choice, which leaves the thread to the user's default.
+     * `BUILTIN_BROWSER_HOST_ID` to stay in T3's own preview. `null` leaves the thread to the
+     * user's default. `ifStill` drops the write when the binding has changed from that value.
      */
-    readonly bindThread: (threadId: ThreadId, clientId: string | null) => Effect.Effect<void>;
+    readonly bindThread: (
+      threadId: ThreadId,
+      clientId: string | null,
+      options?: { readonly ifStill: string | null },
+    ) => Effect.Effect<void>;
     /** Forgets every thread's choice of these browsers, which can never connect again. */
     readonly unbindHosts: (isGone: (clientId: string) => boolean) => Effect.Effect<void>;
     readonly getThreadBinding: (threadId: ThreadId) => Effect.Effect<string | null>;
@@ -644,31 +644,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     );
   });
 
-  const setExternalHostPaused: PreviewAutomationBroker["Service"]["setExternalHostPaused"] =
-    Effect.fn("PreviewAutomationBroker.setExternalHostPaused")(function* (host, paused) {
-      yield* SynchronizedRef.update(state, (current) => {
-        const connection = current.clients.get(host.clientId);
-        if (
-          connection?.external === undefined ||
-          connection.connectionId !== host.connectionId ||
-          connection.external.paused === paused
-        ) {
-          return current;
-        }
-        const clients = new Map(current.clients);
-        clients.set(host.clientId, {
-          ...connection,
-          external: { ...connection.external, paused },
-        });
-        return { ...current, clients };
-      });
-    });
-
   const bindThread: PreviewAutomationBroker["Service"]["bindThread"] = Effect.fn(
     "PreviewAutomationBroker.bindThread",
-  )(function* (threadId, clientId) {
+  )(function* (threadId, clientId, options) {
     yield* SubscriptionRef.updateEffect(bindings, (current) => {
-      if ((current.get(threadId) ?? null) === clientId) return Effect.succeed(current);
+      const bound = current.get(threadId) ?? null;
+      if (bound === clientId || (options !== undefined && bound !== options.ifStill)) {
+        return Effect.succeed(current);
+      }
       const next = new Map(current);
       if (clientId === null) next.delete(threadId);
       else next.set(threadId, clientId);
@@ -920,14 +903,22 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     connect,
     focusHost,
     listExternalHosts,
-    setExternalHostPaused,
     bindThread,
     unbindHosts,
     getThreadBinding,
     listThreadBindings: SubscriptionRef.get(bindings).pipe(Effect.map(toBrowserBindingList)),
+    // A thread choosing the built-in preview changes the store but not this list.
     threadBindingChanges: SubscriptionRef.changes(bindings).pipe(
-      Stream.changes,
       Stream.map(toBrowserBindingList),
+      Stream.changesWith(
+        (previous, next) =>
+          previous.length === next.length &&
+          previous.every(
+            (binding, index) =>
+              binding.threadId === next[index]?.threadId &&
+              binding.clientId === next[index]?.clientId,
+          ),
+      ),
     ),
     respond,
     invoke,
