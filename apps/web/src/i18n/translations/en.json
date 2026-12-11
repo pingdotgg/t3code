@@ -23054,5 +23054,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "95f3a7ad59db26a2": [["title"], ", position ", ["position"], " of ", ["count"], "."],
+  "c501b5e4aff07468": "Reorder canceled.",
+  "1dc2272a6a012cfd": "Use the Up and Down arrow keys to move this task.",
+  "640ef61ba6165793": ["Reorder ", ["item"]]
 }

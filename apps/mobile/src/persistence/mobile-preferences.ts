@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+import { ScheduledTaskOrder } from "@t3tools/client-runtime/scheduled-task-order";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
   PullRequestListControls,
@@ -125,8 +126,10 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const isScheduledTaskOrders = Schema.is(Schema.Record(Schema.String, ScheduledTaskOrder));
 
 export interface Preferences {
+  readonly scheduledTaskOrders?: Readonly<Record<string, typeof ScheduledTaskOrder.Type>>;
   readonly readAloud?: ReadAloudSettings;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -242,6 +245,7 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
+    scheduledTaskOrders?: Preferences["scheduledTaskOrders"];
     readAloud?: ReadAloudSettings;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -298,6 +302,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
   } = {};
+
+  if (isScheduledTaskOrders(parsed.scheduledTaskOrders)) {
+    preferences.scheduledTaskOrders = parsed.scheduledTaskOrders;
+  }
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 

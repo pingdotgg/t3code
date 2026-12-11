@@ -23461,5 +23461,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "95f3a7ad59db26a2": [["title"], ", position ", ["position"], " sur ", ["count"], "."],
+  "c501b5e4aff07468": "Réorganisation annulée.",
+  "1dc2272a6a012cfd": "Utilisez les flèches haut et bas pour déplacer cette tâche.",
+  "640ef61ba6165793": ["Réordonner ", ["item"]]
 }

@@ -24996,5 +24996,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "95f3a7ad59db26a2": [["title"], ", pozycja ", ["position"], " z ", ["count"], "."],
+  "c501b5e4aff07468": "Anulowano zmianę kolejności.",
+  "1dc2272a6a012cfd": "Użyj strzałek w górę i w dół, aby przenieść to zadanie.",
+  "640ef61ba6165793": ["Zmień pozycję: ", ["item"]]
 }

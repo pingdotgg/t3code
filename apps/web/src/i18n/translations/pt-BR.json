@@ -23362,5 +23362,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "95f3a7ad59db26a2": [["title"], ", posição ", ["position"], " de ", ["count"], "."],
+  "c501b5e4aff07468": "Reordenação cancelada.",
+  "1dc2272a6a012cfd": "Use as setas para cima e para baixo para mover esta tarefa.",
+  "640ef61ba6165793": ["Reordenar ", ["item"]]
 }

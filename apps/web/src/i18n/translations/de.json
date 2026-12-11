@@ -23424,5 +23424,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "95f3a7ad59db26a2": [["title"], ", Position ", ["position"], " von ", ["count"], "."],
+  "c501b5e4aff07468": "Neuordnung abgebrochen.",
+  "1dc2272a6a012cfd": "Verwende die Pfeiltasten nach oben und unten, um diese Aufgabe zu verschieben.",
+  "640ef61ba6165793": [["item"], " neu anordnen"]
 }
