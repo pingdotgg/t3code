@@ -125,6 +125,10 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-network: 58.0.5
+  expo-secure-store: 58.0.3
+  expo-observe: 58.0.19
+  expo-clipboard: 58.0.4
+  expo-notifications: 58.1.9
   "@clerk/expo-native-components": 1.0.0
   "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.23
@@ -149,6 +153,7 @@ overrides:
   electron-updater: 6.8.9
   "@opencode-ai/sdk": 1.15.13
   expo-modules-core: 58.1.0
+  expo-updates: 58.0.22
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "1.8.0"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
@@ -259,6 +264,14 @@ patchedDependencies:
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
+  # Android launch: the secure store's keystore, observe's dispatcher, the clipboard listener, and
+  # the notification handler thread wait for first use; the embedded app config is read once;
+  # Clerk's auth-flow observer starts when JS listens for it.
+  expo-secure-store@58.0.3: patches/expo-secure-store@58.0.3.patch
+  expo-observe@58.0.19: patches/expo-observe@58.0.19.patch
+  expo-constants@58.0.16: patches/expo-constants@58.0.16.patch
+  expo-clipboard@58.0.4: patches/expo-clipboard@58.0.4.patch
+  expo-notifications@58.1.9: patches/expo-notifications@58.1.9.patch
   "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
   "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
@@ -307,6 +320,9 @@ patchedDependencies:
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
+  # Android launch reads manifest meta-data once, builds the HTTP client and EAS client ID on first
+  # request, skips per-asset logs, and purges old logs after startup.
+  expo-updates@58.0.22: patches/expo-updates@58.0.22.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
   effect@4.2.0: patches/effect@4.2.0.patch
   # A browser test's first tester socket can close before opening on a busy runner; the

@@ -1,0 +1,46 @@
+diff --git a/android/src/main/java/expo/modules/constants/ConstantsService.kt b/android/src/main/java/expo/modules/constants/ConstantsService.kt
+index 43da8b4dc43441506e8000a0395cafbf45bc076e..e666273ff9a8a02183b13d156b0c6f99a89ae143 100644
+--- a/android/src/main/java/expo/modules/constants/ConstantsService.kt
++++ b/android/src/main/java/expo/modules/constants/ConstantsService.kt
+@@ -69,24 +69,24 @@ open class ConstantsService(private val context: Context) : ConstantsInterface {
+       "monospace"
+     )
+ 
+-  private val appConfig: String?
+-    get() {
+-      try {
+-        return context
+-          .assets
+-          .open(CONFIG_FILE_NAME)
+-          .use { input ->
+-            input
+-              .bufferedReader(charset = Charsets.UTF_8)
+-              .use { it.readText() }
+-          }
+-      } catch (_: FileNotFoundException) {
+-        // do nothing, expected in managed apps
+-      } catch (e: Exception) {
+-        Log.e(TAG, "Error reading embedded app config", e)
+-      }
+-      return null
++  // The embedded config cannot change while the app runs, so every `constants` read shares one.
++  private val appConfig: String? by lazy {
++    try {
++      return@lazy context
++        .assets
++        .open(CONFIG_FILE_NAME)
++        .use { input ->
++          input
++            .bufferedReader(charset = Charsets.UTF_8)
++            .use { it.readText() }
++        }
++    } catch (_: FileNotFoundException) {
++      // do nothing, expected in managed apps
++    } catch (e: Exception) {
++      Log.e(TAG, "Error reading embedded app config", e)
+     }
++    null
++  }
+ 
+   companion object {
+     private fun convertPixelsToDp(px: Float, context: Context): Int {
