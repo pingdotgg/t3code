@@ -400,13 +400,14 @@ export function changeDraftProject(
   saved: Pick<ScheduledTask, "projectId" | "threadId" | "workspaceStrategy"> | null = null,
 ): DraftState {
   if (projectId === draft.projectId) return draft;
-  if (saved?.threadId && projectId === saved.projectId && draft.threadMode !== "new_thread") {
-    return {
+  if (saved && projectId === saved.projectId) {
+    const restored = {
       ...draft,
       ...workspaceDraft(saved.workspaceStrategy),
       projectId,
-      threadId: saved.threadId,
+      threadId: saved.threadId ?? "",
     };
+    return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
