@@ -40,7 +40,7 @@ import {
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
-import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
+import { CodexDriver, CodexHomeParentWatcher, codexAccountChanged, confirmCodexAccount } from "./CodexDriver.ts";
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -952,4 +952,31 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(yield* Queue.take(probes)).toBe(true);
     }),
   );
+});
+
+it.each([
+  {
+    name: "a workspace found once its probe recovers",
+    workspaces: [undefined, "ws-1"],
+    reports: 0,
+  },
+  {
+    name: "a workspace missing after one probe failed",
+    workspaces: ["ws-1", undefined, "ws-1"],
+    reports: 0,
+  },
+  {
+    name: "a different workspace after a failed probe",
+    workspaces: ["ws-1", undefined, "ws-2"],
+    reports: 1,
+  },
+])("Codex account changes count $name as $reports changes", ({ workspaces, reports }) => {
+  let confirmed: ReturnType<typeof confirmCodexAccount> | undefined;
+  let changes = 0;
+  for (const workspaceId of workspaces) {
+    const account = { key: "chatgpt|a@example.com|", workspaceId };
+    if (confirmed && codexAccountChanged(confirmed, account)) changes += 1;
+    confirmed = confirmCodexAccount(confirmed, account);
+  }
+  expect(changes).toBe(reports);
 });
