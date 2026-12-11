@@ -11,6 +11,7 @@ import {
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import { placementEntryKey } from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -273,6 +274,8 @@ const profileThread = (overrides: Record<string, unknown>) =>
 /** A worker against one profile thread, with the queue's runs kept as dispatches change them. */
 const harness = (input: {
   readonly thread: OrchestrationV2ThreadShell;
+  /** More threads in the shell next to `thread`. */
+  readonly others?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly settings: ServerSettings;
   readonly nowMs: () => number;
   readonly queued?: ReadonlyArray<{ readonly id: string; readonly userMessageId: string }>;
@@ -313,7 +316,8 @@ const harness = (input: {
         }),
       } as unknown as UsageLimitSources.UsageLimitSources["Service"]),
       Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-        getShellSnapshot: () => Effect.sync(() => ({ threads: [state.thread] })),
+        getShellSnapshot: () =>
+          Effect.sync(() => ({ threads: [state.thread, ...(input.others ?? [])] })),
         getThreadRecords: () => {
           if (input.parentRecord === null) return Effect.fail({ _tag: "ParentLookupError" });
           const parent = input.parentRecord ?? {};
@@ -825,6 +829,93 @@ describe("local placement worker", () => {
       yield* worker.sweep();
       yield* Effect.yieldNow;
       expect(readingRequests()).toBe(2);
+    }),
+  );
+
+  it.effect("moves only the threads an account cannot carry, to one that lasts with them", () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-11-21T18:00:00.000Z");
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        placementProfiles: {
+          coding: {
+            label: "Coding",
+            entries: [
+              { selection: one, enabled: true },
+              { selection: david, enabled: true },
+            ],
+          },
+        },
+      };
+      const onOne = (index: number) =>
+        profileThread({
+          id: ThreadId.make(`thr-${index}`),
+          modelSelection: one,
+          activeRunId: RunId.make(`run-${index}`),
+          latestRunId: RunId.make(`run-${index}`),
+        });
+      const usage = (session: number, weekly: number) => ({
+        checkedAt: "2026-11-21T17:59:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session" as const,
+            label: "Session",
+            usedPercent: session,
+            resetsAt: "2026-11-21T22:00:00.000Z",
+          },
+          {
+            id: "seven_day",
+            kind: "weekly" as const,
+            label: "Weekly",
+            usedPercent: weekly,
+            resetsAt: "2026-11-23T10:00:00.000Z",
+          },
+        ],
+      });
+      const moves = (davidWeekly: number) =>
+        Effect.gen(function* () {
+          const { book, worker, dispatched } = yield* harness({
+            thread: onOne(1),
+            others: [onOne(2), onOne(3)],
+            settings,
+            nowMs: () => now,
+            sources: [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy",
+                label: "hub",
+                checkedAt: "2026-11-21T17:59:00.000Z",
+                accounts: [
+                  {
+                    id: "claude-1",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    models: [one.model],
+                    usageLimits: usage(50, 45),
+                  },
+                  {
+                    id: "claude-david",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    models: [david.model],
+                    usageLimits: usage(10, davidWeekly),
+                  },
+                ],
+              },
+            ],
+          });
+          // Three threads at 80% an hour each spend the 50% left in 12.5 minutes; two in 18.75.
+          book.burn.set(placementEntryKey(one), 80);
+          book.weeklyBurn.set(placementEntryKey(one), 6);
+          yield* worker.sweep();
+          return dispatched.filter(
+            (cmd) =>
+              cmd.type === "message.dispatch" &&
+              (cmd.modelSelection as typeof david | undefined)?.model === david.model,
+          ).length;
+        });
+      expect(yield* moves(20)).toBe(1);
+      // 5% of the week left lasts 50 minutes at the moved work's pace, too short to move onto.
+      expect(yield* moves(95)).toBe(0);
     }),
   );
 
