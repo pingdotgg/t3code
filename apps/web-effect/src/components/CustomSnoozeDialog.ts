@@ -52,11 +52,24 @@ export const CustomSnoozeDialogMessage = UiSchema.TaggedEnum({
   UpdatedAmount: { value: Schema.NullOr(Schema.Number) },
   RequestedUnitSelect: { open: Schema.Boolean },
   PickedUnit: { value: Schema.String },
-  Submitted: {},
+  /** `typed` is the amount's text as shown, which may not read as a number. */
+  Submitted: { typed: Schema.optional(Schema.NullOr(Schema.String)) },
   ResolvedSnooze: { snoozedUntil: Schema.NullOr(Schema.String) },
   RequestedClose: {},
   PressedSnoozeOptions: {},
 });
+
+const AMOUNT_TEXT = "custom-snooze-amount-text";
+
+/** What typed digits read as in the locale, with its grouping and decimal marks; null if not a number. */
+const readsAs = (text: string, locale: string) => {
+  const parts = new Intl.NumberFormat(locale || undefined).formatToParts(11111.1);
+  const group = parts.find((part) => part.type === "group")?.value ?? ",";
+  const decimal = parts.find((part) => part.type === "decimal")?.value ?? ".";
+  const normalized = text.trim().split(group).join("").replace(/\s/g, "").split(decimal).join(".");
+  const value = normalized === "" ? Number.NaN : Number(normalized);
+  return Number.isFinite(value) ? value : null;
+};
 
 const CustomSnoozeDialogModel = Schema.Struct({
   mode: Mode,
@@ -149,16 +162,24 @@ export const CustomSnoozeDialog = Html.component({
     RequestedUnitSelect: ($, { open }) => $.evolve({ unitSelectOpen: open }),
     PickedUnit: ($, { value }) =>
       isUnit(value) ? $.evolve({ unit: value, unitSelectOpen: false, error: null }) : $,
-    Submitted: ($) =>
-      $.run(
-        ResolveCustomSnooze.make({
-          mode: $.model.mode,
-          date: $.model.date,
-          time: $.model.time,
-          amount: $.model.amount,
-          unit: $.model.unit,
-        }),
-      ),
+    Submitted: ($, { typed }) =>
+      // apps/web: text the field could not read leaves the stored amount behind, so it is not
+      // snoozed for; dropping the amount keeps a second submit from using it either.
+      $.model.mode === "duration" &&
+      typed != null &&
+      typed.trim() !== "" &&
+      readsAs(typed, $.reads.i18n.locale) !==
+        ($.model.amount === "" ? null : Number($.model.amount))
+        ? $.evolve({ amount: "", error: "duration" })
+        : $.run(
+            ResolveCustomSnooze.make({
+              mode: $.model.mode,
+              date: $.model.date,
+              time: $.model.time,
+              amount: $.model.amount,
+              unit: $.model.unit,
+            }),
+          ),
     ResolvedSnooze: ($, { snoozedUntil }) =>
       snoozedUntil === null
         ? $.evolve({ error: $.model.mode })
@@ -292,7 +313,11 @@ export const CustomSnoozeDialog = Html.component({
             Label(h)
               .attr("for", "custom-snooze-amount")
               .children(m(msg("Snooze for"))),
-            NumberField.Group(h, numberField, { label: m(msg("Snooze for")), resolve: m }),
+            NumberField.Group(h, numberField, {
+              label: m(msg("Snooze for")),
+              resolve: m,
+              textName: AMOUNT_TEXT,
+            }),
           ),
       }),
       Label(h)
@@ -338,7 +363,12 @@ export const CustomSnoozeDialog = Html.component({
           children: [
             h.form
               .class("flex min-h-0 flex-col")
-              .on("submit", () => CustomSnoozeDialogMessage.Submitted(), { preventDefault: true })
+              .on(
+                "submit",
+                ({ fields }) =>
+                  CustomSnoozeDialogMessage.Submitted({ typed: fields[AMOUNT_TEXT] ?? null }),
+                { preventDefault: true },
+              )
               .children(
                 Dialog.Header(h).children(
                   Dialog.Title(h, dialog).children(m(msg("Custom snooze"))),

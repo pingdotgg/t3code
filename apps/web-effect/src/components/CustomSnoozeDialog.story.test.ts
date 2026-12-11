@@ -22,7 +22,7 @@ describe("CustomSnoozeDialog", () => {
       s.shared(I18n, { locale: "en" })
         .send(CustomSnoozeDialogMessage.PickedMode({ mode: "duration" }))
         .send(CustomSnoozeDialogMessage.UpdatedAmount({ value: 0 }))
-        .send(CustomSnoozeDialogMessage.Submitted())
+        .send(CustomSnoozeDialogMessage.Submitted({}))
         .expectExact(ResolveCustomSnooze)
         .resolve(
           ResolveCustomSnooze,
@@ -32,12 +32,31 @@ describe("CustomSnoozeDialog", () => {
 
       s.send(CustomSnoozeDialogMessage.UpdatedAmount({ value: 3 }));
       assert.isNull(s.model.error);
-      s.send(CustomSnoozeDialogMessage.Submitted())
+      s.send(CustomSnoozeDialogMessage.Submitted({}))
         .resolve(
           ResolveCustomSnooze,
           CustomSnoozeDialogMessage.ResolvedSnooze({ snoozedUntil: "2026-12-03T15:00:00.000Z" }),
         )
         .emitted(CustomSnoozeDialogEvents.Snoozed({ snoozedUntil: "2026-12-03T15:00:00.000Z" }));
+    }),
+  );
+
+  it.effect("an amount it could not read is not snoozed for, as apps/web (#52872)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CustomSnoozeDialog, {});
+      s.shared(I18n, { locale: "en" })
+        .send(CustomSnoozeDialogMessage.PickedMode({ mode: "duration" }))
+        .send(CustomSnoozeDialogMessage.UpdatedAmount({ value: 3 }))
+        .send(CustomSnoozeDialogMessage.Submitted({ typed: "3.." }));
+      assert.strictEqual(s.model.error, "duration");
+      assert.strictEqual(s.model.amount, "");
+      s.send(CustomSnoozeDialogMessage.UpdatedAmount({ value: 1500 }))
+        .send(CustomSnoozeDialogMessage.Submitted({ typed: "1,500" }))
+        .expectExact(ResolveCustomSnooze)
+        .resolve(
+          ResolveCustomSnooze,
+          CustomSnoozeDialogMessage.ResolvedSnooze({ snoozedUntil: null }),
+        );
     }),
   );
 

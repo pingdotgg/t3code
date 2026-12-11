@@ -60,6 +60,8 @@ export const Group = <M>(
     readonly steppers?: boolean | undefined;
     /** Names the input, so the owner can focus it with `HtmlCommand.focus`. */
     readonly ref?: Renderer.Ref<HTMLInputElement> | undefined;
+    /** The visible text's form field name: a form's submit then reads the text as typed. */
+    readonly textName?: string | undefined;
     /** The steppers' names, as apps/web's "Decrease provider health check interval". */
     readonly decreaseLabel?: string | undefined;
     readonly increaseLabel?: string | undefined;
@@ -93,6 +95,7 @@ export const Group = <M>(
       numberField.input(
         (options.ref === undefined ? h.input : h.input.ref(options.ref))
           .attr("data-slot", "number-field-input")
+          .attr("name", options.textName)
           .attr("aria-label", options.label)
           .attr("size", options.suffix === undefined ? undefined : "5")
           .class(
