@@ -131,7 +131,7 @@ export const openCodeUpdateFor = (generation: ProbedOpenCode["generation"]) =>
       // `isOpenCodeNativeCommandPath` is the curl installer's own binary. Name the
       // method so OpenCode does not have to infer it from `process.execPath`, which
       // fails when the binary is launched through a wrapper or shim.
-      args: ["upgrade", "--method", "curl"],
+      args: ["upgrade", "--method", "curl", ...(generation === "v1" ? ["@latest"] : [])],
       isCommandPath: isOpenCodeNativeCommandPath,
       requiresCommandPath: true,
       // The curl installer writes to `$HOME/.opencode/bin`, so point HOME at the install it replaces.

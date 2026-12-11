@@ -207,6 +207,12 @@ export function resolveLatestProviderUpdateAction(
   latestVersion: string | null,
 ): ProviderMaintenanceCommandAction | null {
   const update = capabilities.update;
+  // A standalone @latest argument requires the resolved version before the command can run.
+  if (update?.args.at(-1) === "@latest") {
+    if (latestVersion === null || !/^\d+\.\d+\.\d+$/.test(latestVersion)) return null;
+    const args = [...update.args.slice(0, -1), latestVersion];
+    return { ...update, args, command: update.command.replace(/@latest$/, latestVersion) };
+  }
   if (update?.lockKey !== "pnpm-global" || latestVersion === null) return update;
   return makeTargetedProviderUpdateAction(capabilities, latestVersion) ?? update;
 }

@@ -665,8 +665,22 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const native = executable(".opencode", "bin", "opencode");
       for (const generation of ["v1", "v2"] as const) {
         assert.isNull((yield* resolveUpdate(generation, launcher)).update);
-        const update = (yield* resolveUpdate(generation, native)).update;
-        assert.deepStrictEqual(update?.args, ["upgrade", "--method", "curl"]);
+        const capabilities = yield* resolveUpdate(generation, native);
+        const candidate = generation === "v1" ? "1.19.6" : "2.5.1";
+        const update = ProviderMaintenance.resolveLatestProviderUpdateAction(
+          capabilities,
+          candidate,
+        );
+        assert.deepStrictEqual(
+          update?.args,
+          generation === "v1"
+            ? ["upgrade", "--method", "curl", candidate]
+            : ["upgrade", "--method", "curl"],
+        );
+        if (generation === "v1") {
+          assert.isTrue(update?.command.endsWith(` --method curl ${candidate}`));
+          assert.isNull(ProviderMaintenance.resolveLatestProviderUpdateAction(capabilities, null));
+        }
         assert.strictEqual(update?.env?.HOME, root);
       }
     }),
