@@ -14,6 +14,7 @@ import {
   POSITIONER_SLOT,
   mergeClasses,
   POPUP_SIDE_OFFSET,
+  HIGHLIGHTED_FORCED_COLORS,
 } from "./internal.ts";
 
 // apps/web's menu.tsx look over ui-kit's headless `Menu`, which owns open-state wiring, focus,
@@ -126,11 +127,12 @@ export const events =
     }
   };
 
-const ITEM =
-  "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground sm:min-h-7 sm:text-sm outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-popup-open:bg-accent data-[variant=destructive]:text-destructive-foreground [&>[aria-hidden]]:shrink-0 [&>[aria-hidden]:not([class*='opacity-'])]:opacity-80 [&>[aria-hidden]:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:[&>[aria-hidden]:not([class*='text-'])]:text-current";
+const OPEN_SUBMENU_FORCED_COLORS =
+  "forced-colors:data-popup-open:bg-[Highlight]! forced-colors:data-popup-open:text-[HighlightText]! forced-colors:data-popup-open:forced-color-adjust-none forced-colors:data-popup-open:[&_*]:text-[HighlightText]! forced-colors:data-popup-open:[&_[data-slot=kbd]]:bg-transparent!";
 
-const CHECK_ITEM =
-  "grid min-h-8 cursor-pointer select-none grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground sm:min-h-7 sm:text-sm outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground";
+const ITEM = `flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground sm:min-h-7 sm:text-sm outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-popup-open:bg-accent data-[variant=destructive]:text-destructive-foreground [&>[aria-hidden]]:shrink-0 [&>[aria-hidden]:not([class*='opacity-'])]:opacity-80 [&>[aria-hidden]:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:[&>[aria-hidden]:not([class*='text-'])]:text-current ${HIGHLIGHTED_FORCED_COLORS} ${OPEN_SUBMENU_FORCED_COLORS}`;
+
+const CHECK_ITEM = `grid min-h-8 cursor-pointer select-none grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground sm:min-h-7 sm:text-sm outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground ${HIGHLIGHTED_FORCED_COLORS}`;
 
 /**
  * The positioned popup. Chain the items on the result; it sits inside the kit's positioner.
@@ -320,8 +322,7 @@ export const CheckboxItem = <M>(
         ) ?? null,
     );
 
-const RADIO_ITEM =
-  "[&_svg]:-mx-0.5 flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base text-foreground sm:min-h-7 sm:text-sm outline-none data-checked:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground";
+const RADIO_ITEM = `[&_svg]:-mx-0.5 flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base text-foreground sm:min-h-7 sm:text-sm outline-none data-checked:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground ${HIGHLIGHTED_FORCED_COLORS}`;
 
 /**
  * A radio item inside `menu.radioGroup(h.div)`, checked by its `items` entry. As apps/web's, the checked row is tinted and has no

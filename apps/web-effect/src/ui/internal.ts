@@ -37,6 +37,14 @@ export const POPUP_SIDE_OFFSET = 4;
 export const FORCED_COLORS_SELECTED =
   "forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]!";
 
+/** apps/web's keyboard-highlighted menu item or dropdown option in Windows contrast themes. */
+export const HIGHLIGHTED_FORCED_COLORS =
+  "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_[data-slot=kbd]]:bg-transparent!";
+
+/** apps/web's keyboard-highlighted picker row (ComboboxItem) in Windows contrast themes. */
+export const PICKER_HIGHLIGHTED_FORCED_COLORS =
+  "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_*]:bg-transparent! forced-colors:data-highlighted:[&_*]:border-[ButtonText]!";
+
 /** apps/web's CommandItem `active` row (the palette's and composer menu's own) in contrast themes. */
 export const ACTIVE_ITEM_FORCED_COLORS = `${FORCED_COLORS_SELECTED} forced-colors:[&_[data-slot=kbd]]:bg-transparent!`;
 
