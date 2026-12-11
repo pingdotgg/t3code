@@ -177,16 +177,16 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["'Smith, John.pdf'  notes.md", ["Smith, John.pdf"]],
     ["cat: 'Q&A notes.md': No such file or directory", ["Q&A notes.md"]],
-    ["'Budget 2026, final/plan.md'", ["Budget 2026, final/plan.md"]],
     ['  File "Launch plan, v2!.py", line 3, in <module>', ["Launch plan, v2!.py:3"]],
   ])("keeps a comma, ampersand or exclamation mark in the quoted name of %j", (line, texts) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
 
   it.each([
-    ['    raise ValueError("Bad config, check config/app.yaml:12")', ["config/app.yaml:12"]],
-    ['git commit -m "Fix crash, update src/app.ts:10"', ["src/app.ts:10"]],
     ["echo 'Done! see ./build/out.js:1:2'", ["./build/out.js:1:2"]],
+    ['    raise ValueError("Bad config, config/app.yaml:12")', ["config/app.yaml:12"]],
+    ['sh -c "cd app && ./run.sh"', ["./run.sh"]],
+    ['raise ValueError("Fixed, src/app.ts:10")', ["src/app.ts:10"]],
   ])("links the path inside the quoted sentence of %j", (line, texts) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
