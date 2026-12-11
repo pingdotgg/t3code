@@ -27,10 +27,9 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
-  pullRequestListLines,
+  openFirstPullRequestListLines,
   type PullRequestListLine,
   resolveThreadCurrentPullRequestLink,
-  resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
@@ -835,9 +834,7 @@ export function ThreadPullRequestsMiniList({
   onShowAll?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const { shown, hiddenCount } = previewChains(
-    pullRequestListLines(resolveThreadPullRequestChains(pullRequests)),
-  );
+  const { shown, hiddenCount } = previewChains(openFirstPullRequestListLines(pullRequests));
   if (shown.length === 0) return null;
   // A thread can link stacks from more than one host, so each stack names its own.
   const stackTerm = (lines: ReadonlyArray<PullRequestListLine>) =>
@@ -905,24 +902,12 @@ export function ThreadPullRequestsMiniList({
   );
 }
 
-/** The first lines of the chains, any chain with an open layer first, each kept in order. */
 function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
-  const groups: Array<Array<PullRequestListLine>> = [];
-  for (const line of lines) {
-    const last = groups.at(-1);
-    if (last !== undefined && last[0]!.chainKey === line.chainKey) last.push(line);
-    else groups.push([line]);
-  }
-  const isOpen = (line: PullRequestListLine) =>
-    line.link.snapshot === null || line.link.snapshot.state === "open";
   const shown: Array<Array<PullRequestListLine>> = [];
-  let budget = LINKED_ITEMS_PREVIEW_LIMIT;
-  for (const group of groups.toSorted(
-    (left, right) => Number(right.some(isOpen)) - Number(left.some(isOpen)),
-  )) {
-    if (budget <= 0) break;
-    shown.push(group.slice(0, budget));
-    budget -= group.length;
+  for (const line of lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)) {
+    const last = shown.at(-1);
+    if (last !== undefined && last[0]!.chainKey === line.chainKey) last.push(line);
+    else shown.push([line]);
   }
   return { shown, hiddenCount: lines.length - LINKED_ITEMS_PREVIEW_LIMIT };
 }
