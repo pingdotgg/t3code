@@ -126,7 +126,10 @@ const make = Effect.gen(function* () {
     accountId: IssueTrackerAccountId | null,
     credential: IssueTrackerCredential,
   ) =>
-    api.probeCredential(credential).pipe(
+    Effect.suspend(() => api.probeCredential(credential)).pipe(
+      // A first connection after idle can time out with a valid credential; ask once more
+      // before a transport failure is shown as a rejected one.
+      Effect.retry({ times: 1, while: (error) => error.reason === "failed" }),
       Effect.map((probe): IssueTrackerConnection => ({
         ...api.standalone,
         ...accountFields(accountId),
