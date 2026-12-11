@@ -5,13 +5,11 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Spec: Server Restart Continuation & Recovery", () => {
   const autoContinueStory = Story.make({
     name: "restart-continuation-on",
-    runContinuationWorker: true,
     continueThreadsAfterServerUpdate: true,
   });
 
   const noContinueStory = Story.make({
     name: "restart-continuation-off",
-    runContinuationWorker: true,
     continueThreadsAfterServerUpdate: false,
   });
 
@@ -24,9 +22,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
 
         // Server restarts while turn is running -> old run is cancelled, continuation turn starts.
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: t1 }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1),
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.runs(t1, ["cancelled", "completed"]),
@@ -59,9 +55,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
             completionWake: "settled_only",
           }),
         ),
-        Story.call(Provider.startTurn, { threadId: waited, text: /blocking child/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(waited)),
+        Story.turnStarts(waited, /blocking child/),
 
         Story.when(
           Thread.delegate(parent, "async child", {
@@ -69,9 +63,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
             completionWake: "always",
           }),
         ),
-        Story.call(Provider.startTurn, { threadId: asyncTask, text: /async child/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(asyncTask)),
+        Story.turnStarts(asyncTask, /async child/),
 
         // Restart cuts parent and both children; blocking child is upgraded to wake its parent.
         Story.reconcile("startup"),
@@ -83,12 +75,12 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         }),
 
         // Answer continuations spawned by startup recovery.
-        Story.call("parent-cont", Provider.startTurn, { threadId: parent }),
-        Story.succeed("parent-cont", Provider.startTurn),
-        Story.call("waited-cont", Provider.startTurn, { threadId: waited }),
-        Story.succeed("waited-cont", Provider.startTurn),
-        Story.call("async-cont", Provider.startTurn, { threadId: asyncTask }),
-        Story.succeed("async-cont", Provider.startTurn),
+        Story.call(Provider.startTurn, { threadId: parent }),
+        Story.succeed(Provider.startTurn),
+        Story.call(Provider.startTurn, { threadId: waited }),
+        Story.succeed(Provider.startTurn),
+        Story.call(Provider.startTurn, { threadId: asyncTask }),
+        Story.succeed(Provider.startTurn),
       );
     },
   );
@@ -104,9 +96,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
 
         // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: t1 }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1),
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.projection(t1, (p) => {

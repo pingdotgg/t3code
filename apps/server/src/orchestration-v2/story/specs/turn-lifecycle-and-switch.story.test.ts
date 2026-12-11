@@ -11,6 +11,7 @@ describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
       claude: { driver: "claudeAgent" },
     },
   });
+  const { codex, claude } = story.providers;
 
   it.effect("completes a turn with an approval request round-trip", () => {
     const t1 = Thread.ref("approval-round-trip");
@@ -26,7 +27,7 @@ describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
 
       // User approves; server delivers the decision to the provider.
       Story.when(Thread.respond(t1, "req-1", { decision: "accept" })),
-      Story.call(Provider.respondToRuntimeRequest, { decision: "accept" }),
+      Story.call(Provider.respondToRuntimeRequest, { threadId: t1, decision: "accept" }),
       Story.succeed(Provider.respondToRuntimeRequest),
 
       // Provider streams the reply and completes the turn.
@@ -55,17 +56,11 @@ describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
       // Switch thread to Claude: old Codex thread unloads, then the next turn routes to Claude.
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "continue on claude")),
-      Story.call(Provider.for("codex").unloadThread),
-      Story.succeed(Provider.for("codex").unloadThread),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
 
       // Specifically assert Claude (and NOT Codex) receives the new turn with handoff context.
-      Story.call(Provider.for("claude").startTurn, {
-        threadId: t1,
-        text: /continue on claude/,
-        model: "claude-sonnet-4-6",
-      }),
-      Story.succeed(Provider.for("claude").startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, /continue on claude/, { provider: claude, model: "claude-sonnet-4-6" }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed"]),
     );

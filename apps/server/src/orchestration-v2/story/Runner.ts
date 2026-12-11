@@ -1,0 +1,468 @@
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  ProjectId,
+  ProviderInstanceId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as EffectWorker from "../EffectWorker.ts";
+import * as EventSink from "../EventSink.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as Calls from "./Calls.ts";
+import { isRecord } from "./Match.ts";
+import { makeProviderOps, type ProviderOps } from "./ProviderOps.ts";
+import { describeStep, renderReport, StepFailed, type StepReport, StoryFailure } from "./Report.ts";
+import type { Step, Steps } from "./Step.ts";
+import * as StubAdapter from "./StubAdapter.ts";
+import { type CommandContext, projectionOf } from "./ThreadCommands.ts";
+
+/** Real time a step may take before the story fails with a report instead of hanging. */
+const STEP_TIMEOUT = "5 seconds";
+/**
+ * Provider events reach the server through untracked stream fibers, so idle is only trusted
+ * after this many scheduler turns pass with no new work.
+ */
+const QUIET_TURNS = 16;
+
+export interface StoryOptions {
+  readonly name?: string;
+  readonly defaultModel?: ModelSelection;
+  readonly threadGroupsEnabled?: boolean;
+  /** Defaults to true, so delegated wakes and restart continuations run like production. */
+  readonly runContinuationWorker?: boolean;
+  readonly continueThreadsAfterServerUpdate?: boolean;
+}
+
+export interface StoryRunner<Key extends string> {
+  (...steps: ReadonlyArray<Steps>): Effect.Effect<void, StoryFailure>;
+  /** Operation tokens bound to one provider instance, e.g. `story.providers.claude.startTurn`. */
+  readonly providers: { readonly [K in Key]: ProviderOps };
+}
+
+type StepOutcome =
+  | { readonly _tag: "Accepted" }
+  | { readonly _tag: "Rejected"; readonly error: Orchestrator.OrchestratorV2Error };
+
+const rejectionText = (error: Orchestrator.OrchestratorV2Error) =>
+  "cause" in error && error.cause !== undefined
+    ? `${error.message} (${String(error.cause)})`
+    : error.message;
+
+const run = Effect.fn("Story.run")(function* (
+  options: StoryOptions & {
+    readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
+  },
+  input: ReadonlyArray<Steps>,
+) {
+  const storyName = options.name ?? "story";
+  const steps: ReadonlyArray<Step> = input.flat();
+  const quiescence = Quiescence.makeController();
+  const calls = Calls.make(quiescence.tracker);
+  const turns = new Map<ThreadId, StubAdapter.StubTurn>();
+  const adapters = options.providers.map(([key, config]) =>
+    StubAdapter.make({ key, config, calls, turns }),
+  );
+
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const runtime = yield* Layer.build(
+    Layer.merge(
+      layerDatabase,
+      ProviderReplayHarness.layerWithRegistry(
+        { name: storyName },
+        ProviderAdapterRegistry.layerFromAdapters(adapters),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: false,
+          runContinuationWorker: options.runContinuationWorker ?? true,
+          ...(options.continueThreadsAfterServerUpdate === undefined
+            ? {}
+            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
+          ...(options.threadGroupsEnabled === undefined
+            ? {}
+            : { threadGroupsEnabled: options.threadGroupsEnabled }),
+        },
+      ),
+    ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+  ).pipe(Effect.orDie);
+  const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
+  const eventSink = Context.get(runtime, EventSink.EventSinkV2);
+  const worker = Context.get(runtime, EffectWorker.OrchestrationEffectWorkerV2);
+  const recovery = Context.get(
+    runtime,
+    ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
+  );
+  const sql = Context.get(runtime, SqlClient.SqlClient);
+
+  const recorded: Array<OrchestrationV2StoredEvent> = [];
+  let recordedSignal = Deferred.makeUnsafe<void>();
+  yield* eventSink.stream({ afterSequence: 0 }).pipe(
+    Stream.runForEach((stored) =>
+      Effect.sync(() => {
+        recorded.push(stored);
+        Deferred.doneUnsafe(recordedSignal, Exit.void);
+        recordedSignal = Deferred.makeUnsafe<void>();
+      }),
+    ),
+    Effect.orDie,
+    Effect.forkScoped,
+  );
+  const awaitRecorded = Effect.fn("Story.awaitRecorded")(function* (
+    afterSequence: number,
+    matches: (event: OrchestrationV2DomainEvent) => boolean,
+  ) {
+    while (!recorded.some((stored) => stored.sequence > afterSequence && matches(stored.event))) {
+      yield* Deferred.await(recordedSignal);
+    }
+  });
+
+  const aliases = new Map<string, ThreadId>();
+  const resolve = (threadId: ThreadId) => aliases.get(threadId) ?? threadId;
+  const touched = new Set<ThreadId>();
+  let commandSeq = 0;
+  let messageSeq = 0;
+  const commandContext: CommandContext = {
+    orchestrator,
+    defaultModel: options.defaultModel ?? {
+      instanceId: ProviderInstanceId.make(options.providers[0]?.[0] ?? "codex"),
+      model: "test-model",
+    },
+    defaultProjectId: ProjectId.make(`project:${storyName}`),
+    nextCommandId: (prefix) => CommandId.make(`${storyName}:${prefix}:${++commandSeq}`),
+    nextMessageId: (prefix) => MessageId.make(`${storyName}:${prefix}:${++messageSeq}`),
+  };
+
+  const workers = yield* FiberSet.make<void, never>();
+  let workerFailure: string | undefined;
+  const startWorker = Effect.suspend(() => {
+    const handoff = quiescence.tracker.enqueue();
+    return FiberSet.run(
+      workers,
+      quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce()))).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            if (!Cause.hasInterruptsOnly(cause)) workerFailure ??= String(Cause.squash(cause));
+          }),
+        ),
+        Effect.ensuring(Effect.sync(handoff)),
+      ),
+    );
+  });
+
+  const claimable = Effect.gen(function* () {
+    const next = yield* worker.nextClaimableAt().pipe(Effect.orDie);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    return Option.isSome(next) && DateTime.toEpochMillis(next.value) <= now;
+  });
+  const quiet = Effect.gen(function* () {
+    const before = yield* eventSink.latestSequence().pipe(Effect.orDie);
+    for (let turn = 0; turn < QUIET_TURNS; turn += 1) {
+      yield* Effect.yieldNow;
+      if (!quiescence.isIdle()) return false;
+    }
+    const after = yield* eventSink.latestSequence().pipe(Effect.orDie);
+    return before === after && !(yield* claimable);
+  });
+  /** Runs due outbox effects until each finished or parked on the provider and nothing is due. */
+  const settle = Effect.gen(function* () {
+    for (;;) {
+      if (workerFailure !== undefined) {
+        return yield* new StepFailed({ message: `an outbox effect failed: ${workerFailure}` });
+      }
+      if (yield* claimable) yield* startWorker;
+      yield* quiescence.awaitIdle;
+      if (workerFailure === undefined && (yield* quiet)) return;
+    }
+  });
+
+  let lastOutcome: StepOutcome | undefined;
+  let unasserted: { readonly step: number; readonly error: string } | undefined;
+
+  const execute = Effect.fn("Story.execute")(function* (step: Step, index: number) {
+    if (unasserted !== undefined && step._tag !== "Rejected") {
+      return yield* new StepFailed({
+        message: `step ${unasserted.step} was rejected with ${unasserted.error}, which no step asserts`,
+      });
+    }
+    switch (step._tag) {
+      case "When": {
+        const { command: builder } = step;
+        const threadId = resolve(builder.threadId);
+        touched.add(threadId);
+        const command =
+          builder.peerId === undefined
+            ? yield* builder.build(commandContext, threadId)
+            : yield* builder.build(commandContext, threadId, resolve(builder.peerId));
+        const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
+        if (result._tag === "Success") {
+          lastOutcome = { _tag: "Accepted" };
+          const bound = builder.bindAlias?.(result.success.storedEvents);
+          if (bound !== undefined) {
+            aliases.set(bound.alias, bound.threadId);
+            touched.add(bound.threadId);
+          }
+        } else {
+          lastOutcome = { _tag: "Rejected", error: result.failure };
+          unasserted = { step: index, error: rejectionText(result.failure) };
+        }
+        return yield* settle;
+      }
+      case "Rejected": {
+        if (lastOutcome?._tag !== "Rejected") {
+          return yield* new StepFailed({
+            message: "expected the last command to be rejected",
+            expected: step.errorTag,
+            actual: lastOutcome === undefined ? "no command sent" : "accepted",
+          });
+        }
+        const { error } = lastOutcome;
+        const text = rejectionText(error);
+        if (
+          error._tag !== step.errorTag ||
+          (step.message !== undefined && !step.message.test(text))
+        ) {
+          return yield* new StepFailed({
+            message: `unexpected rejection: ${text}`,
+            expected: describeStep(step),
+            actual: `${error._tag} ${text}`,
+          });
+        }
+        unasserted = undefined;
+        return;
+      }
+      case "Call": {
+        const args =
+          isRecord(step.args) && typeof step.args.threadId === "string"
+            ? { ...step.args, threadId: aliases.get(step.args.threadId) ?? step.args.threadId }
+            : step.args;
+        return yield* calls.check(step.op, args);
+      }
+      case "Answer": {
+        yield* step.answer(calls);
+        return yield* settle;
+      }
+      case "Emit": {
+        const threadId = resolve(step.event.threadId);
+        touched.add(threadId);
+        const turn = turns.get(threadId);
+        if (turn === undefined) {
+          return yield* new StepFailed({ message: `no turn has started on ${threadId}` });
+        }
+        const built = yield* step.event.build(turn, {
+          orchestrator,
+          nextMessageId: commandContext.nextMessageId,
+        });
+        const afterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
+        yield* Queue.offerAll(turn.session, built.events);
+        yield* awaitRecorded(afterSequence, built.ingested);
+        return yield* settle;
+      }
+      case "Projection": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const projection = yield* projectionOf(orchestrator, threadId);
+        return yield* Effect.try({
+          try: () => step.check(projection),
+          catch: (cause) =>
+            new StepFailed({
+              message: cause instanceof Error ? cause.message : String(cause),
+              label: threadId,
+            }),
+        });
+      }
+      case "Runs": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const projection = yield* projectionOf(orchestrator, threadId);
+        const actual = projection.runs.map((run) =>
+          run.queueHeld === true ? `${run.status}:held` : run.status,
+        );
+        if (
+          actual.length !== step.expected.length ||
+          actual.some((status, i) => status !== step.expected[i])
+        ) {
+          return yield* new StepFailed({
+            message: `${threadId} runs mismatch`,
+            label: threadId,
+            expected: `[${step.expected.join(", ")}]`,
+            actual: `[${actual.join(", ")}]`,
+          });
+        }
+        return;
+      }
+      case "Advance": {
+        yield* TestClock.adjust(step.by);
+        return yield* settle;
+      }
+      case "Reconcile": {
+        if (step.abortInFlightCalls) {
+          const unchecked = calls.pending().filter((pending) => !pending.checked);
+          if (unchecked.length > 0) {
+            return yield* new StepFailed({
+              message: `check in-flight calls before aborting them: ${unchecked.map(Calls.describeCall).join(", ")}`,
+            });
+          }
+          yield* FiberSet.clear(workers);
+        }
+        yield* recovery
+          .reconcile(step.trigger)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        if (step.trigger === "startup") yield* orchestrator.recoverDelegatedTasks;
+        return yield* settle;
+      }
+      case "Action": {
+        yield* step
+          .run({ orchestrator, recovery })
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return yield* settle;
+      }
+    }
+  });
+
+  const watchdog = TestClock.withLive(Effect.sleep(STEP_TIMEOUT)).pipe(
+    Effect.andThen(
+      Effect.fail(
+        new StepFailed({ message: `the step did not finish within ${STEP_TIMEOUT} of real time` }),
+      ),
+    ),
+  );
+
+  const endOfStoryProblems = Effect.gen(function* () {
+    const problems: Array<string> = [];
+    if (unasserted !== undefined) {
+      problems.push(
+        `step ${unasserted.step} was rejected with ${unasserted.error}, which no step asserts`,
+      );
+    }
+    const pending = calls.pending();
+    if (pending.length > 0) {
+      problems.push(`unanswered provider calls: ${pending.map(Calls.describeCall).join(", ")}`);
+    }
+    const failed = yield* sql<{
+      readonly effect_type: string;
+      readonly status: string;
+      readonly attempt_count: number;
+      readonly last_error: string | null;
+    }>`
+      SELECT effect_type, status, attempt_count, last_error
+      FROM orchestration_v2_effect_outbox
+      WHERE status = 'failed'
+         OR (status != 'cancelled' AND attempt_count > 0 AND last_error IS NOT NULL)
+    `.pipe(Effect.orDie);
+    if (failed.length > 0) {
+      problems.push(
+        `failed outbox effects: ${failed
+          .map(
+            (row) =>
+              `${row.effect_type} [${row.status}, attempts=${row.attempt_count}] (${row.last_error ?? "unknown"})`,
+          )
+          .join(", ")}`,
+      );
+    }
+    return problems;
+  });
+
+  let current: number | undefined;
+  const report = Effect.fn("Story.report")(function* (failure: StepFailed) {
+    const failedStep = current;
+    const reports: Array<StepReport> = steps.map((step, i) => ({
+      step: i + 1,
+      kind: step._tag,
+      status:
+        failedStep === undefined || i + 1 < failedStep
+          ? "passed"
+          : i + 1 === failedStep
+            ? "failed"
+            : "not-run",
+      summary: describeStep(step),
+    }));
+    const events: Record<string, Array<string>> = {};
+    for (const threadId of touched) {
+      events[threadId] = recorded
+        .filter((stored) => stored.event.threadId === threadId)
+        .map((stored) => stored.event.type);
+    }
+    const reason =
+      failedStep === undefined ? failure.message : `step ${failedStep}: ${failure.message}`;
+    const rendered = renderReport({
+      failure,
+      failedStep,
+      steps: reports,
+      events,
+      pendingCalls: calls.pending().map(Calls.describeCall),
+      quiescence: quiescence.snapshot(),
+    });
+    return yield* new StoryFailure({
+      step: failedStep ?? steps.length,
+      reason,
+      message: `${reason}\n${rendered}`,
+      steps: reports,
+      events,
+    });
+  });
+
+  return yield* Effect.gen(function* () {
+    for (const [index, step] of steps.entries()) {
+      current = index + 1;
+      yield* Effect.raceFirst(
+        execute(step, current).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.fail(new StepFailed({ message: `defect: ${String(defect)}` })),
+          ),
+        ),
+        watchdog,
+      );
+    }
+    current = undefined;
+    const problems = yield* endOfStoryProblems;
+    if (problems.length > 0) {
+      return yield* new StepFailed({ message: problems.join("\n") });
+    }
+  }).pipe(Effect.catchTags({ StepFailed: report }));
+});
+
+const defaultProviders = { codex: { driver: "codex" } } as const;
+
+/** Builds a story runner: `story(...steps)` runs the steps against a fresh in-memory server. */
+export function make<
+  const Providers extends Readonly<Record<string, StubAdapter.StoryProviderConfig>>,
+>(
+  options: StoryOptions & { readonly providers: Providers },
+): StoryRunner<Extract<keyof Providers, string>>;
+export function make(options?: StoryOptions): StoryRunner<"codex">;
+export function make(
+  options: StoryOptions & {
+    readonly providers?: Readonly<Record<string, StubAdapter.StoryProviderConfig>>;
+  } = {},
+): StoryRunner<string> {
+  const providers = Object.entries(options.providers ?? defaultProviders);
+  const story = (...steps: ReadonlyArray<Steps>) =>
+    Effect.scoped(run({ ...options, providers }, steps));
+  return Object.assign(story, {
+    providers: Object.fromEntries(
+      providers.map(([key]) => [key, makeProviderOps(ProviderInstanceId.make(key))]),
+    ),
+  });
+}

@@ -5,7 +5,6 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Spec: Provider Runtime Recovery", () => {
   const story = Story.make({
     name: "runtime-recovery",
-    runContinuationWorker: true,
     continueThreadsAfterServerUpdate: false,
   });
 
@@ -87,16 +86,12 @@ describe("Spec: Provider Runtime Recovery", () => {
       return story(
         Story.runningTurn(parent, "spawn worker"),
         Story.when(Thread.delegate(parent, "child job", { as: child, completionWake: "always" })),
-        Story.call(Provider.startTurn, { threadId: child, text: /child job/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(child)),
+        Story.turnStarts(child, /child job/),
         Story.emit(Provider.turnCompleted(parent)),
 
         // Startup recovery cancels the child's run, which settles the child and wakes the parent.
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: parent }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(parent)),
+        Story.turnStarts(parent),
         Story.emit(Provider.turnCompleted(parent)),
         Story.runs(child, ["cancelled"]),
         Story.projection(parent, (p) => {

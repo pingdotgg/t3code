@@ -22,9 +22,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.when(Thread.send(t1, "turn 2")),
-        Story.call(Provider.startTurn, { threadId: t1, text: "turn 2" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "turn 2"),
         Story.emit(
           Provider.plan(t1, {
             id: "plan-discarded-tasks",
@@ -89,19 +87,13 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.when(Thread.send(t1, "turn 2")),
-        Story.call(Provider.startTurn, { threadId: t1, text: "turn 2" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "turn 2"),
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.when(Thread.send(t1, "turn 3 (stopped)")),
-        Story.call(Provider.startTurn, { threadId: t1, text: "turn 3 (stopped)" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "turn 3 (stopped)"),
         Story.when(Thread.stop(t1)),
-        Story.call(Provider.interruptTurn, { threadId: t1 }),
-        Story.succeed(Provider.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t1)),
+        Story.turnInterrupts(t1),
 
         // First rewind: drop turn 3 -> rolls back to turn 2 out of 3 active provider turns.
         Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),

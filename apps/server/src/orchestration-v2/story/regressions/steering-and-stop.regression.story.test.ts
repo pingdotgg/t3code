@@ -18,7 +18,7 @@ describe("Regressions: Steering & Stop Safety", () => {
 
       // Stop is already committed (interrupt in flight); steering the stopped run must be refused.
       Story.when(Thread.steer(t1, "too late")),
-      Story.rejected("OrchestratorDispatchError"),
+      Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
 
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
@@ -56,9 +56,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.when(Thread.restart(t1, "fresh replacement")),
 
-        Story.call(Provider.startTurn, { threadId: t1, text: "fresh replacement" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "fresh replacement"),
         Story.runs(t1, ["completed", "running"]),
       );
     },
@@ -72,22 +70,16 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.runningTurn(t1, "first"),
         Story.when(Thread.queue(t1, "held-first")),
         Story.when(Thread.stop(t1)),
-        Story.call(Provider.interruptTurn, { threadId: t1 }),
-        Story.succeed(Provider.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t1)),
+        Story.turnInterrupts(t1),
         Story.runs(t1, ["interrupted", "queued:held"]),
 
         // Plain user send runs immediately, releases the hold, and held-first runs right after.
         Story.when(Thread.send(t1, "second-after-stop")),
-        Story.call(Provider.startTurn, { threadId: t1, text: "second-after-stop" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "second-after-stop"),
         Story.runs(t1, ["interrupted", "queued", "running"]),
 
         Story.emit(Provider.turnCompleted(t1)),
-        Story.call(Provider.startTurn, { threadId: t1, text: "held-first" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "held-first"),
         Story.runs(t1, ["interrupted", "completed", "running"]),
       );
     },

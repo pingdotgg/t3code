@@ -24,6 +24,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       claude: { driver: "claudeAgent" },
     },
   });
+  const { codex, claude } = story.providers;
 
   it.effect(
     "falls back to a fresh session with source history when native forkThread fails",
@@ -40,18 +41,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         // Native fork fails across all retries because the source session is gone; server falls back with inline history.
         ...Array.from({ length: 4 }, () => [
-          Story.call(Provider.forkThread, { targetThreadId: child }),
+          Story.call(Provider.forkThread, { threadId: child }),
           Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
           Story.advance("1 second"),
         ]).flat(),
-        Story.call(Provider.forkThread, { targetThreadId: child }),
+        Story.call(Provider.forkThread, { threadId: child }),
         Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
-        Story.call(Provider.startTurn, {
-          threadId: child,
-          text: /REQUIREMENT_ALPHA[\s\S]*implement alpha/,
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(child)),
+        Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
       );
@@ -67,28 +63,20 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "fix xyz")),
-      Story.call(Provider.for("codex").unloadThread),
-      Story.succeed(Provider.for("codex").unloadThread),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
 
       // First Claude turn fails before the provider accepts the prompt.
-      Story.call(Provider.for("claude").startTurn, {
-        threadId: t1,
-        text: /ROOT_CAUSE_XYZ[\s\S]*fix xyz/,
-      }),
+      Story.call(claude.startTurn, { threadId: t1, text: /ROOT_CAUSE_XYZ[\s\S]*fix xyz/ }),
       Story.fail(
-        Provider.for("claude").startTurn,
+        claude.startTurn,
         Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
       ),
       Story.runs(t1, ["completed", "failed"]),
 
       // Retry on Claude still receives the Codex handoff context.
       Story.when(Thread.send(t1, "retry fix xyz")),
-      Story.call(Provider.for("claude").startTurn, {
-        threadId: t1,
-        text: /ROOT_CAUSE_XYZ[\s\S]*retry fix xyz/,
-      }),
-      Story.succeed(Provider.for("claude").startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, /ROOT_CAUSE_XYZ[\s\S]*retry fix xyz/, { provider: claude }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "failed", "completed"]),
     );

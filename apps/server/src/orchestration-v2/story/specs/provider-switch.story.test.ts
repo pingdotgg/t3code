@@ -21,6 +21,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       claude: { driver: "claudeAgent" },
     },
   });
+  const { codex, claude } = story.providers;
 
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");
@@ -32,30 +33,24 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       // Switch Codex -> Claude: old Codex thread unloads, Claude receives the Codex handoff context.
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "patch cache.ts")),
-      Story.call(Provider.for("codex").unloadThread),
-      Story.succeed(Provider.for("codex").unloadThread),
-      Story.call(Provider.for("claude").startTurn, {
-        threadId: t1,
-        text: /Found leak in cache\.ts[\s\S]*patch cache\.ts/,
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*patch cache\.ts/, {
+        provider: claude,
         model: "claude-sonnet-4-6",
       }),
-      Story.succeed(Provider.for("claude").startTurn),
-      Story.emit(Provider.turnRunning(t1)),
       Story.emit(Provider.assistantMessage(t1, "Patched cache.ts cleanly")),
       Story.emit(Provider.turnCompleted(t1)),
 
       // Switch Claude -> Codex: Claude unloads, Codex receives Claude's summary.
       Story.when(Thread.switchProvider(t1, codexModel)),
       Story.when(Thread.send(t1, "verify patch")),
-      Story.call(Provider.for("claude").unloadThread),
-      Story.succeed(Provider.for("claude").unloadThread),
-      Story.call(Provider.for("codex").startTurn, {
-        threadId: t1,
-        text: /Patched cache\.ts cleanly[\s\S]*verify patch/,
+      Story.call(claude.unloadThread, { threadId: t1 }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(t1, /Patched cache\.ts cleanly[\s\S]*verify patch/, {
+        provider: codex,
         model: "gpt-5.4",
       }),
-      Story.succeed(Provider.for("codex").startTurn),
-      Story.emit(Provider.turnRunning(t1)),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "completed"]),
     );
@@ -74,22 +69,17 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         // Turn 1 completes -> turn 2 still runs on Codex first.
         Story.emit(Provider.assistantMessage(t1, "codex answer 1")),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.call(Provider.for("codex").startTurn, { threadId: t1, text: "codex turn 2" }),
-        Story.succeed(Provider.for("codex").startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "codex turn 2", { provider: codex }),
         Story.emit(Provider.assistantMessage(t1, "codex answer 2")),
         Story.emit(Provider.turnCompleted(t1)),
 
         // Only after Codex finishes both turns does Codex unload and hand full context to Claude.
-        Story.call(Provider.for("codex").unloadThread),
-        Story.succeed(Provider.for("codex").unloadThread),
-        Story.call(Provider.for("claude").startTurn, {
-          threadId: t1,
-          text: /codex answer 2[\s\S]*claude turn 3/,
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /codex answer 2[\s\S]*claude turn 3/, {
+          provider: claude,
           model: "claude-sonnet-4-6",
         }),
-        Story.succeed(Provider.for("claude").startTurn),
-        Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed", "completed"]),
       );
@@ -107,25 +97,18 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
         // Fresh context starts a clean boundary on Codex.
         Story.when(Thread.send(t1, "clean slate task", { freshContext: true })),
-        Story.call(Provider.for("codex").startTurn, { threadId: t1, text: "clean slate task" }),
-        Story.succeed(Provider.for("codex").startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "clean slate task", { provider: codex }),
         Story.emit(Provider.assistantMessage(t1, "Fresh answer only")),
         Story.emit(Provider.turnCompleted(t1)),
 
         // Switching to Claude after freshContext unloads both Codex threads and hands only post-boundary context.
         Story.when(Thread.switchProvider(t1, claudeModel)),
         Story.when(Thread.send(t1, "continue after fresh")),
-        Story.call("unload-before-fresh", Provider.for("codex").unloadThread),
-        Story.succeed("unload-before-fresh", Provider.for("codex").unloadThread),
-        Story.call("unload-after-fresh", Provider.for("codex").unloadThread),
-        Story.succeed("unload-after-fresh", Provider.for("codex").unloadThread),
-        Story.call(Provider.for("claude").startTurn, {
-          threadId: t1,
-          text: /Fresh answer only[\s\S]*continue after fresh/,
-        }),
-        Story.succeed(Provider.for("claude").startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /Fresh answer only[\s\S]*continue after fresh/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.projection(t1, (p) => {
           const handoff = p.contextHandoffs.at(-1);
@@ -150,13 +133,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
         Story.when(Thread.setModel(t1, nextCodexModel)),
         Story.when(Thread.send(t1, "second on mini")),
-        Story.call(Provider.for("codex").startTurn, {
-          threadId: t1,
-          text: "second on mini",
-          model: "gpt-5.4-mini",
-        }),
-        Story.succeed(Provider.for("codex").startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "second on mini", { provider: codex, model: "gpt-5.4-mini" }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed"]),
       );

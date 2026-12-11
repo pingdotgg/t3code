@@ -25,11 +25,9 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
 
         // First turn in the fork invokes native forkThread before startTurn.
         Story.when(Thread.send(child, "try alternative approach")),
-        Story.call(Provider.forkThread, { targetThreadId: child }),
+        Story.call(Provider.forkThread, { threadId: child }),
         Story.succeed(Provider.forkThread),
-        Story.call(Provider.startTurn, { threadId: child, text: "try alternative approach" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(child)),
+        Story.turnStarts(child, "try alternative approach"),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
       );
@@ -61,12 +59,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.when(Thread.send(child, "build on discovery")),
 
         // No Provider.forkThread call; startTurn carries the source thread's history inline.
-        Story.call(Provider.startTurn, {
-          threadId: child,
-          text: /PARENT_DISCOVERY_42[\s\S]*build on discovery/,
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(child)),
+        Story.turnStarts(child, /PARENT_DISCOVERY_42[\s\S]*build on discovery/),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
       );
@@ -77,15 +70,11 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     const parent = Thread.ref("fork-pr-parent");
     const child = Thread.ref("fork-pr-child");
     return story(
-      Story.given(
-        Story.when(Thread.create(parent)),
-        Story.when(Thread.watchPr(parent, 99)),
-        Story.when(Thread.send(parent, "work on PR")),
-        Story.call(Provider.startTurn, { threadId: parent, text: "work on PR" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(parent)),
-        Story.emit(Provider.turnCompleted(parent)),
-      ),
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.watchPr(parent, 99)),
+      Story.when(Thread.send(parent, "work on PR")),
+      Story.turnStarts(parent, "work on PR"),
+      Story.emit(Provider.turnCompleted(parent)),
 
       Story.when(Thread.fork(parent, child, { title: "Fork without watch" })),
       Story.projection(parent, (p) => {
@@ -113,11 +102,9 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.when(Thread.fork(parent, unused, { sideChat: true })),
         Story.when(Thread.fork(parent, used, { sideChat: true })),
         Story.when(Thread.send(used, "quick side question")),
-        Story.call(Provider.forkThread, { targetThreadId: used }),
+        Story.call(Provider.forkThread, { threadId: used }),
         Story.succeed(Provider.forkThread),
-        Story.call(Provider.startTurn, { threadId: used, text: /quick side question/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(used)),
+        Story.turnStarts(used, /quick side question/),
         Story.emit(Provider.turnCompleted(used)),
 
         // onlyIfUnused deletes the unused side chat and keeps the used one.
@@ -128,13 +115,13 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
 
         // Deleting the parent cascades deletion to its side chats, unloads both threads, and refuses new forks.
         Story.when(Thread.delete(parent)),
-        Story.call("unload-parent", Provider.unloadThread),
-        Story.succeed("unload-parent", Provider.unloadThread),
-        Story.call("unload-side", Provider.unloadThread),
-        Story.succeed("unload-side", Provider.unloadThread),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.call(Provider.unloadThread, { threadId: used }),
+        Story.succeed(Provider.unloadThread),
         Story.projection(used, (p) => assert.isNotNull(p.thread.deletedAt)),
         Story.when(Thread.fork(parent, orphan, { sideChat: true })),
-        Story.rejected("was deleted"),
+        Story.rejected("OrchestratorDispatchError", /was deleted/),
       );
     },
   );
@@ -155,21 +142,19 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.advance("1 second"),
 
         Story.when(Thread.send(side, "long side run")),
-        Story.call(Provider.forkThread, { targetThreadId: side }),
+        Story.call(Provider.forkThread, { threadId: side }),
         Story.succeed(Provider.forkThread),
-        Story.call(Provider.startTurn, { threadId: side, text: /long side run/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(side)),
+        Story.turnStarts(side, /long side run/),
         Story.when(Thread.queue(side, "queued side follow-up")),
 
         // Archiving parent interrupts, cancels queued work, detaches sessions, and archives its active side chat.
         Story.when(Thread.archive(parent)),
         Story.call(Provider.interruptTurn, { threadId: side }),
         Story.succeed(Provider.interruptTurn),
-        Story.call("unload-parent", Provider.unloadThread),
-        Story.succeed("unload-parent", Provider.unloadThread),
-        Story.call("unload-side", Provider.unloadThread),
-        Story.succeed("unload-side", Provider.unloadThread),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.call(Provider.unloadThread, { threadId: side }),
+        Story.succeed(Provider.unloadThread),
         Story.projection(side, (p) => {
           assert.isNotNull(p.thread.archivedAt);
           assert.equal(p.runs[1]?.status, "cancelled");
@@ -198,45 +183,31 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.when(Thread.fork(parent, fork, { title: "Spike A" })),
         Story.when(Thread.fork(parent, sibling, { title: "Spike B" })),
         Story.when(Thread.send(fork, "prototype optimization")),
-        Story.call(Provider.forkThread, { targetThreadId: fork }),
+        Story.call(Provider.forkThread, { threadId: fork }),
         Story.succeed(Provider.forkThread),
-        Story.call(Provider.startTurn, { threadId: fork, text: "prototype optimization" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(fork)),
+        Story.turnStarts(fork, "prototype optimization"),
         Story.emit(Provider.assistantMessage(fork, "FORK_BENCHMARK_2X_FASTER")),
         Story.emit(Provider.turnCompleted(fork)),
 
         Story.when(Thread.send(sibling, "second prototype")),
-        Story.call(Provider.forkThread, { targetThreadId: sibling }),
+        Story.call(Provider.forkThread, { threadId: sibling }),
         Story.succeed(Provider.forkThread),
-        Story.call(Provider.startTurn, { threadId: sibling, text: "second prototype" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(sibling)),
+        Story.turnStarts(sibling, "second prototype"),
         Story.emit(Provider.assistantMessage(sibling, "SIBLING_RESULT")),
         Story.emit(Provider.turnCompleted(sibling)),
 
         // Queue fork's merge-back; a second sibling cannot merge until the pending transfer is consumed.
         Story.when(Thread.mergeBack(fork, parent)),
         Story.when(Thread.mergeBack(sibling, parent)),
-        Story.rejected("already has pending context"),
+        Story.rejected("OrchestratorDispatchError", /already has pending context/),
 
         // Parent's next turn consumes the merged delta once; subsequent turns do not re-inject it.
         Story.when(Thread.send(parent, "apply merged findings")),
-        Story.call(Provider.startTurn, {
-          threadId: parent,
-          text: /FORK_BENCHMARK_2X_FASTER[\s\S]*apply merged findings/,
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(parent)),
+        Story.turnStarts(parent, /FORK_BENCHMARK_2X_FASTER[\s\S]*apply merged findings/),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.when(Thread.send(parent, "follow up without re-merge")),
-        Story.call(Provider.startTurn, {
-          threadId: parent,
-          text: "follow up without re-merge",
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(parent)),
+        Story.turnStarts(parent, "follow up without re-merge"),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },

@@ -22,9 +22,7 @@ describe("Spec: Steering & Completion Races", () => {
         Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
 
         // Server automatically starts a fresh run for the steering message.
-        Story.call(Provider.startTurn, { threadId: t1, text: "follow-up" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "follow-up"),
         Story.runs(t1, ["completed", "running"]),
       );
     },
@@ -46,9 +44,7 @@ describe("Spec: Steering & Completion Races", () => {
 
         // Once turn 1 finishes, the queued steer starts automatically.
         Story.emit(Provider.turnCompleted(t1)),
-        Story.call(Provider.startTurn, { threadId: t1, text: "second" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "second"),
         Story.runs(t1, ["completed", "running"]),
       );
     },
@@ -80,9 +76,7 @@ describe("Spec: Steering & Completion Races", () => {
         Story.runs(t1, ["running", "queued"]),
 
         Story.emit(Provider.turnCompleted(t1)),
-        Story.call(Provider.startTurn, { threadId: t1, text: "queued-instead" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "queued-instead"),
         Story.runs(t1, ["completed", "running"]),
       );
     },
@@ -110,13 +104,8 @@ describe("Spec: Steering & Completion Races", () => {
         Story.runningTurn(t1, "first"),
 
         Story.when(Thread.steer(t1, "redirect")),
-        Story.call(Provider.interruptTurn, { threadId: t1 }),
-        Story.succeed(Provider.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t1)),
-
-        Story.call(Provider.startTurn, { threadId: t1, text: "redirect" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "redirect"),
         Story.runs(t1, ["running"]),
       );
     },
@@ -131,15 +120,11 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(t1, ["running", "queued", "queued"]),
 
       Story.emit(Provider.turnCompleted(t1)),
-      Story.call(Provider.startTurn, { threadId: t1, text: "second" }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, "second"),
       Story.runs(t1, ["completed", "running", "queued"]),
 
       Story.emit(Provider.turnCompleted(t1)),
-      Story.call(Provider.startTurn, { threadId: t1, text: "third" }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, "third"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "completed"]),
       Story.projection(t1, (p) => {
@@ -158,21 +143,15 @@ describe("Spec: Steering & Completion Races", () => {
       Story.when(Thread.queue(t1, "second")),
       Story.when(Thread.queue(t1, "third")),
       Story.when(Thread.stop(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
-      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnInterrupts(t1),
       Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
 
       // Explicitly start the second held message ("third"); starting it releases the hold so "second" runs next.
       Story.when(Thread.startQueued(t1, 1)),
-      Story.call(Provider.startTurn, { threadId: t1, text: "third" }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, "third"),
       Story.emit(Provider.turnCompleted(t1)),
 
-      Story.call(Provider.startTurn, { threadId: t1, text: "second" }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, "second"),
       Story.runs(t1, ["interrupted", "completed", "running"]),
     );
   });
@@ -185,9 +164,7 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(t1, ["running", "queued"]),
 
       Story.emit(Provider.turnCompleted(t1)),
-      Story.call(Provider.startTurn, { threadId: t1, text: "raced-second" }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, "raced-second"),
       Story.runs(t1, ["completed", "running"]),
     );
   });
@@ -216,14 +193,10 @@ describe("Spec: Steering & Completion Races", () => {
         Story.runs(t1, ["running", "queued", "queued"]),
 
         Story.emit(Provider.turnCompleted(t1)),
-        Story.call(Provider.startTurn, { threadId: t1, text: "/review changes" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "/review changes"),
         Story.emit(Provider.turnCompleted(t1)),
 
-        Story.call(Provider.startTurn, { threadId: t1, text: "ordinary" }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1, "ordinary"),
         Story.runs(t1, ["completed", "completed", "running"]),
       );
     },

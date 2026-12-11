@@ -8,13 +8,11 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Regressions: Delegated Completion & Restart Recovery", () => {
   const autoContinueStory = Story.make({
     name: "delegated-restart-regressions-on",
-    runContinuationWorker: true,
     continueThreadsAfterServerUpdate: true,
   });
 
   const noContinueStory = Story.make({
     name: "delegated-restart-regressions-off",
-    runContinuationWorker: true,
     continueThreadsAfterServerUpdate: false,
   });
 
@@ -26,16 +24,12 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       return autoContinueStory(
         Story.runningTurn(parent, "delegate resilient worker"),
         Story.when(Thread.delegate(parent, "deep audit", { as: child, completionWake: "always" })),
-        Story.call(Provider.startTurn, { threadId: child, text: /deep audit/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(child)),
+        Story.turnStarts(child, /deep audit/),
         Story.emit(Provider.turnCompleted(parent)),
 
         // Server restarts while child is running -> child continues; parent does NOT prematurely settle it.
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: child }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(child)),
+        Story.turnStarts(child),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, "running");
           assert.equal(p.runs.length, 1);
@@ -44,9 +38,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         // Continuation finishes -> parent wakes with the continuation's result.
         Story.emit(Provider.assistantMessage(child, "RESUMED_AUDIT_RESULT")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.call(Provider.startTurn, { threadId: parent, text: /RESUMED_AUDIT_RESULT/ }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(parent)),
+        Story.turnStarts(parent, /RESUMED_AUDIT_RESULT/),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },
@@ -58,16 +50,12 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     return noContinueStory(
       Story.runningTurn(parent, "delegate worker"),
       Story.when(Thread.delegate(parent, "work", { as: child, completionWake: "always" })),
-      Story.call(Provider.startTurn, { threadId: child, text: /work/ }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(child)),
+      Story.turnStarts(child, /work/),
       Story.emit(Provider.turnCompleted(parent)),
 
       // Restart with continuation disabled cancels child -> child settles and wakes parent.
       Story.reconcile("startup"),
-      Story.call(Provider.startTurn, { threadId: parent }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(parent)),
+      Story.turnStarts(parent),
       Story.emit(Provider.turnCompleted(parent)),
       Story.projection(parent, (p) => {
         assert.notEqual(p.subagents[0]?.status, "running");
@@ -84,16 +72,12 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         // First restart -> continuation #1 starts and is running when a second restart hits.
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: t1 }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1),
 
         // Second restart -> server chains continuation #2 cleanly and completes.
         Story.advance("1 second"),
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: t1 }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.turnStarts(t1),
         Story.emit(Provider.turnCompleted(t1)),
 
         // Shutdown/startup after completion never cancels or duplicates the completed run.
