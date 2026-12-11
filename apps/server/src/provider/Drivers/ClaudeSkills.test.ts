@@ -140,14 +140,31 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         },
       ]);
 
+      const programFiles = path.join(tempDir, "Program Files");
+      yield* fs.makeDirectory(path.join(programFiles, "ClaudeCode"), { recursive: true });
       yield* fs.writeFileString(
-        path.join(configDir, "remote-settings.json"),
-        '{"enabledPlugins":{"disabled@shop":true}}',
+        path.join(programFiles, "ClaudeCode", "managed-settings.json"),
+        '{"enabledPlugins":{"plugin@shop":false}}',
       );
+      const namesWithRemote = Effect.fn(function* (remoteSettings: string) {
+        yield* fs.writeFileString(path.join(configDir, "remote-settings.json"), remoteSettings);
+        const discovered = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+          ProgramFiles: programFiles,
+        });
+        return discovered.map((skill) => skill.name);
+      });
+      assert.deepEqual(yield* namesWithRemote('{"enabledPlugins":{"disabled@shop":true}}'), [
+        "disabled:hidden",
+        "manifest-plugin:plain",
+        "manifest-plugin:review-alias",
+      ]);
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir })).map((skill) => skill.name),
-        ["disabled:hidden", "manifest-plugin:plain", "manifest-plugin:review-alias"],
+        yield* namesWithRemote(
+          '{"enabledPlugins":{"disabled@shop":true},"managedSourcesBehavior":"merge"}',
+        ),
+        ["disabled:hidden"],
       );
+      assert.deepEqual(yield* namesWithRemote("{}"), []);
     }),
   );
 
