@@ -91,15 +91,18 @@ const mountApp = (go: (router: Router.Router) => Effect.Effect<void>) =>
 /** A browser step: the page's keyboard, pointer, locators and assertions are promises. */
 const step = <A>(run: () => Promise<A>) => Effect.promise(run);
 
+const SETUP = { timeout: 30_000 };
+
 /** New thread, once its draft has opened: `/new` replaces itself with `/draft/<id>`. */
 const newThread = (router: Router.Router) =>
   router.push(AppRoute.NewThread()).pipe(
     Effect.andThen(
       step(async () => {
-        await expect.poll(() => router.location().url).toMatch(/^\/draft\//);
+        // Opening the draft and loading its editor take seconds on a loaded machine.
+        await expect.poll(() => router.location().url, SETUP).toMatch(/^\/draft\//);
         // The prompt editor loads late and focuses itself as it attaches.
         await expect
-          .poll(() => document.querySelector('[data-editor-loaded="true"]'))
+          .poll(() => document.querySelector('[data-editor-loaded="true"]'), SETUP)
           .not.toBe(null);
       }),
     ),
