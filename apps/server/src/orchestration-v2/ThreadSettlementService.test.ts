@@ -1632,12 +1632,10 @@ describe("ThreadSettlementServiceV2 terminals", () => {
             ? { ...settled, settledOverride: "active" as const }
             : { ...settled, deletedAt: DateTime.makeUnsafe(NOW) };
         const marker = appThread("marker-thread", "settled", "/worktrees/marker");
-        const terminalsClosed = yield* Deferred.make<void>();
         const fixture = yield* makeHarness({
           snapshot: makeSnapshot([]),
           currentThreads: [current, marker],
           existingWorktreePaths: ["/worktrees/stale", "/worktrees/marker"],
-          onCloseIdle: () => Deferred.await(terminalsClosed),
         });
 
         yield* Effect.gen(function* () {
@@ -1646,12 +1644,10 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           yield* fixture.publishEvent(settledEvent(settled));
           yield* fixture.publishEvent(settledEvent(marker));
           assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: marker.id });
-          assert.deepStrictEqual(
-            yield* Queue.poll(fixture.closedPreviews),
-            Option.some({ threadId: marker.id }),
-          );
-          yield* Deferred.succeed(terminalsClosed, undefined);
           assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, marker.id);
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedPreviews), {
+            threadId: marker.id,
+          });
         }).pipe(Effect.provide(fixture.layer));
       }),
   );
