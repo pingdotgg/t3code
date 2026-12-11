@@ -248,6 +248,18 @@ const DrawTerminalPreview = Mount.make(
         );
         surface.write(TERMINAL_PREVIEW_TRANSCRIPT);
         let scheme = initial.theme;
+        // The colors come from computed styles, which a palette or theme change rewrites on the
+        // root element without changing the light or dark scheme.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const observer = new MutationObserver(() =>
+              surface.setTheme(previewTheme(node, scheme)),
+            );
+            observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
+            return observer;
+          }),
+          (observer) => Effect.sync(() => observer.disconnect()),
+        );
         yield* Stream.runForEach(changes, (next) =>
           Effect.gen(function* () {
             if (next.theme !== scheme) {
