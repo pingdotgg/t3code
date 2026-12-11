@@ -7,14 +7,23 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { ChevronRight } from "lucide";
+import { ChevronRight, FolderOpen, FolderPlus } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { AppRoute } from "../../routes.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { Alert, ConfirmDialog, LucideIcon, PlainButton, Settings } from "../../ui/index.ts";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  LucideIcon,
+  PageEmptyState,
+  PlainButton,
+  Settings,
+} from "../../ui/index.ts";
+import { ProjectsImportSection } from "./ProjectsImportSection.ts";
 import { DataProjectActions } from "./DataProjectActions.ts";
 import { ProjectDetail } from "./DataProjectDetail.ts";
 import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
@@ -36,6 +45,7 @@ import {
   effectiveModel,
   groupScopeKey,
   groupsOf,
+  ProjectsSettingsEvents,
   ProjectsSettingsMessage,
   ProjectsSettingsModel,
   ProjectUpdate,
@@ -289,7 +299,7 @@ const GROUP_CARD =
 type ProjectsStep = Component.Update<
   ProjectsSettingsModel,
   ProjectsSettingsMessage,
-  never,
+  ProjectsSettingsEvents,
   SettingsSectionProps
 >;
 
@@ -341,6 +351,7 @@ export const ProjectsSettings = Html.component({
   props: SettingsSectionProps,
   model: ProjectsSettingsModel,
   message: ProjectsSettingsMessage,
+  events: ProjectsSettingsEvents,
   reads: { i18n: I18n },
   // A removal confirm open when the page left history doesn't come back with it.
   restore: (model) =>
@@ -384,6 +395,7 @@ export const ProjectsSettings = Html.component({
           pendingPatches: (patches) => patches.slice(1),
         }),
       ReceivedGrouping: ($, { grouping }) => $.evolve({ grouping }),
+      PressedAddProject: ($) => $.emit(ProjectsSettingsEvents.RequestedAddProject()),
       PressedProjectGroup: ($, { scopeKey }) =>
         $.evolve({ nameDraft: null, dialog: "none", error: null, followMembers: [] }).run(
           navigateToProject(scopeKey),
@@ -577,6 +589,7 @@ export const ProjectsSettings = Html.component({
                     ? m(msg("Add a project from the sidebar to configure it here."))
                     : m(msg("This project is no longer available.")),
                 ),
+          ProjectsImportSection(h, m, h.props.importEnvironment ?? null),
         );
       }
       // apps/web's projectScopeMenuGroups: a picked machine lists only its own projects.
@@ -588,64 +601,83 @@ export const ProjectsSettings = Html.component({
               entry.members.some((member) => member.environmentId === machine),
             );
       const archivedLabel = m(msg({ context: "project state" })`Archived`);
-      return Settings.Page(h, { gap: "tight" }).children(
-        errorAlert,
-        // apps/web's ProjectActionsSettings at "All projects": the environment's default actions.
-        DataProjectActions(h, {
-          key: "actions-all-projects",
-          props: { members: [], section: h.props, allProjects: true },
-        }),
-        h.div.class("space-y-3").children(
-          h.p
-            .attr("role", "status")
-            .class("px-3 text-sm text-muted-foreground sm:px-4")
-            .children(m(msg("Choose a project to manage its name, icon, checkouts and actions."))),
-          h.div.class("space-y-4").children(
-            h.div
-              .attr("data-slot", "settings-group")
-              .class(GROUP_CARD)
-              .children(
-                shown.map((entry) => {
-                  const secondary = groupSecondary(entry, shown, archivedLabel);
-                  return PlainButton(h, {
-                    onPress: ProjectsSettingsMessage.PressedProjectGroup({
-                      scopeKey: groupScopeKey(entry, h.props),
-                    }),
-                  })
-                    .key(entry.projectKey)
-                    .class(ITEM_ROW)
-                    .children(
-                      projectFavicon(
-                        h,
-                        {
-                          id: entry.representative.id,
-                          title: entry.displayName,
-                          projectIcon: entry.representative.projectIcon,
-                        },
-                        model.favicons,
-                        16,
-                      ),
-                      h.span
-                        .class("min-w-0 flex-1")
-                        .children(
-                          h.span
-                            .class("block truncate text-sm font-medium")
-                            .children(entry.displayName),
-                          h.span
-                            .class("block truncate text-xs text-muted-foreground")
-                            .attr("title", secondary)
-                            .children(secondary),
-                        ),
-                      LucideIcon(h, ChevronRight, { size: 16 }).attr(
-                        "class",
-                        "size-4 shrink-0 text-muted-foreground",
-                      ),
-                    );
-                }),
+      return Settings.Page(h, { gap: "tight" })
+        .class("min-h-full")
+        .children(
+          errorAlert,
+          h.div.class("flex flex-1 flex-col justify-center gap-4").children(
+            PageEmptyState(h, {
+              icon: LucideIcon(h, FolderOpen, { size: 18 }),
+              title: m(msg("Choose a project")),
+              description: m(
+                msg("Choose a project to manage its name, icon, checkouts and actions."),
               ),
+              children: [
+                Button(h, {
+                  size: "sm",
+                  variant: "outline",
+                  onPress: ProjectsSettingsMessage.PressedAddProject(),
+                }).children(LucideIcon(h, FolderPlus, { size: 16 }), m(msg("Add project"))),
+              ],
+            }),
+            ProjectsImportSection(h, m, h.props.importEnvironment ?? null),
+            shown.length > 0
+              ? Settings.Section(h, {
+                  title: m(msg("Your projects")),
+                  plain: true,
+                  children: [
+                    h.div
+                      .attr("data-slot", "settings-group")
+                      .class(GROUP_CARD)
+                      .children(
+                        shown.map((entry) => {
+                          const secondary = groupSecondary(entry, shown, archivedLabel);
+                          return PlainButton(h, {
+                            onPress: ProjectsSettingsMessage.PressedProjectGroup({
+                              scopeKey: groupScopeKey(entry, h.props),
+                            }),
+                          })
+                            .key(entry.projectKey)
+                            .class(ITEM_ROW)
+                            .children(
+                              projectFavicon(
+                                h,
+                                {
+                                  id: entry.representative.id,
+                                  title: entry.displayName,
+                                  projectIcon: entry.representative.projectIcon,
+                                },
+                                model.favicons,
+                                16,
+                              ),
+                              h.span
+                                .class("min-w-0 flex-1")
+                                .children(
+                                  h.span
+                                    .class("block truncate text-sm font-medium")
+                                    .children(entry.displayName),
+                                  h.span
+                                    .class("block truncate text-xs text-muted-foreground")
+                                    .attr("title", secondary)
+                                    .children(secondary),
+                                ),
+                              LucideIcon(h, ChevronRight, { size: 16 }).attr(
+                                "class",
+                                "size-4 shrink-0 text-muted-foreground",
+                              ),
+                            );
+                        }),
+                      ),
+                  ],
+                })
+              : null,
+            // apps/web's ProjectActionsSettings at "All projects": the environment's default actions.
+            DataProjectActions(h, {
+              key: "actions-all-projects",
+              props: { members: [], section: h.props, allProjects: true },
+            }),
           ),
-        ),
-      );
+        );
     },
   })
   .pipe(

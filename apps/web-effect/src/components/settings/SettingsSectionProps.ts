@@ -17,6 +17,10 @@ export const SettingsSectionProps = Schema.Struct({
   instanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** The row a settings search jumped to, so a fold around it can open as the page mounts. */
   searchTarget: Schema.optional(Schema.String),
+  /** The environment whose projects and threads the Projects page offers to import. */
+  importEnvironment: Schema.optional(
+    Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
+  ),
   /** The scoped environment's machine kind, for its icon. */
   machine: Schema.optional(Schema.NullOr(EnvironmentMachineKind)),
   /** The environments a page needing one can offer, as SettingsView's scope picker lists them. */

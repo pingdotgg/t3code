@@ -1,6 +1,5 @@
 import { msg } from "gt-i18n";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
-import { ProjectsImportRow } from "./settings/ProjectsImportRow.ts";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
@@ -352,6 +351,7 @@ export const SettingsMessage = UiSchema.TaggedEnum({
     checkout: Schema.NullOr(Schema.String),
   },
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
+  PressedAddProject: {},
   OpenedScopeMenu: { menu: Schema.Literals(["project", "environment", "checkout"]) },
   PressedPinScopeEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
   CompletedPinScopeEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
@@ -401,6 +401,7 @@ const settingsEventFields = {
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   /** The content brought `jump` into view. */
   HandledJump: { seq: Schema.Number },
+  RequestedAddProject: {},
 };
 
 export const SettingsEvents = UiSchema.TaggedEnum(settingsEventFields);
@@ -873,6 +874,7 @@ const SettingsViewBase = SettingsDef.make({
       $.evolve({ scopeMenu: null, accessPickerOpen: false }).emit(
         SettingsEvents.SelectedEnvironment({ environmentId }),
       ),
+    PressedAddProject: ($) => $.emit(SettingsEvents.RequestedAddProject()),
     OpenedScopeMenu: ($, { menu }) =>
       $.evolve({
         scopeMenu: menu,
@@ -1256,7 +1258,9 @@ const SettingsViewBase = SettingsDef.make({
     const section = renderSettingsSection(h, activeSection, {
       onSelectEnvironment: (environmentId) =>
         SettingsMessage.SelectedEnvironment({ environmentId }),
+      onAddProject: () => SettingsMessage.PressedAddProject(),
       props: {
+        importEnvironment: importEnvironmentOf(h.props),
         environments: connectedScopeEnvironments.map(
           ({ environmentId, label, machine, address }) => ({
             environmentId,
@@ -1537,7 +1541,6 @@ const SettingsViewBase = SettingsDef.make({
             ),
           ),
 
-        activeSection === "projects" ? ProjectsImportRow(h, m, importEnvironmentOf(h.props)) : null,
         h.div
           .class(
             "topbar-scroll-fade min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]",

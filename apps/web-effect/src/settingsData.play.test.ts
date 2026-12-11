@@ -18,10 +18,8 @@ import { LiveShells } from "./queries/LiveShells.ts";
 import { DiagnosticsSettings } from "./components/settings/DiagnosticsSettings.ts";
 import { MaintenanceSettings } from "./components/settings/MaintenanceSettings.ts";
 import { scopeProjectKey } from "./components/settings/CoreScopeSentence.ts";
-import { ProjectsImportRow } from "./components/settings/ProjectsImportRow.ts";
 import { ProjectsSettings } from "./components/settings/ProjectsSettings.ts";
-import { I18n } from "./i18n/I18n.ts";
-import { loadLocale, messagesFor } from "./i18n/messages.ts";
+import { loadLocale } from "./i18n/messages.ts";
 import { ScheduledTasksSettings } from "./components/settings/ScheduledTasksSettings.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
 import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
@@ -310,33 +308,22 @@ it.effect("projects rename, pin and add an action", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
-const HostedImportRow = Html.component({
-  name: "HostedImportRow",
-  props: Schema.Struct({}),
-  model: Schema.Null,
-  message: Schema.Never,
-  reads: { i18n: I18n },
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    h.div.children(
-      ProjectsImportRow(h, messagesFor(h.reads.i18n.locale), {
-        environmentId: memoryEnvironmentId,
-        label: "Build box",
-      }),
-    ),
-});
-
-it.effect("projects: the import row opens the welcome page's import for its environment", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(HostedImportRow), {});
-    yield* play.expect(Locator.text("Import projects and their threads")).toExist();
-    yield* play.expect(Locator.text("Build box")).toExist();
-    yield* play
-      .expect(HtmlLocator.role("link", { name: "Open" }))
-      .toHaveAttribute("href", `/welcome#projects:${memoryEnvironmentId}`);
-  }).pipe(Effect.provide(makeTestLayer())),
+it.effect(
+  "projects: the page centers a header over the import row, your projects and the actions, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), {
+        ...props,
+        importEnvironment: { environmentId: memoryEnvironmentId, label: "Build box" },
+      });
+      yield* play.expect(Locator.text("Choose a project")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Add project" })).toExist();
+      yield* play.expect(Locator.text("Build box")).toExist();
+      yield* play
+        .expect(HtmlLocator.role("link", { name: "Open" }))
+        .toHaveAttribute("href", `/welcome#projects:${memoryEnvironmentId}`);
+      yield* play.expect(HtmlLocator.role("region", { name: "Your projects" })).toExist();
+    }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect("worktrees: a project's reset clears its override instead of pinning the default", () =>

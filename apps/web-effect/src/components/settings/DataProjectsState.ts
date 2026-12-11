@@ -98,6 +98,7 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   FailedUpdateDataSettings: { message: Schema.String },
   ReceivedGrouping: { grouping: Grouping },
   PressedProjectGroup: { scopeKey: Schema.String },
+  PressedAddProject: {},
   PickedProjectModel: { instanceId: ProviderInstanceId, model: Schema.String },
   ChangedProjectModelOptions: { options: Schema.Array(ModelOptionValue) },
   PressedResetModel: {},
@@ -124,6 +125,12 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   FailedProjectChange: { message: Schema.String },
 });
 export type ProjectsSettingsMessage = typeof ProjectsSettingsMessage.Type;
+
+export const ProjectsSettingsEvents = UiSchema.TaggedEnum({
+  /** apps/web's "Add project": the command palette's add-project flow. */
+  RequestedAddProject: {},
+});
+export type ProjectsSettingsEvents = typeof ProjectsSettingsEvents.Type;
 
 export const DEFAULT_GROUPING: Grouping = { mode: "repository", overrides: {} };
 

@@ -1067,6 +1067,8 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           // The form saves the client setting itself; App hears it from there.
           case "ToggledInAppNotifications":
             return undefined;
+          case "RequestedAddProject":
+            return AppMessage.RequestedAddProject();
           case "RequestedBack":
             return AppMessage.RequestedCloseAppModal();
           case "SelectedEnvironment":

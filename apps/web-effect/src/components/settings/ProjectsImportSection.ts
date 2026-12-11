@@ -1,0 +1,35 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { Html } from "effect/ui/html";
+import { msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+import { LinkButton, Settings } from "../../ui/index.ts";
+
+/**
+ * apps/web's ProjectsSettings ImportProjectsSection: opens the welcome page's project import for
+ * the environment in scope, which reads `#projects:<id>`.
+ */
+export const ProjectsImportSection = <Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  environment: { readonly environmentId: EnvironmentId; readonly label: string } | null,
+) => {
+  if (environment === null) return null;
+  const title = m(msg("Import projects and their threads"));
+  return Settings.Section(h, {
+    title,
+    hideTitle: true,
+    children: [
+      Settings.Row(h, {
+        title,
+        description: environment.label,
+        control: LinkButton(h, {
+          href: `/welcome#projects:${environment.environmentId}`,
+          external: false,
+          variant: "outline",
+          size: "sm",
+        }).children(m(msg({ context: "verb, opens a page" })`Open`)),
+      }),
+    ],
+  });
+};

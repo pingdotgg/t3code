@@ -95,9 +95,11 @@ export function renderSettingsSection<Msg>(
     readonly onCoreEvent: (event: CoreFormEvents) => Msg;
     /** A page that picks its own environment, as Diagnostics' scope notice rows do. */
     readonly onSelectEnvironment: (environmentId: EnvironmentId) => Msg;
+    /** Projects' "Add project": the command palette's add-project flow. */
+    readonly onAddProject: () => Msg;
   },
 ) {
-  const { props, formProps, onCoreEvent, onSelectEnvironment } = options;
+  const { props, formProps, onCoreEvent, onSelectEnvironment, onAddProject } = options;
   const core = { props: formProps, onEmit: onCoreEvent };
   switch (id) {
     case "general":
@@ -144,7 +146,7 @@ export function renderSettingsSection<Msg>(
       // A link to another instance opens it, as apps/web keys its panel by the target.
       return ProvidersSettings(h, { key: `providers:${props.instanceId ?? ""}`, props });
     case "projects":
-      return ProjectsSettings(h, { props });
+      return ProjectsSettings(h, { props, onEmit: () => onAddProject() });
     case "archived":
       return ArchivedSettings(h, { props });
     case "scheduled-tasks":
