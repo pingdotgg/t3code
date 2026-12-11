@@ -1375,19 +1375,22 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Owner and repository only: an SSH host alias (`github.com-personal`) or `ssh.github.com`
+  // spells the host differently and still reaches the pull request's repository.
   const primaryRemoteIsChangeRequestRepository = Effect.fn(
     "GitManager.primaryRemoteIsChangeRequestRepository",
   )(
     function* (cwd: string, url: string) {
       const remoteUrl = yield* readRemoteUrl(cwd, yield* gitCore.resolvePrimaryRemoteName(cwd));
       const pullRequestKey = pullRequestRepositoryKey(url);
+      if (remoteUrl === null || pullRequestKey === null) return false;
+      const repositoryPath = (key: string) => {
+        const canonical = sourceControlDefinitions.canonicalRepositoryKey(key);
+        return canonical.slice(canonical.indexOf("/") + 1);
+      };
       return (
-        remoteUrl !== null &&
-        pullRequestKey !== null &&
-        sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey) ===
-          sourceControlDefinitions.canonicalRepositoryKey(
-            sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
-          )
+        repositoryPath(pullRequestKey) ===
+        repositoryPath(sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl))
       );
     },
     Effect.orElseSucceed(() => false),
@@ -1462,10 +1465,19 @@ export const make = Effect.gen(function* () {
             pullRequest.isCrossRepository === true || pullRequest.state !== "open"
               ? Effect.fail(cause)
               : Effect.gen(function* () {
-                  if (!(yield* primaryRemoteIsChangeRequestRepository(cwd, pullRequest.url))) {
+                  const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
+                  const remoteUrl = yield* readRemoteUrl(cwd, remoteName);
+                  const pullRequestKey = pullRequestRepositoryKey(pullRequest.url);
+                  if (
+                    remoteUrl === null ||
+                    pullRequestKey === null ||
+                    sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey) !==
+                      sourceControlDefinitions.canonicalRepositoryKey(
+                        sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
+                      )
+                  ) {
                     return yield* cause;
                   }
-                  const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
                   yield* gitCore.fetchRemoteBranch({
                     cwd,
                     remoteName,
