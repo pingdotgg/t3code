@@ -480,7 +480,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ...state,
         draft: {
           ...draft,
-          auth: { ...auth, ...(email && auth.status !== "unauthenticated" ? { email } : {}) },
+          auth: {
+            ...auth,
+            // Usage access can be revoked while this check runs; a denied instance shows no address.
+            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
+              ? { email }
+              : {}),
+          },
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
@@ -516,7 +522,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
+    if (initialized !== undefined) {
+      // A read already running belongs to the previous account; stop it before reading again.
+      if (accountChanged) yield* resetUsage;
+      yield* refreshUsage(!accountChanged);
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -589,7 +599,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
-            ...(email ? { email } : {}),
+            ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -619,11 +629,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (
-      !before.draft.usageLimits ||
-      before.draft.usageLimits.unavailable ||
-      isOtherAccount(before.draft.auth.email, email)
-    ) {
+    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    if (accountChanged) yield* resetUsage;
+    if (!before.draft.usageLimits || before.draft.usageLimits.unavailable || accountChanged) {
       yield* refreshUsage();
     }
   });
