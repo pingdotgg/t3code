@@ -138,7 +138,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     }
     let end = index;
     while (text[end] === char) end += 1;
-    if (literalRuns.has(index)) {
+    if (literalRuns.has(index) || (char === "~" && end - index !== 2)) {
       push(index, end);
       index = end;
       continue;
