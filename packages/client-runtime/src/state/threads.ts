@@ -268,11 +268,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
-  const isEnvironmentRegistered = Option.match(registry, {
+  const inRegistry = Option.match(registry, {
     onNone: () => Effect.succeed(true),
     onSome: (service) =>
       SubscriptionRef.get(service.entries).pipe(Effect.map((map) => map.has(environmentId))),
   });
+  // Only a removal counts: an environment the registry never listed still saves its cache.
+  const isEnvironmentRegistered = (yield* inRegistry) ? inRegistry : Effect.succeed(true);
   const candidate = resumeCache?.snapshot;
   const retained =
     candidate &&

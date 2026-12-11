@@ -251,11 +251,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
-  const isEnvironmentRegistered = Option.match(registry, {
+  const inRegistry = Option.match(registry, {
     onNone: () => Effect.succeed(true),
     onSome: (service) =>
       SubscriptionRef.get(service.entries).pipe(Effect.map((map) => map.has(environmentId))),
   });
+  // Only a removal counts: an environment the registry never listed still saves its cache.
+  const isEnvironmentRegistered = (yield* inRegistry) ? inRegistry : Effect.succeed(true);
   const cached = yield* cache.loadShell(environmentId).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not load cached environment shell.").pipe(
