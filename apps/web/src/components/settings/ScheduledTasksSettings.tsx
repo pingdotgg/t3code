@@ -847,7 +847,7 @@ function ScheduledTaskTemplates({
               onUseTemplate({
                 ...template.draft,
                 title: messages(template.title),
-                prompt: template.description,
+                prompt: messages(template.description),
               })
             }
           >
