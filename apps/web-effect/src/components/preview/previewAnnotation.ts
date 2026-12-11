@@ -158,6 +158,17 @@ export const previewAnnotationContextRecord = (
   };
 };
 
+// Older records keep region and drawing counts only in the English summary.
+export function previewAnnotationShapeCounts(
+  record: Pick<PreviewAnnotationContextRecord, "targetSummary" | "regionCount" | "strokeCount">,
+) {
+  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
+  return {
+    regions: record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/),
+    strokes: record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/),
+  };
+}
+
 /** apps/web's previewAnnotationTargetText: the record's `targetSummary` in the UI language when it has counts. */
 export function previewAnnotationTargetText(
   record: Pick<
@@ -171,10 +182,7 @@ export function previewAnnotationTargetText(
   const summaryElements = /^(\d+) selected elements?\b/.exec(record.targetSummary)?.[1];
   const elements =
     summaryElements === undefined ? (record.elementIds?.length ?? 0) : Number(summaryElements);
-  // Older records keep region and drawing counts only in the English summary.
-  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
-  const regions = record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/);
-  const strokes = record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/);
+  const { regions, strokes } = previewAnnotationShapeCounts(record);
   if (elements > 0) {
     parts.push(
       m(

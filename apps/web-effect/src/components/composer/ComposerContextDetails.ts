@@ -12,6 +12,7 @@ import {
   reviewCommentSectionText,
   type ReviewCommentContext,
 } from "../panel/reviewCommentContext.ts";
+import { previewAnnotationShapeCounts } from "../preview/previewAnnotation.ts";
 import { ComposerMessage } from "./composerState.ts";
 
 type H = Html.H<ComposerMessage>;
@@ -47,8 +48,7 @@ export function previewAnnotationSummary(record: PreviewAnnotationContextRecord,
   const lines = [record.pageTitle?.trim() || record.pageUrl];
   if (record.comment.trim()) lines.push("", record.comment.trim());
   const elements = record.elements?.length ?? record.elementIds?.length ?? 0;
-  const regions = record.regionCount ?? 0;
-  const strokes = record.strokeCount ?? 0;
+  const { regions, strokes } = previewAnnotationShapeCounts(record);
   const styles = record.styleChanges.length;
   const targets = [
     elements > 0 &&

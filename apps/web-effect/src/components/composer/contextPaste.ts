@@ -33,8 +33,13 @@ import {
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
 } from "./attachmentFiles.ts";
-import { previewAnnotationContextRecord } from "../preview/previewAnnotation.ts";
+import {
+  previewAnnotationContextRecord,
+  previewAnnotationShapeCounts,
+} from "../preview/previewAnnotation.ts";
 import type { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+
+const PREVIEW_ANNOTATION_SHAPES_MAX = 500;
 
 /** What a paste brings: its text, and the copied records its chips name, if any. */
 export interface PastedComposerClipboard {
@@ -369,7 +374,18 @@ export function importPastedContext(input: {
         // The composer names an annotation's screenshot itself when it sends.
         const { screenshotContextId, ...rest } = record;
         if (screenshotContextId) screenshotOwners.set(screenshotContextId, contextId);
-        annotations.push({ ...rest, contextId, annotationId: id });
+        // Pasted records are untrusted, so their counts are capped as apps/web caps its placeholders.
+        const shapes = previewAnnotationShapeCounts(rest);
+        const regions = Math.min(shapes.regions, PREVIEW_ANNOTATION_SHAPES_MAX);
+        const strokes = Math.min(shapes.strokes, PREVIEW_ANNOTATION_SHAPES_MAX);
+        const { regionCount: _regions, strokeCount: _strokes, ...kept } = rest;
+        annotations.push({
+          ...kept,
+          contextId,
+          annotationId: id,
+          ...(regions > 0 ? { regionCount: regions } : {}),
+          ...(strokes > 0 ? { strokeCount: strokes } : {}),
+        });
         rewritten.set(record.contextId, contextId);
         break;
       }
