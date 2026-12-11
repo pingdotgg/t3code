@@ -20,18 +20,6 @@ const WORK_MANAGER_CONFIGURATION = `
   override val workManagerConfiguration: androidx.work.Configuration
     get() = androidx.work.Configuration.Builder().build()`;
 
-// Loads libraries the first screen needs while Hermes loads the bundle, instead of on the JS
-// thread when their modules first initialize.
-const NATIVE_LIBRARY_PRELOAD = `
-    Thread({
-      for (library in listOf("expo-sqlite", "gesturehandler", "reanimated", "rnscreens")) {
-        runCatching { com.facebook.soloader.SoLoader.loadLibrary(library) }
-      }
-    }, "T3SoPreload").apply {
-      isDaemon = true
-      start()
-    }`;
-
 function insertAfter(contents, anchor, insertion, description) {
   const index = contents.indexOf(anchor);
   if (index === -1) {
@@ -44,30 +32,21 @@ function insertAfter(contents, anchor, insertion, description) {
 }
 
 function applyMainApplication(contents) {
-  if (contents.includes("T3SoPreload")) {
+  const declaration =
+    "class MainApplication : Application(), ReactApplication, androidx.work.Configuration.Provider {";
+  if (contents.includes(declaration)) {
     return contents;
   }
-  let next = contents.replace(
+  const next = contents.replace(
     "class MainApplication : Application(), ReactApplication {",
-    "class MainApplication : Application(), ReactApplication, androidx.work.Configuration.Provider {",
+    declaration,
   );
   if (next === contents) {
     throw new Error(
       "withAndroidStartupOptimizations: could not find the MainApplication class declaration — the Expo template changed; update the plugin anchors.",
     );
   }
-  next = insertAfter(
-    next,
-    "class MainApplication : Application(), ReactApplication, androidx.work.Configuration.Provider {",
-    WORK_MANAGER_CONFIGURATION,
-    "the class declaration",
-  );
-  return insertAfter(
-    next,
-    "loadReactNative(this)",
-    NATIVE_LIBRARY_PRELOAD,
-    "loadReactNative(this)",
-  );
+  return insertAfter(next, declaration, WORK_MANAGER_CONFIGURATION, "the class declaration");
 }
 
 function removeComponent(application, kind, name) {
