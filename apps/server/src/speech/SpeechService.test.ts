@@ -478,12 +478,12 @@ it.effect("leaves ordinary words that only sound like dictionary terms as spoken
     const speech = yield* SpeechService.SpeechService;
     const spoken =
       "I want to code this. Go to code review (built with care). " +
-      "It was harder than expected, then pick up the kids and the pizza.";
+      "It was harder than expected, then pick up the kids and the pizza. The KB has a page.";
     native.transcribe.mockResolvedValueOnce({ text: spoken });
     expect(
       yield* speech.transcribe(pcm(), {
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechCustomWords: ["T3 Code", "Bluetooth", "pika", "herdr"].map((term) => ({
+        speechCustomWords: ["T3 Code", "Bluetooth", "pika", "herdr", "kb"].map((term) => ({
           term,
           aliases: [],
         })),
