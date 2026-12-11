@@ -171,7 +171,9 @@ export function PullRequestLinkPreview({
                 ) : subject?.kind === "commit" ? (
                   <LinkedCommit commit={subject.commit} />
                 ) : (
-                  <WorkItemPreviewCardTitle>{card.title}</WorkItemPreviewCardTitle>
+                  <WorkItemPreviewCardTitle dir={textDirection(card.title)}>
+                    {card.title}
+                  </WorkItemPreviewCardTitle>
                 )}
                 {card.author === undefined || subject !== null || pendingSubject !== null ? null : (
                   <WorkItemPreviewCardAuthor
@@ -242,8 +244,18 @@ export function WorkItemPreviewCardHeader({
   );
 }
 
-export function WorkItemPreviewCardTitle({ children }: { children: ReactNode }) {
-  return <p className="mt-1 text-label leading-snug text-foreground text-pretty">{children}</p>;
+export function WorkItemPreviewCardTitle({
+  children,
+  dir,
+}: {
+  children: ReactNode;
+  dir?: string | undefined;
+}) {
+  return (
+    <p dir={dir} className="mt-1 text-label leading-snug text-foreground text-pretty">
+      {children}
+    </p>
+  );
 }
 
 /** Who opened it, and when once that is known. */
