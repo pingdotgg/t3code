@@ -1152,16 +1152,18 @@ export const layer = Layer.effect(
         // late fallback moves it to its own run, which this watch then follows.
         if (current.userMessageId !== messageId) {
           yield* threadManagement.awaitActiveSteerDelivery(threadId, messageId);
-          if ((yield* readMessageRunId) !== runId) continue;
+          // The steer's item stays on the run it was sent to, even after a restart continues it.
           const { turnItems: unread } = yield* threadManagement.getProjectThreadRecords(
             thread,
             ["turnItems"],
             {
-              turnItemRunId: run.id,
+              turnItemRunIds: [...new Set([runId, run.id])],
               turnItemTypes: ["user_message"],
               turnItemStatuses: ["pending"],
             },
           );
+          // Checked after the read: a requeue that lands during it has already moved the message.
+          if ((yield* readMessageRunId) !== runId) continue;
           if (unread.some((item) => item.type === "user_message" && item.messageId === messageId)) {
             const unreadSettled = threadManagement
               .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
