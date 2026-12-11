@@ -14,7 +14,7 @@ import * as Dpop from "./Dpop.ts";
 import { PageEngine } from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
-import { HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
+import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
 import { call, WebExtension } from "./WebExtension.ts";
 import * as WorkerState from "./WorkerState.ts";
@@ -109,7 +109,12 @@ const layerPopup = PopupRpcs.toLayer(
     });
 
     return {
-      Snapshot: () => state.changes.pipe(Stream.map(WorkerState.toPopupSnapshot)),
+      Snapshot: () =>
+        state.changes.pipe(
+          Stream.map((current) =>
+            WorkerState.toPopupSnapshot(current, (paired) => canServe(paired, api)),
+          ),
+        ),
       PairFromLink: ({ link }) => pair(link),
       PairFromActiveTab: () => pairFromActiveTab(),
       SetEnvironmentEnabled: ({ environmentId, enabled }) =>
@@ -181,7 +186,8 @@ const layerPageEngine: Layer.Layer<PageEngine, never, WebExtension> = Layer.unwr
 
 /**
  * The whole service worker: the popup's handlers, a socket to each paired environment, and
- * the agent tabs. The host provides the browser's API, storage, HTTP and WebSocket.
+ * the agent tabs. The host provides the browser's API, its storage for data, for this run of
+ * the browser and for the signing key, HTTP and WebSocket.
  */
 export const layer = Layer.mergeAll(layerPopup, layerWakeAlarm).pipe(
   Layer.provide(Connections.layer),

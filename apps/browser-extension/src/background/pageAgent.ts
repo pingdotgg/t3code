@@ -40,7 +40,13 @@ export type PageCommand =
       readonly urlIncludes?: string;
     };
 
-export type PageFailure = "invalid-selector" | "stale-ref" | "not-found" | "not-editable";
+export type PageFailure =
+  | "invalid-selector"
+  | "stale-ref"
+  | "not-found"
+  | "not-editable"
+  /** The document is not of the site the request was admitted for. */
+  | "moved";
 
 export type PageResult =
   | { readonly ok: false; readonly failure: PageFailure; readonly message: string }
@@ -63,7 +69,11 @@ export type PageResult =
       readonly matched?: boolean;
     };
 
-export function pageAgent(command: PageCommand): PageResult {
+/** `origin` is the site the thread may act on; a document of any other refuses the command. */
+export function pageAgent(command: PageCommand, origin: string): PageResult {
+  if (location.origin !== origin) {
+    return { ok: false, failure: "moved", message: "The tab went to another site." };
+  }
   const REFS = "__t3AgentRefs";
   const store = window as unknown as Record<string, Map<string, Element> | undefined>;
 

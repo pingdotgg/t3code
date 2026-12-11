@@ -6,6 +6,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Socket from "effect/socket/Socket";
 
 import * as Background from "./background/Background.ts";
+import * as DpopKeyStore from "./background/DpopKeyStore.ts";
 import * as Storage from "./background/Storage.ts";
 import { WebExtension, type WebExtensionApi } from "./background/WebExtension.ts";
 import { POPUP_PORT_NAME, PopupRpcs } from "./shared/PopupRpc.ts";
@@ -35,7 +36,10 @@ interface WorkerGlobal extends WebExtensionApi {
     readonly onInstalled: WakeEvent;
   };
   readonly alarms?: WebExtensionApi["alarms"] & { readonly onAlarm: WakeEvent };
-  readonly storage: { readonly local: Storage.StorageArea };
+  readonly storage: {
+    readonly local: Storage.StorageArea;
+    readonly session?: Storage.StorageArea;
+  };
 }
 
 // Firefox and Safari expose `browser`; Chromium exposes the same promise API as `chrome`.
@@ -68,6 +72,12 @@ const Main = RpcServer.layer(PopupRpcs).pipe(
     Layer.mergeAll(
       Layer.succeed(WebExtension)(api),
       Storage.layer(api.storage.local),
+      // Without it, agent tabs are forgotten each time the worker stops, which only costs
+      // the agent its tabs.
+      api.storage.session === undefined
+        ? Storage.layerSessionMemory
+        : Storage.layerSession(api.storage.session),
+      DpopKeyStore.layerIndexedDb,
       FetchHttpClient.layer,
       Socket.layerWebSocketConstructorGlobal,
     ),

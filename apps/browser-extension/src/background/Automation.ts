@@ -32,8 +32,24 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { ElementTarget } from "./pageAgent.ts";
-import { AutomationFailure, executionFailure, fromApiError, PageEngine } from "./PageEngine.ts";
-import { BLANK_PAGE, judgePage, privateNetworkRuleIds, privateNetworkRules } from "./PagePolicy.ts";
+import {
+  AutomationFailure,
+  executionFailure,
+  fromApiError,
+  isMoved,
+  OPAQUE_ORIGIN,
+  PageEngine,
+  type PageTarget,
+} from "./PageEngine.ts";
+import {
+  BLANK_PAGE,
+  CANNOT_SERVE,
+  canServe,
+  judgePage,
+  networkResourceTypes,
+  privateNetworkRuleIds,
+  privateNetworkRules,
+} from "./PagePolicy.ts";
 import { call, listen, WebExtension } from "./WebExtension.ts";
 import {
   type AgentTab,
@@ -116,9 +132,15 @@ export class Automation extends Context.Service<
       environmentId: EnvironmentId,
       request: PreviewAutomationRequest,
     ) => Effect.Effect<Response>;
+    /**
+     * Records the user's answer. An environment relays answers given in T3 Code, and may
+     * answer only what its own agents asked: `environmentId` is the one whose socket sent it.
+     * The popup is the user, and leaves it out.
+     */
     readonly decide: (
       approvalId: string,
       decision: ExternalBrowserOriginDecision,
+      environmentId?: EnvironmentId,
     ) => Effect.Effect<void>;
     readonly focusTab: (tabId: string) => Effect.Effect<void>;
     readonly closeTab: (tabId: string) => Effect.Effect<void>;
@@ -143,6 +165,7 @@ export const layer = Layer.effect(
         if (tab === undefined) return;
         yield* state.update((current) => withoutTab(current, tabId));
         yield* engine.release(tab.browserTabId);
+        // Left in place, they would block a tab of the user's own that got this one's id.
         yield* call("declarativeNetRequest.updateSessionRules", async () =>
           api.declarativeNetRequest?.updateSessionRules({
             removeRuleIds: privateNetworkRuleIds(tab.browserTabId),
@@ -172,7 +195,8 @@ export const layer = Layer.effect(
           : current,
       );
 
-    // Tabs the browser closed while the worker was stopped are found here, on waking.
+    // Tabs the browser closed while the worker was stopped are found here, on waking. The
+    // records are of this run of the browser only, so an id that exists is still that tab.
     yield* Effect.forEach((yield* state.get).tabs, (tab) => Effect.ignore(browserTab(tab)), {
       discard: true,
     });
@@ -237,7 +261,10 @@ export const layer = Layer.effect(
         : Effect.fail(executionFailure(verdict.reason));
     };
 
-    /** Waits for the user's answer unless this thread may already reach the page's site. */
+    /**
+     * Waits for the user's answer unless this thread may already reach the page's site.
+     * Returns that site, or `null` for a blank page.
+     */
     const admit = Effect.fnUntraced(function* (
       environment: PairedEnvironment,
       request: PreviewAutomationRequest,
@@ -247,7 +274,7 @@ export const layer = Layer.effect(
       const { environmentId } = environment;
       const { threadId } = request;
       const { origin } = yield* judge(yield* state.get, environment, url);
-      if (origin === null || request.autoAllowOrigins === true) return;
+      if (origin === null || request.autoAllowOrigins === true) return origin;
       const candidate: PendingApproval = {
         approvalId: yield* random.uuidV4(),
         environmentId,
@@ -279,24 +306,30 @@ export const layer = Layer.effect(
           ? ([candidate, { ...current, approvals: [...current.approvals, candidate] }] as const)
           : ([asked, current] as const);
       });
-      if (approval === undefined) return;
+      if (approval === undefined) return origin;
       const answer =
         waiting.get(approval.approvalId) ?? (yield* Deferred.make<ExternalBrowserOriginDecision>());
       waiting.set(approval.approvalId, answer);
       if ((yield* Deferred.await(answer)) === "deny") {
         return yield* executionFailure(`The user did not allow ${origin}.`);
       }
+      return origin;
     });
 
     const decide = Effect.fnUntraced(function* (
       approvalId: string,
       decision: ExternalBrowserOriginDecision,
+      from?: EnvironmentId,
     ) {
-      yield* state.update((current) => {
-        const approval = current.approvals.find((pending) => pending.approvalId === approvalId);
-        if (approval === undefined) return current;
+      const decided = yield* state.modify((current) => {
+        const approval = current.approvals.find(
+          (pending) =>
+            pending.approvalId === approvalId &&
+            (from === undefined || pending.environmentId === from),
+        );
+        if (approval === undefined) return [false, current] as const;
         const { environmentId, threadId, origin } = approval;
-        return {
+        const next = {
           ...current,
           approvals: current.approvals.filter((pending) => pending !== approval),
           allowances:
@@ -312,7 +345,9 @@ export const layer = Layer.effect(
                 )
               : current.environments,
         };
+        return [true, next] as const;
       });
+      if (!decided) return;
       const answer = waiting.get(approvalId);
       waiting.delete(approvalId);
       if (answer !== undefined) yield* Deferred.succeed(answer, decision);
@@ -437,14 +472,16 @@ export const layer = Layer.effect(
       // A browser that will not say where the tab is gets no benefit of the doubt.
       if (live.url === undefined) return yield* executionFailure("The tab's address is unknown.");
       // An empty address is a tab that has loaded nothing yet.
-      yield* admit(environment, request, tab.tabId, live.url || BLANK_PAGE);
+      const origin = yield* admit(environment, request, tab.tabId, live.url || BLANK_PAGE);
       // Saved only when the thread turns to another of its tabs, not on every action.
       const others = tabsOf(yield* state.get, tab.environmentId, tab.threadId);
       if (others.some((other) => other.usedAtMs > tab.usedAtMs)) {
         const now = yield* Clock.currentTimeMillis;
         yield* patchTab(tab.browserTabId, (known) => ({ ...known, usedAtMs: now }));
       }
-      return tab;
+      // The page can leave between that check and the action, so the action carries the site.
+      const page: PageTarget = { tabId: tab.browserTabId, origin: origin ?? OPAQUE_ORIGIN };
+      return { tab, page };
     });
 
     const navigate = Effect.fnUntraced(function* (
@@ -457,6 +494,19 @@ export const layer = Layer.effect(
       const { url } = yield* judge(yield* state.get, environment, rawUrl);
       yield* admit(environment, request, tab.tabId, url);
       yield* load(tab.browserTabId, url, waitForLoad);
+    });
+
+    /** Blocks the tab's requests to this machine and its network, or fails. */
+    const protect = Effect.fnUntraced(function* (browserTabId: number) {
+      const netRequest = api.declarativeNetRequest;
+      if (netRequest === undefined) return yield* executionFailure(CANNOT_SERVE);
+      yield* call("declarativeNetRequest.updateSessionRules", () =>
+        netRequest.updateSessionRules({
+          // A closed tab's id, and so its rule ids, can come round again.
+          removeRuleIds: privateNetworkRuleIds(browserTabId),
+          addRules: privateNetworkRules(browserTabId, networkResourceTypes(netRequest)),
+        }),
+      ).pipe(Effect.mapError(fromApiError));
     });
 
     const open = Effect.fnUntraced(function* (
@@ -477,31 +527,38 @@ export const layer = Layer.effect(
       const { url } = yield* judge(yield* state.get, environment, input.url ?? BLANK_PAGE);
       // Asked before the tab exists, so a refused site never opens one.
       yield* admit(environment, request, tabId, url);
-      // Opened blank, so the rule below is in place before the page asks for anything.
-      const created = yield* call("tabs.create", () =>
-        api.tabs.create({ url: BLANK_PAGE, active: show }),
-      ).pipe(Effect.mapError(fromApiError));
-      const browserTabId = created.id;
-      if (browserTabId === undefined) return yield* executionFailure("The tab has no id.");
-      const tab: AgentTab = {
-        tabId,
-        browserTabId,
-        windowId: created.windowId,
-        environmentId: environment.environmentId,
-        threadId: request.threadId,
-        url: null,
-        title: null,
-        active: created.active,
-        usedAtMs: yield* Clock.currentTimeMillis,
-      };
-      yield* state.update((current) => ({ ...current, tabs: [...current.tabs, tab] }));
-      if (!environment.loopbackShared) {
-        yield* call("declarativeNetRequest.updateSessionRules", async () =>
-          api.declarativeNetRequest?.updateSessionRules({
-            addRules: privateNetworkRules(browserTabId),
-          }),
-        ).pipe(Effect.mapError(fromApiError));
-      }
+      // Opened blank and tracked only once protected: a tab this thread can find again is
+      // one whose rules are in place. Not interruptible, so a timeout cannot strand it between.
+      const tab = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const created = yield* call("tabs.create", () =>
+            api.tabs.create({ url: BLANK_PAGE, active: show }),
+          ).pipe(Effect.mapError(fromApiError));
+          const browserTabId = created.id;
+          if (browserTabId === undefined) return yield* executionFailure("The tab has no id.");
+          if (!environment.loopbackShared) {
+            yield* protect(browserTabId).pipe(
+              Effect.tapError(() =>
+                call("tabs.remove", () => api.tabs.remove(browserTabId)).pipe(Effect.ignore),
+              ),
+            );
+          }
+          const opened: AgentTab = {
+            tabId,
+            browserTabId,
+            windowId: created.windowId,
+            environmentId: environment.environmentId,
+            threadId: request.threadId,
+            url: null,
+            title: null,
+            active: created.active,
+            usedAtMs: yield* Clock.currentTimeMillis,
+          };
+          yield* state.update((current) => ({ ...current, tabs: [...current.tabs, opened] }));
+          return opened;
+        }),
+      );
+      const { browserTabId } = tab;
       if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
       return tab;
     });
@@ -514,8 +571,8 @@ export const layer = Layer.effect(
     });
 
     /** An element's centre, waiting as a person would for a page that is still drawing it. */
-    const locate = (tab: AgentTab, target: ElementTarget, timeoutMs: number | undefined) =>
-      engine.run(tab.browserTabId, { kind: "locate", target }).pipe(
+    const locate = (page: PageTarget, target: ElementTarget, timeoutMs: number | undefined) =>
+      engine.run(page, { kind: "locate", target }).pipe(
         Effect.retry({ schedule: POLL, while: isNotFound }),
         Effect.timeoutOrElse({
           duration: timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
@@ -527,11 +584,11 @@ export const layer = Layer.effect(
               }),
             ),
         }),
-        Effect.map((page) => ({ x: page.x ?? 0, y: page.y ?? 0 })),
+        Effect.map((found) => ({ x: found.x ?? 0, y: found.y ?? 0 })),
       );
 
     const point = (
-      tab: AgentTab,
+      page: PageTarget,
       input: ElementTarget & {
         readonly x?: number | undefined;
         readonly y?: number | undefined;
@@ -540,7 +597,7 @@ export const layer = Layer.effect(
     ) =>
       input.x !== undefined && input.y !== undefined
         ? Effect.succeed({ x: input.x, y: input.y })
-        : locate(tab, input, input.timeoutMs);
+        : locate(page, input, input.timeoutMs);
 
     const run = Effect.fnUntraced(function* (
       environment: PairedEnvironment,
@@ -580,35 +637,40 @@ export const layer = Layer.effect(
         default:
       }
 
-      const tab = yield* useTab(environment, request);
+      const { tab, page } = yield* useTab(environment, request);
       const { browserTabId } = tab;
       switch (request.operation) {
         case "snapshot": {
           const input = yield* inputs.snapshot(request.input);
-          const page = yield* engine.run(browserTabId, { kind: "snapshot" });
+          const read = yield* engine.run(page, { kind: "snapshot" });
           const wantsPixels = input.pixelsRequired !== false || input.fullScreenshot === true;
+          const size = { width: read.width, height: read.height };
           const live = yield* browserTab(tab);
           return {
             result: {
-              url: page.url,
-              title: page.title,
+              url: read.url,
+              title: read.title,
               loading: live.status === "loading",
-              visibleText: page.visibleText ?? "",
-              accessibilityTree: page.accessibilityTree ?? "",
+              visibleText: read.visibleText ?? "",
+              accessibilityTree: read.accessibilityTree ?? "",
               consoleEntries: [],
               networkEntries: [],
               actionTimeline: [],
+              // A capture that cannot be trusted or taken, as of a tab behind another, leaves
+              // the picture out; what was read of the page still answers.
               screenshot: wantsPixels
-                ? yield* engine.screenshot(browserTabId, page)
-                : { width: page.width, height: page.height },
+                ? yield* engine
+                    .screenshot(page, read)
+                    .pipe(Effect.orElseSucceed((): { width: number; height: number } => size))
+                : size,
             },
           };
         }
         case "click": {
           const input = yield* inputs.click(request.input);
-          yield* engine.pointer(browserTabId, {
+          yield* engine.pointer(page, {
             action: "click",
-            ...(yield* point(tab, input)),
+            ...(yield* point(page, input)),
             button: input.button ?? "left",
             clickCount: input.clickCount ?? 1,
           });
@@ -616,9 +678,9 @@ export const layer = Layer.effect(
         }
         case "hover": {
           const input = yield* inputs.hover(request.input);
-          yield* engine.pointer(browserTabId, {
+          yield* engine.pointer(page, {
             action: "hover",
-            ...(yield* point(tab, input)),
+            ...(yield* point(page, input)),
             button: "left",
             clickCount: 0,
           });
@@ -627,9 +689,9 @@ export const layer = Layer.effect(
         case "type": {
           const input = yield* inputs.type(request.input);
           const { target } = elementTarget(input);
-          if (target !== undefined) yield* locate(tab, target, input.timeoutMs);
+          if (target !== undefined) yield* locate(page, target, input.timeoutMs);
           yield* engine
-            .run(browserTabId, {
+            .run(page, {
               kind: "focus",
               ...elementTarget(input),
               clear: input.clear === true,
@@ -652,17 +714,17 @@ export const layer = Layer.effect(
                   : failure,
               ),
             );
-          if (input.text !== "") yield* engine.insertText(browserTabId, input.text);
+          if (input.text !== "") yield* engine.insertText(page, input.text);
           return yield* acted(tab);
         }
         case "press": {
           const input = yield* inputs.press(request.input);
-          yield* engine.press(browserTabId, input.key, input.modifiers ?? []);
+          yield* engine.press(page, input.key, input.modifiers ?? []);
           return yield* acted(tab);
         }
         case "scroll": {
           const input = yield* inputs.scroll(request.input);
-          yield* engine.run(browserTabId, {
+          yield* engine.run(page, {
             kind: "scroll",
             ...elementTarget(input),
             deltaX: input.deltaX ?? 0,
@@ -673,29 +735,25 @@ export const layer = Layer.effect(
         case "select": {
           const input = yield* inputs.select(request.input);
           const target = { locator: input.locator, selector: input.selector };
-          yield* locate(tab, target, input.timeoutMs);
-          const page = yield* engine.run(browserTabId, {
+          yield* locate(page, target, input.timeoutMs);
+          const chosen = yield* engine.run(page, {
             kind: "select",
             target,
             values: input.values,
           });
-          return yield* acted(tab, { selected: page.selected ?? [] });
+          return yield* acted(tab, { selected: chosen.selected ?? [] });
         }
         case "evaluate": {
           const input = yield* inputs.evaluate(request.input);
           // The value is the page's own, so the tab's address is not added to it.
           return {
-            result: yield* engine.evaluate(
-              browserTabId,
-              input.expression,
-              input.awaitPromise !== false,
-            ),
+            result: yield* engine.evaluate(page, input.expression, input.awaitPromise !== false),
           };
         }
         case "waitFor": {
           const input = yield* inputs.waitFor(request.input);
           yield* engine
-            .run(browserTabId, {
+            .run(page, {
               kind: "waitFor",
               ...elementTarget(input),
               ...(input.text === undefined ? {} : { text: input.text }),
@@ -703,9 +761,9 @@ export const layer = Layer.effect(
             })
             .pipe(
               // A page that is navigating cannot answer; it is asked again.
-              Effect.map((page) => page.matched === true),
+              Effect.map((answer) => answer.matched === true),
               Effect.catchIf(
-                (failure) => failure.tag === "PreviewAutomationExecutionError",
+                (failure) => failure.tag === "PreviewAutomationExecutionError" && !isMoved(failure),
                 () => Effect.succeed(false),
               ),
               Effect.repeat({ schedule: POLL, until: (matched) => matched }),
@@ -743,6 +801,7 @@ export const layer = Layer.effect(
           (paired) => paired.environmentId === environmentId,
         );
         if (environment === undefined) return yield* executionFailure("Not paired.");
+        if (!canServe(environment, api)) return yield* executionFailure(CANNOT_SERVE);
         return yield* run(environment, request);
       },
       (ran, _environmentId, request) =>

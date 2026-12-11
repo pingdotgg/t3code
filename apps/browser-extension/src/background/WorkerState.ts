@@ -14,9 +14,10 @@ import {
   PopupOriginApproval,
   type PopupSnapshot,
 } from "../shared/PopupRpc.ts";
+import { SessionStore } from "./Storage.ts";
 
 // The browser stops the worker whenever it is idle, so everything that must outlive a stop is
-// in `Saved`, written to extension storage on each change and read back when the worker wakes.
+// written to extension storage on each change and read back when the worker wakes.
 
 export const PairedEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
@@ -37,7 +38,7 @@ export type PairedEnvironment = typeof PairedEnvironment.Type;
 
 export const AgentTab = Schema.Struct({
   tabId: PreviewTabId,
-  /** The browser's id for the tab, which lasts until the browser restarts. */
+  /** The browser's id for the tab, which another tab may get once the browser restarts. */
   browserTabId: Schema.Int,
   windowId: Schema.Int,
   environmentId: EnvironmentId,
@@ -61,30 +62,40 @@ const ThreadAllowance = Schema.Struct({
   origin: Schema.String,
 });
 
-const Saved = Schema.Struct({
-  environments: Schema.Array(PairedEnvironment),
+/** Kept for as long as the extension is installed. */
+const Paired = Schema.Struct({ environments: Schema.Array(PairedEnvironment) });
+
+/** Kept for one run of the browser: tabs, and the answers that end with them. */
+const Agents = Schema.Struct({
   tabs: Schema.Array(AgentTab),
   approvals: Schema.Array(PendingApproval),
   allowances: Schema.Array(ThreadAllowance),
 });
-type Saved = typeof Saved.Type;
+type Agents = typeof Agents.Type;
 
-export interface State extends Saved {
+export interface State extends Agents {
+  readonly environments: ReadonlyArray<PairedEnvironment>;
   readonly connections: Readonly<Record<string, PopupConnection>>;
 }
 
-const EMPTY: Saved = { environments: [], tabs: [], approvals: [], allowances: [] };
-const SAVED_KEY = "state";
+const NO_AGENTS: Agents = { tabs: [], approvals: [], allowances: [] };
+const PAIRED_KEY = "state";
+const AGENTS_KEY = "agents";
 const CLIENT_ID_KEY = "client-id";
 
-export const toPopupSnapshot = (state: State): PopupSnapshot => ({
+export const toPopupSnapshot = (
+  state: State,
+  serves: (environment: PairedEnvironment) => boolean,
+): PopupSnapshot => ({
   environments: state.environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: environment.label,
     enabled: environment.enabled,
     connection: environment.revoked
       ? "revoked"
-      : (state.connections[environment.environmentId] ?? "offline"),
+      : serves(environment)
+        ? (state.connections[environment.environmentId] ?? "offline")
+        : "unsupported",
     tabs: tabSummaries(state, environment.environmentId),
     pendingApprovals: approvalSummaries(state, environment.environmentId),
   })),
@@ -123,14 +134,21 @@ export const layer = Layer.effect(
   WorkerState,
   Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore;
-    const saved = KeyValueStore.toSchemaStore(store, Saved);
+    const paired = KeyValueStore.toSchemaStore(store, Paired);
+    const agents = KeyValueStore.toSchemaStore(yield* SessionStore, Agents);
     const random = yield* SecureRandom.SecureRandom;
 
     // Storage that cannot be read starts the extension over rather than stopping it.
-    const restored = yield* saved.get(SAVED_KEY).pipe(
-      Effect.map(Option.getOrElse(() => EMPTY)),
+    const environments = yield* paired.get(PAIRED_KEY).pipe(
+      Effect.map(Option.match({ onNone: () => [], onSome: (saved) => saved.environments })),
       Effect.catch((cause) =>
-        Effect.as(Effect.logWarning("saved state could not be read", { cause }), EMPTY),
+        Effect.as(Effect.logWarning("paired environments could not be read", { cause }), []),
+      ),
+    );
+    const restored = yield* agents.get(AGENTS_KEY).pipe(
+      Effect.map(Option.getOrElse(() => NO_AGENTS)),
+      Effect.catch((cause) =>
+        Effect.as(Effect.logWarning("agent tabs could not be read", { cause }), NO_AGENTS),
       ),
     );
     const storedClientId = yield* store
@@ -141,22 +159,38 @@ export const layer = Layer.effect(
       yield* store.set(CLIENT_ID_KEY, clientId).pipe(Effect.ignore);
     }
 
-    const ref = yield* SubscriptionRef.make<State>({ ...restored, connections: {} });
+    const ref = yield* SubscriptionRef.make<State>({ ...restored, environments, connections: {} });
 
     yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map(({ connections: _connections, ...rest }): Saved => rest),
+      Stream.map((current) => current.environments),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.runForEach((next) =>
+        paired
+          .set(PAIRED_KEY, { environments: next })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("paired environments could not be saved", { cause }),
+            ),
+          ),
+      ),
+      Effect.forkScoped,
+    );
+    yield* SubscriptionRef.changes(ref).pipe(
+      Stream.map(({ tabs, approvals, allowances }): Agents => ({ tabs, approvals, allowances })),
       Stream.changesWith(
         (left, right) =>
-          left.environments === right.environments &&
           left.tabs === right.tabs &&
           left.approvals === right.approvals &&
           left.allowances === right.allowances,
       ),
       Stream.drop(1),
       Stream.runForEach((next) =>
-        saved
-          .set(SAVED_KEY, next)
-          .pipe(Effect.catch((cause) => Effect.logWarning("state could not be saved", { cause }))),
+        agents
+          .set(AGENTS_KEY, next)
+          .pipe(
+            Effect.catch((cause) => Effect.logWarning("agent tabs could not be saved", { cause })),
+          ),
       ),
       Effect.forkScoped,
     );
