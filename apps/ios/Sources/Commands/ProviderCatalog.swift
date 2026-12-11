@@ -127,6 +127,23 @@ struct ChatProvider: Identifiable, Equatable, Sendable {
     var driver: String? { machineCommands["driver"].string }
     var status: String?
     var checkingModels = false
+    var favoriteAliases: [String: String] = [:]
+
+    // Earlier mobile versions saved aliases. Resolve against the original inventory before
+    // hiding or reordering rows. An exact slug wins, then the first model claiming the alias.
+    static func favoriteAliases(in inventory: [JSON]) -> [String: String] {
+        var aliases: [String: String] = [:]
+        for model in inventory {
+            guard let slug = model["slug"].string, let names = model["aliases"].array else { continue }
+            for name in names.compactMap(\.string) where aliases[name] == nil { aliases[name] = slug }
+        }
+        if !aliases.isEmpty {
+            for model in inventory {
+                if let slug = model["slug"].string { aliases[slug] = nil }
+            }
+        }
+        return aliases
+    }
 
     func allowsLaunch(_ selection: ChatSelection) -> Bool {
         guard id == selection.instanceId, status != "error",
@@ -338,7 +355,8 @@ struct ProviderCatalog: Equatable, Sendable {
                 supportsRollback: provider["supportsConversationRollback"].bool,
                 machineCommands: ["slashCommands": provider["slashCommands"], "skills": provider["skills"],
                                   "driver": rule.driver.map(JSON.string) ?? .null],
-                status: provider["status"].string, checkingModels: checkingModels
+                status: provider["status"].string, checkingModels: checkingModels,
+                favoriteAliases: ChatProvider.favoriteAliases(in: inventory)
             )
         }
         for (id, instance) in instances ?? [:] where access[id] == nil {

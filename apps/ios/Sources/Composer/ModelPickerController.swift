@@ -24,10 +24,18 @@ struct ComposerModelKey: Hashable, Codable {
         self.init(provider, model)
     }
 
-    func favoritePatch(_ enabled: Bool) -> JSON {
-        ["patch": ["setModelFavorites": [[
-            "provider": .string(provider), "model": .string(model), "favorite": .bool(enabled),
-        ]]]]
+    func favoriteRow(in providers: [ChatProvider]?) -> Self {
+        guard let slug = providers?.first(where: { $0.id == provider })?.favoriteAliases[model] else { return self }
+        return Self(provider, slug)
+    }
+
+    func favoritePatch(_ enabled: Bool, saved: [Self] = []) -> JSON {
+        var seen = Set<String>()
+        let names = [model] + (enabled ? [] : saved.filter { $0.provider == provider }.map(\.model))
+        let changes: [JSON] = names.filter { seen.insert($0).inserted }.map {
+            ["provider": .string(provider), "model": .string($0), "favorite": .bool(enabled)]
+        }
+        return ["patch": ["setModelFavorites": .array(changes)]]
     }
 
     private static func storageKey(_ environment: String) -> String { "composer.recentModels." + environment }
@@ -74,6 +82,7 @@ final class ModelPickerController: UITableViewController {
     private let recent: [ComposerModelKey]
     private let rpc: RPCClient?
     private var favorites: [ComposerModelKey]
+    private var savedByRow: [ComposerModelKey: [ComposerModelKey]] = [:]
     private var updating = false
     private var sections: [(title: String, showProvider: Bool, rows: [Row])] = []
     private let search = NavigationSearchField()
@@ -130,6 +139,12 @@ final class ModelPickerController: UITableViewController {
 
     @objc private func filter() {
         let terms = (search.text ?? "").split(whereSeparator: \.isWhitespace)
+        savedByRow.removeAll(keepingCapacity: true)
+        let favorites = self.favorites.map { saved in
+            let key = saved.favoriteRow(in: providers)
+            savedByRow[key, default: []].append(saved)
+            return key
+        }
         let promoted = terms.isEmpty ? Set(favorites + recent) : []
         var available: [ComposerModelKey: Row] = [:]
         sections = (providers ?? []).compactMap { provider in
@@ -241,7 +256,7 @@ final class ModelPickerController: UITableViewController {
 
         guard rpc != nil else { return cell }
         let key = row.key
-        let starred = favorites.contains(key)
+        let starred = savedByRow[key] != nil
         let star = UIButton(type: .system)
         star.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
         star.setImage(UIImage(systemName: starred ? "star.fill" : "star"), for: .normal)
@@ -258,14 +273,15 @@ final class ModelPickerController: UITableViewController {
         guard !updating, let rpc else { return }
         updating = true
         let prior = favorites
-        let adding = !prior.contains(key)
-        if adding { favorites.append(key) } else { favorites.removeAll { $0 == key } }
+        let saved = savedByRow[key] ?? []
+        let adding = saved.isEmpty
+        if adding { favorites.append(key) } else { favorites.removeAll { saved.contains($0) } }
         UISelectionFeedbackGenerator(view: tableView).selectionChanged()
         filter()
         Task {
             defer { updating = false; filter() }
             do {
-                let settings = try await rpc.call("server.updateSettings", key.favoritePatch(adding))
+                let settings = try await rpc.call("server.updateSettings", key.favoritePatch(adding, saved: saved))
                 favorites = (settings["favorites"].array ?? []).compactMap(ComposerModelKey.init)
             } catch {
                 favorites = prior
