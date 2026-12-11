@@ -289,10 +289,10 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerOrchestrator,
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        layerOrchestrator,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
         NodeServices.layer,
         IdAllocator.layer,
@@ -329,7 +329,7 @@ function makeHarness(options: HarnessOptions = {}) {
           : Option.none(),
       ),
   });
-  const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
+  const layerTitleRegeneration = Layer.fresh(ThreadTitleRegeneration.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerThreadManagement,
