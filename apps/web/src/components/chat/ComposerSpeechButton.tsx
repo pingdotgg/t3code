@@ -15,7 +15,7 @@ import {
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
 } from "~/speech/voiceInputSession";
-import { Button } from "../ui/button";
+import { Button, ComposerPillButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -102,10 +102,6 @@ type SpeechControlsProps = {
 /** True inside the composer's filled pill, where the pill's own color and fill replace a button's. */
 export const ComposerFilledPillContext = createContext(false);
 
-// A slot of the filled pill: no fill or border of its own, only the pill's text color and a hover wash.
-const FILLED_PILL_SLOT_CLASS_NAME =
-  "flex size-9 shrink-0 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:size-8 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4";
-
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -139,15 +135,14 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
     <SharedTooltipTrigger
       render={
         inFilledPill ? (
-          <button
-            type="button"
+          <ComposerPillButton
+            iconOnly
             aria-label={label}
             aria-busy={!idle && !recording ? true : undefined}
             aria-disabled={!idle && !recording ? true : undefined}
             disabled={idle && props.disabled}
             onPointerDown={keepFocus}
             onClick={onClick}
-            className={FILLED_PILL_SLOT_CLASS_NAME}
           />
         ) : (
           <Button
@@ -209,14 +204,9 @@ export function ComposerSpeechControls(
   return (
     <>
       {props.state.phase !== "post-processing" ? null : inFilledPill ? (
-        <button
-          type="button"
-          onPointerDown={keepFocus}
-          onClick={props.onSkipPostProcessing}
-          className="flex h-9 shrink-0 cursor-pointer items-center rounded-full px-3 text-sm font-medium text-current outline-none transition-colors duration-150 hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset sm:h-8"
-        >
+        <ComposerPillButton onPointerDown={keepFocus} onClick={props.onSkipPostProcessing}>
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
-        </button>
+        </ComposerPillButton>
       ) : (
         <Button
           type="button"
@@ -268,7 +258,7 @@ function ComposerSpeechDownload(props: {
       </SharedTooltipTrigger>
       <div role="status" className="flex min-w-0 items-center gap-2 pe-2.5">
         <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
-        <span className="min-w-0 truncate text-sm text-muted-foreground">{status}</span>
+        <span className="min-w-0 truncate text-body text-muted-foreground">{status}</span>
       </div>
     </>
   );
@@ -362,7 +352,7 @@ export function ComposerSpeechNotice(props: {
       <ComposerSpeechDownload progress={props.download} onCancel={props.onCancelDownload} />
     ) : heardNothing ? (
       <VoiceInputPill>
-        <span role="status" className="px-3 text-sm text-muted-foreground">
+        <span role="status" className="px-3 text-body text-muted-foreground">
           {gt`No speech heard`}
         </span>
       </VoiceInputPill>
@@ -380,7 +370,7 @@ export function ComposerSpeechNotice(props: {
       <VoiceInputPill>
         <div role="status" className="flex min-w-0 items-center gap-2 ps-3">
           <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
-          <span className="min-w-0 truncate text-sm text-muted-foreground">
+          <span className="min-w-0 truncate text-body text-muted-foreground">
             {resolveSpeechPresentation(props.state, null, m).status}
           </span>
         </div>

@@ -5,6 +5,25 @@ import type * as React from "react";
 
 import { cn } from "~/lib/utils";
 
+/** Each action shares the filled composer's background and inherits its contrast. */
+export function ComposerPillButton({
+  iconOnly,
+  className,
+  ...props
+}: React.ComponentProps<"button"> & { iconOnly?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={cn(
+        "flex h-9 shrink-0 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:h-8 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4",
+        iconOnly ? "w-9 sm:w-8" : "px-3 text-label",
+        className,
+      )}
+    />
+  );
+}
+
 const buttonVariants = cva(
   "[--control-icon-color:currentColor] kbd-in-control [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border text-label outline-none transition-[box-shadow,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup])]:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {

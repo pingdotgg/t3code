@@ -524,7 +524,7 @@ export function PullRequestApproveAction({
   const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
     reportFailure: false,
   });
-  const variant = emphasized ? "default" : "outline";
+  const variant = emphasized ? "default" : "secondary";
 
   // A started draft is finished in the composer so one-click approve never leaves it behind.
   if (pendingComments.length > 0 || summaryStarted) {
