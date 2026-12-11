@@ -7667,6 +7667,7 @@
   "b45794e76c7f37f1": ["Arbetsytepanel: ", ["title"]],
   "d9175a848697d7aa": "Arbetsytepanel",
   "e11629372e332e53": "Lägg till panelyta",
+  "b7d923328bbaa631": ["Lägg till panelyta (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Rulla panelflikar",
   "0a4d897ac2f3206b": "Rulla flikar åt vänster",
   "325de97987514769": "Rulla flikar åt höger",
@@ -23140,5 +23141,8 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "fd57ce952a2aa416": "valfritt",
+  "22061727f95c9104": "Kontrollskript",
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
 }

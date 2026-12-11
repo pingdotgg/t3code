@@ -166,8 +166,8 @@ function rowTitle(row: ThreadSubagentOverviewRow, resolve: MessageResolver): str
 
 function toneColor(theme: Theme, status: Subagent["status"]) {
   if (isActiveSubagentStatus(status)) return theme.working;
-  if (status === "failed") return theme.danger;
-  if (status === "completed") return theme.done;
+  if (status === "failed") return theme.closed;
+  if (status === "completed") return theme.online;
   return theme.muted;
 }
 
@@ -344,7 +344,7 @@ function AgentRow(props: {
         {detail === null ? null : (
           <Text
             fontSize={12}
-            color={row.status === "failed" ? theme.danger : theme.muted}
+            color={row.status === "failed" ? theme.closed : theme.muted}
             numberOfLines={3}
           >
             {detail}
@@ -651,11 +651,7 @@ export function ThreadStatusPills(props: {
         }}
         style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
       >
-        <Icon
-          name="person.2"
-          size={13}
-          color={(turn?.liveCount ?? 0) > 0 ? theme.working : theme.foreground}
-        />
+        <Icon name="person.2" size={13} color={theme.foreground} />
         <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
           {agents.label}
         </Text>
