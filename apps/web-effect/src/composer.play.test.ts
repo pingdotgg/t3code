@@ -685,6 +685,10 @@ it.effect(
       const location = router.location();
       assert.strictEqual(location.route._tag, "NewThread");
       assert.include(location.url, "project=proj-1");
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      yield* play.expect(indicator).toBeAbsent();
     }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
 );
 
