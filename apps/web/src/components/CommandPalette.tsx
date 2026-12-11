@@ -1138,6 +1138,7 @@ function OpenCommandPaletteDialog(props: {
     now: searchNow,
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
+    archiveIndexing,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
     threadSearchQuery,
@@ -3661,11 +3662,15 @@ function OpenCommandPaletteDialog(props: {
                   ? {
                       emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
                     }
-                  : isThreadSearchPending
-                    ? { emptyStateMessage: gt`Searching thread messages…` }
-                    : isThreadSearchFailed
-                      ? { emptyStateMessage: gt`Couldn't search thread messages.` }
-                      : {})}
+                  : archiveIndexing
+                    ? {
+                        emptyStateMessage: gt`No matches yet. Session indexing is still in progress.`,
+                      }
+                    : isThreadSearchPending
+                      ? { emptyStateMessage: gt`Searching thread messages…` }
+                      : isThreadSearchFailed
+                        ? { emptyStateMessage: gt`Couldn't search thread messages.` }
+                        : {})}
         />
       </CommandPaletteThreadQueryContext>
     </CommandPaletteContent>

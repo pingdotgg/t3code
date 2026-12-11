@@ -215,7 +215,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
+    "Search active threads by title, branch, PR, project, then message text and indexed message meaning. Standalone archive hits have cass coordinates, not T3 links. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -223,6 +223,19 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
   }),
   success: Schema.Struct({
     currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    archiveHits: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          agent: Schema.String,
+          workspace: Schema.String,
+          sourcePath: Schema.String,
+          sourceId: Schema.String,
+          conversationId: Schema.Int,
+          messageIndex: Schema.Int,
+          snippet: Schema.String,
+        }),
+      ),
+    ),
     matches: Schema.Array(
       Schema.Struct({
         threadId: OrchestrationThreadSearchMatch.fields.threadId,
@@ -230,6 +243,7 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
         title: Schema.String,
         link: Schema.optional(Schema.String),
         source: Schema.Literals(["title", "user", "assistant"]),
+        messageId: OrchestrationThreadSearchMatch.fields.messageId,
         snippet: Schema.optional(OrchestrationThreadSearchMatch.fields.snippet),
         messageCreatedAt: Schema.optional(OrchestrationThreadSearchMatch.fields.messageCreatedAt),
       }),

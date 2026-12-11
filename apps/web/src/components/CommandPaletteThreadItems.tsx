@@ -291,5 +291,6 @@ export function useCommandPaletteThreadItems(input: {
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,
+    archiveIndexing: messageSearch.archiveIndexing,
   };
 }

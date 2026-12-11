@@ -69,6 +69,7 @@ export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchM
 export interface ThreadSearchResultsState {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly isLoading: boolean;
+  readonly archiveIndexing?: boolean;
   /**
    * Every environment asked failed to answer, so an empty result says nothing about matches. One
    * environment failing beside another that answered still counts as an answer.
@@ -197,6 +198,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
   readonly olderSettledBefore?: (environmentId: EnvironmentId) => Atom.Atom<string | null>;
   readonly labelPrefix: string;
 }) {
+  const archiveRound = Atom.family((_key: string) => Atom.make(1));
   const results = Atom.family((key: string) =>
     Atom.make((get): ThreadSearchResultsState => {
       const parsedKey = parseThreadSearchKey(key);
@@ -211,6 +213,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       const matches: EnvironmentThreadSearchMatch[] = [];
       const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
       let isLoading = false;
+      let archiveIndexing = false;
       let asked = 0;
       let failures = 0;
 
@@ -224,30 +227,55 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         if (scope.projectIdsByEnvironment !== undefined && (envProjectIds?.length ?? 0) === 0) {
           continue;
         }
-        const result = get(
-          options.getSearchAtom(environmentId, {
-            query,
-            ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
-            ...(before === null
-              ? {}
-              : {
-                  olderSettledBefore: before,
-                  ...(label === undefined ? {} : { environmentLabel: label }),
-                  ...(searchMessages ? {} : { titlesOnly: true }),
-                }),
-          }),
-        );
+        const request = {
+          query,
+          ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
+          ...(before === null
+            ? {}
+            : {
+                olderSettledBefore: before,
+                ...(label === undefined ? {} : { environmentLabel: label }),
+                ...(searchMessages ? {} : { titlesOnly: true }),
+              }),
+        };
+        const result = get(options.getSearchAtom(environmentId, request));
         isLoading ||= result.waiting;
         asked += 1;
         if (AsyncResult.isFailure(result)) failures += 1;
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) {
+          const native = new Set(value.matches.map((m) => m.threadId));
           matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
-          if (value.threads !== undefined && value.threads.length > 0) {
-            rows.push({
-              environmentId,
-              read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
-            });
+          const appendRows = (v: OrchestrationV2SearchThreadsResult) => {
+            if (v.threads?.length)
+              rows.push({
+                environmentId,
+                read: { snapshotSequence: v.snapshotSequence ?? 0, threads: v.threads },
+              });
+          };
+          appendRows(value);
+          if (value.archiveAvailable && searchMessages) {
+            const round = archiveRound(JSON.stringify([key, environmentId]));
+            const generation = get(round);
+            const pending = get(
+              options.getSearchAtom(environmentId, { ...request, sessionArchive: generation }),
+            );
+            isLoading ||= pending.waiting;
+            const archive = AsyncResult.getOrElse(pending, () => null);
+            if (archive) {
+              matches.push(
+                ...archive.matches
+                  .filter((m) => !native.has(m.threadId))
+                  .map((match) => ({ ...match, environmentId })),
+              );
+              appendRows(archive);
+              if (archive.archiveIndexing) {
+                archiveIndexing = true;
+                // @effect-diagnostics-next-line globalTimers:off - The mounted query atom owns this one-shot refresh.
+                const timer = setTimeout(() => get.set(round, generation + 1), 2500);
+                get.addFinalizer(() => clearTimeout(timer));
+              }
+            }
           }
         }
       }
@@ -255,6 +283,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       return {
         matches,
         isLoading,
+        ...(archiveIndexing ? { archiveIndexing } : {}),
         failed: asked > 0 && failures === asked,
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
       };
