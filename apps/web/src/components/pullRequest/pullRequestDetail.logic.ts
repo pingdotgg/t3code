@@ -10,6 +10,7 @@ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -750,8 +751,8 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
     if (node.type === "text") {
       words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
     }
-    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
-      words.push(" ");
+    const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
+    if (block || (node.type === "element" && node.tagName === "img")) words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
@@ -771,8 +772,9 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
     }
     const code = inCode || (node.type === "element" && node.tagName === "code");
     if ("children" in node) for (const child of node.children) visit(child, code);
+    if (block) words.push(" ");
   };
-  // Raw HTML stays in the tree, so a `<br>` or `<img>` between words still parts them.
+  // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
   visit(markdownTree(body));
   const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;

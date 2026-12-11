@@ -1242,7 +1242,7 @@ describe("pullRequestLinkSubject", () => {
     });
   });
 
-  it("keeps a raw HTML line break or image between words in a linked comment's excerpt", () => {
+  it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
     const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const excerpt = (body: string) =>
       pullRequestLinkSubject(url, {
@@ -1266,6 +1266,9 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(excerpt('Linux<img src="https://example.com/linux.svg">Windows')).toMatchObject({
       excerpt: "Linux Windows",
+    });
+    expect(excerpt("<details><summary>Logs</summary>Build failed</details>")).toMatchObject({
+      excerpt: "Logs Build failed",
     });
   });
 });
