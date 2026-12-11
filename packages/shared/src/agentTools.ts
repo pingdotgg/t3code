@@ -9,6 +9,33 @@ export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: str
   return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
 }
 
+/** Whether T3 itself gives agents a server named `name`, on the environment or in any project. */
+export function isT3McpServer(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  name: string,
+): boolean {
+  return (
+    Object.hasOwn(settings.mcpServers, name) ||
+    Object.values(settings.projectSettingsOverrides).some(
+      (project) => project?.mcpServers?.[name]?.transport !== undefined,
+    )
+  );
+}
+
+/**
+ * Whether T3's agent sessions skip the agent's own server `name`. A server T3 gives agents has its
+ * own switch in `mcpServers`, so the list never reaches it.
+ */
+export function isAgentMcpServerOff(
+  settings: Pick<
+    ServerSettings,
+    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+  >,
+  name: string,
+): boolean {
+  return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
+}
+
 function switchesEqual(
   left: Readonly<Record<string, boolean>> | undefined,
   right: Readonly<Record<string, boolean>> | undefined,

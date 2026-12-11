@@ -315,7 +315,8 @@ export const make = Effect.gen(function* () {
     readonly createIfMissing?: boolean;
   }) =>
     workspacePaths
-      .normalizeWorkspaceRoot(input.workspaceRoot, {
+      // Project roots are stored trimmed (TrimmedNonEmptyString), so lookups and creates must match.
+      .normalizeWorkspaceRoot(input.workspaceRoot.trim(), {
         createIfMissing: input.createIfMissing ?? false,
       })
       .pipe(

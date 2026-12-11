@@ -74,7 +74,7 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
             {props.description}
           </Text>
         )}
@@ -99,7 +99,7 @@ export function ChoiceRow(props: {
       {...(props.description === undefined ? {} : { description: props.description })}
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
       trailing={
-        props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : undefined
+        props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
     />
   );
@@ -205,8 +205,10 @@ export function ConfirmRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
-  const tint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primary;
+  const iconTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
+  const textTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
   const content = (
     <View
       layout={{
@@ -218,8 +220,8 @@ export function ConfirmRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Icon name={props.icon} size={22} color={iconTint} />
+      <Text fontSize={17} color={textTint} numberOfLines={0} layout={{ flex: 1 }}>
         {armed ? props.confirmTitle : props.title}
       </Text>
       {armed ? (
@@ -252,7 +254,7 @@ export function ConfirmRow(props: {
   );
 }
 
-/** A tinted action row; `busy` swaps its title for progress text and ignores taps. */
+/** An action row; `busy` swaps its title for progress text and ignores taps. */
 export function ActionRow(props: {
   readonly icon: string;
   readonly title: string;
@@ -263,7 +265,6 @@ export function ActionRow(props: {
 }) {
   const theme = useTheme();
   const inert = props.disabled === true || props.busy === true;
-  const tint = inert ? theme.tertiary : theme.primary;
   const content = (
     <View
       layout={{
@@ -275,8 +276,13 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
+      <Text
+        fontSize={17}
+        color={inert ? theme.tertiary : theme.foreground}
+        numberOfLines={0}
+        layout={{ flex: 1 }}
+      >
         {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
       </Text>
     </View>
