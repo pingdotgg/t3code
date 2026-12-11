@@ -27,6 +27,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SlackActivity from "./SlackActivity.ts";
 import * as SlackDirectory from "./SlackDirectory.ts";
@@ -41,6 +42,7 @@ import * as SlackLocalState from "./SlackLocalState.ts";
 import * as SlackReads from "./SlackReads.ts";
 import * as SlackSearchBudget from "./SlackSearchBudget.ts";
 import * as SlackService from "./SlackService.ts";
+import * as SlackStore from "./SlackStore.ts";
 import * as SlackWriter from "./SlackWriter.ts";
 
 const connected = { _tag: "connected", userId: "U0000000001", teamId: "T0000000001" };
@@ -97,6 +99,7 @@ function setup(
   );
   const dependencies = Layer.mergeAll(
     serverConfig,
+    SqlitePersistence.layerMemory,
     Layer.succeed(ProcessRunner.ProcessRunner, {
       run: (input) =>
         Effect.sync(() => calls.push(input)).pipe(
@@ -122,6 +125,7 @@ function setup(
     openWriterWithSettings: Layer.build(slackLayer).pipe(
       Effect.map(Context.get(SlackWriter.SlackWriter)),
     ),
+    openContext: Layer.build(slackLayer.pipe(Layer.provide(ServerSettingsService.layerTest()))),
   };
 }
 
@@ -264,6 +268,18 @@ const searchGateway = Effect.sync(() => {
 });
 
 it.layer(NodeServices.layer)("Slack layer", (it) => {
+  it.effect("provides the local copy alongside the service and the writer", () =>
+    Effect.gen(function* () {
+      const context = yield* setup({ dev: true, fixture: "connected" }).openContext;
+      const store = Context.get(context, SlackStore.SlackStore);
+      expect(Option.isSome(Context.getOption(context, SlackService.SlackService))).toBe(true);
+      expect(Option.isSome(Context.getOption(context, SlackWriter.SlackWriter))).toBe(true);
+
+      yield* store.setDirectoryLoadedAt(1_700_000_000_000);
+      expect(yield* store.directoryLoadedAt).toEqual(Option.some(1_700_000_000_000));
+    }),
+  );
+
   it.effect("provides the writer alongside fixture reads and uses the current command", () =>
     Effect.gen(function* () {
       const runtime = setup({
