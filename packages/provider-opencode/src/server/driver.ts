@@ -71,6 +71,7 @@ import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
 import { connectedIntegrationNames, makeOpenCode2Auth } from "./v2/auth.ts";
+import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import { replaceOutdatedService } from "./v2/OpenCode2Service.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -426,7 +427,8 @@ export const OpenCodeDriver: ProviderDriver<
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
-    const auth = yield* makeOpenCode2Auth({
+    // Annotated: its onChanged refreshes the snapshot, whose check reads this sign-in.
+    const auth: ProviderAuthController = yield* makeOpenCode2Auth({
       instanceId,
       // Instances on one OpenCode server, or one OpenCode data folder, share its saved sign-in.
       credentialKey: `opencode:${
@@ -463,7 +465,9 @@ export const OpenCodeDriver: ProviderDriver<
                 .pipe(
                   Effect.timeout("5 seconds"),
                   // Sign-in methods read before OpenCode was installed or running are stale.
-                  Effect.tap(() => auth.refreshMethods ?? Effect.void),
+                  Effect.tap(() =>
+                    (auth.refreshMethods ?? Effect.void).pipe(Effect.forkIn(driverScope)),
+                  ),
                   Effect.map((names) => ({
                     ...provider,
                     auth:
