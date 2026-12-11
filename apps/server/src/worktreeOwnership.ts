@@ -62,6 +62,26 @@ export const makeWorktreeOwnershipReader = Effect.gen(function* () {
           Effect.orElseSucceed(() => null),
         );
 
+  const resolveGitDirCommonDir = Effect.fnUntraced(function* (gitDir: string) {
+    const common = (yield* fs
+      .readFileString(path.join(gitDir, "commondir"))
+      .pipe(Effect.orElseSucceed(() => ""))).trim();
+    return common === "" ? gitDir : yield* resolveLocation(path.resolve(gitDir, common));
+  });
+
+  const isGitDir = Effect.fnUntraced(function* (dir: string) {
+    const head = yield* fs.stat(path.join(dir, "HEAD")).pipe(Effect.option);
+    if (Option.isNone(head) || head.value.type !== "File") return false;
+    const commondir = yield* fs.stat(path.join(dir, "commondir")).pipe(Effect.option);
+    if (Option.isSome(commondir) && commondir.value.type === "File") return true;
+    const objects = yield* fs.stat(path.join(dir, "objects")).pipe(Effect.option);
+    if (Option.isNone(objects) || objects.value.type !== "Directory") return false;
+    const refs = yield* fs.stat(path.join(dir, "refs")).pipe(Effect.option);
+    if (Option.isSome(refs) && refs.value.type === "Directory") return true;
+    const reftable = yield* fs.stat(path.join(dir, "reftable")).pipe(Effect.option);
+    return Option.isSome(reftable) && reftable.value.type === "Directory";
+  });
+
   const resolveWorktreeGitDirs = Effect.fnUntraced(function* (worktreePath: string) {
     const pointer = yield* fs.readFileString(path.join(worktreePath, ".git")).pipe(
       Effect.map(parseGitfileTarget),
@@ -69,11 +89,7 @@ export const makeWorktreeOwnershipReader = Effect.gen(function* () {
     );
     if (pointer === undefined) return null;
     const adminDir = yield* resolveLocation(path.resolve(worktreePath, pointer));
-    const common = (yield* fs
-      .readFileString(path.join(adminDir, "commondir"))
-      .pipe(Effect.orElseSucceed(() => ""))).trim();
-    const commonDir =
-      common === "" ? adminDir : yield* resolveLocation(path.resolve(adminDir, common));
+    const commonDir = yield* resolveGitDirCommonDir(adminDir);
     return { adminDir, commonDir };
   });
 
@@ -91,6 +107,9 @@ export const makeWorktreeOwnershipReader = Effect.gen(function* () {
           return dirs?.commonDir ?? null;
         }
         return null;
+      }
+      if (yield* isGitDir(cursor)) {
+        return yield* resolveGitDirCommonDir(cursor);
       }
       const parent = path.dirname(cursor);
       if (parent === cursor) return null;
