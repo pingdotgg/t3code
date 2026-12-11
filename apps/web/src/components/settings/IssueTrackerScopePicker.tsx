@@ -2,7 +2,7 @@ import { manualIssueTrackerScope } from "@t3tools/client-runtime/state/issue-tra
 import { MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES, type IssueTrackerScope } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
@@ -16,6 +16,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { SelectButton } from "../ui/select";
 
 const NO_KEYS: ReadonlyArray<string> = [];
 
@@ -126,13 +127,10 @@ export function IssueTrackerScopePicker({
     >
       <ComboboxTrigger
         aria-label={label}
-        render={<Button variant="outline" size="sm" />}
-        className="w-full justify-between @min-[32rem]/settings-row:w-56"
+        render={<SelectButton size="sm" />}
+        className="w-full @min-[32rem]/settings-row:w-56"
       >
-        <span className="min-w-0 flex-1 truncate text-start">
-          {picked.length === 0 ? gt`Not bound` : picked.map(nameOf).join(", ")}
-        </span>
-        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        {picked.length === 0 ? gt`Not bound` : picked.map(nameOf).join(", ")}
       </ComboboxTrigger>
       <ComboboxPopup align="end" className="w-80 overflow-hidden">
         <ComboboxSearchInput
@@ -183,10 +181,9 @@ export function IssueTrackerScopePicker({
               disabled={full && !pickedSet.has(key)}
             >
               <CheckboxMark checked={pickedSet.has(key)} />
-              <span className="min-w-0 flex-1 truncate">{nameOf(key)}</span>
-              {scopeNames.has(key) ? (
-                <span className="shrink-0 text-xs text-muted-foreground">{key}</span>
-              ) : null}
+              <span className="min-w-0 flex-1 truncate">
+                {scopeNames.has(key) ? `${nameOf(key)} (${key})` : key}
+              </span>
             </ComboboxItem>
           )}
         />
