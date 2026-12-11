@@ -52,6 +52,8 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
   private val maskPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
   private var step = 0
   private var running = false
+  // isAttachedToWindow is still true inside onDetachedFromWindow, so track it ourselves.
+  private var attached = false
 
   var active = false
     set(value) {
@@ -87,12 +89,14 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    attached = true
     updateRunning()
   }
 
   override fun onDetachedFromWindow() {
-    super.onDetachedFromWindow()
+    attached = false
     updateRunning()
+    super.onDetachedFromWindow()
   }
 
   // Goes invisible when the app is backgrounded or the screen is covered.
@@ -107,7 +111,7 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
 
   private fun updateRunning() {
     val next =
-      active && isAttachedToWindow && windowVisibility == View.VISIBLE && !reducedMotion()
+      active && attached && windowVisibility == View.VISIBLE && !reducedMotion()
     if (next == running) return
     running = next
     handler.removeCallbacks(advance)
