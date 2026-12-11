@@ -25,10 +25,10 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
   const authPath = museAuthFile(options.environment, path);
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
-    credentialBinding: { owner: "provider", key: `muse:${authPath ?? "default"}` },
+    credentialKey: `muse:${authPath ?? "default"}`,
     runtime: Effect.succeed({ binaryPath: options.binaryPath, environment: options.environment }),
     cwd: options.cwd,
-    methods: [{ id: "meta", name: "Meta account", description: null, args: ["login"] }],
+    methods: [{ id: "meta", name: "Meta account", login: Effect.succeed({ args: ["login"] }) }],
     isSignedIn: () => login.pipe(Effect.map((auth) => auth.status !== "unauthenticated")),
     logout: (run) => run(["logout"], "Muse Code could not sign out."),
     onChanged: options.onChanged,

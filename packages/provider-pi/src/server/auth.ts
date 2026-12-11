@@ -20,10 +20,31 @@ const PI_ACCOUNT_LOGINS = [
   { id: "xai", name: "SuperGrok or X Premium" },
 ] as const;
 
-const PiAuthCheck = Schema.fromJsonString(
-  Schema.Struct({ status: Schema.String, authType: Schema.optional(Schema.String) }),
+// Pi reports "invalid" when the profile cannot be read. Only trust explicit answers.
+const decodePiAuthCheck = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.Literals(["ready", "not_ready"]),
+      authType: Schema.optional(Schema.String),
+      reason: Schema.optional(Schema.String),
+    }),
+  ),
 );
-const decodePiAuthCheck = Schema.decodeUnknownOption(PiAuthCheck);
+
+export const checkPiAuth = Effect.fn("PiAuth.check")(function* (
+  command: string,
+  environment: NodeJS.ProcessEnv,
+  provider: string,
+  timeoutMs?: number,
+) {
+  const result = yield* CliLogin.runCliCommand(
+    command,
+    ["auth", "check", "--provider", provider, "--json", "--no-refresh"],
+    environment,
+    timeoutMs,
+  );
+  return Option.flatMap(result, (output) => decodePiAuthCheck(output.stdout));
+});
 
 export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -32,8 +53,6 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   readonly environment: NodeJS.ProcessEnv;
   readonly launchArgs: string;
   readonly home: string;
-  /** The version the status probe last read, which keys the cached `pi auth` capability. */
-  readonly version: Effect.Effect<string | null>;
   readonly onChanged: Effect.Effect<void>;
 }) {
   const path = yield* Path.Path;
@@ -52,95 +71,52 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   const agentDir = configuredAgentDir
     ? path.resolve(expandHomePath(configuredAgentDir, home))
     : path.join(home, ".pi", "agent");
-  const run = (args: ReadonlyArray<string>) => CliLogin.runCliCommand(command, args, environment);
-  // `pi auth login` and `pi auth logout` arrived in Pi 1.5.1; `pi auth check` in 0.84.1.
-  let shellLoginProbe: { readonly version: string; readonly supported: boolean } | undefined;
-  const hasShellLogin = Effect.gen(function* () {
-    const version = yield* options.version;
-    if (version !== null && shellLoginProbe?.version === version) return shellLoginProbe.supported;
-    const help = yield* run(["auth", "--help"]);
-    if (Option.isNone(help)) return false;
-    const supported = /\bauth login\b/.test(help.value.stdout);
-    if (version !== null) shellLoginProbe = { version, supported };
-    return supported;
-  });
-  const check = (provider: string) =>
-    run(["auth", "check", "--provider", provider, "--json", "--no-refresh"]).pipe(
-      Effect.map((result) =>
-        Option.flatMap(result, (output) => decodePiAuthCheck(output.stdout.trim())),
-      ),
-    );
+  // Pi before 1.5.1 has auth check but only supports interactive /login and /logout.
+  const hasShellLogin = CliLogin.runCliCommand(command, ["auth", "--help"], environment).pipe(
+    Effect.map((help) => Option.exists(help, (output) => /\bauth login\b/.test(output.stdout))),
+  );
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
-    credentialBinding: { owner: "provider", key: `pi:${agentDir}` },
+    credentialKey: `pi:${agentDir}`,
     runtime: Effect.succeed({ binaryPath: command, environment }),
     cwd: options.cwd,
-    methods: hasShellLogin.pipe(
-      Effect.map((supported) =>
-        PI_ACCOUNT_LOGINS.map((login) =>
+    methods: PI_ACCOUNT_LOGINS.map(({ id, name }) => ({
+      id,
+      name,
+      description: `If Pi opens its terminal, type /login ${id}, finish signing in, then type /quit.`,
+      login: hasShellLogin.pipe(
+        Effect.map((supported) =>
           supported
-            ? {
-                id: login.id,
-                name: login.name,
-                description: null,
-                args: ["auth", "login", login.id],
-              }
-            : {
-                id: login.id,
-                name: login.name,
-                description: `Type /login ${login.id} in Pi, finish signing in, then type /quit.`,
-                args: ["--no-session"],
-                detectSignIn: false,
-              },
+            ? { args: ["auth", "login", id] }
+            : { args: ["--no-session"], detectSignIn: false },
         ),
       ),
-    ),
+    })),
     isSignedIn: (provider) =>
-      check(provider).pipe(
+      checkPiAuth(command, environment, provider).pipe(
         Effect.map((result) => Option.exists(result, (check) => check.status === "ready")),
       ),
-    // Removes account sign-ins only; API keys and environment variables stay.
     onChanged: options.onChanged,
-    logout: (runLogout) =>
-      Effect.forEach(
-        PI_ACCOUNT_LOGINS,
-        (login) =>
-          check(login.id).pipe(
-            // Pi prints `invalid` when it cannot read its credentials, which proves nothing is gone.
-            Effect.map(
-              Option.filter((check) => check.status === "ready" || check.status === "not_ready"),
-            ),
-            Effect.flatMap((result) =>
-              Option.isNone(result)
-                ? Effect.fail(
-                    new ProviderSetupError({
-                      instanceId: options.instanceId,
-                      operation: "logout",
-                      detail: `Pi could not read whether ${login.name} is signed in, so it was not signed out. Run pi auth check --provider ${login.id} to see why.`,
-                    }),
-                  )
-                : result.value.authType === "oauth"
-                  ? Effect.filterOrFail(
-                      hasShellLogin,
-                      (supported) => supported,
-                      () =>
-                        new ProviderSetupError({
-                          instanceId: options.instanceId,
-                          operation: "logout",
-                          detail: `This Pi version cannot sign out from T3 Code. Run /logout ${login.id} in Pi, or update Pi.`,
-                        }),
-                    ).pipe(
-                      Effect.andThen(
-                        runLogout(
-                          ["auth", "logout", login.id],
-                          `Pi could not sign out of ${login.name}.`,
-                        ),
-                      ),
-                    )
-                  : Effect.void,
-            ),
-          ),
-        { discard: true },
-      ),
+    logout: Effect.fn("PiAuth.logout")(function* (run) {
+      const canLogout = yield* Effect.cached(hasShellLogin);
+      for (const { id, name } of PI_ACCOUNT_LOGINS) {
+        const result = yield* checkPiAuth(command, environment, id);
+        if (Option.isNone(result))
+          return yield* new ProviderSetupError({
+            instanceId: options.instanceId,
+            operation: "logout",
+            detail: `Pi could not read whether ${name} is signed in, so it was not signed out. Run pi auth check --provider ${id} to see why.`,
+          });
+        // Pi's logout also removes stored API keys.
+        if (result.value.authType !== "oauth") continue;
+        if (!(yield* canLogout))
+          return yield* new ProviderSetupError({
+            instanceId: options.instanceId,
+            operation: "logout",
+            detail: `This Pi version cannot sign out from T3 Code. Run /logout ${id} in Pi, or update Pi.`,
+          });
+        yield* run(["auth", "logout", id], `Pi could not sign out of ${name}.`);
+      }
+    }),
   });
 });

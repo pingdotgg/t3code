@@ -28,7 +28,24 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
-const appendDetail = CliLogin.appendFailureDetail;
+const MAX_ERROR_MESSAGE_LENGTH = 500;
+const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const appendDetail = (detail: string, reason: string): string => {
+  let message = reason.trim();
+  if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
+    let end = 0;
+    for (const { index, segment } of errorGraphemes.segment(message)) {
+      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
+      end = index + segment.length;
+    }
+    message = `${message.slice(0, end).trimEnd()}…`;
+  }
+  if (message.length === 0) return detail;
+  const trimmed = detail.trimEnd();
+  const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
+  return `${prefix}${message}`;
+};
 
 const requestError = (cause: unknown) => {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
@@ -210,6 +227,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       },
       context,
       detectSignIn: false,
+      appendFailureDetail: appendDetail,
     });
   });
 

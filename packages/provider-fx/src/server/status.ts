@@ -271,28 +271,28 @@ const fxBackendEnvironment = (environment: NodeJS.ProcessEnv, backend: string) =
   FX_MODEL: FX_DEFAULT_MODEL_SLUG,
 });
 
-/**
- * The login method `fx status` names for one backend: `missing` when signed out or when this fx
- * does not know the backend. None when fx could not report it.
- */
+const readFxBackendStatus = Effect.fn("readFxBackendStatus")(function* (
+  settings: FxSettings,
+  environment: NodeJS.ProcessEnv,
+) {
+  const output = yield* runFxProbe(settings, ["status", "--json"], environment);
+  if (Option.isNone(output)) return undefined;
+  if (isUnknownFxBackend(output.value)) return "unsupported" as const;
+  return output.value.code === 0
+    ? Option.getOrUndefined(decodeFxStatus(output.value.stdout))
+    : undefined;
+});
+
+/** An unsupported backend has no account to sign out. An unreadable status proves nothing. */
 export const readFxBackendAuth = Effect.fn("readFxBackendAuth")(function* (
   settings: FxSettings,
   environment: NodeJS.ProcessEnv,
   backend: string,
 ) {
-  const output = yield* runFxProbe(
-    settings,
-    ["status", "--json"],
-    fxBackendEnvironment(environment, backend),
-  );
-  if (Option.isSome(output) && isUnknownFxBackend(output.value)) return Option.some("missing");
-  const stdout = Option.map(
-    Option.filter(output, (result) => result.code === 0),
-    (result) => result.stdout,
-  );
-  return Option.flatMap(stdout, decodeFxStatus).pipe(
-    Option.flatMap((status) => Option.fromNullishOr(nonEmptyTrimmed(status.auth))),
-  );
+  const status = yield* readFxBackendStatus(settings, fxBackendEnvironment(environment, backend));
+  return status === "unsupported"
+    ? Option.some("missing")
+    : Option.fromNullishOr(nonEmptyTrimmed(status?.auth));
 });
 
 /**
@@ -306,16 +306,8 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   backend: { readonly id: string; readonly name: string; readonly account?: string },
 ) {
   const env = fxBackendEnvironment(environment, backend.id);
-  const statusOutput = yield* runFxProbe(settings, ["status", "--json"], env);
-  if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
-    return undefined;
-  }
-  const status = Option.getOrUndefined(
-    Option.flatMap(
-      Option.filter(statusOutput, (output) => output.code === 0),
-      (output) => decodeFxStatus(output.stdout),
-    ),
-  );
+  const status = yield* readFxBackendStatus(settings, env);
+  if (status === "unsupported") return undefined;
   const auth = fxAuth(status?.auth).status;
   const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
   const models =

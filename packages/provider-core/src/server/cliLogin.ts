@@ -1,6 +1,5 @@
 import {
   ProviderSetupError,
-  type ProviderAuthInteraction,
   type ProviderAuthMethod,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -15,30 +14,11 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type * as ProviderAuth from "./auth.ts";
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
 import { spawnAndCollect } from "./snapshotProbe.ts";
 
 const MAX_DETAIL_LENGTH = 500;
 const MAX_LOGIN_OUTPUT_LINES = 5;
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** Appends a bounded reason to a fixed failure detail. */
-export const appendFailureDetail = (detail: string, reason: string): string => {
-  let message = reason.trim();
-  if (message.length > MAX_DETAIL_LENGTH) {
-    let end = 0;
-    for (const { index, segment } of graphemes.segment(message)) {
-      if (index + segment.length > MAX_DETAIL_LENGTH) break;
-      end = index + segment.length;
-    }
-    message = `${message.slice(0, end).trimEnd()}…`;
-  }
-  if (message.length === 0) return detail;
-  const trimmed = detail.trimEnd();
-  const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
-  return `${prefix}${message}`;
-};
 
 const visibleLines = (output: string) =>
   NodeUtil.stripVTControlCharacters(output)
@@ -66,46 +46,32 @@ const USER_CODE_PATTERN =
 const PRESS_ENTER_PROMPT = /press enter\b[^\n]*$/iu;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 
-const signInUrl = (raw: string): string | undefined => {
-  const trimmed = raw.replace(/[.,;:!?)\]}'"]+$/u, "");
-  try {
-    const url = new URL(trimmed);
-    // A local callback server's address is where the browser returns, not where sign-in starts.
-    if (LOOPBACK_HOSTS.has(url.hostname)) return undefined;
-    return trimmed.length <= 16_384 ? trimmed : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 const OAUTH_QUERY_PARAMS = ["client_id", "code_challenge", "response_type", "user_code"];
-const isAuthorizationUrl = (raw: string) => {
-  const url = new URL(raw);
-  return (
-    OAUTH_QUERY_PARAMS.some((param) => url.searchParams.has(param)) ||
-    /\/(?:device|verify|activate)(?:\/|$)/iu.test(url.pathname)
-  );
-};
 
-/**
- * The sign-in page and device code a login command printed, from its latest output. Undefined
- * while it has printed no sign-in page, so the output stays a terminal.
- */
-function detectCliSignIn(
-  output: string,
-): { readonly url: string; readonly userCode?: string } | undefined {
+function detectCliSignIn(output: string) {
   const text = visibleLines(output).join("\n");
-  const urls = Array.from(text.matchAll(URL_PATTERN), (match) => signInUrl(match[0])).filter(
-    (url) => url !== undefined,
-  );
-  // CLIs print informational links (terms, docs) after the sign-in page.
-  const url = urls.findLast(isAuthorizationUrl) ?? urls.at(-1);
-  if (url === undefined) return undefined;
+  let authorization: string | undefined;
+  let lastUrl: string | undefined;
+  for (const [raw] of text.matchAll(URL_PATTERN)) {
+    const value = raw.replace(/[.,;:!?)\]}'"]+$/u, "");
+    const url = URL.parse(value);
+    // A local callback server is where the browser returns, not where sign-in starts.
+    if (!url || LOOPBACK_HOSTS.has(url.hostname) || value.length > 16_384) continue;
+    lastUrl = value;
+    // Pi can print informational links after the authorization page.
+    if (
+      OAUTH_QUERY_PARAMS.some((param) => url.searchParams.has(param)) ||
+      /\/(?:device|verify|activate)(?:\/|$)/iu.test(url.pathname)
+    )
+      authorization = value;
+  }
+  const url = authorization ?? lastUrl;
+  if (!url) return;
   const userCode = Array.from(text.matchAll(USER_CODE_PATTERN), (match) => match[1]).at(-1);
-  return userCode ? { url, userCode } : { url };
+  return { url, userCode, pressEnter: PRESS_ENTER_PROMPT.test(text) };
 }
 
-export interface CliLoginCommand {
+interface CliLoginCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
@@ -124,6 +90,8 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
   readonly login: CliLoginCommand;
   readonly context: ProviderAuthFlow.ProviderAuthFlowContext;
   readonly detectSignIn: boolean;
+  /** Opt in only for terminal diagnostics. OAuth output can contain callback URLs and codes. */
+  readonly appendFailureDetail?: (detail: string, reason: string) => string;
 }) {
   const exited = yield* Deferred.make<number>();
   const output = yield* Queue.sliding<string>(64);
@@ -157,7 +125,7 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
   // Kept in the callback so output that arrives just before exit is not lost to the reader.
   let printed = "";
   const detachData = process.onData((data) => {
-    printed = (printed + data).slice(-4_096);
+    if (input.appendFailureDetail) printed = (printed + data).slice(-4_096);
     Queue.offerUnsafe(output, data.slice(-16_384));
   });
   const detachExit = process.onExit(({ exitCode }) => {
@@ -172,9 +140,9 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
       } catch {}
     }),
   );
-  const write = (data: string | Buffer) =>
+  const respond = (action: () => void) =>
     Effect.try({
-      try: () => process.write(data),
+      try: action,
       catch: () =>
         new ProviderSetupError({
           instanceId: input.instanceId,
@@ -184,60 +152,46 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
     });
   let transcript = "";
   let outputOffset = 0;
-  let shown: ProviderAuthInteraction | undefined;
+  let shown: ReturnType<typeof detectCliSignIn>;
   let pressedEnter = false;
+  // Runs for each PTY chunk inside the login span.
   const update = Effect.fnUntraced(function* () {
     const detected = input.detectSignIn ? detectCliSignIn(transcript) : undefined;
-    if (detected && !pressedEnter && PRESS_ENTER_PROMPT.test(visibleLines(transcript).join("\n"))) {
+    if (detected?.pressEnter && !pressedEnter) {
       pressedEnter = true;
-      yield* write("\r").pipe(Effect.ignore);
+      yield* respond(() => process.write("\r")).pipe(Effect.ignore);
     }
+    if (detected && shown?.url === detected.url && shown.userCode === detected.userCode) return;
+    shown = detected;
     if (detected?.userCode) {
-      const next = {
+      return yield* input.context.setInteraction({
         type: "deviceCode",
         id: "deviceCode",
         url: detected.url,
         userCode: detected.userCode,
-      } as const;
-      if (
-        shown?.type === "deviceCode" &&
-        shown.url === next.url &&
-        shown.userCode === next.userCode
-      )
-        return;
-      shown = next;
-      return yield* input.context.setInteraction(next);
+      });
     }
     if (detected) {
-      const next = {
-        type: "browser",
-        id: "browser",
-        url: detected.url,
-        requiresConsent: false,
-        acceptsCallback: true,
-      } as const;
-      if (shown?.type === "browser" && shown.url === next.url) return;
-      shown = next;
-      return yield* input.context.setInteraction(next, undefined, (callbackUrl) =>
-        write(`${callbackUrl.trim()}\r`),
+      return yield* input.context.setInteraction(
+        {
+          type: "browser",
+          id: "browser",
+          url: detected.url,
+          requiresConsent: false,
+          acceptsCallback: true,
+        },
+        undefined,
+        (callbackUrl) => respond(() => process.write(callbackUrl.trim() + "\r")),
       );
     }
-    shown = { type: "terminal", id: "terminal", output: transcript, outputOffset };
-    return yield* input.context.setInteraction(shown, (response) =>
-      response.type === "terminal"
-        ? Effect.try({
-            try: () => {
-              if (response.size) process.resize(response.size.cols, response.size.rows);
-              if (response.data) process.write(PtyAdapter.ptyInput(response.data, response.binary));
-            },
-            catch: () =>
-              new ProviderSetupError({
-                instanceId: input.instanceId,
-                operation: "respond",
-                detail: "The provider sign-in terminal is no longer available.",
-              }),
-          })
-        : Effect.void,
+    return yield* input.context.setInteraction(
+      { type: "terminal", id: "terminal", output: transcript, outputOffset },
+      (response) =>
+        respond(() => {
+          if (response.type !== "terminal") return;
+          if (response.size) process.resize(response.size.cols, response.size.rows);
+          if (response.data) process.write(PtyAdapter.ptyInput(response.data, response.binary));
+        }),
     );
   });
   yield* update();
@@ -250,15 +204,14 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
     Effect.forever,
     Effect.forkScoped,
   );
-  if ((yield* Deferred.await(exited)) !== 0)
+  if ((yield* Deferred.await(exited)) !== 0) {
+    const detail = "The provider login command did not finish successfully.";
     return yield* new ProviderSetupError({
       instanceId: input.instanceId,
       operation: "start",
-      detail: appendFailureDetail(
-        "The provider login command did not finish successfully.",
-        lastPrintedLines(printed),
-      ),
+      detail: input.appendFailureDetail?.(detail, lastPrintedLines(printed)) ?? detail,
     });
+  }
 });
 
 /** Runs a provider CLI command to completion. None when it could not run or timed out. */
@@ -266,119 +219,117 @@ export const runCliCommand = Effect.fn("runCliCommand")(function* (
   binaryPath: string,
   args: ReadonlyArray<string>,
   env: NodeJS.ProcessEnv,
+  timeoutMs = 30_000,
 ) {
   const spawn = yield* resolveSpawnCommand(binaryPath, args, { env });
   return yield* spawnAndCollect(
     binaryPath,
     ChildProcess.make(spawn.command, spawn.args, { env, shell: spawn.shell }),
-  ).pipe(Effect.timeoutOption("30 seconds"), Effect.orElseSucceed(Option.none));
+  ).pipe(Effect.timeoutOption(timeoutMs), Effect.orElseSucceed(Option.none));
 });
 
-export interface CliLoginMethod {
+export type CliRuntime = { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv };
+
+interface CliLoginMethod {
   readonly id: string;
   readonly name: string;
-  readonly description: string | null;
-  /** Arguments after the provider's binary, such as `["login"]`. */
-  readonly args: ReadonlyArray<string>;
-  /** False keeps the whole sign-in in the terminal, for a CLI that stays open after it. */
-  readonly detectSignIn?: boolean;
+  readonly description?: string;
+  /** Resolve CLI capabilities only when starting this sign-in. */
+  readonly login: Effect.Effect<
+    { readonly args: ReadonlyArray<string>; readonly detectSignIn?: boolean },
+    never,
+    ChildProcessSpawner.ChildProcessSpawner
+  >;
 }
 
-type CliRuntime = { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv };
-
-/**
- * Sign-in for a provider whose CLI owns its credentials: each method runs the CLI's own login
- * command through `runCliLogin`, then `isSignedIn` reads the provider's status again.
- */
-export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options: {
+export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
-  readonly credentialBinding: NonNullable<ProviderAuth.ProviderAuthController["credentialBinding"]>;
-  /** The CLI and env to run, held for the whole sign-in (a managed runtime stays in place). */
+  readonly credentialKey: string;
   readonly runtime: Effect.Effect<CliRuntime, never, Scope.Scope>;
   readonly cwd: string;
-  /** An effect when the methods depend on what the installed CLI supports. */
-  readonly methods:
-    | ReadonlyArray<CliLoginMethod>
-    | Effect.Effect<ReadonlyArray<CliLoginMethod>, never, ChildProcessSpawner.ChildProcessSpawner>;
+  readonly methods: ReadonlyArray<CliLoginMethod>;
   readonly isSignedIn: (
     methodId: string,
+    runtime: CliRuntime,
   ) => Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner>;
-  /**
-   * Fails unless the credential is confirmed gone. `run` runs the CLI and fails with `detail`
-   * unless it exits 0.
-   */
   readonly logout: (
-    run: (args: ReadonlyArray<string>, detail: string) => Effect.Effect<void, ProviderSetupError>,
+    run: (
+      args: ReadonlyArray<string>,
+      detail: string,
+    ) => Effect.Effect<void, ProviderSetupError, ChildProcessSpawner.ChildProcessSpawner>,
+    runtime: CliRuntime,
   ) => Effect.Effect<void, ProviderSetupError, ChildProcessSpawner.ChildProcessSpawner>;
-  /** Runs after every sign-in and sign-out attempt so the snapshot reads the new state. */
   readonly onChanged: Effect.Effect<void>;
 }) {
+  const { instanceId } = options;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const withSpawner = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
-  const failure = (operation: string, detail: string) =>
-    new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
-  const loginMethods = Effect.isEffect(options.methods)
-    ? options.methods.pipe(withSpawner)
-    : Effect.succeed(options.methods);
-  const methods = loginMethods.pipe(
-    Effect.map((methods) =>
-      methods.map((method): ProviderAuthMethod => ({
-        id: method.id,
-        name: method.name,
-        description: method.description,
-        type: "terminal",
-      })),
-    ),
-  );
-  const run = (args: ReadonlyArray<string>, detail: string) =>
-    Effect.scoped(
-      options.runtime.pipe(
-        Effect.flatMap(({ binaryPath, environment }) =>
-          runCliCommand(binaryPath, args, environment),
-        ),
-      ),
-    ).pipe(
-      withSpawner,
-      Effect.flatMap((output) =>
-        Option.exists(output, (output) => output.code === 0)
-          ? Effect.void
-          : Effect.fail(failure("logout", detail)),
-      ),
-    );
+  const methods = options.methods.map(({ id, name, description }): ProviderAuthMethod => ({
+    id,
+    name,
+    description: description ?? null,
+    type: "terminal",
+  }));
   return yield* ProviderAuthFlow.make({
-    instanceId: options.instanceId,
-    credentialBinding: options.credentialBinding,
+    instanceId,
+    credentialBinding: { owner: "provider", key: options.credentialKey },
     methods: Option.isSome(pty)
-      ? methods
+      ? Effect.succeed(methods)
       : Effect.fail(
-          failure("methods", "Interactive provider login is unavailable on this environment."),
+          new ProviderSetupError({
+            instanceId,
+            operation: "methods",
+            detail: "Interactive provider login is unavailable on this environment.",
+          }),
         ),
-    authenticate: Effect.fnUntraced(function* (methodId, context) {
-      const method = (yield* loginMethods).find((candidate) => candidate.id === methodId);
+    authenticate: Effect.fn("CliLogin.authenticate")(function* (methodId, context) {
+      const method = options.methods.find((candidate) => candidate.id === methodId);
       if (!method || Option.isNone(pty))
-        return yield* failure("start", "The provider did not advertise this sign-in method.");
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "start",
+          detail: "The provider did not advertise this sign-in method.",
+        });
       const runtime = yield* options.runtime;
+      const login = yield* method.login.pipe(withSpawner);
       yield* runCliLogin({
-        instanceId: options.instanceId,
+        instanceId,
         pty: pty.value,
         login: {
           command: runtime.binaryPath,
-          args: method.args,
+          args: login.args,
           cwd: options.cwd,
           env: runtime.environment,
         },
         context,
-        detectSignIn: method.detectSignIn ?? true,
+        detectSignIn: login.detectSignIn ?? true,
       }).pipe(Effect.scoped);
       yield* context.verifying;
-      // Refreshes only once the login command finished; an abandoned sign-in changed nothing.
       const signedIn = yield* options
-        .isSignedIn(methodId)
+        .isSignedIn(methodId, runtime)
         .pipe(withSpawner, Effect.ensuring(options.onChanged));
       if (!signedIn)
-        return yield* failure("verify", "The provider did not save a sign-in for this method.");
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "verify",
+          detail: "The provider did not save a sign-in for this method.",
+        });
     }),
-    logout: options.logout(run).pipe(withSpawner, Effect.ensuring(options.onChanged)),
+    // Hold one managed runtime across all credential checks and logout commands.
+    logout: Effect.gen(function* () {
+      const runtime = yield* options.runtime;
+      return yield* options.logout(
+        (args, detail) =>
+          runCliCommand(runtime.binaryPath, args, runtime.environment).pipe(
+            Effect.filterOrFail(
+              (result) => Option.exists(result, (output) => output.code === 0),
+              () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
+            ),
+            Effect.asVoid,
+          ),
+        runtime,
+      );
+    }).pipe(Effect.scoped, withSpawner, Effect.ensuring(options.onChanged)),
   });
 });
