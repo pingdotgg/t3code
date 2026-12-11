@@ -483,6 +483,47 @@ export const PluginThreadCards = Schema.Struct({
 });
 export type PluginThreadCards = typeof PluginThreadCards.Type;
 
+export const PluginAgentRole = Schema.Literals([
+  "driver",
+  "supervisor",
+  "executor",
+  "reviewer",
+  "fixer",
+  "judge",
+  "other",
+]);
+export type PluginAgentRole = typeof PluginAgentRole.Type;
+
+export const PluginAgentRun = Schema.Struct({
+  engine: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  role: PluginAgentRole,
+  part: Schema.NullOr(Schema.String),
+});
+export type PluginAgentRun = typeof PluginAgentRun.Type;
+
+export const PluginAgentTally = Schema.Struct({
+  engine: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  runs: Schema.Number,
+  roles: Schema.Array(Schema.Struct({ role: PluginAgentRole, runs: Schema.Number })),
+});
+export type PluginAgentTally = typeof PluginAgentTally.Type;
+
+export const PluginAgentRunsSoFar = Schema.Struct({
+  runs: Schema.Number,
+  byModel: Schema.Array(PluginAgentTally),
+  complete: Schema.Boolean,
+});
+export type PluginAgentRunsSoFar = typeof PluginAgentRunsSoFar.Type;
+
+/** `soFar` is null where only the running agents are computed. */
+export const PluginInitiativeAgents = Schema.Struct({
+  running: Schema.Array(PluginAgentRun),
+  soFar: Schema.NullOr(PluginAgentRunsSoFar),
+});
+export type PluginInitiativeAgents = typeof PluginInitiativeAgents.Type;
+
 export const PluginLiveInitiative = Schema.Struct({
   slug: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -499,7 +540,9 @@ export const PluginLiveInitiative = Schema.Struct({
   spend: Schema.Struct({
     usd: Schema.NullOr(Schema.Number),
     state: Schema.Literals(["exact", "estimated", "incomplete", "unknown"]),
+    ceilingUsd: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   }),
+  agents: Schema.optionalKey(PluginInitiativeAgents),
   orchestratorThreadId: Schema.NullOr(ThreadId),
   asOf: IsoDateTime,
   parts: Schema.Array(
@@ -935,6 +978,7 @@ export const PluginInitiativeBoard = Schema.Struct({
     state: PluginSpendState,
     ceilingUsd: Schema.NullOr(Schema.Number),
   }),
+  agents: Schema.optionalKey(PluginInitiativeAgents),
   currentWave: Schema.Number,
   waves: Schema.Array(PluginInitiativeWave),
   needsYou: Schema.Array(PluginInitiativeDecision),

@@ -15,11 +15,13 @@ import {
   PluginCardError,
   PluginCardErrorReason,
   PluginCardKind,
+  PluginInitiativeAgents,
   PluginInitiativeBoard,
   PluginInitiativeCloseInput,
   PluginInitiativeDropInput,
   PluginInitiativeReopenInput,
   PluginInitiativeHeadline,
+  PluginLiveInitiative,
   PluginLiveState,
   CONSULT_SKIP_MIN_WORDS,
   consultSkipReasonIsValid,
@@ -585,6 +587,88 @@ describe("PluginInitiativeBoard", () => {
     const wave = { ...boardBase.waves[0], parts: [part] };
     expect(Exit.isFailure(decodeBoardExit(wire({ ...boardBase, waves: [wave] })))).toBe(true);
     expect(Exit.isSuccess(decodeBoardExit(wire({ ...boardBase })))).toBe(true);
+  });
+});
+
+describe("initiative agent counts", () => {
+  const agents = {
+    running: [
+      { engine: "claude", model: "opus", role: "driver", part: null },
+      { engine: null, model: null, role: "executor", part: "p1" },
+    ],
+    soFar: {
+      runs: 3,
+      complete: false,
+      byModel: [
+        { engine: "claude", model: "opus", runs: 2, roles: [{ role: "driver", runs: 2 }] },
+        { engine: null, model: null, runs: 1, roles: [{ role: "fixer", runs: 1 }] },
+      ],
+    },
+  } as const;
+  const liveInitiative = {
+    slug: "alpha",
+    title: "Alpha",
+    closed: false,
+    wave: { current: 1, total: 2, partsSettled: 1, partsTotal: 3 },
+    settled: { count: 1, total: 4 },
+    running: 0,
+    openDecisions: 1,
+    spend: { usd: null, state: "unknown" },
+    orchestratorThreadId: null,
+    asOf: "2026-11-21T10:00:00Z",
+    parts: [],
+  };
+  const decodeLive = Schema.decodeUnknownSync(PluginLiveInitiative);
+  const decodeLiveExit = Schema.decodeUnknownExit(PluginLiveInitiative);
+  const decodeAgentsExit = Schema.decodeUnknownExit(PluginInitiativeAgents);
+
+  it("decodes a live initiative and a board that lack agents and spend.ceilingUsd, adding nothing", () => {
+    expect(decodeLive(liveInitiative)).toStrictEqual(liveInitiative);
+    const board = wire(boardBase);
+    expect(decodeBoard(board)).toStrictEqual(board);
+  });
+
+  it("round-trips agents and a ceiling on a live initiative", () => {
+    const input = {
+      ...liveInitiative,
+      spend: { usd: 84, state: "estimated", ceilingUsd: 600 },
+      agents,
+    };
+    expect(decodeLive(input)).toStrictEqual(input);
+    const noCeiling = {
+      ...liveInitiative,
+      spend: { usd: null, state: "unknown", ceilingUsd: null },
+    };
+    expect(decodeLive(noCeiling)).toStrictEqual(noCeiling);
+  });
+
+  it("round-trips agents on a board, including a null so-far", () => {
+    const withAgents = { ...boardBase, agents };
+    expect(decodeBoard(wire(encodeBoard(withAgents as PluginInitiativeBoardType)))).toStrictEqual(
+      wire(withAgents),
+    );
+    const runningOnly = { ...boardBase, agents: { running: [], soFar: null } };
+    expect(decodeBoard(wire(runningOnly))).toStrictEqual(wire(runningOnly));
+  });
+
+  it.each([
+    ["a role outside the list", { ...agents, running: [{ ...agents.running[0], role: "boss" }] }],
+    ["a running list that is null", { ...agents, running: null }],
+    ["a so-far with no complete flag", { ...agents, soFar: { runs: 1, byModel: [] } }],
+    [
+      "a tally whose role is outside the list",
+      {
+        ...agents,
+        soFar: {
+          ...agents.soFar,
+          byModel: [{ engine: null, model: null, runs: 1, roles: [{ role: "boss", runs: 1 }] }],
+        },
+      },
+    ],
+  ])("rejects %s", (_name, bad) => {
+    expect(Exit.isFailure(decodeAgentsExit(bad))).toBe(true);
+    expect(Exit.isFailure(decodeBoardExit(wire({ ...boardBase, agents: bad })))).toBe(true);
+    expect(Exit.isFailure(decodeLiveExit({ ...liveInitiative, agents: bad }))).toBe(true);
   });
 });
 

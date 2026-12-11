@@ -15,6 +15,11 @@ const LiveChild = Schema.Struct({
   costUsd: Schema.NullOr(Schema.Number),
   stale: Schema.Boolean,
   disposition: Schema.String,
+  engine: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  started: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  alive: Schema.optionalKey(Schema.Boolean),
 });
 
 const LiveGate = Schema.Struct({
@@ -48,6 +53,7 @@ const LivePart = Schema.Struct({
   ),
 });
 export type DispatchLivePart = typeof LivePart.Type;
+export type DispatchLiveChild = DispatchLivePart["children"][number];
 
 /** The `dp wave live --json` fields this source reads; other keys are ignored. */
 export const DispatchLiveSnapshot = Schema.Struct({
