@@ -1142,3 +1142,147 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 });
+
+it.effect.each([false, true])(
+  "prepares checkpoint restore alongside provider rollback and skips apply when provider fails (fail=%s)",
+  (providerFails) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:prepare-overlap");
+      const providerThreadId = ProviderThreadId.make("provider-thread:prepare-overlap");
+      const providerSessionId = ProviderSessionId.make("provider-session:prepare-overlap");
+      const providerInstanceId = ProviderInstanceId.make("provider_prepare_overlap");
+      const checkpointId = CheckpointId.make("checkpoint:prepare-overlap");
+      const scopeId = CheckpointScopeId.make("scope:prepare-overlap");
+      const targetRef = CheckpointRef.make("refs/t3/prepare-overlap/ordinal/0");
+      const latestRef = CheckpointRef.make("refs/t3/prepare-overlap/ordinal/2");
+      const openStarted = yield* Deferred.make<void>();
+      const prepareStarted = yield* Deferred.make<void>();
+      const events: string[] = [];
+      let receivedLatestRef: CheckpointRef | undefined;
+      const projection = {
+        thread: {
+          id: threadId,
+          projectId: ProjectId.make("project:prepare-overlap"),
+          worktreePath: process.cwd(),
+          branch: null,
+          activeProviderThreadId: providerThreadId,
+          modelSelection: { instanceId: providerInstanceId, model: "test" },
+          deletedAt: null,
+        },
+        providerThread: {
+          id: providerThreadId,
+          providerSessionId,
+          providerInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          nativeThreadRef: { driver: ProviderDriverKind.make("codex"), nativeId: "native-1" },
+        },
+        providerSession: undefined,
+        checkpoint: {
+          id: checkpointId,
+          scopeId,
+          status: "ready",
+          ordinalWithinScope: 0,
+          appRunOrdinal: 0,
+          ref: targetRef,
+        },
+        scope: { id: scopeId, cwd: process.cwd() },
+        runsToRollback: [{ id: RunId.make("run:prepare-overlap:1"), ordinal: 1, rootNodeId: null }],
+        targetAttempt: undefined,
+        rolledBackAttemptIds: [],
+        staleCheckpoints: [
+          {
+            id: CheckpointId.make("checkpoint:prepare-overlap:2"),
+            scopeId,
+            status: "ready",
+            ordinalWithinScope: 2,
+            ref: latestRef,
+          },
+        ],
+        rootNodes: [],
+        providerTurns: [],
+      } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
+      const testLayer = layerCheckpointRollbackService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ThreadCommandExecutor.layer,
+            IdAllocator.layer,
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              prepareRestore: (input) =>
+                Effect.gen(function* () {
+                  receivedLatestRef = input.targets[0]?.latestRef;
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      events.push("finalizer");
+                    }),
+                  );
+                  events.push("prepare");
+                  yield* Deferred.succeed(prepareStarted, undefined);
+                  // Must overlap with open: would deadlock if prepare waited for open to finish.
+                  yield* Deferred.await(openStarted);
+                  return {
+                    apply: Effect.sync(() => {
+                      events.push("apply");
+                    }),
+                  };
+                }),
+              restore: () => Effect.die("restore must not be called when prepareRestore exists"),
+              deleteStaleRefs: () => Effect.void,
+              discardRepositorySnapshots: () => Effect.void,
+            }),
+            Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThread: () => Effect.succeed(projection.thread),
+              getCheckpointRollbackContext: () => Effect.succeed(projection),
+              getShellSnapshot: () =>
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  threads: [],
+                  archivedThreads: [],
+                }),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              open: () =>
+                Effect.gen(function* () {
+                  events.push("open");
+                  yield* Deferred.succeed(openStarted, undefined);
+                  yield* Deferred.await(prepareStarted);
+                  return {
+                    rollbackThread: () =>
+                      providerFails
+                        ? Effect.fail(
+                            new ProviderSessionManager.ProviderSessionOpenError({
+                              instanceId: providerInstanceId,
+                              providerSessionId,
+                            }),
+                          )
+                        : Effect.sync(() => {
+                            events.push("rollbackThread");
+                            return { providerThread: projection.providerThread };
+                          }),
+                  } as never;
+                }),
+            }),
+            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              resolve: () => Effect.succeed({} as never),
+            }),
+          ),
+        ),
+      );
+      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.provide(testLayer),
+      );
+      const call = service.execute({ threadId, providerThreadId, checkpointId, scopeId });
+      if (providerFails) {
+        const error = yield* Effect.flip(call);
+        assert.equal(error.reason, "unexpected-failure");
+        assert.notInclude(events, "apply");
+        assert.include(events, "finalizer");
+      } else {
+        yield* call;
+        assert.equal(receivedLatestRef, latestRef);
+        assert.isBelow(events.indexOf("rollbackThread"), events.indexOf("apply"));
+        assert.include(events, "finalizer");
+      }
+    }),
+);
