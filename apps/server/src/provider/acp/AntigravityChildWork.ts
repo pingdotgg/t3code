@@ -386,7 +386,7 @@ const TranscriptLine = Schema.Struct({
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
 });
-type TranscriptStep = Schema.Schema.Type<typeof TranscriptLine>;
+type TranscriptStep = typeof TranscriptLine.Type;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
 
 const REASONING_TEXT_CAP = 16_000;
@@ -1165,20 +1165,28 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
 }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
-  return yield* Effect.tryPromise({
-    try: async (): Promise<ReadonlyArray<OrchestrationV2NativeChildWork>> => {
+  const resolved = yield* Effect.tryPromise({
+    try: async () => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return [];
+      if (profileRoot === undefined) return undefined;
       const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      if (record === undefined) return [];
-      const { launches, children } = record;
-      // One budget for the whole batch, so the response stays small however many children ran.
-      const byteCap = Math.min(
-        TRANSCRIPT_BYTE_CAP,
-        Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, children.length)),
-      );
-      return Promise.all(
-        children.map(async (child, index) => {
+      return record === undefined ? undefined : { profileRoot, record };
+    },
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  });
+  if (resolved === undefined) return [];
+  const { profileRoot } = resolved;
+  const { launches, children } = resolved.record;
+  // One budget for the whole batch, so the response stays small however many children ran.
+  const byteCap = Math.min(
+    TRANSCRIPT_BYTE_CAP,
+    Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, children.length)),
+  );
+  return yield* Effect.forEach(
+    children,
+    (child, index) =>
+      Effect.tryPromise({
+        try: async (): Promise<OrchestrationV2NativeChildWork> => {
           const transcript = await readChildTranscript(
             profileRoot,
             child,
@@ -1192,11 +1200,11 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
             steps: transcript?.steps ?? null,
             truncated: transcript?.truncated ?? false,
           };
-        }),
-      );
-    },
-    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-  });
+        },
+        catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+      }),
+    { concurrency: "unbounded" },
+  );
 });
 
 const decodeChildMessage = Schema.decodeUnknownOption(
@@ -1613,7 +1621,7 @@ async function hasUnreadWakingInboxMessage(
 async function readLastTranscriptLine(
   profileRoot: string,
   sessionId: string,
-): Promise<Schema.Schema.Type<typeof TranscriptLine> | undefined> {
+): Promise<typeof TranscriptLine.Type | undefined> {
   const transcript = await antigravityManagedPath(
     profileRoot,
     ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],

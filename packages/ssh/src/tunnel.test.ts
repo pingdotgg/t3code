@@ -1542,6 +1542,35 @@ describe("SSH launch during desktop update", () => {
       assert.equal(result.events.filter((event) => event.startsWith("runtime ")).length, 1);
     }),
   );
+
+  it.effect.each([
+    ["dead owner", "99999999\n", 0],
+    ["empty file", "", 4_000],
+  ] as const)(
+    "fails fast without deleting an abandoned recovery lock (%s)",
+    ([, breakLock, expectedNow]) =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* captureLauncher, {
+          launchLocks: { lock: "99999999\n", breakLock },
+          allowFailure: true,
+        });
+        assert.equal(result.status, 1);
+        assert.equal(result.now, expectedNow);
+        assert.isTrue(result.breakLockExists);
+        assert.include(result.stderr, "A T3 server launch stopped while recovering");
+        assert.include(result.stderr, ".launch.lock.break");
+      }),
+  );
+
+  it.effect("waits for a live recovery lock instead of failing fast", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        launchLocks: { lock: "99999999\n", breakLock: `${process.pid}\n`, releaseAt: 2_000 },
+      });
+      assert.equal(result.now, 2_000);
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+    }),
+  );
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop script", () => {
