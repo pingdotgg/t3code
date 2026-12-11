@@ -849,6 +849,44 @@ describe("Working shelf (beta)", () => {
         });
         // A drop on its own row moves nothing, so it pins nothing.
         expect(drop("u2", "u2")).toEqual({ order: "p1 g1 g2 u1 u2 g1b", wrote: [] });
+        // A carried selection keys the unpinned members above it the same way.
+        const carry = (drag: string, over: string, carried: readonly string[]) => {
+          const target = resolveSidebarDropTarget(list, drag, over, new Set(carried))!;
+          const members = [drag, ...carried];
+          const assignments = planSidebarSelectionMove({
+            members,
+            target: {
+              ...target,
+              pinnedOrder: target.pinnedOrder.filter(
+                (key) =>
+                  members.includes(key) ||
+                  !key.startsWith("u") ||
+                  target.above?.includes(key) === true,
+              ),
+            },
+            keysById: new Map(threads.map((entry) => [entry.id, entry.pinOrderKey])),
+            reorderableKeys: new Set(listed),
+          })!;
+          const keys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+          const group = target.group === null ? null : { id: target.group, name: target.group };
+          const dropped = threads.map((entry) => {
+            const pinOrderKey = keys.get(entry.id);
+            return pinOrderKey === undefined
+              ? entry
+              : {
+                  ...entry,
+                  pinnedAt: "2026-03-11T00:00:00.000Z",
+                  pinOrderKey,
+                  ...(members.includes(entry.id) ? { group } : {}),
+                };
+          });
+          expect(listPinned(dropped)).toEqual(target.pinnedOrder);
+          return { order: target.pinnedOrder.join(" "), wrote: [...keys.keys()].sort() };
+        };
+        expect(carry("p1", "u1", ["g1b"])).toEqual({
+          order: "g1 g2 u1 p1 g1b u2",
+          wrote: ["g1b", "p1", "u1"],
+        });
       });
 
       // regression: the list holds a hidden placeholder before the first Active row. A drop on it

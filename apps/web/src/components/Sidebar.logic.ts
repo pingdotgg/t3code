@@ -615,7 +615,7 @@ export function planSidebarSelectionMove(input: {
   readonly members: readonly string[];
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "bounds" | "heirs" | "pinnedOrder" | "activeOrder"
+    "section" | "bounds" | "heirs" | "pinnedOrder" | "activeOrder" | "above"
   >;
   readonly keysById: ReadonlyMap<string, string | null | undefined>;
   readonly reorderableKeys: ReadonlySet<string>;
@@ -631,10 +631,26 @@ export function planSidebarSelectionMove(input: {
     ...input.keysById,
     ...heirs.map(({ id, orderKey }) => [id, orderKey] as const),
   ]);
+  // A pinned group lists its members with no key last. Each one above the drop takes a key, so
+  // the selection can list below it.
+  const above = target.section === "pinned" ? target.above : undefined;
+  const from = above?.findIndex((id) => keysById.get(id) == null) ?? -1;
+  const run = above && from !== -1 ? [...above.slice(from), ...members] : members;
+  const bounds = target.bounds && {
+    before: above && from > 0 ? above[from - 1]! : target.bounds.before,
+    after:
+      from > 0 ||
+      (above && target.bounds.after !== null && keysById.get(target.bounds.after) == null)
+        ? null
+        : target.bounds.after,
+  };
   const keys =
-    target.bounds && orderKeysWithin(target.bounds, keysById, members.length, target.section);
+    bounds &&
+    from !== 0 &&
+    run.every((id) => writable.has(id)) &&
+    orderKeysWithin(bounds, keysById, run.length, target.section);
   if (keys) {
-    return [...heirs, ...keys.map((orderKey, index) => ({ id: members[index]!, orderKey }))];
+    return [...heirs, ...keys.map((orderKey, index) => ({ id: run[index]!, orderKey }))];
   }
   // A pin made from the menu has no key, so it bounds nothing. Keying every pin in its new
   // order places the selection. Active rows always have a sort key, so this only helps pins.

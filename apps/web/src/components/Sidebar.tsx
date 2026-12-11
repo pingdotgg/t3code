@@ -2566,11 +2566,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const members = new Set(moves.map(({ key }) => key));
     const assignments = planSidebarSelectionMove({
       members: [...members],
-      // Unpinned members of pinned groups list under Pinned but take no pin key.
+      // Unpinned members of pinned groups list under Pinned and take a pin key only above the drop.
       target: {
         ...target,
         pinnedOrder: target.pinnedOrder.filter(
-          (key) => members.has(key) || threadByKey.get(key)?.pinnedAt != null,
+          (key) =>
+            members.has(key) ||
+            threadByKey.get(key)?.pinnedAt != null ||
+            target.above?.includes(key) === true,
         ),
       },
       keysById: pinned ? pinnedKeysById : activeKeysById,
@@ -2716,12 +2719,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       for (const { id, orderKey } of assignments) {
         const thread = threadByKey.get(id);
         if (thread === undefined || keyed.has(id)) continue;
+        const ref = scopeThreadRef(thread.environmentId, thread.id);
         if (
           !(await run(
-            (target.section === "pinned" ? reorderPinnedThread : reorderActiveThread)(
-              scopeThreadRef(thread.environmentId, thread.id),
-              orderKey,
-            ),
+            target.section !== "pinned"
+              ? reorderActiveThread(ref, orderKey)
+              : // An unpinned member of a pinned group has no key to reorder. The key pins it.
+                thread.pinnedAt == null
+                ? pinThread(ref, { orderKey })
+                : reorderPinnedThread(ref, orderKey),
             target.section === "pinned"
               ? gt`Failed to reorder pinned threads`
               : gt`Failed to reorder active threads`,
