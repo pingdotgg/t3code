@@ -1143,8 +1143,10 @@ export class GhosttyTerminalSurface {
     const point = this.core.screenPointToViewport(0, match.row);
     if (point === null) return;
     // Columns come from the cells, as wide characters take two columns for one character.
-    this.renderFrame();
-    const row = this.snapshot?.rowData[point.y];
+    // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
+    // The full render requested below repaints every row this read marked clean.
+    this.snapshot = this.core.snapshot();
+    const row = this.snapshot.rowData[point.y];
     if (!row) return;
     const lengths: number[] = [];
     const offsets = findThreadSearchOccurrences(terminalRowText(row, false), query, lengths);
