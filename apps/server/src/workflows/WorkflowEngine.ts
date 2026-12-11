@@ -773,9 +773,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (resumed.has(place.run_id)) continue;
         if (yield* store.placesReturning(place.run_id)) continue;
         resumed.add(place.run_id);
-        holdResuming(place.run_id);
         yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
+            holdResuming(place.run_id);
             yield* restore(store.runResumed(place.run_id));
             yield* Effect.forkIn(
               Effect.ignore(resumeRun(place.run_id)).pipe(
