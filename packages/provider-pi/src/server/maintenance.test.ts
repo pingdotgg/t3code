@@ -34,7 +34,7 @@ const resolveStandalone = Effect.fn(function* (input: {
   if (input.settings !== undefined) {
     yield* fileSystem.writeFileString(
       path.join(agentDir, "settings.json"),
-      JSON.stringify(input.settings),
+      typeof input.settings === "string" ? input.settings : JSON.stringify(input.settings),
     );
   }
   return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
@@ -58,6 +58,12 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         settings: { selfUpdateCommand: ["my-updater", "{version}"] },
       });
       assert.deepEqual(fromSettings.update?.args, ["update", "--self"]);
+      // Windows tools often write a BOM; Pi strips it, and so does readFileString's TextDecoder.
+      const fromBomSettings = yield* resolveStandalone({
+        bunBinaryRelease: true,
+        settings: `\uFEFF${JSON.stringify({ selfUpdateCommand: ["my-updater"] })}`,
+      });
+      assert.deepEqual(fromBomSettings.update?.args, ["update", "--self"]);
       const fromEnv = yield* resolveStandalone({
         bunBinaryRelease: true,
         env: { PI_SELF_UPDATE_COMMAND: "my-updater {version}" },
