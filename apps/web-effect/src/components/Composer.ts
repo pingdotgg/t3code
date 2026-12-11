@@ -9742,9 +9742,10 @@ export const ComposerNoDeps = ComposerDef.make({
           }),
         ),
       // Tailwind's `max-sm`, which apps/web's useMediaQuery reads.
-      HtmlSubscription.onMediaQuery("(width < 40rem)", (mobile) =>
-        ComposerMessage.ChangedMobileViewport({ mobile }),
-      ),
+      onScreen &&
+        HtmlSubscription.onMediaQuery("(width < 40rem)", (mobile) =>
+          ComposerMessage.ChangedMobileViewport({ mobile }),
+        ),
       // A window has one blur listener per instance, so a held restore key, dictation chord and
       // alternate modifier all let go through one message.
       (model.holdingRestoreKey || model.voicePress !== null || model.alternateHeld) &&
@@ -9772,7 +9773,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       model.voiceSetup?.step === "microphone" &&
         Subscription.make("voice-microphone-changes", microphoneChanges),
-      Subscription.make("voice-destination", voiceDestinationChanges),
+      onScreen && Subscription.make("voice-destination", voiceDestinationChanges),
       model.attachments.some((attachment) => attachment.type === "image") &&
         Subscription.make(
           "image-drawings",
@@ -9829,6 +9830,8 @@ export const ComposerNoDeps = ComposerDef.make({
     ];
   },
   view: (h, stored) => {
+    // Kept-alive background threads retain Composer's model/draft but skip TipTap + toolbar DOM.
+    if (h.props.onScreen === false) return h.div.attr("data-composer-hidden", "");
     const model = withData(stored, h.queries);
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
