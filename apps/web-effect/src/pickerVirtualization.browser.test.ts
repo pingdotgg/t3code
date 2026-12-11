@@ -79,7 +79,7 @@ interface Picker {
   readonly trigger: () => Locator;
   /** The row the up arrow wraps to from the top, the list's last. */
   readonly last: string;
-  /** Rows left for "project-29": its ten projects, and the sidebar keeps Add and All. */
+  /** Rows left for "project-29": its ten projects. */
   readonly narrowed: number;
 }
 
@@ -89,7 +89,7 @@ const PICKERS: ReadonlyArray<Picker> = [
     go: newThread,
     trigger: () => page.getByRole("button", { name: "Projects", exact: true }),
     last: `project-${pad(COUNT - 1)}`,
-    narrowed: 12,
+    narrowed: 10,
   },
   {
     name: "the new thread project picker",
