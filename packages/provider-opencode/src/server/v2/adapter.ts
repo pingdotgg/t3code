@@ -963,8 +963,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
     const runModelRefresh = Effect.fnUntraced(
-      function* (key: string, directory: string, _done: Deferred.Deferred<void>) {
-        do {
+      function* (key: string, directory: string, done: Deferred.Deferred<void>) {
+        while (true) {
           modelStale.delete(key);
           const currentClient = client;
           yield* currentClient.model.list({ location: { directory } }).pipe(
@@ -985,14 +985,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
             Effect.ignore({ log: true }),
           );
-        } while (modelStale.delete(key));
+          const shouldContinue = yield* Effect.sync(() => {
+            if (modelStale.delete(key)) return true;
+            if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
+            return false;
+          });
+          if (!shouldContinue) break;
+        }
       },
       (effect, key, _directory, done) =>
         effect.pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              modelStale.delete(key);
-              if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
+              if (modelRefreshes.get(key) === done) {
+                modelStale.delete(key);
+                modelRefreshes.delete(key);
+              }
             }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
           ),
         ),
@@ -1001,28 +1009,35 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string,
       markStaleIfInFlight = false,
     ): Effect.Effect<Deferred.Deferred<void>> =>
-      Effect.suspend(() => {
-        const key = directoryKey(directory);
-        if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
-        const inFlight = modelRefreshes.get(key);
-        if (inFlight !== undefined) {
-          if (markStaleIfInFlight) modelStale.add(key);
-          return Effect.succeed(inFlight);
-        }
-        return Deferred.make<void>().pipe(
-          Effect.flatMap((done) => {
-            const existing = modelRefreshes.get(key);
-            if (existing !== undefined) {
-              if (markStaleIfInFlight) modelStale.add(key);
-              return Effect.succeed(existing);
-            }
-            modelRefreshes.set(key, done);
-            return Effect.forkIn(runModelRefresh(key, directory, done), sessionScope).pipe(
-              Effect.as(done),
-            );
-          }),
-        );
-      });
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          const key = directoryKey(directory);
+          if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
+          const inFlight = modelRefreshes.get(key);
+          if (inFlight !== undefined) {
+            if (markStaleIfInFlight) modelStale.add(key);
+            return Effect.succeed(inFlight);
+          }
+          return Deferred.make<void>().pipe(
+            Effect.flatMap((done) => {
+              const existing = modelRefreshes.get(key);
+              if (existing !== undefined) {
+                if (markStaleIfInFlight) modelStale.add(key);
+                return Effect.succeed(existing);
+              }
+              modelRefreshes.set(key, done);
+              return Effect.forkIn(runModelRefresh(key, directory, done), sessionScope).pipe(
+                Effect.onError(() =>
+                  Effect.sync(() => {
+                    if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
+                  }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+                ),
+                Effect.as(done),
+              );
+            }),
+          );
+        }),
+      );
     const readModels = (directory: string) =>
       startModelRefresh(directory).pipe(Effect.flatMap(Deferred.await));
     const readModelsOnce = (cwd: string | null | undefined) => {
@@ -2560,6 +2575,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (waitedForModels) {
         const done = yield* startModelRefresh(directory);
         yield* Deferred.await(done).pipe(Effect.timeout("2 seconds"), Effect.ignore);
+        if (state.active !== turn) return;
+        if (turn.steers.size > 0 || goalHoldsTurn(state)) {
+          turn.heldEnd = terminal;
+          return;
+        }
         window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
