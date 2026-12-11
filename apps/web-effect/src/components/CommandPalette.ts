@@ -1,5 +1,6 @@
 import { Command, Component, Query, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
@@ -121,8 +122,11 @@ import {
   PickerRowContent,
   PlainButton,
   Toast,
+  Tooltip,
   Button,
 } from "../ui/index.ts";
+import { PR_BADGE_ICONS } from "./sidebar/sidebarLinkedItems.ts";
+import { type PullRequestStatus, pullRequestStatusOf } from "./sidebar/sidebarPullRequestBadge.ts";
 import { ACTIVE_ITEM_FORCED_COLORS } from "../ui/internal.ts";
 import { Shortcut as CommandShortcut } from "../ui/Command.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
@@ -2149,6 +2153,50 @@ function ThreadSubtitleLine(
     );
 }
 
+/**
+ * apps/web's ThreadRowLeadingStatus pull request icon: its state, with the number and title in a
+ * tooltip; a link whose status has not loaded shows a muted icon.
+ */
+function PullRequestStatusIcon(
+  h: Html.H<CommandPaletteMessage>,
+  id: string,
+  status: PullRequestStatus,
+) {
+  const icon = LucideIcon(h, PR_BADGE_ICONS[status.icon], { size: 12 }).attr("class", "size-3");
+  const tooltip = status.tooltip;
+  if (tooltip === null) {
+    return h.span
+      .attr("role", "img")
+      .attr("aria-label", status.label)
+      .class("inline-flex shrink-0", status.tone)
+      .children(icon);
+  }
+  return Tooltip.Trigger(h, {
+    key: `pr-status:${id}`,
+    label: h.span
+      .class(
+        "flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap",
+      )
+      .children(
+        h.span.class("shrink-0 pr-2 font-medium").children(tooltip.lead),
+        h.span.attr("aria-hidden", "true").class("min-h-4 shrink-0 border-border/70 border-l"),
+        h.span
+          .class("min-w-0 truncate pl-2")
+          .attr("dir", textDirection(tooltip.title))
+          .children(tooltip.title),
+      ),
+    // An `a` without `href` is not interactive, so it may sit in the row's button; hover shows it.
+    render: (trigger) =>
+      trigger(
+        h.a
+          .attr("role", "img")
+          .attr("aria-label", status.label)
+          .class("inline-flex shrink-0 items-center justify-center", status.tone)
+          .children(icon),
+      ),
+  });
+}
+
 /** apps/web's ThreadStatusLabel: a dot and, from the md breakpoint, the status. */
 function StatusPill(h: Html.H<CommandPaletteMessage>, status: ThreadStatusPill) {
   return h.span
@@ -2188,16 +2236,24 @@ function PaletteRow(
           : item.fuzzy !== undefined && item.description !== undefined
             ? FuzzyText(h, item.description, item.fuzzy.description)
             : item.description;
+  const pullRequest =
+    item.thread === undefined || item.fuzzy !== undefined
+      ? null
+      : pullRequestStatusOf(item.thread, options.m);
+  const leading = pullRequest !== null || item.status !== undefined;
   const title =
     item.fuzzy !== undefined
       ? FuzzyText(h, item.label, item.fuzzy.label)
-      : item.status === undefined
+      : !leading
         ? RowLabel(h, item)
-        : [StatusPill(h, item.status), h.span.class("truncate").children(RowLabel(h, item))];
-  const titleClass =
-    item.status === undefined
-      ? "truncate text-sm text-foreground"
-      : "flex min-w-0 items-center gap-1.5 text-sm text-foreground";
+        : [
+            pullRequest !== null && PullRequestStatusIcon(h, item.id, pullRequest),
+            item.status !== undefined && StatusPill(h, item.status),
+            h.span.class("truncate").children(RowLabel(h, item)),
+          ];
+  const titleClass = !leading
+    ? "truncate text-sm text-foreground"
+    : "flex min-w-0 items-center gap-1.5 text-sm text-foreground";
   const inlineDescription = inlineDescriptionOf(item);
   const hasDescription =
     inlineDescription === null &&

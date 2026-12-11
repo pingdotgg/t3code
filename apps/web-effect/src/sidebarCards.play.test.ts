@@ -9,7 +9,9 @@ import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "./components/App.ts";
 import type { ShellState, ThreadItem } from "./model.ts";
@@ -81,6 +83,16 @@ const shell: ShellState = {
       pullRequests: [pullRequest],
       issues: [issue],
     }),
+    thread("thread-3", "Hebrew copy", "2026-11-26T01:00:00.000Z", {
+      pullRequests: [
+        {
+          ...pullRequest,
+          number: 7,
+          url: "https://github.com/acme/api/pull/7",
+          snapshot: { state: "open", isDraft: false, title: "תיקון כותרת" },
+        } as ThreadPullRequestLink,
+      ],
+    }),
   ],
 };
 
@@ -145,4 +157,27 @@ it.effect("the collapsed sidebar's toggle comes after the page header's drag reg
     yield* play.click(HtmlLocator.role("button", { name: "Toggle main sidebar" }));
     yield* play.expect(Locator.attr("data-sidebar-state", "expanded")).toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "palette thread rows show the pull request status icon and its tooltip, as apps/web (#53601)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      const inRow = (name: RegExp, locator: Locator.Locator) =>
+        Locator.inside(HtmlLocator.role("option", { name }), locator);
+      yield* play
+        .expect(inRow(/^Fix login/, HtmlLocator.role("img", { name: "PR #42, status pending" })))
+        .toExist();
+      const icon = inRow(
+        /^Hebrew copy/,
+        HtmlLocator.role("img", { name: "PR #7 - Open: תיקון כותרת" }),
+      );
+      yield* play.expect(icon).toHaveAttribute("class", /text-emerald-600/);
+      // A right-to-left title keeps its opening words, truncating at its own end.
+      yield* play.fire(icon, "pointerenter");
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(Locator.attr("dir", "rtl")).toHaveText("תיקון כותרת");
+    }).pipe(Effect.provide(testLayer)),
 );

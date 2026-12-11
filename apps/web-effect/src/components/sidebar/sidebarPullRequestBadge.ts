@@ -185,3 +185,41 @@ export function pullRequestBadge(
     state,
   };
 }
+
+/** apps/web's PR status icon before a palette thread row's title, from its current link. */
+export interface PullRequestStatus {
+  readonly icon: PullRequestBadgeIcon;
+  readonly tone: string;
+  readonly label: string;
+  /** The tooltip's two parts, once the status is known: "PR #12 - Open" and the title. */
+  readonly tooltip: { readonly lead: string; readonly title: string } | null;
+}
+
+export function pullRequestStatusOf(
+  thread: { readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined },
+  m: M,
+): PullRequestStatus | null {
+  const current = resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
+  if (current === null) return null;
+  const term = termOf(current.url);
+  const snapshot = current.snapshot;
+  if (snapshot === undefined || snapshot === null) {
+    return {
+      icon: "pull-request",
+      tone: "text-muted-foreground",
+      label: m(
+        msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number: current.number }}, status pending`,
+      ),
+      tooltip: null,
+    };
+  }
+  const state: BadgeState =
+    snapshot.state === "open" && snapshot.isDraft ? "draft" : snapshot.state;
+  const lead = tooltipLead(state, term, current.number, m);
+  return {
+    icon: STATE[state].icon,
+    tone: STATE[state].tone,
+    label: m(msg`${{ tooltipLead: lead }}: ${{ title: snapshot.title }}`),
+    tooltip: { lead, title: snapshot.title },
+  };
+}
