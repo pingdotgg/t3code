@@ -105,6 +105,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -2849,25 +2850,36 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleAttemptFold(row.attemptId),
   );
+  const reasonId = useId();
 
   return (
     <div>
-      <div className={WORKING_BAR_CLASS_NAME}>
+      <div
+        className={cn(
+          WORKING_BAR_CLASS_NAME,
+          // The error line can outgrow a narrow lane: let the toggle wrap and the bar grow, caret in view.
+          error &&
+            "h-auto min-h-8 py-1 [&>button]:min-w-0 [&>button]:shrink [&>button]:whitespace-normal",
+        )}
+      >
         <WorkFoldToggle
           togglable
           expanded={row.expanded}
           data-superseded-attempt-id={row.attemptId}
           onClick={toggle}
           aria-busy={loading}
+          aria-describedby={error ? undefined : reasonId}
         >
           <span>
             {row.label}
             {error ? <span className="block text-error-foreground">{error}</span> : null}
           </span>
         </WorkFoldToggle>
-        <span className="text-meta text-muted-foreground">
-          <T>Cut off by a steer</T>
-        </span>
+        {error ? null : (
+          <span id={reasonId} className="text-meta text-muted-foreground">
+            <T>Cut off by a steer</T>
+          </span>
+        )}
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
