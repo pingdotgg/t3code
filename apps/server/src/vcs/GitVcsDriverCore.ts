@@ -45,6 +45,7 @@ import {
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
@@ -1790,15 +1791,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const withSharedConfigLock = makeRepositoryLock();
   // Concurrent creations for one branch would both pass Git's check that no worktree has it,
   // and would pick the same folder, which the loser's failed checkout then deletes.
-  const worktreeCreationLocks = new Map<string, Semaphore.Semaphore>();
-  const withWorktreeCreationLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>) => {
-    let lock = worktreeCreationLocks.get(key);
-    if (lock === undefined) {
-      lock = Semaphore.makeUnsafe(1);
-      worktreeCreationLocks.set(key, lock);
-    }
-    return lock.withPermit(effect);
-  };
+  const worktreeCreationLocks = yield* KeyedLock.make<string>();
+  const withWorktreeCreationLock = worktreeCreationLocks.withLock;
   // Pulls from one checkout share FETCH_HEAD, so concurrent ones (several projects in
   // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
   const withPullLock = makeRepositoryLock();
@@ -3127,30 +3121,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   // The status fetch does not prune, so the tracking ref outlives a branch deleted elsewhere.
-  // Only the remote saying the branch is missing counts: an unreachable remote proves nothing.
+  // `ls-remote --exit-code` exits 2 only when the remote answers and has no such branch, and it
+  // writes no ref: an unreachable remote proves nothing.
   const remoteBranchGone = Effect.fn("GitVcsDriver.pushCurrentBranch.remoteBranchGone")(
     function* (cwd: string, remoteName: string, branchName: string) {
       const result = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.remoteBranchGone",
         cwd,
-        [
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          // FETCH_HEAD is written without a lock; an overlapping pull would read this probe's.
-          "--no-write-fetch-head",
-          "--",
-          remoteName,
-          `+refs/heads/${branchName}:refs/remotes/${remoteName}/${branchName}`,
-        ],
+        ["ls-remote", "--exit-code", "--heads", "--", remoteName, `refs/heads/${branchName}`],
         { timeoutMs: FETCH_REMOTE_TIMEOUT_MS, allowNonZeroExit: true },
       );
-      return (
-        result.exitCode !== 0 &&
-        result.stderr
-          .split(/\r?\n/)
-          .includes(`fatal: couldn't find remote ref refs/heads/${branchName}`)
-      );
+      return result.exitCode === 2;
     },
     Effect.orElseSucceed(() => false),
   );
@@ -5495,7 +5476,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           !destination ||
           (destination.upstream?.remoteName !== "." &&
             (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-            !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName)))
+            // A branch that tracks a base has no remote branch of its own yet: nothing was deleted.
+            (destination.publishes ||
+              !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))))
         ) {
           return {
             status: "skipped_up_to_date" as const,
