@@ -6313,7 +6313,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     sha: string,
   ) {
     const result = yield* executeGit(
-      "GitVcsDriver.readReviewCommitMessage",
+      "GitVcsDriver.getReviewDiffPreview.commitMessage",
       cwd,
       ["show", "-s", "--no-notes", "--no-show-signature", "--format=%s", sha],
       { maxOutputBytes: 8_192, appendTruncationMarker: true },
@@ -6700,7 +6700,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         coreEolSet,
       };
     };
-    const readConversionConfigFresh = Effect.fnUntraced(function* (includeReplaceRefs: boolean) {
+    const readConversionConfigFresh = Effect.fnUntraced(function* () {
       const hostEnv = yield* HostProcess.Environment;
       // Only `git config` honors `GIT_CONFIG`; `git diff` reads the full config stack.
       const env: NodeJS.ProcessEnv =
@@ -6726,14 +6726,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               env,
             },
           ),
-          includeReplaceRefs
-            ? executeGit("GitVcsDriver.getReviewDiffPreview.replaceRefs", cwd, [
-                "for-each-ref",
-                "--count=1",
-                "--format=%(refname)",
-                "refs/replace/",
-              ])
-            : Effect.succeed({ stdout: "" }),
+          executeGit("GitVcsDriver.getReviewDiffPreview.replaceRefs", cwd, [
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "refs/replace/",
+          ]),
         ],
         { concurrency: 2 },
       ).pipe(Effect.orElseSucceed(() => [null, null] as const));
@@ -6764,13 +6762,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...parsedConfig,
       };
     });
-    const readConversionConfig = Effect.fnUntraced(function* (includeReplaceRefs: boolean) {
+    const readConversionConfig = Effect.fnUntraced(function* () {
       if (conversionConfigDeferred !== undefined) {
         return yield* Deferred.await(conversionConfigDeferred);
       }
       const deferred = Deferred.makeUnsafe<ConversionConfig | null>();
       conversionConfigDeferred = deferred;
-      return yield* readConversionConfigFresh(includeReplaceRefs).pipe(
+      return yield* readConversionConfigFresh().pipe(
         Effect.tap((value) => Deferred.succeed(deferred, value)),
         Effect.ensuring(
           Effect.sync(() => {
@@ -7246,10 +7244,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         const conversionByFile = new Map<ReviewDiffFileStat, ConversionMeta | null>();
         if (uniqueAttrPaths.size > 0) {
-          // Single-file reads always verify replace refs once after the patch in confirmFingerprints.
           const [conversionConfig, pathAttrs] = yield* Effect.all(
             [
-              readConversionConfig(input.file === undefined),
+              readConversionConfig(),
               pathAttributes.read([...uniqueAttrPaths].toSorted(), options.env),
             ],
             { concurrency: 2 },
@@ -7404,9 +7401,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.file !== undefined && input.includeFileFingerprints
         ? ["--patch", "--full-index"]
         : ["--patch"];
-    // Whether a patch section diffed exactly the blobs and modes a fingerprint hashed. Git prints
-    // them in the section header, which a pure rename without a mode change omits.
+    // Whether a patch section diffed exactly the paths, blobs and modes a fingerprint hashed. A
+    // section without an `index` line (pure rename, mode-only change) names no blobs to check.
     const patchShowsContent = Effect.fnUntraced(function* (
+      file: ReviewDiffFileStat,
       content: FingerprintedContent | undefined,
       section: string | undefined,
       env: NodeJS.ProcessEnv | undefined,
@@ -7415,13 +7413,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const { meta } = content;
       let oids: readonly [string, string] | null = null;
       let modes: [string | null, string | null] = [null, null];
+      const renamed: [string | null, string | null] = [null, null];
       let binary = false;
-      let hunks = false;
       for (const line of section.split("\n")) {
-        if (line.startsWith("@@")) {
-          hunks = true;
-          break;
-        }
+        if (line.startsWith("@@")) break;
         const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: ([0-7]+))?$/.exec(line);
         const mode = /^(old|new|new file|deleted file) mode ([0-7]+)$/.exec(line);
         if (index !== null) {
@@ -7431,14 +7426,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (mode[1] === "old") modes[0] = mode[2]!;
           else if (mode[1] === "new") modes[1] = mode[2]!;
           else modes = mode[1] === "new file" ? ["000000", mode[2]!] : [mode[2]!, "000000"];
+        } else if (line.startsWith("rename from ")) {
+          renamed[0] = line.slice("rename from ".length);
+        } else if (line.startsWith("rename to ")) {
+          renamed[1] = line.slice("rename to ".length);
         } else if (/^Binary files .* differ$/.test(line)) binary = true;
       }
-      if (binary !== content.binary || (oids === null && hunks)) return false;
+      if (binary !== content.binary || oids === null) return false;
+      // Git C-quotes unusual paths here; those fail the comparison and drop the fingerprint.
+      const [renamedFrom, renamedTo] = renamed;
+      if (
+        file.previousPath === null
+          ? renamedFrom !== null || renamedTo !== null
+          : renamedFrom !== file.previousPath || renamedTo !== file.path
+      ) {
+        return false;
+      }
       // No mode in the header: Git saw the same mode on both sides.
       const [oldMode, newMode] =
         modes[0] === null && modes[1] === null ? [meta.oldMode, meta.oldMode] : modes;
       if (oldMode !== meta.oldMode || newMode !== meta.newMode) return false;
-      const [oldOid, newOid] = oids ?? [meta.oldOid, meta.oldOid];
+      const [oldOid, newOid] = oids;
       if (oldOid !== meta.oldOid) return false;
       if (typeof content.newContent === "string") return newOid === content.newContent;
       const { bytes, path: filterPath } = content.newContent;
@@ -7477,6 +7485,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           file.fingerprint === undefined
             ? Effect.succeed(false)
             : patchShowsContent(
+                file,
                 fingerprintedContent.get(file),
                 sections.length === files.length ? sections[index] : undefined,
                 env,
@@ -7499,7 +7508,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const [afterConfig, afterAttrs] = yield* Effect.all(
         [
-          readConversionConfigFresh(true),
+          readConversionConfigFresh(),
           pathAttributes.readFresh([...uniqueAttrPaths].toSorted(), env),
         ],
         { concurrency: 2 },
