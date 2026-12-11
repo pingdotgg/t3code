@@ -23447,5 +23447,15 @@
   "c0f63af3ae9fdbd3": "Terminez la connexion dans le terminal ci-dessous.",
   "7e4fdc0b903457a6": "Approuvez l’accès dans votre navigateur, puis revenez ici pour continuer.",
   "6116ff8c803b19a0": "Saisissez vos identifiants ci-dessous.",
-  "13726afc309fe46b": "Saisissez ce code dans votre navigateur pour terminer la connexion."
+  "13726afc309fe46b": "Saisissez ce code dans votre navigateur pour terminer la connexion.",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil avec une pull request"],
+        "other": [["shown"], " fils avec une pull request"]
+      }
+    ]
+  ]
 }

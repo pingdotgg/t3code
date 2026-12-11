@@ -24980,5 +24980,17 @@
   "c0f63af3ae9fdbd3": "Dokończ logowanie w terminalu poniżej.",
   "7e4fdc0b903457a6": "Zatwierdź dostęp w przeglądarce, a następnie wróć tutaj, aby kontynuować.",
   "6116ff8c803b19a0": "Wpisz swoje poświadczenia poniżej.",
-  "13726afc309fe46b": "Wpisz ten kod w przeglądarce, aby dokończyć logowanie."
+  "13726afc309fe46b": "Wpisz ten kod w przeglądarce, aby dokończyć logowanie.",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["shown"], " wątki z pull requestem"],
+        "many": [["shown"], " wątków z pull requestem"],
+        "one": [["shown"], " wątek z pull requestem"],
+        "other": [["shown"], " wątku z pull requestem"]
+      }
+    ]
+  ]
 }

@@ -23340,5 +23340,15 @@
   "c0f63af3ae9fdbd3": "Completa el inicio de sesión en la terminal de abajo.",
   "7e4fdc0b903457a6": "Aprueba el acceso en tu navegador y luego vuelve aquí para continuar.",
   "6116ff8c803b19a0": "Introduce tus credenciales abajo.",
-  "13726afc309fe46b": "Introduce este código en tu navegador para terminar de iniciar sesión."
+  "13726afc309fe46b": "Introduce este código en tu navegador para terminar de iniciar sesión.",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ]
 }

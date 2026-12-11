@@ -23410,5 +23410,15 @@
   "c0f63af3ae9fdbd3": "Schließe die Anmeldung im Terminal unten ab.",
   "7e4fdc0b903457a6": "Bestätige den Zugriff im Browser und kehre dann hierher zurück, um fortzufahren.",
   "6116ff8c803b19a0": "Gib unten deine Anmeldedaten ein.",
-  "13726afc309fe46b": "Gib diesen Code in deinem Browser ein, um die Anmeldung abzuschließen."
+  "13726afc309fe46b": "Gib diesen Code in deinem Browser ein, um die Anmeldung abzuschließen.",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ]
 }

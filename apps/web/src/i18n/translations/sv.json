@@ -23181,5 +23181,15 @@
   "c0f63af3ae9fdbd3": "Slutför inloggningen i terminalen nedan.",
   "7e4fdc0b903457a6": "Godkänn åtkomst i webbläsaren och återvänd sedan hit för att fortsätta.",
   "6116ff8c803b19a0": "Ange dina autentiseringsuppgifter nedan.",
-  "13726afc309fe46b": "Ange den här koden i webbläsaren för att slutföra inloggningen."
+  "13726afc309fe46b": "Ange den här koden i webbläsaren för att slutföra inloggningen.",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ]
 }

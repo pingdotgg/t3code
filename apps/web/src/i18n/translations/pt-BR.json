@@ -23348,5 +23348,15 @@
   "c0f63af3ae9fdbd3": "Conclua o login no terminal abaixo.",
   "7e4fdc0b903457a6": "Aprove o acesso no navegador e volte aqui para continuar.",
   "6116ff8c803b19a0": "Informe suas credenciais abaixo.",
-  "13726afc309fe46b": "Digite este código no navegador para concluir o login."
+  "13726afc309fe46b": "Digite este código no navegador para concluir o login.",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread com pull request"],
+        "other": [["shown"], " threads com pull request"]
+      }
+    ]
+  ]
 }
