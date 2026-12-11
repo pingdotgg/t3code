@@ -8967,6 +8967,403 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  const setupUsageLimitedBufferedWakeThread = (
+    threadId: ThreadId,
+    initialSelection: typeof modelSelection,
+    options?: { readonly extraQueuedSelection?: typeof modelSelection },
+  ) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        createdBy: "user",
+        creationSource: "web",
+        title: "Buffered wake usage limit",
+        modelSelection: initialSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:active`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:active`),
+        text: "Initial turn",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:wake`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:wake`),
+        text: "Background task completed.",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "provider",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background activity updated",
+        },
+        dispatchMode: { type: "queue_after_active" },
+      });
+      if (options?.extraQueuedSelection !== undefined) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:pinned-b`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:pinned-b`),
+          text: "Pinned run on B",
+          attachments: [],
+          modelSelection: options.extraQueuedSelection,
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const [active, wake, pinnedB] = before.runs;
+      assert.isDefined(active);
+      assert.isDefined(wake);
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:active:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: active.id,
+            nodeId: active.rootNodeId!,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:active:error`),
+              type: "error",
+              threadId,
+              runId: active.id,
+              nodeId: active.rootNodeId!,
+              providerThreadId: active.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Usage limit reached",
+                code: "usage_limit",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:active:failed`),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: { ...active, status: "failed", completedAt: now },
+          },
+        ],
+      });
+      return { orchestrator, eventSink, before, active, wake, pinnedB, now };
+    });
+
+  it.effect(
+    "cancels a stale buffered provider wake when thread.model-selection.set switches instances and drains follow-up runs on the switched provider",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("runtime-layer-stale-buffered-wake-switch");
+        const initialSelection = {
+          ...modelSelection,
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
+        const updatedSameInstanceSelection = {
+          ...modelSelection,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        };
+        const switchedSelection = {
+          instanceId: alternateInstanceId,
+          model: "gpt-5.5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        };
+        const { orchestrator, eventSink, wake, now } = yield* setupUsageLimitedBufferedWakeThread(
+          threadId,
+          initialSelection,
+        );
+
+        // Same-instance model-selection update keeps the buffered wake queued.
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:same-instance`),
+          threadId,
+          modelSelection: updatedSameInstanceSelection,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).runs.find((run) => run.id === wake.id)
+            ?.status,
+          "queued",
+        );
+
+        // Cross-instance switch cancels the buffered wake on A; follow-up runs stay on B and drain.
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:switch`),
+          threadId,
+          modelSelection: switchedSelection,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:resume`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:resume`),
+          text: "Continue on fresh account",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:followup`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:followup`),
+          text: "Queued while B is busy",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          dispatchMode: { type: "queue_after_active" },
+        });
+
+        const whileBusy = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(whileBusy.runs.find((run) => run.id === wake.id)?.status, "cancelled");
+        const resumed = whileBusy.runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:resume`),
+        )!;
+        const followUp = whileBusy.runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:followup`),
+        )!;
+        assert.equal(followUp.status, "queued");
+        assert.equal(followUp.providerInstanceId, switchedSelection.instanceId);
+        assert.deepEqual(followUp.modelSelection, switchedSelection);
+
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:resume:completed`),
+              type: "run.updated",
+              threadId,
+              runId: resumed.id,
+              providerInstanceId: resumed.providerInstanceId,
+              occurredAt: now,
+              payload: { ...resumed, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        const afterDrain = yield* orchestrator.getThreadProjection(threadId);
+        const drainedFollowUp = afterDrain.runs.find((run) => run.id === followUp.id)!;
+        assert.equal(drainedFollowUp.status, "starting");
+        assert.equal(drainedFollowUp.providerInstanceId, switchedSelection.instanceId);
+        assert.deepEqual(drainedFollowUp.modelSelection, switchedSelection);
+        assert.equal(afterDrain.thread.providerInstanceId, switchedSelection.instanceId);
+      }),
+  );
+
+  it.effect(
+    "ignores a pre-existing stale buffered wake in queueTailModelSelection and cancels it when draining on the switched provider",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("runtime-layer-stale-buffered-wake-tail-selection");
+        const initialSelection = {
+          ...modelSelection,
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
+        const switchedSelection = {
+          instanceId: alternateInstanceId,
+          model: "gpt-5.5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        };
+        const { orchestrator, eventSink, before, wake, now } =
+          yield* setupUsageLimitedBufferedWakeThread(threadId, initialSelection);
+
+        // Simulate a thread already persisted on instance B with a pre-existing held queued wake
+        // from A so turn-b's pre-dispatch drain skips it and releases it while turn-b is active.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:persisted-wake-held`),
+              type: "run.updated",
+              threadId,
+              runId: wake.id,
+              providerInstanceId: wake.providerInstanceId,
+              occurredAt: now,
+              payload: { ...wake, queueHeld: true },
+            },
+            {
+              id: EventId.make(`${threadId}:persisted-switch`),
+              type: "thread.provider-switched",
+              threadId,
+              providerInstanceId: switchedSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...before.thread,
+                providerInstanceId: switchedSelection.instanceId,
+                modelSelection: switchedSelection,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:turn-b`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:turn-b`),
+          text: "Turn on B",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const beforeQueuedB = yield* orchestrator.getThreadProjection(threadId);
+        const wakeBeforeQueuedB = beforeQueuedB.runs.find((run) => run.id === wake.id)!;
+        assert.equal(wakeBeforeQueuedB.status, "queued");
+        assert.equal(wakeBeforeQueuedB.queueHeld, false);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:queued-b`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:queued-b`),
+          text: "Follow-up on B",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const whileBusy = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(whileBusy.runs.find((run) => run.id === wake.id)?.status, "queued");
+        const turnB = whileBusy.runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:turn-b`),
+        )!;
+        const queuedB = whileBusy.runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:queued-b`),
+        )!;
+        assert.equal(queuedB.providerInstanceId, switchedSelection.instanceId);
+        assert.deepEqual(queuedB.modelSelection, switchedSelection);
+
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:turn-b:completed`),
+              type: "run.updated",
+              threadId,
+              runId: turnB.id,
+              providerInstanceId: turnB.providerInstanceId,
+              occurredAt: now,
+              payload: { ...turnB, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(after.runs.find((run) => run.id === wake.id)?.status, "cancelled");
+        const startedB = after.runs.find((run) => run.id === queuedB.id)!;
+        assert.equal(startedB.status, "starting");
+        assert.equal(startedB.providerInstanceId, switchedSelection.instanceId);
+        assert.deepEqual(startedB.modelSelection, switchedSelection);
+      }),
+  );
+
+  it.effect(
+    "lets queue.resume skip a pre-existing held stale buffered wake on a limited provider",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("runtime-layer-stale-buffered-wake-queue-resume");
+        const initialSelection = {
+          ...modelSelection,
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
+        const switchedSelection = {
+          instanceId: alternateInstanceId,
+          model: "gpt-5.5",
+          options: [{ id: "reasoningEffort", value: "medium" }],
+        };
+        const { orchestrator, eventSink, before, wake, pinnedB, now } =
+          yield* setupUsageLimitedBufferedWakeThread(threadId, initialSelection, {
+            extraQueuedSelection: switchedSelection,
+          });
+        assert.isDefined(pinnedB);
+
+        // Simulate a thread already persisted on B with both the stale wake on A and pinnedB held.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:wake:held`),
+              type: "run.updated",
+              threadId,
+              runId: wake.id,
+              providerInstanceId: wake.providerInstanceId,
+              occurredAt: now,
+              payload: { ...wake, queueHeld: true },
+            },
+            {
+              id: EventId.make(`${threadId}:pinned-b:held`),
+              type: "run.updated",
+              threadId,
+              runId: pinnedB.id,
+              providerInstanceId: pinnedB.providerInstanceId,
+              occurredAt: now,
+              payload: { ...pinnedB, queueHeld: true },
+            },
+            {
+              id: EventId.make(`${threadId}:switched-b`),
+              type: "thread.provider-switched",
+              threadId,
+              providerInstanceId: switchedSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...before.thread,
+                providerInstanceId: switchedSelection.instanceId,
+                modelSelection: switchedSelection,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${threadId}:resume`),
+          threadId,
+        });
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(after.runs.find((run) => run.id === wake.id)?.status, "cancelled");
+        const startedB = after.runs.find((run) => run.id === pinnedB.id)!;
+        assert.equal(startedB.status, "starting");
+        assert.equal(startedB.providerInstanceId, switchedSelection.instanceId);
+        assert.deepEqual(startedB.modelSelection, switchedSelection);
+      }),
+  );
+
   it.effect.each([
     { ...modelSelection, model: "gpt-5.5", options: [{ id: "reasoningEffort", value: "high" }] },
   ])(
