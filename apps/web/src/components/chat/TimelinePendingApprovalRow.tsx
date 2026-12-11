@@ -1,4 +1,5 @@
 import {
+  APPROVAL_REQUEST_KIND_LABELS,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -20,23 +21,27 @@ import { WorkLogRow } from "./WorkLog";
 const APPROVAL_PRESENTATION = {
   command: {
     icon: "terminal",
-    label: msg("Command approval"),
+    label: APPROVAL_REQUEST_KIND_LABELS.command,
     detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
   "file-change": {
     icon: "square-pen",
-    label: msg("File change approval"),
+    label: APPROVAL_REQUEST_KIND_LABELS["file-change"],
     detailLabel: msg("File change"),
   },
-  "file-read": { icon: "eye", label: msg("File read approval"), detailLabel: msg("File to read") },
+  "file-read": {
+    icon: "eye",
+    label: APPROVAL_REQUEST_KIND_LABELS["file-read"],
+    detailLabel: msg("File to read"),
+  },
   permission: {
     icon: "wrench",
-    label: msg("App permission approval"),
+    label: APPROVAL_REQUEST_KIND_LABELS.permission,
     detailLabel: msg("Permission request"),
   },
   "mcp-elicitation": {
     icon: "hammer",
-    label: msg("App access approval"),
+    label: APPROVAL_REQUEST_KIND_LABELS["mcp-elicitation"],
     detailLabel: msg("App access request"),
   },
 } satisfies Record<

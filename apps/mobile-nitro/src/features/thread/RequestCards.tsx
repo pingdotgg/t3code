@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  APPROVAL_REQUEST_KIND_LABELS,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
@@ -178,7 +179,9 @@ export function PendingApprovalCard(props: {
     <Card>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
-        {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
+        {pushHooks
+          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+          : (approval.appName ?? m(APPROVAL_REQUEST_KIND_LABELS[approval.requestKind]))}
       </Text>
       {pushHooks ? (
         <View layout={{ gap: 6 }}>

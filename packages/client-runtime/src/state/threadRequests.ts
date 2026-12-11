@@ -284,6 +284,14 @@ export function approvalTextParts(
   };
 }
 
+export const APPROVAL_REQUEST_KIND_LABELS = {
+  command: msg("Command approval"),
+  "file-change": msg("File change approval"),
+  "file-read": msg("File read approval"),
+  permission: msg("App permission approval"),
+  "mcp-elicitation": msg("App access approval"),
+} satisfies Record<ProviderRequestKind, string>;
+
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");
 

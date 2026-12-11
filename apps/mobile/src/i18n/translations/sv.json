@@ -7988,6 +7988,11 @@
       }
     ]
   ],
+  "c9abb1f1d73b02f5": "Godkännande av kommando",
+  "477d148a74f0ac47": "Godkännande av filändring",
+  "869abeccaab20e89": "Godkännande av filläsning",
+  "aeb4576691e3b4e5": "Godkännande av appbehörighet",
+  "d59f43c16eeb635a": "Godkännande av appåtkomst",
   "a413c99814db28ad": "Godkännande av push-hooks",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",

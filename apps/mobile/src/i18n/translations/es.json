@@ -8049,6 +8049,11 @@
       }
     ]
   ],
+  "c9abb1f1d73b02f5": "Aprobación de comando",
+  "477d148a74f0ac47": "Aprobación de cambio de archivo",
+  "869abeccaab20e89": "Aprobación de lectura de archivo",
+  "aeb4576691e3b4e5": "Aprobación de permiso de app",
+  "d59f43c16eeb635a": "Aprobación de acceso de app",
   "a413c99814db28ad": "Aprobación de hooks de push",
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
