@@ -44,7 +44,7 @@ import { msg, plural, part as gtPart } from "gt-i18n";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { currentPlatform } from "../lib/keybindings.ts";
+import { currentPlatform, isCommentSendKey } from "../lib/keybindings.ts";
 import { MountWordsMarkdown } from "../lib/wordsMarkdown.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { GetWorkflowRun } from "../queries/GetWorkflowRun.ts";
@@ -2727,9 +2727,9 @@ const WorkflowsViewBase = Html.component({
                     )
                     .on(
                       "keydown",
-                      ({ key, meta, ctrl }) =>
-                        key === "Escape" || (key === "Enter" && (meta || ctrl))
-                          ? WorkflowsMessage.PressedReasonKey({ key })
+                      (press) =>
+                        press.key === "Escape" || isCommentSendKey(press)
+                          ? WorkflowsMessage.PressedReasonKey({ key: press.key })
                           : undefined,
                       { preventDefault: true },
                     ),

@@ -366,6 +366,29 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
   }),
 );
 
+it.effect("only a bare Cmd/Ctrl+Enter in the reason field sends the armed choice", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const reason = HtmlLocator.label("Reason for Ship release 2.0.1?");
+
+    yield* play.focus(HtmlLocator.role("listbox", { name: "Questions" }));
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.focus(reason);
+    yield* play.press("Enter", { meta: true, shift: true });
+    yield* play.expectIgnored();
+    yield* play.press("Enter", { ctrl: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.expect(Locator.text("2 waiting")).toExist();
+
+    yield* play.press("Enter", { meta: true });
+    yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, twoReleases)),
+  ),
+);
+
 it.effect("the decision hint offers the modified Enter while the reason field has focus", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
