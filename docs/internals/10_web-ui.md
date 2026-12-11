@@ -105,10 +105,10 @@ The code runs in one window and the nodes live in another, so:
   (`workspaceFocus`) and the preview action bus.
 - Every portal mounts in `usePortalContainer()`. The `components/ui` popups already do. A bare
   `createPortal(…, document.body)` opens in the main window.
-- Toasts and the thread dialog hosts in the root route are mounted once. Toasts draw in the
-  window the user last worked in, provided any anchor is in that window. A dialog host wraps
-  its dialog in `DialogWindow`, which keeps
-  it in the window it opened in and cancels it when that window closes.
+- Toasts draw in the last active window if that window also holds any anchor. Root dialogs
+  use `DialogWindow` to stay in the window that opened them and cancel when it closes.
+  Each window hosts its own confirmation queue. A terminal close passes its window explicitly
+  because focus can move while the app reads settings.
 - `openThreadPopout` loads `ChatView` before it lists the window, and the host mounts it without
   `Suspense`. React can delay committing a suspended tree, and
   Tiptap destroys an editor that is not committed right after its first render. A lazy chat

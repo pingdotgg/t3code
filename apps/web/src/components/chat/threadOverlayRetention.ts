@@ -1,5 +1,9 @@
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { isThreadPoppedOut } from "../../threadPopoutStore";
 
 /**
@@ -38,4 +42,22 @@ export function retainThreadOverlaysForThread(threadKey: string | null): void {
     return threadRef !== null && isThreadPoppedOut(threadRef);
   };
   for (const retain of retainers) retain(shown);
+}
+
+/** Even the same thread can open the dialog again from another window. */
+export function createThreadDialog(label: string) {
+  type Request = { readonly id: number; readonly threadRef: ScopedThreadRef };
+  const atom = Atom.make<Request | null>(null).pipe(Atom.keepAlive, Atom.withLabel(label));
+  let id = 0;
+  function open(threadRef: ScopedThreadRef) {
+    appAtomRegistry.set(atom, { id: ++id, threadRef });
+  }
+  function close(request: Request) {
+    if (appAtomRegistry.get(atom) === request) appAtomRegistry.set(atom, null);
+  }
+  registerThreadOverlay((shown) => {
+    const request = appAtomRegistry.get(atom);
+    if (request && !shown(scopedThreadKey(request.threadRef))) close(request);
+  });
+  return { atom, open, close };
 }

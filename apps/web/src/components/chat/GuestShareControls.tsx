@@ -16,7 +16,6 @@ import { useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadProjection } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
@@ -41,19 +40,19 @@ import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
-import { guestShareDialogThreadAtom } from "./guestShareDialogState";
+import { guestShareDialog } from "./guestShareDialogState";
 
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
   return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
 }
 
 export function GuestShareDialogHost() {
-  const threadRef = useAtomValue(guestShareDialogThreadAtom);
-  if (threadRef === null) return null;
-  const close = () => appAtomRegistry.set(guestShareDialogThreadAtom, null);
+  const request = useAtomValue(guestShareDialog.atom);
+  if (request === null) return null;
+  const close = () => guestShareDialog.close(request);
   return (
-    <DialogWindow key={`${threadRef.environmentId}:${threadRef.threadId}`} onWindowClosed={close}>
-      <GuestShareDialog threadRef={threadRef} onClose={close} />
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
     </DialogWindow>
   );
 }

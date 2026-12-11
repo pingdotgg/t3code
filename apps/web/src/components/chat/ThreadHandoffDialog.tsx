@@ -9,10 +9,9 @@ import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
+import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -32,12 +31,12 @@ import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
-  const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
-  if (threadRef === null) return null;
-  const close = () => appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
+  const request = useAtomValue(threadHandoffDialog.atom);
+  if (request === null) return null;
+  const close = () => threadHandoffDialog.close(request);
   return (
-    <DialogWindow key={`${threadRef.environmentId}:${threadRef.threadId}`} onWindowClosed={close}>
-      <ThreadHandoffDialog threadRef={threadRef} onClose={close} />
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
     </DialogWindow>
   );
 }

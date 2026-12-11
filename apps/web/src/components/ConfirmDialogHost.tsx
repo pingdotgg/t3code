@@ -1,12 +1,8 @@
 import { msg, T, useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import {
-  completeConfirmDialogClose,
-  readConfirmDialogState,
-  respondToConfirmDialog,
-  subscribeConfirmDialogHost,
-} from "../confirmDialog";
+import { confirmDialogsFor } from "../confirmDialog";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -18,7 +14,6 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
-import { DialogWindow } from "./DialogWindow";
 import type { MessageResolver } from "../i18n/messages";
 
 type ConfirmationCopy = {
@@ -59,61 +54,49 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 
 export function ConfirmDialogHost() {
   const m = useMessages();
-  const state = useSyncExternalStore(
-    subscribeConfirmDialogHost,
-    readConfirmDialogState,
-    readConfirmDialogState,
-  );
+  const queue = confirmDialogsFor(useOwnerWindow());
+  const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
-  const onCancel = () => respondToConfirmDialog(false);
-  const onConfirm = () => respondToConfirmDialog(true);
+  const onCancel = () => queue.respond(state, false);
+  const onConfirm = () => queue.respond(state, true);
 
   return (
-    <DialogWindow
-      open={state.status !== "idle"}
-      onWindowClosed={() => {
-        onCancel();
-        // A closed window plays no closing animation to wait for.
-        completeConfirmDialogClose();
+    <AlertDialog
+      open={state.status === "confirming"}
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+      onOpenChangeComplete={(open) => {
+        if (!open) queue.completeClose(state);
       }}
     >
-      <AlertDialog
-        open={state.status === "confirming"}
-        onOpenChange={(open) => {
-          if (!open) onCancel();
-        }}
-        onOpenChangeComplete={(open) => {
-          if (!open) completeConfirmDialogClose();
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{copy.title}</AlertDialogTitle>
-            {copy.description ? (
-              <AlertDialogDescription className="whitespace-pre-line">
-                {copy.description}
-              </AlertDialogDescription>
-            ) : null}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            {focusConfirm && confirmVariant === "default" ? (
-              <AlertDialogAction onClick={onConfirm}>
-                <T>Confirm</T>
-              </AlertDialogAction>
-            ) : (
-              <Button variant={confirmVariant} onClick={onConfirm}>
-                <T>Confirm</T>
-              </Button>
-            )}
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-    </DialogWindow>
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{copy.title}</AlertDialogTitle>
+          {copy.description ? (
+            <AlertDialogDescription className="whitespace-pre-line">
+              {copy.description}
+            </AlertDialogDescription>
+          ) : null}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          {focusConfirm && confirmVariant === "default" ? (
+            <AlertDialogAction onClick={onConfirm}>
+              <T>Confirm</T>
+            </AlertDialogAction>
+          ) : (
+            <Button variant={confirmVariant} onClick={onConfirm}>
+              <T>Confirm</T>
+            </Button>
+          )}
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }

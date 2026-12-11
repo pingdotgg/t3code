@@ -141,7 +141,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return;
     }
     if (input.threadFindActive && event.key === "Escape") return;
-    if (isTerminalCloseConfirmPending() && preventTerminalCloseShortcut(event, keybindings)) {
+    if (isTerminalCloseConfirmPending(view) && preventTerminalCloseShortcut(event, keybindings)) {
       event.stopPropagation();
       return;
     }

@@ -56,7 +56,7 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
     terminalFocus: isTerminalFocused(doc),
     previewFocus: isPreviewFocused(doc),
     editableFocus: isEditableFocused(event.target),
-    modelPickerOpen: isModelPickerOpen(),
+    modelPickerOpen: isModelPickerOpen(doc),
   };
 }
 

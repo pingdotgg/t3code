@@ -31,6 +31,7 @@ import {
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../threadPopoutStore";
+import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -153,6 +154,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       <RouterContextProvider router={popoutRouter}>
         <OwnerWindowContext value={popout.window}>
           <PortalContainerContext value={popout.popups}>
+            <ConfirmDialogHost />
             <SharedTooltipProvider>
               <ComposerHandleContext value={null}>
                 <ChatView
