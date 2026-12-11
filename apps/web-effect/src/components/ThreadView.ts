@@ -3592,9 +3592,10 @@ const ThreadViewBase = Html.component({
                 currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
               }),
 
-            // Mounted once the thread's checkout is known: keyed by it, an early mount at the
-            // project's cwd would fetch git state twice.
-            detailsOpen &&
+            // Mounted only while this thread is on screen so hidden kept threads don't retain
+            // 14 details-card queries, observers, and tooltips in the background.
+            !hidden &&
+              detailsOpen &&
               snapshot !== null &&
               workspaceCwd.length > 0 &&
               inPopover(
