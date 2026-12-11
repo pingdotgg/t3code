@@ -352,7 +352,7 @@ export const SidebarUsageMeters = memo(function SidebarUsageMeters() {
         <>
           <div
             ref={cardRef}
-            className="mx-(--sidebar-row-content-inset) flex gap-0.5 rounded-(--control-radius) bg-sidebar-control-surface p-1 group-data-[collapsible=icon]:hidden"
+            className="mx-(--sidebar-row-content-inset) flex flex-wrap gap-0.5 rounded-(--control-radius) bg-sidebar-control-surface p-1 group-data-[collapsible=icon]:hidden"
           >
             {pools.map((pool) => (
               <UsageMeter key={pool.driver} pool={pool} handle={handle} onOpenUsage={openUsage} />
