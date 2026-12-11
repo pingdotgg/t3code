@@ -460,11 +460,27 @@ const formatIso = (value: DateTime.Utc | string | null | undefined): string => {
   return DateTime.formatIso(value);
 };
 
-export function extractModelOptions(config: ServerConfig): ReadonlyArray<ProviderModelOption> {
+/**
+ * The picker's models, as apps/web getAppModelOptionsForInstance: each enabled provider's models
+ * in the order Settings gives them, less the ones hidden there. `kept` stays listed though hidden:
+ * a started thread keeps a model the user hid after picking it.
+ */
+export function extractModelOptions(
+  config: ServerConfig,
+  kept?: { readonly provider: ProviderInstanceId; readonly model: string },
+): ReadonlyArray<ProviderModelOption> {
   const options: Array<ProviderModelOption> = [];
   for (const provider of config.providers) {
     if (!provider.enabled) continue;
-    for (const model of provider.models) {
+    const preferences = config.settings.providerModelPreferences?.[provider.instanceId];
+    const hidden = new Set(preferences?.hiddenModels);
+    const keptSlug = kept?.provider === provider.instanceId ? kept.model : null;
+    const order = new Map(preferences?.modelOrder.map((slug, index) => [slug, index]));
+    const models = provider.models
+      .filter((model) => model.isCustom || !hidden.has(model.slug) || model.slug === keptSlug)
+      .map((model, index) => ({ model, rank: order.get(model.slug) ?? Infinity, index }))
+      .toSorted((a, b) => a.rank - b.rank || a.index - b.index);
+    for (const { model } of models) {
       options.push({
         provider: provider.instanceId,
         providerLabel: provider.displayName ?? provider.driver,
@@ -475,6 +491,36 @@ export function extractModelOptions(config: ServerConfig): ReadonlyArray<Provide
     }
   }
   return options;
+}
+
+const keptOptionsCache = new WeakMap<
+  ReadonlyArray<ProviderModelOption>,
+  { readonly key: string; readonly options: ReadonlyArray<ProviderModelOption> }
+>();
+
+/**
+ * apps/web's keepHiddenSelection: `options` with a started thread's model listed even when
+ * Settings hides it, so hiding a model never changes a thread already on it.
+ */
+export function withKeptHiddenModel(
+  options: ReadonlyArray<ProviderModelOption>,
+  config: ServerConfig | null,
+  kept: { readonly provider: ProviderInstanceId; readonly model: string },
+): ReadonlyArray<ProviderModelOption> {
+  if (
+    config === null ||
+    options.some((option) => option.provider === kept.provider && option.model === kept.model) ||
+    config.settings.providerModelPreferences?.[kept.provider]?.hiddenModels.includes(kept.model) !==
+      true
+  ) {
+    return options;
+  }
+  const key = `${kept.provider}::${kept.model}`;
+  const cached = keptOptionsCache.get(options);
+  if (cached?.key === key) return cached.options;
+  const withKept = extractModelOptions(config, kept);
+  keptOptionsCache.set(options, { key, options: withKept });
+  return withKept;
 }
 
 const modelNamesByConfig = new WeakMap<ServerConfig, Readonly<Record<string, string>>>();

@@ -2,6 +2,8 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
 import type { ComposerCatalog } from "../../domain/composer/composerSchemas.ts";
+import { extractModelOptions, withKeptHiddenModel } from "../../model.ts";
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import {
   currentDescriptors,
   describeEffort,
@@ -169,4 +171,45 @@ it("the agent picker hides a plan agent without picking another in its place, as
     { id: "writer", isDefault: true },
   ]);
   assert.strictEqual(currentDescriptors(withDefault, [])[0]?.currentValue, "writer");
+});
+
+it("lists models as Settings orders them, less hidden ones, but keeps a started thread's own (#52773)", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const model = (slug: string) => ({
+    slug,
+    name: slug.toUpperCase(),
+    isCustom: false,
+    capabilities: null,
+  });
+  const config = ServerConfigFixtures.serverConfig({
+    providers: [
+      {
+        instanceId: codex,
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-10T12:00:00.000Z",
+        models: [model("a"), model("b"), model("c")],
+      },
+    ],
+    settings: { providerModelPreferences: { codex: { hiddenModels: ["b"], modelOrder: ["c"] } } },
+  });
+  const options = extractModelOptions(config);
+  assert.deepStrictEqual(
+    options.map((option) => option.model),
+    ["c", "a"],
+  );
+  assert.deepStrictEqual(
+    withKeptHiddenModel(options, config, { provider: codex, model: "b" }).map(
+      (option) => option.model,
+    ),
+    ["c", "a", "b"],
+  );
+  assert.strictEqual(
+    withKeptHiddenModel(options, config, { provider: codex, model: "a" }),
+    options,
+  );
 });

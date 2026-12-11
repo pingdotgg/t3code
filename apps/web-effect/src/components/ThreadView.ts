@@ -104,6 +104,7 @@ import {
   ProviderModelOption,
   ThreadItem,
   UploadedAttachment,
+  withKeptHiddenModel,
 } from "../model.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
@@ -4225,7 +4226,14 @@ const ThreadViewBase = Html.component({
                               detail?.interactionMode ??
                               h.props.fallbackThread?.interactionMode ??
                               "default",
-                            modelOptions: h.props.modelOptions,
+                            modelOptions:
+                              detail !== null && threadStarted(snapshot, h.props.fallbackThread)
+                                ? withKeptHiddenModel(
+                                    h.props.modelOptions,
+                                    Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                    { provider: detail.provider, model: detail.model },
+                                  )
+                                : h.props.modelOptions,
                             lockedProviderInstance: meta?.lockedProvider ?? null,
                             // A held pick has the traits picked with it; without them, another
                             // model starts without the thread's.

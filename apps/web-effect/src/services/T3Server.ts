@@ -385,7 +385,13 @@ const make = Effect.gen(function* () {
   );
 
   const configStream: Stream.Stream<ServerConfigSnapshot> = serverConfig.config.pipe(
-    ServerConfig.selectConfig(["providers"], (config) => ({
+    // Settings' hidden models and model order shape the models too.
+    Stream.changesWith(
+      (a, b) =>
+        a.providers === b.providers &&
+        a.settings.providerModelPreferences === b.settings.providerModelPreferences,
+    ),
+    Stream.map((config) => ({
       models: extractModelOptions(config),
       summary: extractServerSummary(config),
     })),

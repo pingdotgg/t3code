@@ -131,7 +131,8 @@ const projectConfig = (config: ServerConfig) => {
     cached !== undefined &&
     cached.config.cwd === config.cwd &&
     cached.config.environment.environmentId === config.environment.environmentId &&
-    cached.config.environment.label === config.environment.label
+    cached.config.environment.label === config.environment.label &&
+    cached.config.settings.providerModelPreferences === config.settings.providerModelPreferences
   ) {
     return cached;
   }
