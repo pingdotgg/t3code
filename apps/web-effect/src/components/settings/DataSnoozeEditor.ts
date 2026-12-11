@@ -177,7 +177,42 @@ export function reconcileSnoozeRows(
   const acknowledged = rows.written.indexOf(id);
   if (acknowledged !== -1) return { ...rows, written: rows.written.slice(acknowledged + 1) };
   if (rows.written.length === 0 && presetIds(rows.presets) === id) return rows;
-  return adoptSnoozeRows(rows, saved, now);
+  return carrySnoozeRows(rows, saved, now);
+}
+
+/**
+ * Rows for a list that changed elsewhere: each option equal to one already shown keeps that
+ * row's key, so its half-typed field survives. The rest get fresh keys.
+ */
+function carrySnoozeRows(
+  rows: SnoozeRows,
+  presets: ReadonlyArray<SnoozePresetSetting>,
+  now: Date,
+): SnoozeRows {
+  const claimed = new Set<number>();
+  let nextKey = rows.nextKey;
+  const keys = presets.map((preset) => {
+    const id = snoozePresetId(preset);
+    const index = rows.presets.findIndex(
+      (candidate, at) => !claimed.has(at) && snoozePresetId(candidate) === id,
+    );
+    if (index === -1) return nextKey++;
+    claimed.add(index);
+    return rows.keys[index] ?? nextKey++;
+  });
+  const kept = <A>(record: Readonly<Record<string, A>>) =>
+    Object.fromEntries(Object.entries(record).filter(([key]) => keys.includes(Number(key))));
+  return sortSnoozeRows(
+    {
+      ...EMPTY_SNOOZE_ROWS,
+      presets,
+      keys,
+      nextKey,
+      units: kept(rows.units),
+      memory: kept(rows.memory),
+    },
+    now,
+  );
 }
 
 /** Rows after a local edit, with the write recorded so its echo is recognized. */
