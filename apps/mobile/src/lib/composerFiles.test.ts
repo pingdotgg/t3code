@@ -222,6 +222,8 @@ describe("composer file attachments", () => {
           ],
           error: null,
         });
+        expect(mocks.delete).toHaveBeenCalledWith(rendered.uri);
+        expect(mocks.delete).not.toHaveBeenCalledWith(photo.uri);
       },
     );
 
@@ -511,6 +513,7 @@ describe("composer file attachments", () => {
         ],
         error: null,
       });
+      expect(mocks.delete).toHaveBeenCalledWith("file:///cache/fitted.png");
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
     });
   });

@@ -265,6 +265,19 @@ async function ownedComposerImageAttachment(input: {
   }
 }
 
+/** Deletes a resized or re-encoded image once its bytes are copied into app-owned storage. */
+async function removeRenderedImageFile(uri: string): Promise<void> {
+  try {
+    const { File } = await import("expo-file-system");
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch (error) {
+    console.warn("[composer-images] could not remove a resized image", error);
+  }
+}
+
 export async function removePersistedComposerAttachmentFile(uri: string): Promise<void> {
   try {
     const { File, Paths } = await import("expo-file-system");
@@ -406,8 +419,9 @@ export async function pickComposerFiles(input: {
           continue;
         }
         let fileUri = attachment.fileUri;
+        let candidate: { readonly sizeBytes: number; readonly uri: string } | null = null;
         try {
-          const candidate = await fitComposerImageFile({ uri: fileUri, mimeType });
+          candidate = await fitComposerImageFile({ uri: fileUri, mimeType });
           const fitted =
             candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
               ? candidate
@@ -423,6 +437,9 @@ export async function pickComposerFiles(input: {
         } catch (cause) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
           throw cause;
+        } finally {
+          // The owned copy replaces the resized file, and a resize over the limit is discarded.
+          if (candidate !== null) await removeRenderedImageFile(candidate.uri);
         }
         attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
       } catch (cause) {
@@ -633,12 +650,11 @@ export async function pickComposerMedia(input: {
       continue;
     }
 
-    if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
-      continue;
-    }
-
     try {
+      if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
+        continue;
+      }
       const fileUri = await persistComposerAttachmentFile(
         image.uri,
         image.name,
@@ -649,6 +665,9 @@ export async function pickComposerMedia(input: {
       );
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
+    } finally {
+      // Resized and re-encoded copies are generated files; the picker's original is left alone.
+      if (image.uri !== asset.uri) await removeRenderedImageFile(image.uri);
     }
   }
 
