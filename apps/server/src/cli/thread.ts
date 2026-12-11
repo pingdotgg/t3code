@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -39,6 +40,13 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import {
+  formatThreadWatchEvent,
+  makeThreadWatchReducer,
+  openThreadStream,
+  resumingThreadStream,
+  ThreadWatchError,
+} from "./threadWatch.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -153,6 +161,7 @@ const ThreadCliError = Schema.Union([
   ThreadProjectNotFoundError,
   ThreadNeedsInputError,
   ThreadRunEndedError,
+  ThreadWatchError,
 ]);
 const isThreadCliError = Schema.is(ThreadCliError);
 
@@ -249,6 +258,38 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+const withCliServerAuth = Effect.fn("cli.thread.withServerAuth")(function* <A, E, R>(
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+  },
+  run: (context: {
+    readonly origin: string;
+    readonly environmentAuth: EnvironmentAuth.EnvironmentAuth["Service"];
+  }) => Effect.Effect<A, E, R>,
+) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
+  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  return yield* Effect.gen(function* () {
+    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+    if (Option.isNone(runtimeState)) {
+      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+    }
+    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    return yield* run({ origin: runtimeState.value.origin, environmentAuth });
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+      ),
+    ),
+  );
+});
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -261,43 +302,27 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
-  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
-  return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
-    const session = yield* mcpToolSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
-      clientName: "t3-thread-cli",
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
+  return yield* withCliServerAuth(flags, ({ origin, environmentAuth }) =>
+    Effect.gen(function* () {
+      const issued = yield* Effect.acquireRelease(
+        environmentAuth.issueMcpClientSession({
+          label: flags.clientLabel ?? "t3 thread cli",
+          // The CLI runs as the machine's owner. New threads still start at
+          // the project's default mode, never at this ceiling by default.
+          access: "full-access",
+          peerLink: false,
+          client: { deviceType: "bot" },
+        }),
+        (session) =>
+          environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+      );
+      const session = yield* mcpToolSession({
+        endpoint: new URL("/mcp", origin).href,
+        authorization: `Bearer ${issued.token}`,
+        clientName: "t3-thread-cli",
+      }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+      return yield* run(makeThreadTools(session, origin));
+    }),
   );
 });
 
@@ -1269,12 +1294,95 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const waitForStdoutClose = Effect.callback<void>((resume) => {
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
+    resume(Effect.void);
+    return;
+  }
+  const onEnd = () => {
+    resume(Effect.void);
+  };
+  process.stdout.on("error", onEnd);
+  process.stdout.on("close", onEnd);
+  return Effect.sync(() => {
+    process.stdout.off("error", onEnd);
+    process.stdout.off("close", onEnd);
+  });
+});
+
+const watchThread = Effect.fn("cli.thread.watch")(function* (
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+  },
+  threadId: ThreadId,
+) {
+  return yield* withCliServerAuth(flags, ({ origin, environmentAuth }) =>
+    Effect.gen(function* () {
+      const issued = yield* Effect.acquireRelease(
+        environmentAuth.issueSession({
+          scopes: [AuthOrchestrationReadScope],
+          subject: "cli",
+          label: "t3 thread watch",
+        }),
+        (session) =>
+          environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+      );
+      const reduce = makeThreadWatchReducer(threadId);
+      const watchLoop = resumingThreadStream(
+        (afterSequence) =>
+          openThreadStream({
+            origin,
+            token: issued.token,
+            threadId,
+            ...(afterSequence === undefined ? {} : { afterSequence }),
+          }),
+        (error) =>
+          error._tag === "RpcClientError" ||
+          (error._tag === "ThreadWatchError" && error.reason === "stream_failed"),
+      ).pipe(
+        Stream.map(reduce),
+        Stream.takeUntil((step) => step.done),
+        Stream.runForEach((step) =>
+          Effect.forEach(
+            step.events,
+            (event) => (flags.json ? printJson(event) : Console.log(formatThreadWatchEvent(event))),
+            { discard: true },
+          ),
+        ),
+        Effect.catchTags({
+          RpcClientError: (cause) =>
+            Effect.fail(new ThreadServerUnreachableError({ origin, cause })),
+        }),
+      );
+      yield* Effect.raceFirst(watchLoop, waitForStdoutClose);
+    }),
+  );
+});
+
+const threadWatchCommand = Command.make("watch", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Watch a thread's live events (run started, run finished, message added, waiting for input).",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* watchThread(flags, threadId);
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
-  Command.withDescription("Start, message, and read threads on the running server."),
+  Command.withDescription("Start, message, read, and watch threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadWatchCommand,
   ]),
 );

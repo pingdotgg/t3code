@@ -49,8 +49,10 @@ id=$(t3 thread start . "Find why the tests are slow")
 t3 thread send "$id" "Now fix it" --wait
 t3 thread show "$id"
 t3 thread list
+t3 thread watch "$id" --json
 ```
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.
+- `watch` streams one line per event (`run_started`, `run_finished`, `message_added`, `waiting_for_input`) and accepts `--json` for NDJSON output. It starts from the thread's current state, not its history, keeps running after `run_finished` until the thread is deleted, you press Ctrl-C, or stdout closes, and exits `1` if it loses the server.
