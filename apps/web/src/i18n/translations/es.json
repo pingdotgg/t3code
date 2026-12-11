@@ -7987,7 +7987,6 @@
   "109d9b2e249f0b3b": "No se pudieron actualizar algunos hilos",
   "44ef83b3044fe629": "No se pudo actualizar el grupo del hilo",
   "69b4919df47f81df": "Comprueba la conexión e inténtalo de nuevo.",
-  "e383e5fef833243b": "Cambiar nombre del grupo",
   "016a8894ec3445da": "Desagrupar hilos",
   "3f6d72fd4277b411": "Añadir a un grupo",
   "1d712cbfb1c36bc6": "Nombre del grupo",
@@ -21397,7 +21396,6 @@
   "dd34a9899eea60c4": "Finalizar grupo",
   "1a6b9a352e22522d": "Reactivar grupo",
   "4f6d4b853f5e7adc": "Posponer grupo",
-  "9061c9db0c7c9863": "Cambiar nombre del grupo",
   "67f766e89d72d0c8": "Desagrupar hilos",
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
   "3054a3b9fe618eeb": ["En el grupo ", ["name"]],
@@ -23353,5 +23351,20 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "8e13d7c081a05ceb": "Editar grupo",
+  "4ee6b4e9f9d6e111": "Cambia el nombre, el icono y el color del grupo.",
+  "6e2bc642c17e5d14": "Quitar icono",
+  "69d1141bccec3edb": "Editar grupo",
+  "59ca3b2b117d0f54": "Trabajo",
+  "afbbef0baf3004c3": "Código",
+  "24d6ed67b6dcbe09": "Archivos",
+  "a3a314ba1c5a1eb1": "Estado",
+  "ef680014dbe0b225": "Objetos",
+  "09836b4f20f745f2": "Lugares",
+  "fa2be7d39b4fcad2": "Trabajo y tecnología",
+  "a20c235845dc6f7e": "Ideas y estado",
+  "f98a3eced4876b0c": "Ocio y vida",
+  "99787fcc8906b220": "Emoji",
+  "9f218771174cc38d": "Monograma"
 }

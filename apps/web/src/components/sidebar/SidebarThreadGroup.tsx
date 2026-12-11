@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { ThreadGroupIcon } from "../ProjectFavicon";
 import {
   animateSidebarLayoutChanges,
   resolveSidebarFolderDot,
@@ -101,16 +102,25 @@ function sidebarOutlines(
   toggled: ReadonlySet<string>,
   activeKey: string | null,
   settledThreads: readonly Thread[],
+  loadedThreads: readonly Thread[],
 ) {
   const result = new Map<string, Outline>();
   const settledGroups = threadGroups(settledThreads);
+  // A group's icon lives on its members; the first that has one shows in every section.
+  const groupIcons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
+  for (const thread of loadedThreads) {
+    if (thread.group?.icon && !groupIcons.has(thread.group.id))
+      groupIcons.set(thread.group.id, thread.group.icon);
+  }
   for (const [section, threads] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
+      const group = members[0]!.group!;
+      const icon = groupIcons.get(groupId);
       const outline = {
         id,
-        group: members[0]!.group!,
+        group: icon ? { ...group, icon } : group,
         section,
         members,
         partial:
@@ -145,6 +155,8 @@ export function useSidebarOutlines(input: {
   readonly threadKeys: readonly string[];
   /** Every loaded settled thread, to tell a group the Settled page shows in part. */
   readonly settledThreads: readonly Thread[];
+  /** Every loaded thread, so a heading finds its group's icon in a closed section. */
+  readonly loadedThreads: readonly Thread[];
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -161,7 +173,13 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
-  const outlines = sidebarOutlines(input.sections, new Set(stored), routeKey, input.settledThreads);
+  const outlines = sidebarOutlines(
+    input.sections,
+    new Set(stored),
+    routeKey,
+    input.settledThreads,
+    input.loadedThreads,
+  );
   return {
     /** By thread key. */
     outlines,
@@ -296,6 +314,7 @@ export function SidebarThreadGroup(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
+        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
           {group.name}
         </span>
@@ -476,7 +495,7 @@ export function SidebarThreadGroup(props: {
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
-            <T>Rename group</T>
+            <T>Edit group</T>
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />
