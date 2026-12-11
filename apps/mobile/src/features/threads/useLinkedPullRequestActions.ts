@@ -29,7 +29,7 @@ import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { copyPullRequestTitleLink, copyPullRequestUrl } from "../pull-requests/pullRequestLink";
+import { copyPullRequestLink } from "../pull-requests/pullRequestLink";
 
 type MenuAction = MenuProps["actions"][number];
 
@@ -182,8 +182,7 @@ export function useLinkedPullRequestActions(input: {
     const open = link.snapshot === null || link.snapshot.state === "open";
     const watching = link.watch !== undefined;
     return [
-      ...(link.snapshot === null ? [] : [{ id: "copy", title: gt`Copy link`, image: "link" }]),
-      { id: "copy-url", title: gt`Copy URL`, image: "doc.on.doc" },
+      { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
       ...((watching ? canWatch : canStartWatch) && open
         ? [
@@ -208,9 +207,7 @@ export function useLinkedPullRequestActions(input: {
   };
 
   const onMenuAction = (link: ThreadPullRequestLink, action: string) => {
-    if (action === "copy" && link.snapshot !== null)
-      copyPullRequestTitleLink({ ...link, title: link.snapshot.title });
-    else if (action === "copy-url") copyPullRequestUrl(link);
+    if (action === "copy") copyPullRequestLink({ ...link, title: link.snapshot?.title ?? null });
     else if (action === "browser")
       void tryOpenExternalUrl(link.url, "pull-request").then((opened) => {
         if (!opened) {

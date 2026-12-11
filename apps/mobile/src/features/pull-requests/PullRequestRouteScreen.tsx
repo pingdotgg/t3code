@@ -76,11 +76,7 @@ import {
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import { PullRequestOverviewLoading } from "./PullRequestOverviewLoading";
-import {
-  copyPullRequestTitleLink,
-  copyPullRequestUrl,
-  sharePullRequestLink,
-} from "./pullRequestLink";
+import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
@@ -721,13 +717,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
               id: "copy-link",
               title: gt`Copy link`,
               icon: "link",
-              onPress: () => copyPullRequestTitleLink(identity),
-            },
-            {
-              id: "copy-url",
-              title: gt`Copy URL`,
-              icon: "doc.on.doc",
-              onPress: () => copyPullRequestUrl(identity),
+              onPress: () => copyPullRequestLink(identity),
             },
             {
               id: "share",
