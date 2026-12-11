@@ -1559,6 +1559,23 @@
   "a47b852425d1385a": "Mesclado",
   "bcdbd67c1aa33eca": "Fechado",
   "5fff69737b24d87d": "Rascunho",
+  "1957ad8996a70911": [
+    "Na fila (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "pronta para mesclar",
+        "other": "aguardando verificações",
+        "queued": "aguardando",
+        "unmergeable": "não é possível mesclar"
+      }
+    ],
+    ")"
+  ],
   "bcd1d2e96d012db8": "Resolva os conflitos para mesclar",
   "3a7df0ca9bdb9d71": [
     "Merge automático pendente (",
@@ -1577,6 +1594,8 @@
   ],
   "4ab721c333742f36": "Merge automático pendente",
   "67fec35412208cff": "Verificando a pilha…",
+  "c868b348e6b2f4b0": "Remover da fila",
+  "817b8840be530998": "Desativar merge automático",
   "1979bbf40d54e473": [
     [
       "term",
@@ -1614,6 +1633,7 @@
     "?"
   ],
   "bea462493b01cdc4": "Ativar o merge automático?",
+  "a8edc9a3b31cf829": "Remover da fila?",
   "9fa1f2b28f48c18f": "Desativar o merge automático?",
   "1f0bc13704e0a537": [
     "Mesclar ",
@@ -1705,7 +1725,6 @@
     "."
   ],
   "407cf5c07f44ac11": "Ativar merge automático",
-  "817b8840be530998": "Desativar merge automático",
   "1dd41005f49e42f4": "Reconecte para mesclar",
   "1aa5cbd1d8ce8285": "Opções de merge",
   "17f5121169a348db": "Tentar consultar a pilha novamente",
@@ -8647,6 +8666,7 @@
   "66b784f787acf8c1": "Outra gravação de voz já está ativa.",
   "8863b8ff85b21afd": "A transcrição de voz não está disponível.",
   "2f7255bb3a8f19cc": "É necessário acesso ao microfone para a entrada de voz.",
+  "a5f87c8cf33a6fcb": "Nenhum microfone encontrado.",
   "9f7fb2408b2b8d4c": "Não foi possível iniciar a gravação de voz.",
   "1772cf06f647b1bf": "A gravação de voz foi interrompida.",
   "5b8c82da953a2290": "A entrada de voz parou quando o app foi para segundo plano.",

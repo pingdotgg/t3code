@@ -1545,6 +1545,23 @@
   "a47b852425d1385a": "Merged",
   "bcdbd67c1aa33eca": "Closed",
   "5fff69737b24d87d": "Draft",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "bcd1d2e96d012db8": "Resolve conflicts to merge",
   "3a7df0ca9bdb9d71": [
     "Auto-merge pending (",
@@ -1563,6 +1580,8 @@
   ],
   "4ab721c333742f36": "Auto-merge pending",
   "67fec35412208cff": "Checking stack…",
+  "c868b348e6b2f4b0": "Remove from queue",
+  "817b8840be530998": "Disable auto-merge",
   "1979bbf40d54e473": [
     "The ",
     [
@@ -1601,6 +1620,7 @@
     "?"
   ],
   "bea462493b01cdc4": "Enable auto-merge?",
+  "a8edc9a3b31cf829": "Remove from queue?",
   "9fa1f2b28f48c18f": "Disable auto-merge?",
   "1f0bc13704e0a537": [
     "Merge ",
@@ -1692,7 +1712,6 @@
     "."
   ],
   "407cf5c07f44ac11": "Enable auto-merge",
-  "817b8840be530998": "Disable auto-merge",
   "1dd41005f49e42f4": "Reconnect to merge",
   "1aa5cbd1d8ce8285": "Merge options",
   "17f5121169a348db": "Retry stack lookup",
@@ -8484,6 +8503,7 @@
   "66b784f787acf8c1": "Another voice recording is already active.",
   "8863b8ff85b21afd": "Voice transcription is not available.",
   "2f7255bb3a8f19cc": "Microphone access is required for voice input.",
+  "a5f87c8cf33a6fcb": "No microphone found.",
   "9f7fb2408b2b8d4c": "Could not start voice recording.",
   "1772cf06f647b1bf": "Voice recording was interrupted.",
   "5b8c82da953a2290": "Voice input stopped when the app moved to the background.",
