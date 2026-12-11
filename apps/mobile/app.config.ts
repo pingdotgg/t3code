@@ -445,9 +445,11 @@ const config: ExpoConfig = {
         android: {
           minSdkVersion: 24,
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
+          // ExpoModulesV2 converts enum arguments through Enumerable, which R8 strips from expo-crypto's enums.
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",
             "-keep class * extends androidx.work.InputMerger { <init>(); }",
+            "-keep class * implements io.github.expo.modules.v2.Enumerable { *; }",
           ].join("\n"),
         },
         ios: {

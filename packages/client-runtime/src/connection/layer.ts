@@ -250,4 +250,5 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   );
 }
 
-export const layer = layerWithOptions({});
+// Suspended so importing Connection does not build a default layer callers with options never use.
+export const layer = Layer.suspend(() => layerWithOptions({}));

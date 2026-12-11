@@ -1,3 +1,4 @@
+import { lazy } from "@t3tools/shared/lazy";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import {
@@ -9,14 +10,15 @@ import {
 } from "../errors/translatable.ts";
 import {
   EnvironmentAuthorizationError,
-  clientRpcRequiredScopes,
   authScopeRequiredResponse,
   type AuthEnvironmentScope,
-  type EnvironmentId,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  clientRpcRequiredScopes,
   type ClientGuardedRpcTag,
-  ORCHESTRATION_V2_WS_METHODS,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/clientRpcPermissions";
+import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS } from "@t3tools/contracts/wsMethods";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -127,7 +129,7 @@ export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
   Cause.hasInterruptsOnly(cause) ||
   cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
 
-const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+const isEnvironmentAuthorizationError = lazy(() => Schema.is(EnvironmentAuthorizationError));
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
   const text = msg`This connection requires ${{ scope }}.`;
@@ -143,7 +145,7 @@ export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuth
 /** A subscription never retries an authorization failure on its own. */
 export const isAuthorizationFailure = (cause: Cause.Cause<unknown>) =>
   cause.reasons.some(
-    (reason) => reason._tag === "Fail" && isEnvironmentAuthorizationError(reason.error),
+    (reason) => reason._tag === "Fail" && isEnvironmentAuthorizationError()(reason.error),
   );
 
 const MAX_EXPECTED_FAILURE_RETRY_DELAY_MS = 30_000;

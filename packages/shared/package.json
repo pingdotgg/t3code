@@ -8,6 +8,10 @@
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"
     },
+    "./lazy": {
+      "types": "./src/lazy.ts",
+      "import": "./src/lazy.ts"
+    },
     "./messageTimestamp": {
       "types": "./src/messageTimestamp.ts",
       "import": "./src/messageTimestamp.ts"

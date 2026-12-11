@@ -6,13 +6,15 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as ExpoCrypto from "expo-crypto";
+// Named imports: Metro inlines them to first use, so launch does not load expo-crypto.
+import { CryptoDigestAlgorithm, digest as expoDigest, getRandomBytes } from "expo-crypto";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import * as SecureStore from "expo-secure-store";
 import { DpopProof } from "@t3tools/client-runtime/relay";
 import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
+import { lazy } from "@t3tools/shared/lazy";
 import * as Layer from "effect/Layer";
 
 export class CloudDpopError extends Schema.TaggedError<CloudDpopError>()("CloudDpopError", {
@@ -29,22 +31,23 @@ const DpopPrivateJwkSchema = Schema.Struct({
   d: Schema.String,
 });
 
-const DpopPrivateJwkJson = Schema.fromJsonString(DpopPrivateJwkSchema);
-const decodeDpopPrivateJwkJson = Schema.decodeUnknownEffect(DpopPrivateJwkJson);
-const encodeDpopPrivateJwkJson = Schema.encodeEffect(DpopPrivateJwkJson);
+const dpopPrivateJwkJsonCodecs = lazy(() => {
+  const json = Schema.fromJsonString(DpopPrivateJwkSchema);
+  return { decode: Schema.decodeUnknownEffect(json), encode: Schema.encodeEffect(json) };
+});
 
-function toExpoDigestAlgorithm(algorithm: Digest.Algorithm): ExpoCrypto.CryptoDigestAlgorithm {
+function toExpoDigestAlgorithm(algorithm: Digest.Algorithm): CryptoDigestAlgorithm {
   switch (algorithm.name) {
     case "MD5":
-      return ExpoCrypto.CryptoDigestAlgorithm.MD5;
+      return CryptoDigestAlgorithm.MD5;
     case "SHA-1":
-      return ExpoCrypto.CryptoDigestAlgorithm.SHA1;
+      return CryptoDigestAlgorithm.SHA1;
     case "SHA-256":
-      return ExpoCrypto.CryptoDigestAlgorithm.SHA256;
+      return CryptoDigestAlgorithm.SHA256;
     case "SHA-384":
-      return ExpoCrypto.CryptoDigestAlgorithm.SHA384;
+      return CryptoDigestAlgorithm.SHA384;
     case "SHA-512":
-      return ExpoCrypto.CryptoDigestAlgorithm.SHA512;
+      return CryptoDigestAlgorithm.SHA512;
   }
 }
 
@@ -53,11 +56,14 @@ const digest = (algorithm: Digest.Algorithm, data: Uint8Array) =>
   Effect.promise(async () => {
     const input = new Uint8Array(data.length);
     input.set(data);
-    return new Uint8Array(await ExpoCrypto.digest(toExpoDigestAlgorithm(algorithm), input));
+    return new Uint8Array(await expoDigest(toExpoDigestAlgorithm(algorithm), input));
   });
 
 export const layer = Layer.mergeAll(
-  Layer.succeed(SecureRandom.SecureRandom, SecureRandom.make(ExpoCrypto.getRandomBytes)),
+  Layer.succeed(
+    SecureRandom.SecureRandom,
+    SecureRandom.make((size) => getRandomBytes(size)),
+  ),
   Layer.succeed(
     Digest.Digest,
     Digest.Digest.of({
@@ -151,9 +157,9 @@ const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
       catch: cloudDpopError(m(msg("Could not read the DPoP proof key."))),
     });
     if (!stored) return null;
-    const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
-      Effect.mapError(cloudDpopError(m(msg("Stored DPoP proof key is invalid.")))),
-    );
+    const storedPrivateJwk = yield* dpopPrivateJwkJsonCodecs()
+      .decode(stored)
+      .pipe(Effect.mapError(cloudDpopError(m(msg("Stored DPoP proof key is invalid.")))));
     const { d, ...publicJwk } = storedPrivateJwk;
     const matches = yield* Effect.tryPromise({
       try: async () =>
@@ -192,9 +198,9 @@ export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProo
         : yield* loadStoredDpopProofKeyPair();
     if (stored !== null) return stored;
     const generated = yield* generateDpopProofKeyPair();
-    const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(
-      Effect.mapError(cloudDpopError(m(msg("Could not encode the DPoP proof key.")))),
-    );
+    const encodedPrivateJwk = yield* dpopPrivateJwkJsonCodecs()
+      .encode(generated.privateJwk)
+      .pipe(Effect.mapError(cloudDpopError(m(msg("Could not encode the DPoP proof key.")))));
     yield* Effect.tryPromise({
       try: () => SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encodedPrivateJwk),
       catch: cloudDpopError(m(msg("Could not store the DPoP proof key."))),

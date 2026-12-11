@@ -2,13 +2,16 @@ import { pipe } from "effect/Function";
 import {
   type AuthEnvironmentScope,
   AuthSessionState,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   EnvironmentAuthInvalidError,
-  type EnvironmentId,
   EnvironmentOperationForbiddenError,
   EnvironmentScopeRequiredError,
-  type ServerConfig,
-  sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { lazy } from "@t3tools/shared/lazy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -58,14 +61,16 @@ const MAX_SESSION_STATE_TIMEOUT_MS = 60_000;
 const SESSION_STATE_RETRY_BASE_MS = 2_000;
 const SESSION_STATE_RETRY_MAX_MS = 60_000;
 
-const isSessionRejectionError = Schema.is(
-  Schema.Union([
-    EnvironmentAuthInvalidError,
-    EnvironmentScopeRequiredError,
-    EnvironmentOperationForbiddenError,
-  ]),
+const isSessionRejectionError = lazy(() =>
+  Schema.is(
+    Schema.Union([
+      EnvironmentAuthInvalidError,
+      EnvironmentScopeRequiredError,
+      EnvironmentOperationForbiddenError,
+    ]),
+  ),
 );
-const isSessionResponse = Schema.is(AuthSessionState);
+const isSessionResponse = lazy(() => Schema.is(AuthSessionState));
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
 
@@ -87,8 +92,8 @@ function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
     return error.status === 401 || error.status === 403;
   }
   // A twice-rejected relay credential arrives wrapping the `authenticated: false` response.
-  if (isAuthFetchError(error)) return isSessionResponse(error.cause);
-  return isSessionRejectionError(error);
+  if (isAuthFetchError(error)) return isSessionResponse()(error.cause);
+  return isSessionRejectionError()(error);
 }
 
 export const fetchEnvironmentSessionState = Effect.fn(
