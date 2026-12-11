@@ -8,6 +8,7 @@ import {
 
 import {
   copyRange,
+  extendSelection,
   LAST_CELL,
   selectCell,
   settleMerges,
@@ -253,6 +254,25 @@ describe("Shift+Arrow ranges around merged cells", () => {
       return skipHidden(selection.focus, settled, hidden, merges);
     }, start);
   const a1c1e1g1 = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
+
+  it("leaves a merged cell after a drag or Shift+click inside it", () => {
+    const b1d1 = [box(0, 1, 0, 3)];
+    const b1 = selectionAt(cell(0, 1));
+    const dragged = extendSelection(b1, cell(0, 2), b1d1);
+    assert.deepStrictEqual(dragged, b1);
+    assert.deepStrictEqual(
+      press(dragged, ["ArrowLeft"], b1d1, { shiftKey: false }),
+      selectionAt(cell(0, 0)),
+    );
+    assert.deepStrictEqual(press(dragged, ["ArrowLeft"], b1d1), {
+      anchor: cell(0, 1),
+      focus: cell(0, 0),
+    });
+    assert.deepStrictEqual(extendSelection(b1, cell(0, 4), b1d1), {
+      anchor: cell(0, 1),
+      focus: cell(0, 4),
+    });
+  });
 
   it("extends a range past merged cells and shrinks it back", () => {
     const toD1 = press(selectionAt(cell(0, 0)), ["ArrowRight"], a1c1e1g1);

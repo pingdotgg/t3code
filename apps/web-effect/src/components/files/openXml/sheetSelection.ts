@@ -1,4 +1,5 @@
 import {
+  extendTo,
   normalizeRange,
   selectionAt,
   type CellAddr,
@@ -144,6 +145,11 @@ export function settleMerges(
   };
   const landed = merges.find((candidate) => contains(candidate, cell));
   return selectionAt(mergeFocus(cell, landed, hidden));
+}
+
+/** Extends a selection to a cell, as a drag or Shift+click does; a cell in the anchor's merged cell selects just it. */
+export function extendSelection(from: Selection, cell: CellAddr, merges: ReadonlyArray<CellRange>) {
+  return sameMerge(from.anchor, cell, merges) ? selectionAt(from.anchor) : extendTo(from, cell);
 }
 
 /**
