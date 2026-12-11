@@ -56,7 +56,7 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
  * under dist/). Distro packages launch it from a wrapper script that `exec`s the release binary.
  */
 const isBunBinaryRelease = Effect.fn("PiMaintenance.isBunBinaryRelease")(function* (
-  realCommandPath: string,
+  commandPath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -65,10 +65,11 @@ const isBunBinaryRelease = Effect.fn("PiMaintenance.isBunBinaryRelease")(functio
       Effect.flatMap((real) => fileSystem.exists(path.join(path.dirname(real), "export-html"))),
       Effect.orElseSucceed(() => false),
     );
-  if (yield* hasExportHtml(realCommandPath)) return true;
-  const script = yield* readWrapperScript(realCommandPath);
+  if (yield* hasExportHtml(commandPath)) return true;
+  const script = yield* readWrapperScript(commandPath);
   if (!script.startsWith("#!")) return false;
-  const target = /^[ \t]*exec[ \t]+["']?(\/[^\s"']+)/m.exec(script)?.[1];
+  const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
+  const target = match?.[1] ?? match?.[2] ?? match?.[3];
   return target !== undefined && (yield* hasExportHtml(target));
 });
 
@@ -76,10 +77,12 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   context: ProviderMaintenanceResolutionContext | null,
 ) {
   const capabilities = yield* packageManaged.resolve(context);
+  // The package-managed resolver may follow a shim, so check the executable it will run.
+  const update = capabilities.update;
   if (
     !context ||
-    capabilities.update?.lockKey !== `${DRIVER_KIND}-native` ||
-    !(yield* isBunBinaryRelease(context.realCommandPath)) ||
+    update?.lockKey !== `${DRIVER_KIND}-native` ||
+    !(yield* isBunBinaryRelease(update.executable)) ||
     (yield* hasConfiguredSelfUpdateCommand(context))
   ) {
     return capabilities;
