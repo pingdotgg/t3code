@@ -1,4 +1,8 @@
-import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import {
+  displayedPlanMarkdown,
+  proposedPlanTitle,
+  proposedPlanTitleMarkdown,
+} from "@t3tools/shared/proposedPlanText";
 import { msg, type M } from "gt-i18n";
 
 /** apps/web proposedPlan buildCollapsedProposedPlanPreviewMarkdown: the plan's first lines. */
@@ -32,7 +36,7 @@ export function collapsedPlanPreview(planMarkdown: string, maxLines: number, res
   }
   while (preview.length > 0 && preview.at(-1)?.trim().length === 0) preview.pop();
   if (preview.length === 0) {
-    return proposedPlanTitle(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
+    return proposedPlanTitleMarkdown(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
   }
   if (openFence !== null) preview.push(openFence.indent + openFence.marker);
   if (hasMore) preview.push("", "...");
