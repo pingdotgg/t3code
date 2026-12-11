@@ -536,7 +536,8 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
           reusable({
             class: "permission_error",
-            message: "Your Antigravity sign-in expired. Sign in again in Settings, then retry this turn.",
+            message:
+              "Your Antigravity sign-in expired. Sign in again in Settings, then retry this turn.",
             code: "UNAUTHENTICATED",
             retryable: false,
           }),
