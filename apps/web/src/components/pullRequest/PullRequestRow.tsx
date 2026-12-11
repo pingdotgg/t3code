@@ -11,6 +11,7 @@ import {
 } from "./PullRequestSpeedActions";
 import { memo, type ReactNode, type RefCallback } from "react";
 
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
@@ -92,9 +93,9 @@ function PullRequestRowStatusWord({
 /**
  * What an open pull request waits on, in words: failing checks first, then conflicts, requested
  * changes, a draft, your review, running checks, a missing review, and last ready or passing.
+ * Null when there is nothing to say, so the row keeps its time-only layout.
  */
-function PullRequestRowStatus({ entry }: { entry: EnvironmentPullRequestEntry }) {
-  const resolve = useMessages();
+function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: MessageResolver) {
   if (entry.state !== "open") return null;
   const checks = (label: ReactNode) =>
     entry.checksState === undefined ? null : (
@@ -206,6 +207,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
+  const resolve = useMessages();
   return (
     <div
       ref={statsRef}
@@ -335,7 +337,7 @@ function PullRequestRowImpl({
               {entry.labels.length > 0 ? <PullRequestRowLabels labels={entry.labels} /> : null}
             </>
           }
-          metaStatus={<PullRequestRowStatus entry={entry} />}
+          metaStatus={pullRequestRowStatus(entry, resolve)}
           updatedAt={entry.updatedAt}
           layout="page"
         />
