@@ -649,10 +649,16 @@ describe("RemoteEnvironmentAuthorization", () => {
   it.effect("keeps a persisted T3 Connect token whose ticket answers after three seconds", () =>
     Effect.gen(function* () {
       const ticket = Promise.withResolvers<Response>();
+      const ticketRequested = Promise.withResolvers<void>();
       const harness = yield* makeHarness({
         initialToken: persistedToken(),
         descriptor: DESCRIPTOR,
-        responses: [() => ticket.promise],
+        responses: [
+          () => {
+            ticketRequested.resolve();
+            return ticket.promise;
+          },
+        ],
       });
 
       const authorized = yield* Effect.gen(function* () {
@@ -660,6 +666,8 @@ describe("RemoteEnvironmentAuthorization", () => {
         const authorizing = yield* remote
           .authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.forkChild);
+        // Advance the clock only once the ticket request, and so its timeout, is pending.
+        yield* Effect.promise(() => ticketRequested.promise);
         yield* TestClock.adjust("4 seconds");
         ticket.resolve(websocketTicket("cached-ticket"));
         return yield* Fiber.join(authorizing);
