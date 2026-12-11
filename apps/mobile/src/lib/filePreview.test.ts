@@ -344,7 +344,7 @@ vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
   CollapsibleUserMessageBody: (props: { children: ReactNode }) => props.children,
 }));
 vi.mock("../features/threads/HtmlRenderWebView", () => ({}));
-vi.mock("../features/threads/McpAppWebView", () => ({}));
+vi.mock("../features/threads/McpAppCollapsedRow", () => ({ ThreadMcpAppRow: () => null }));
 vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: false } }),
 }));
