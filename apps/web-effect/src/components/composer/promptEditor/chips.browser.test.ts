@@ -2,6 +2,8 @@ import type { NodeViewRendererProps } from "@tiptap/core";
 import { EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import { environmentContextRecord } from "@t3tools/shared/composerContextReferences";
 import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { expect } from "vite-plus/test";
 import { Laptop, Server, type IconNode } from "lucide";
 
 import { LINUX_PATH } from "../../../lib/machineGlyphs.ts";
@@ -90,3 +92,53 @@ it("a failed file chip offers the retry and keeps its upload status", () => {
   assert.strictEqual(chip.getAttribute("aria-label"), "Retry upload for logo.svg, upload failed");
   assert.strictEqual(chip.dataset.state, "invalid");
 });
+
+it.live("a pull request chip opens its pull request and asks for its card, as apps/web", () =>
+  Effect.gen(function* () {
+    const events: Array<string> = [];
+    const pullRequest = {
+      number: 142,
+      title: "Port the web app",
+      url: "https://github.com/pingdotgg/t3code/pull/142",
+      headBranch: "t3code/port",
+      baseBranch: "main",
+      state: "merged" as const,
+      isDraft: false,
+    };
+    const context: ChipContext = {
+      state: () => ({
+        skills: [],
+        models: [],
+        records: [{ contextId: "pr-142", title: null, previewUrl: null, pullRequest }],
+        locale: undefined,
+      }),
+      emit: (event) => events.push(event._tag),
+      citationStart: () => null,
+      removeChip: () => undefined,
+      isEditable: () => true,
+      views: new Set(),
+    };
+    const node = {
+      type: { name: "composer-context-reference" },
+      attrs: { kind: "review-comment", contextId: "pr-142", label: "PR #142" },
+      nodeSize: 1,
+    };
+    const props = { node, getPos: () => 0 } as unknown as NodeViewRendererProps;
+    const dom = chipView(props, context).dom;
+    if (!(dom instanceof HTMLElement)) throw new Error("chip view without an element");
+    const chip = dom.querySelector("button");
+    assert.strictEqual(
+      chip?.getAttribute("aria-label"),
+      "Open Merged pull request PR #142: Port the web app",
+    );
+    assert.include(chip?.className ?? "", "--context-chip-pr-merged");
+    chip?.click();
+    assert.deepStrictEqual(events, ["PressedPullRequest"]);
+    chip?.dispatchEvent(new PointerEvent("pointerenter"));
+    yield* Effect.promise(() =>
+      expect.poll(() => events.at(-1), { timeout: 5_000 }).toBe("HoveredPullRequest"),
+    );
+    chip?.dispatchEvent(new PointerEvent("pointerleave"));
+    assert.strictEqual(events.at(-1), "LeftPullRequest");
+  }),
+);

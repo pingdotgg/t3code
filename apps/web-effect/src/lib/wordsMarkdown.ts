@@ -104,6 +104,7 @@ import {
 import { groupChipPunctuation } from "./markdown/chipPunctuation.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import { LinkUrlTooltip } from "./markdown/linkUrlTooltip.ts";
+import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullRequestLinkCard.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -2076,13 +2077,6 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
 
 const WaitBeforeLinkCardClose = Command.make("t3/markdown/WaitBeforeLinkCardClose", {}, () =>
   Effect.sleep(LINK_CARD_CLOSE_DELAY).pipe(Effect.as(ChatMarkdownMessage.ElapsedLinkCardClose())),
-);
-
-// The hover card's Query services load with the first pull request link rested on.
-const LazyPullRequestLinkCard = Component.lazy("PullRequestLinkCard", () =>
-  import("../components/pullRequest/PullRequestLinkCard.ts").then(
-    (module) => module.PullRequestLinkCard,
-  ),
 );
 
 const CopyTable = Command.make(

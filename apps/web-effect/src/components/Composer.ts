@@ -334,6 +334,7 @@ import {
 } from "./composer/environmentMentions.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
   contextDetailsLabel,
@@ -1698,6 +1699,15 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
         contextId: event.contextId,
         anchorId: event.anchorId,
       });
+    case "PressedPullRequest":
+      return ComposerMessage.PressedPullRequestChip({ url: event.url });
+    case "HoveredPullRequest":
+      return ComposerMessage.HoveredPullRequestChip({
+        contextId: event.contextId,
+        anchorId: event.anchorId,
+      });
+    case "LeftPullRequest":
+      return ComposerMessage.LeftPullRequestChip();
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
     case "SubmitRequested":
@@ -2139,6 +2149,18 @@ const reviewDetails = (
   // A pull request named as a whole draws as its own chip, not these details.
   isPullRequestSummaryContext(comment) ? null : { _tag: "ReviewComment", label, comment };
 
+/** The pull request chip whose card shows, with what its record carries of the pull request. */
+const pullRequestCardOf = (
+  card: ComposerView["pullRequestCard"],
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+) => {
+  if (card === null) return null;
+  const details = reviewComments.find(
+    (entry) => reviewCommentContextId(entry.id) === card.contextId,
+  )?.pullRequest;
+  return details === undefined ? null : { anchorId: card.anchorId, details };
+};
+
 /** The details of the chip `contextId` names, from the draft's records. */
 const contextDetailsOf = (
   model: Pick<ComposerView, "attachments" | "previews" | "screenshots" | "annotations">,
@@ -2195,6 +2217,13 @@ const WaitBeforeAdvance = Command.make(
       Effect.sleep(OPTION_ADVANCE_DELAY),
       ComposerMessage.ElapsedOptionPause({ requestId, questionId }),
     ),
+);
+
+// apps/web's PullRequestLinkPreview close delay.
+const WaitBeforePullRequestCardClose = Command.make(
+  "t3/ComposerWaitBeforePullRequestCardClose",
+  {},
+  () => Effect.sleep("120 millis").pipe(Effect.as(ComposerMessage.ElapsedPullRequestCardClose())),
 );
 
 /**
@@ -2318,6 +2347,7 @@ const promptEditorArgs = (
         title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
         previewUrl: null,
         ...(details === null ? {} : { details: contextDetailsLabel(details, m) }),
+        ...(comment.pullRequest === undefined ? {} : { pullRequest: comment.pullRequest }),
       };
     }),
   ],
@@ -7457,6 +7487,7 @@ export const ComposerNoDeps = ComposerDef.make({
       citationComment: null,
       citationAnchor: null,
       contextDetails: null,
+      pullRequestCard: null,
       stashHighlight: null,
       panel: "none",
       modelQuery: "",
@@ -8562,6 +8593,29 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedContextDetails: ($, { contextId, anchorId }) =>
       $.evolve({ contextDetails: { contextId, anchorId } }),
     ClosedContextDetails: ($) => $.evolve({ contextDetails: null }),
+    PressedPullRequestChip: ($, { url }) =>
+      $.evolve({ pullRequestCard: null }).emit(ComposerEvents.RequestedOpenChangeRequest({ url })),
+    HoveredPullRequestChip: ($, { contextId, anchorId }) =>
+      $.evolve({ pullRequestCard: { contextId, anchorId, overChip: true, overCard: false } }),
+    LeftPullRequestChip: ($) =>
+      $.model.pullRequestCard === null
+        ? $
+        : $.evolve({
+            pullRequestCard: (card) => (card === null ? null : { ...card, overChip: false }),
+          }).run(WaitBeforePullRequestCardClose.make({})),
+    EnteredPullRequestCard: ($) =>
+      $.evolve({ pullRequestCard: (card) => (card === null ? null : { ...card, overCard: true }) }),
+    LeftPullRequestCard: ($) =>
+      $.evolve({
+        pullRequestCard: (card) => (card === null ? null : { ...card, overCard: false }),
+      }).run(WaitBeforePullRequestCardClose.make({})),
+    ElapsedPullRequestCardClose: ($) =>
+      $.model.pullRequestCard === null ||
+      $.model.pullRequestCard.overChip ||
+      $.model.pullRequestCard.overCard
+        ? $
+        : $.evolve({ pullRequestCard: null }),
+    ClosedPullRequestCard: ($) => $.evolve({ pullRequestCard: null }),
     PressedAttachmentChip: ($, { contextId }) => {
       // A rewound message's file, still uploading or failed, opens from its staged copy.
       const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));
@@ -10108,6 +10162,7 @@ export const ComposerNoDeps = ComposerDef.make({
       props.cwd,
     );
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+    const pullRequestCard = pullRequestCardOf(model.pullRequestCard, h.reads.reviewComments);
     const contextDetails =
       model.contextDetails === null
         ? null
@@ -10505,6 +10560,27 @@ export const ComposerNoDeps = ComposerDef.make({
                             composerTheme(props),
                           ),
                         ),
+                    pullRequestCard !== null &&
+                      LazyPullRequestLinkCard(h, {
+                        key: `pull-request-card:${pullRequestCard.anchorId}`,
+                        props: {
+                          url: pullRequestCard.details.url,
+                          anchorId: pullRequestCard.anchorId,
+                          environmentId: props.environmentId,
+                          ...(props.threadId ? { threadId: props.threadId } : {}),
+                          details: pullRequestCard.details,
+                        },
+                        onEmit: (event) => {
+                          switch (event._tag) {
+                            case "EnteredCard":
+                              return ComposerMessage.EnteredPullRequestCard();
+                            case "LeftCard":
+                              return ComposerMessage.LeftPullRequestCard();
+                            case "RequestedClose":
+                              return ComposerMessage.ClosedPullRequestCard();
+                          }
+                        },
+                      }),
                     model.citationComment !== null &&
                       model.citationAnchor === model.citationComment.start &&
                       h.span

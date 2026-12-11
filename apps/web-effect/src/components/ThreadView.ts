@@ -4386,6 +4386,12 @@ const ThreadViewBase = Html.component({
                                   path: event.path,
                                   line: 1,
                                 });
+                              case "RequestedOpenChangeRequest":
+                                return ThreadViewMessage.RequestedOpenChangeRequest({
+                                  url: event.url,
+                                  ask: null,
+                                  external: false,
+                                });
                               case "AnsweredQuestion":
                                 return ThreadViewMessage.SubmittedQuestionAnswers({
                                   requestId: event.requestId,

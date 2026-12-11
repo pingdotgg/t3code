@@ -619,6 +619,18 @@ export const ComposerModel = Schema.Struct({
   contextDetails: Schema.NullOr(
     Schema.Struct({ contextId: Schema.String, anchorId: Schema.String }),
   ),
+  /**
+   * apps/web's PullRequestChip card: the prompt chip whose card shows, and whether the pointer is
+   * on the chip or the card.
+   */
+  pullRequestCard: Schema.NullOr(
+    Schema.Struct({
+      contextId: Schema.String,
+      anchorId: Schema.String,
+      overChip: Schema.Boolean,
+      overCard: Schema.Boolean,
+    }),
+  ),
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -997,6 +1009,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
   ClosedAttachmentPreview: {},
   PressedContextDetails: { contextId: Schema.String, anchorId: Schema.String },
+  PressedPullRequestChip: { url: Schema.String },
+  HoveredPullRequestChip: { contextId: Schema.String, anchorId: Schema.String },
+  LeftPullRequestChip: {},
+  EnteredPullRequestCard: {},
+  LeftPullRequestCard: {},
+  ElapsedPullRequestCardClose: {},
+  ClosedPullRequestCard: {},
   HighlightedStash: { id: Schema.String },
   MovedStashHighlight: { delta: Schema.Number },
   /** A stash key held down: its repeats do nothing, as apps/web's suppressHeldKey. */
@@ -1337,6 +1356,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   SelectedRuntimeMode: { runtimeMode: RuntimeModeValue },
   /** A file mention chip in the prompt, pressed to preview the file. */
   RequestedOpenFile: { path: Schema.String },
+  /** A pull request chip in the prompt, pressed to open the pull request. */
+  RequestedOpenChangeRequest: { url: Schema.String },
   /** The composer acted on `request`. */
   HandledRequest: { seq: Schema.Number },
   AnsweredQuestion: {

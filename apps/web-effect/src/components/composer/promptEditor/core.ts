@@ -171,6 +171,13 @@ export type PromptEditorEvent =
       readonly contextId: string;
       readonly anchorId: string;
     }
+  | { readonly _tag: "PressedPullRequest"; readonly url: string }
+  | {
+      readonly _tag: "HoveredPullRequest";
+      readonly contextId: string;
+      readonly anchorId: string;
+    }
+  | { readonly _tag: "LeftPullRequest" }
   | { readonly _tag: "AnchoredCitation"; readonly start: number | null }
   /** The answer to a send: the text to send, after every edit reported before it. */
   | {

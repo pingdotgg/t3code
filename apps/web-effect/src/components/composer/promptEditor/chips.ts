@@ -1,7 +1,11 @@
 import type { NodeViewRendererProps } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
-import type { AssistantCitation, EnvironmentMachineKind } from "@t3tools/contracts";
+import type {
+  AssistantCitation,
+  EnvironmentMachineKind,
+  PullRequestContextMetadata,
+} from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
@@ -29,6 +33,11 @@ import { middleTruncateName } from "../../../lib/attachmentName.ts";
 import { LINUX_PATH, MACHINE_LUCIDE_ICONS } from "../../../lib/machineGlyphs.ts";
 import { citationPath } from "../../../lib/markdown/citations.ts";
 import { fileTypeIconStyle } from "../../../ui/fileTypeIcon.ts";
+import {
+  PULL_REQUEST_CHIP_ICONS,
+  pullRequestChipKind,
+  pullRequestChipLabel,
+} from "../../pullRequest/pullRequestContextChip.ts";
 
 /** A `$name` the provider offers, as its chip names it. */
 export interface PromptEditorSkill {
@@ -64,6 +73,8 @@ export interface PromptEditorRecord {
   readonly machine?: EnvironmentMachineKind | undefined;
   /** The accessible name of a chip whose press shows its details, as apps/web's ContextChipPopover. */
   readonly details?: string | undefined;
+  /** apps/web's PullRequestChip: the pull request a press opens and a rest shows the card of. */
+  readonly pullRequest?: PullRequestContextMetadata | undefined;
 }
 
 interface ChipState {
@@ -82,7 +93,17 @@ export type ChipEvent =
       readonly _tag: "PressedContextDetails";
       readonly contextId: string;
       readonly anchorId: string;
-    };
+    }
+  | { readonly _tag: "PressedPullRequest"; readonly url: string }
+  | {
+      readonly _tag: "HoveredPullRequest";
+      readonly contextId: string;
+      readonly anchorId: string;
+    }
+  | { readonly _tag: "LeftPullRequest" };
+
+// apps/web's PullRequestLinkPreview trigger delay.
+const PULL_REQUEST_CARD_DELAY_MS = 350;
 
 /** What the chips share with their editor. */
 export interface ChipContext {
@@ -335,6 +356,8 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     const m = messagesFor(context.state().locale);
     const size = record?.size ?? null;
     if (record?.reattach === true && size !== null) return drawReattach(record, label, size, m);
+    if (record?.pullRequest !== undefined)
+      return drawPullRequest(record.pullRequest, contextId, label, m);
     if (record?.details !== undefined)
       return drawDetails(record.details, kind, contextId, label, m);
     // apps/web's ImageChipButton and FileChip: an attachment's chip is its name in the text's own
@@ -427,6 +450,54 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     );
     chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
     removableWhileReadOnly(chip);
+    return chip;
+  }
+
+  // apps/web's PullRequestChip: its state's colour and glyph; a press opens the pull request and
+  // a rest shows its card.
+  function drawPullRequest(
+    pullRequest: PullRequestContextMetadata,
+    contextId: string,
+    label: string,
+    m: ReturnType<typeof messagesFor>,
+  ): HTMLElement {
+    const kind = pullRequestChipKind(pullRequest);
+    const chip = chipShell("button", kind);
+    // Stable across redraws, so an open card keeps its anchor.
+    const anchorId = `composer-pull-request-${contextId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+    chip.id = anchorId;
+    chip.setAttribute("aria-label", pullRequestChipLabel(pullRequest, label, m));
+    chip.append(
+      icon(PULL_REQUEST_CHIP_ICONS[kind] ?? FileIcon),
+      el("span", `${CHIP_LABEL} max-w-72`, label),
+    );
+    chip.addEventListener("click", () =>
+      context.emit({ _tag: "PressedPullRequest", url: pullRequest.url }),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enter = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => context.emit({ _tag: "HoveredPullRequest", contextId, anchorId }),
+        PULL_REQUEST_CARD_DELAY_MS,
+      );
+    };
+    const leave = () => {
+      clearTimeout(timer);
+      context.emit({ _tag: "LeftPullRequest" });
+    };
+    chip.addEventListener("pointerenter", enter);
+    chip.addEventListener("pointerleave", leave);
+    chip.addEventListener("focus", enter);
+    chip.addEventListener("blur", leave);
+    chip.tabIndex = -1;
+    chip.addEventListener("keydown", (event) => {
+      if (context.isEditable() || (event.key !== "Backspace" && event.key !== "Delete")) return;
+      const pos = getPos();
+      if (pos === undefined) return;
+      event.preventDefault();
+      context.removeChip(pos, node.nodeSize);
+    });
     return chip;
   }
 
