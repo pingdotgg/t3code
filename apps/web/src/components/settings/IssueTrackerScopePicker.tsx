@@ -88,9 +88,10 @@ export function IssueTrackerScopePicker({
     setQuery("");
     combobox.clearHighlight();
     if (session === null) return;
-    const before = new Set(value);
+    // Order counts: the first pick is where agents file, and a re-ticked pick moves last.
     const changed =
-      session.draft.length !== value.length || session.draft.some((key) => !before.has(key));
+      session.draft.length !== value.length ||
+      session.draft.some((key, index) => key !== value[index]);
     if (changed) onChange(session.draft);
   };
 

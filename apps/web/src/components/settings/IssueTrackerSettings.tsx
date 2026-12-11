@@ -342,7 +342,8 @@ function ProjectBindings({
 
   const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
     if (busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+    // The picker hands over the picks in the order to save, so none is held in its old place.
+    const binding = issueTrackerBindingFor(tracker, [], scopes);
     const before = picks[projectId];
     setSaving(true);
     setPicks((current) => ({
