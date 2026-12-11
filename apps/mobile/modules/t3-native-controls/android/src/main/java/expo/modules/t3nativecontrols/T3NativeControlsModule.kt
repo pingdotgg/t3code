@@ -44,6 +44,18 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
+    // React Native's Share sends EXTRA_TEXT only; rich-text targets read the link from EXTRA_HTML_TEXT.
+    AsyncFunction("shareHtmlText") { text: String, html: String, title: String ->
+      val activity = appContext.currentActivity ?: error("The app is not active.")
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+        putExtra(Intent.EXTRA_HTML_TEXT, html)
+        putExtra(Intent.EXTRA_TITLE, title)
+      }
+      activity.startActivity(Intent.createChooser(intent, title))
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
