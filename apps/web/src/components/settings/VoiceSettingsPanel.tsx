@@ -1018,14 +1018,10 @@ function SpeechModelSummaryRow({
     <SettingsRow
       title={title}
       description={
-        <span aria-live="polite">
-          {model.name} · {formatSize(model.size)}
-          {stateLabel ? (
-            <>
-              {" · "}
-              <span>{stateLabel}</span>
-            </>
-          ) : null}
+        <span aria-live="polite" className="inline-flex flex-wrap gap-x-2">
+          <span>{model.name}</span>
+          <span>{formatSize(model.size)}</span>
+          {stateLabel ? <span>{stateLabel}</span> : null}
         </span>
       }
       control={

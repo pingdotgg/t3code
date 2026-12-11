@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { Text } from "./ui/text";
 import { EmptyMedia } from "./ui/empty";
 
 /** A page's empty state: icon, title and line, with hint tiles or actions under them. */
@@ -26,8 +27,10 @@ export function PageEmptyState({
     >
       <EmptyMedia variant="icon">{icon}</EmptyMedia>
       <div className="flex max-w-120 flex-col gap-1.5">
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        <p className="text-balance text-sm text-muted-foreground">{description}</p>
+        <Text variant="label" emphasis render={<h2 />}>
+          {title}
+        </Text>
+        <p className="text-balance text-body text-muted-foreground">{description}</p>
       </div>
       {children}
     </div>
@@ -47,7 +50,7 @@ export function PageEmptyTiles({
   return (
     <div className={cn("flex w-full flex-col gap-2 text-left", !wide && "max-w-105")}>
       {title ? (
-        <h3 className="flex min-h-7 items-center text-sm text-muted-foreground">{title}</h3>
+        <h3 className="flex min-h-7 items-center text-label text-dim-foreground">{title}</h3>
       ) : null}
       <div className="grid gap-3 sm:auto-cols-fr sm:grid-flow-col">{children}</div>
     </div>
@@ -76,11 +79,11 @@ export function PageEmptyTile({
           {aside}
         </span>
       ) : null}
-      <span className="flex items-center gap-2 text-sm text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+      <span className="flex items-center gap-2 text-label text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
         {aside ? null : icon}
         {title}
       </span>
-      <span className="text-xs text-muted-foreground">{description}</span>
+      <span className="text-meta text-muted-foreground">{description}</span>
       {/* A ghost button inside starts on the text edge. */}
       {children ? <div className="mt-auto -ml-2 flex pt-2">{children}</div> : null}
     </div>

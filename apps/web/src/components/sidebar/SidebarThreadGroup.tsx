@@ -283,7 +283,7 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
-        className="min-w-0 flex-1 any-pointer-coarse:pe-9"
+        className="min-w-0 flex-1"
       >
         <ChevronDownIcon
           className={cn(
@@ -323,7 +323,7 @@ export function SidebarThreadGroup(props: {
           </span>
         ) : null}
         {pullRequestCount > 0 ? (
-          <span className="flex shrink-0 items-center gap-0.5 text-meta font-normal text-secondary-label tabular-nums">
+          <span className="flex shrink-0 items-center gap-0.5 text-meta text-secondary-label tabular-nums">
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
             <span className="sr-only">
@@ -339,7 +339,7 @@ export function SidebarThreadGroup(props: {
         ) : null}
         <span
           className={cn(
-            "min-w-3 text-center text-meta font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+            "min-w-3 any-pointer-coarse:me-6.5 text-center text-meta text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
