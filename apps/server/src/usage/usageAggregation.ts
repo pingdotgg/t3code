@@ -10,7 +10,12 @@ import type {
 } from "@t3tools/contracts";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
-import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
+import {
+  addCategoryCost,
+  lookupRate,
+  priceUsageWithCacheSavings,
+  type RateTable,
+} from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
 function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
@@ -124,6 +129,26 @@ export function resolveModelAliases(
   return resolved;
 }
 
+/**
+ * Replaces the record's model with its alias target, which is looked up by the original ID. The target
+ * prices with its own rate; only an unpriced target goes through the provider's own rate naming.
+ */
+export function applyModelAlias<
+  Priced extends Pick<UsageRecord, "model" | "rateModel"> & { readonly provider: string },
+>(
+  record: Priced,
+  aliases: ReadonlyMap<string, string> | undefined,
+  rates: RateTable,
+  rateModelFor: ((provider: Priced["provider"], model: string) => string | undefined) | undefined,
+): Priced {
+  const model = aliases?.get(record.model);
+  if (model === undefined) return record;
+  const { rateModel: _rateModel, ...rest } = record;
+  const rateModel =
+    lookupRate(rates, model) === null ? rateModelFor?.(record.provider, model) : undefined;
+  return (rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel }) as Priced;
+}
+
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
 function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
   if (filter === undefined) return true;
@@ -209,19 +234,7 @@ export function preAggregateFileRecords(
     if (day === null) continue;
     rawDays.add(day);
     if (!keepsUsageRecord(options.modelFilter, input)) continue;
-    const aliasedModel = options.modelAliases?.get(input.model);
-    let record = input;
-    if (aliasedModel !== undefined) {
-      const { rateModel: _rateModel, ...rest } = input;
-      const rateModel =
-        lookupRate(options.rates, aliasedModel) === null
-          ? options.rateModel?.(input.provider, aliasedModel)
-          : undefined;
-      record =
-        rateModel === undefined
-          ? { ...rest, model: aliasedModel }
-          : { ...rest, model: aliasedModel, rateModel };
-    }
+    const record = applyModelAlias(input, options.modelAliases, options.rates, options.rateModel);
     const key = `${day}\u0000${record.provider}\u0000${record.model}`;
     let entry = buckets.get(key);
     if (entry === undefined) {
@@ -291,19 +304,7 @@ function accumulateRecord(
   totals.outputTokens += record.totals.outputTokens;
   totals.reasoningTokens += record.totals.reasoningTokens;
   bucket.costUsd += priced.costUsd;
-  if (priced.categoryCostUsd !== null) {
-    const sum = bucket.categoryCostUsd;
-    const add = priced.categoryCostUsd;
-    bucket.categoryCostUsd =
-      sum === null
-        ? add
-        : {
-            input: sum.input + add.input,
-            cacheRead: sum.cacheRead + add.cacheRead,
-            cacheWrite: sum.cacheWrite + add.cacheWrite,
-            output: sum.output + add.output,
-          };
-  }
+  bucket.categoryCostUsd = addCategoryCost(bucket.categoryCostUsd, priced.categoryCostUsd);
   if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
   if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
   bucket.speedPremiumUsd += priced.speedPremiumUsd;
@@ -485,19 +486,7 @@ export class UsageAggregator {
     totals.outputTokens += entry.totals.outputTokens;
     totals.reasoningTokens += entry.totals.reasoningTokens;
     bucket.costUsd += entry.costUsd;
-    if (entry.categoryCostUsd !== null) {
-      const sum = bucket.categoryCostUsd;
-      const add = entry.categoryCostUsd;
-      bucket.categoryCostUsd =
-        sum === null
-          ? add
-          : {
-              input: sum.input + add.input,
-              cacheRead: sum.cacheRead + add.cacheRead,
-              cacheWrite: sum.cacheWrite + add.cacheWrite,
-              output: sum.output + add.output,
-            };
-    }
+    bucket.categoryCostUsd = addCategoryCost(bucket.categoryCostUsd, entry.categoryCostUsd);
     bucket.fastCostUsd += entry.fastCostUsd;
     bucket.ultrafastCostUsd += entry.ultrafastCostUsd;
     bucket.speedPremiumUsd += entry.speedPremiumUsd;
@@ -539,16 +528,13 @@ export class UsageAggregator {
     accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
   }
 
-  // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
   #mapModel(record: UsageRecord): UsageRecord {
-    const model = this.#options.modelAliases?.get(record.model);
-    if (model === undefined) return record;
-    const { rateModel: _rateModel, ...rest } = record;
-    const rateModel =
-      lookupRate(this.#options.rates, model) === null
-        ? this.#options.rateModel?.(record.provider, model)
-        : undefined;
-    return rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel };
+    return applyModelAlias(
+      record,
+      this.#options.modelAliases,
+      this.#options.rates,
+      this.#options.rateModel,
+    );
   }
 
   // Time-ordered records usually reuse the previous bucket; avoid rebuilding its key.

@@ -342,7 +342,7 @@ export type PricedRecord = Pick<
   | "reportedCostUsd"
 >;
 
-function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
+export function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   return rate ?? lookupRate(table, record.model);
 }
@@ -370,6 +370,19 @@ function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryC
     output: totals.outputTokens * rates.outputCostPerToken,
   };
 }
+
+export const addCategoryCost = (
+  sum: UsageCategoryCost | null,
+  add: UsageCategoryCost | null,
+): UsageCategoryCost | null =>
+  sum === null || add === null
+    ? (sum ?? add)
+    : {
+        input: sum.input + add.input,
+        cacheRead: sum.cacheRead + add.cacheRead,
+        cacheWrite: sum.cacheWrite + add.cacheWrite,
+        output: sum.output + add.output,
+      };
 
 function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;

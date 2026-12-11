@@ -24996,5 +24996,10 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "2c18e34f42b2ebb5": "~ Szacowany koszt",
+  "5cfb53d6b102b371": ["Bez ceny: ", ["models"]],
+  "cfdd9ed540dfeb1c": ["Tury bez danych o użyciu: ", ["count"]],
+  "a1837e8970bd115d": ["Tokeny: ", ["count"]],
+  "b93044eda8efddb7": ["Trafienia cache: ", ["percent"]]
 }

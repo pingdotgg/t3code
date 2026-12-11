@@ -23424,5 +23424,10 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "2c18e34f42b2ebb5": "~ Geschätzte Kosten",
+  "5cfb53d6b102b371": ["Ohne Preis: ", ["models"]],
+  "cfdd9ed540dfeb1c": ["Runden ohne Nutzungsdaten: ", ["count"]],
+  "a1837e8970bd115d": [["count"], " Tokens"],
+  "b93044eda8efddb7": ["Cache-Treffer: ", ["percent"]]
 }

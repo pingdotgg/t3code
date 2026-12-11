@@ -23354,5 +23354,10 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "2c18e34f42b2ebb5": "~ Coste estimado",
+  "5cfb53d6b102b371": ["Sin precio: ", ["models"]],
+  "cfdd9ed540dfeb1c": ["Turnos sin datos de uso: ", ["count"]],
+  "a1837e8970bd115d": [["count"], " tokens"],
+  "b93044eda8efddb7": ["Aciertos de caché: ", ["percent"]]
 }

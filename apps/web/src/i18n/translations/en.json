@@ -23054,5 +23054,10 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "2c18e34f42b2ebb5": "~ Estimated cost",
+  "5cfb53d6b102b371": ["Unpriced: ", ["models"]],
+  "cfdd9ed540dfeb1c": ["Turns without usage: ", ["count"]],
+  "a1837e8970bd115d": [["count"], " tokens"],
+  "b93044eda8efddb7": ["Cache hit: ", ["percent"]]
 }

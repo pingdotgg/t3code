@@ -4,6 +4,7 @@ import {
   ForwardCompatibleArray,
   NonBlankString,
   NonNegativeInt,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -188,6 +189,27 @@ export const UsageSummary = Schema.Struct({
   notModified: Schema.optional(Schema.Literal(true)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
+
+export const ThreadUsageCostInput = Schema.Struct({ threadId: ThreadId });
+export type ThreadUsageCostInput = typeof ThreadUsageCostInput.Type;
+
+/** A thread's own recorded turn usage, priced as the usage summary prices it. */
+export const ThreadUsageCost = Schema.Struct({
+  totals: UsageTokenTotals,
+  /** Null when no turn has a known price. */
+  costUsd: Schema.NullOr(Schema.Number),
+  categoryCostUsd: Schema.NullOr(UsageCategoryCost),
+  /**
+   * The cost is a guess, and usually a little low: a turn ran several models, named none, or missed
+   * a counter; summed prompts passed a price tier; or cache writes may be priced at the wrong TTL.
+   */
+  estimated: Schema.Boolean,
+  /** Models whose tokens count in `totals` but not in the cost. */
+  unpricedModels: Schema.Array(TrimmedNonEmptyString),
+  /** Finished turns that reported no usage. */
+  turnsWithoutUsage: NonNegativeInt,
+});
+export type ThreadUsageCost = typeof ThreadUsageCost.Type;
 
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {
   reason: Schema.Literals(["scanFailed", "invalidWindow"]),

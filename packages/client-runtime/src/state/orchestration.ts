@@ -49,6 +49,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       { readonly ignoreWhitespace?: boolean },
       OrchestrationGetTurnDiffResult
     >;
+    /** Re-reads `threadUsageCost` whenever the signal changes, such as when a turn's usage lands. */
+    readonly threadUsageRefresh?: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+    ) => Atom.Atom<unknown>;
   } = {},
 ) {
   const onCheckpointDiffAnswer =
@@ -120,6 +125,35 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
             { title, projectId: null } satisfies OrchestrationV2ThreadLinkMetadata,
           ]),
         );
+      }),
+    }),
+    threadUsageCost: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-usage-cost",
+      staleTimeMs: Number.POSITIVE_INFINITY,
+      // Dropped with its last reader, so reopening re-reads after a price change.
+      idleTtlMs: 0,
+      refreshTrigger: ({
+        environmentId,
+        input,
+      }: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly threadId: ThreadId };
+      }) => options.threadUsageRefresh?.(environmentId, input.threadId),
+      execute: Effect.fn("orchestration.threadUsageCost")(function* (input: {
+        readonly threadId: ThreadId;
+      }) {
+        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+        const session = yield* SubscriptionRef.get(supervisor.session);
+        if (Option.isNone(session)) {
+          return yield* new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            ...translatableMessage(msg("The environment has no session.")),
+          });
+        }
+        const config = yield* session.value.initialConfig;
+        // An older server has no cost read; answer without asking it.
+        if (config.environment.capabilities.threadUsageCost !== true) return null;
+        return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadUsageCost, input);
       }),
     }),
     threadTranscript: createEnvironmentCommand(runtime, {
