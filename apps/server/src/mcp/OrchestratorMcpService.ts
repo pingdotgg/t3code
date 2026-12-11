@@ -72,6 +72,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -1857,26 +1858,23 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /**
-   * The user's top starred model on this instance, else their top visible model.
-   * Falls back to the provider's first model, as before preferences applied here, so an
-   * unreadable or all-hidden setting never refuses a retry of an accepted request.
-   */
+  /** The user's top starred model on this instance, else their top visible model. */
   const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
     provider: ServerProvider,
   ) {
-    const settings = Option.getOrUndefined(yield* serverSettings.getSettings.pipe(Effect.option));
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
     const starred = new Set(
-      (settings?.favorites ?? [])
+      (settings.favorites ?? [])
         .filter((favorite) => favorite.provider === provider.instanceId)
         .map((favorite) => resolveModelFavoriteSlug([provider], favorite)),
     );
     const models = visibleModels(
       provider,
-      settings?.providerModelPreferences?.[provider.instanceId],
+      settings.providerModelPreferences?.[provider.instanceId],
     );
-    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
-      ?.slug;
+    return (models.find((model) => starred.has(model.slug)) ?? models[0])?.slug;
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
@@ -1887,6 +1885,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** A retry starts on the model its accepted request did, so later settings or parent changes cannot refuse it. */
+    readonly committedModel?: string;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1969,6 +1969,7 @@ const make = Effect.gen(function* () {
     const model =
       antigravityTarget?.model ??
       requestedModel ??
+      input.committedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
         : yield* instanceDefaultModel(provider));
@@ -3114,7 +3115,8 @@ const make = Effect.gen(function* () {
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
-                favorite.provider === provider.instanceId && favorite.model === model.slug,
+                favorite.provider === provider.instanceId &&
+                resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
           const { listed, omitted } = listCapabilityModels({
             provider,
@@ -3212,13 +3214,27 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const committedChild = isRetryOfAcceptedDelegation
+        ? Option.getOrNull(
+            yield* threadManagement
+              .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
+              .pipe(Effect.option),
+          )
+        : null;
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target:
+          committedChild === null
+            ? input.target
+            : {
+                ...input.target,
+                providerInstanceId: committedChild.modelSelection.instanceId,
+              },
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+        ...(committedChild === null ? {} : { committedModel: committedChild.modelSelection.model }),
       });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
@@ -3647,6 +3663,9 @@ const make = Effect.gen(function* () {
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                ...(committedThread === null
+                  ? {}
+                  : { committedModel: committedThread.modelSelection.model }),
               });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,

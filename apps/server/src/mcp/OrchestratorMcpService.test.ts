@@ -2790,6 +2790,20 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
 
+          // A retry keeps its default model after the user hides it.
+          const defaultRequest = {
+            threads: [{ target: { providerInstanceId: altInstanceId } }],
+            clientRequestId: "create-retry-default",
+          };
+          const accepted = yield* service.createThreads(scope, defaultRequest);
+          assert.equal(accepted.threads[0]?.model, "gpt-5.5");
+          yield* settings.updateSettings({
+            providerModelPreferences: {
+              [altInstanceId]: { hiddenModels: ["gpt-5.5"], modelOrder: [] },
+            },
+          });
+          assert.deepEqual(yield* service.createThreads(scope, defaultRequest), accepted);
+
           // The creation receipt exists, but this prompt has not been accepted yet.
           const withPrompt = {
             ...request,
@@ -3837,7 +3851,15 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: "peer-third" },
           },
           {
-            name: "change provider without a model keeps the first listed model when all are hidden",
+            name: "a retry keeps its accepted model after the user stars another",
+            committed: { instanceId: peerId, model: "peer-second" },
+            settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: "peer-second" },
+          },
+          {
+            name: "a retry keeps its accepted model after the user hides every model",
+            committed: { instanceId: peerId, model: "peer-second" },
             settings: {
               providerModelPreferences: {
                 [peerId]: {
@@ -3847,7 +3869,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             },
             target: { providerInstanceId: peerId },
-            expected: { instanceId: peerId, model: inherited.model },
+            expected: { instanceId: peerId, model: "peer-second" },
           },
           {
             name: "change provider without a model prefers the user's top starred model",
@@ -3916,7 +3938,11 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              hasReceipt: () => Effect.succeed(false),
+              hasReceipt: () => Effect.succeed("committed" in testCase),
+              getThreadShell: () =>
+                "committed" in testCase
+                  ? Effect.succeed({ modelSelection: testCase.committed } as never)
+                  : Effect.die("Only a retried delegation reads its committed child."),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
                 Effect.succeed(
