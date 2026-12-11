@@ -746,6 +746,27 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("withholds a socket that skipped the descriptor read from HTTP until it connects", () =>
+    Effect.gen(function* () {
+      const verified = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        prepare: () =>
+          Effect.succeed({ ...PREPARED_CONNECTION, socketHeaders: { authorization: "DPoP tok" } }),
+        ready: () => Deferred.await(verified),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.stage === "synchronizing");
+      expect(Option.isNone(yield* SubscriptionRef.get(supervisor.prepared))).toBe(true);
+
+      yield* Deferred.succeed(verified, undefined);
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(Option.isSome(yield* SubscriptionRef.get(supervisor.prepared))).toBe(true);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("treats an involuntary session close as transient and reconnects", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

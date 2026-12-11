@@ -24,7 +24,7 @@ export type ReactNativeWebSocketConstructor = new (
 const OKHTTP_UPGRADE_STATUS_RE = /Expected HTTP 101 response but was '(\d{3})(?:\s|')/;
 
 /** Extracts the HTTP status code from OkHttp's WebSocket upgrade failure message. */
-export function parseAndroidUpgradeStatus(reason: string | undefined): number | undefined {
+function parseAndroidUpgradeStatus(reason: string | undefined): number | undefined {
   if (reason === undefined) return undefined;
   const match = OKHTTP_UPGRADE_STATUS_RE.exec(reason);
   if (match === null) return undefined;
@@ -37,7 +37,7 @@ export function parseAndroidUpgradeStatus(reason: string | undefined): number | 
  * OkHttp's handshake HTTP status (carried on the close event immediately after error) is
  * exposed on `upgradeStatus` before the pre-open error event reaches Effect.
  */
-export class AndroidConnection implements WebSocketWithUpgradeStatus {
+class AndroidConnection implements WebSocketWithUpgradeStatus {
   upgradeStatus: number | undefined;
 
   readonly #raw: ReactNativeWebSocketLike;

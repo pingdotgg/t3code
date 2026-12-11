@@ -335,7 +335,7 @@ export const make = Effect.gen(function* () {
       );
       yield* reportProgress({ stage: "opening", prepared });
       const socketScope = yield* Scope.fork(yield* Scope.Scope);
-      const opened = yield* Effect.gen(function* () {
+      const verifying = Effect.gen(function* () {
         const session = yield* sessions.connect(prepared);
         yield* reportProgress({ stage: "synchronizing", prepared, session });
         if (prepared.descriptor !== undefined) {
@@ -349,7 +349,27 @@ export const make = Effect.gen(function* () {
           prepared: { ...prepared, label: environment.label, descriptor: environment },
           session,
         } satisfies RouteConnection;
-      }).pipe(Scope.provide(socketScope), Effect.result);
+      });
+      // Nothing has answered on a cached relay endpoint yet, so a stale tunnel that accepts
+      // and never replies fails fast here and retries with a fresh token.
+      const bounded =
+        prepared.fromCachedRelayToken === true
+          ? verifying.pipe(
+              Effect.timeoutOrElse({
+                duration: RemoteEnvironmentAuthorization.CACHED_ENDPOINT_SOCKET_TIMEOUT_MS,
+                orElse: () =>
+                  Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "timeout",
+                      ...translatableDetail(
+                        msg`${{ host: prepared.label }} did not answer in time`,
+                      ),
+                    }),
+                  ),
+              }),
+            )
+          : verifying;
+      const opened = yield* bounded.pipe(Scope.provide(socketScope), Effect.result);
       if (Result.isFailure(opened)) yield* Scope.close(socketScope, Exit.void);
       return { prepared, opened };
     });

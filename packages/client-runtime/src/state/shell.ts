@@ -174,6 +174,8 @@ interface ShellSubscription {
   readonly identity: ShellOriginIdentity | null;
   /** Set on pipelined opening sessions until initialConfig validates environmentId and flags. */
   readonly verification?: Deferred.Deferred<OpeningVerification>;
+  /** Set when it went out before any descriptor named the host, on a socket that skipped that read. */
+  readonly beforeDescriptor?: true;
   /** Once an authoritative WS snapshot lands on this attempt, throughSequence must not advance past it. */
   readonly receivedAuthoritativeSnapshot?: boolean;
 }
@@ -905,15 +907,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
 
   // A server whose descriptor names its shell flags is asked for the shell as soon as the
-  // connection is prepared, while the socket opens and the config downloads. An opening socket
-  // on a direct route, or on a relay route with an unexpired DPoP token, pipelines the shell
-  // subscription alongside initial config instead of racing an HTTP snapshot on the same host.
-  const canPipelineSocket = (prepared: PreparedConnection | null, now: number) =>
+  // connection is prepared, while the socket opens and the config downloads. When the supervisor
+  // exposes an opening socket on a direct route, the socket pipelines the shell subscription
+  // directly alongside initial config instead of racing a second HTTP snapshot on the same host.
+  const canPipelineDirectSocket = (prepared: PreparedConnection | null) =>
     supervisor.openingSession !== undefined &&
     prepared !== null &&
-    (prepared.target._tag !== "RelayConnectionTarget" ||
-      (prepared.httpAuthorization?._tag === "Dpop" &&
-        prepared.httpAuthorization.expiresAtEpochMs > now)) &&
+    prepared.target._tag !== "RelayConnectionTarget" &&
     descriptorShellIdentity(prepared.descriptor) !== null;
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
@@ -932,14 +932,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
         if (current !== null) yield* Fiber.interrupt(current.fiber);
         const identity = descriptorShellIdentity(prepared?.descriptor);
-        const now = yield* Clock.currentTimeMillis;
-        if (prepared === null || identity === null || canPipelineSocket(prepared, now)) {
+        if (prepared === null || identity === null || canPipelineDirectSocket(prepared)) {
+          return [null, null] as const;
+        }
+        const activeSub = yield* Ref.get(activeSubscription);
+        const subscribedOnCurrent =
+          activeSub !== null && (yield* isCurrentSession(activeSub.session));
+        // A socket that skipped the descriptor read is published once its config checks out,
+        // after its subscription went out. That subscription already covers the shell.
+        if (
+          subscribedOnCurrent &&
+          activeSub.beforeDescriptor === true &&
+          activeSub.identity !== null &&
+          sameShellIdentity(activeSub.identity, identity)
+        ) {
           return [null, null] as const;
         }
         // Items a closed session still has in flight must not land on the rows this loads.
         // Never clear a subscription owned by the live or opening session.
-        const activeSub = yield* Ref.get(activeSubscription);
-        if (activeSub !== null && !(yield* isCurrentSession(activeSub.session))) {
+        if (activeSub !== null && !subscribedOnCurrent) {
           yield* replaceActiveSubscription(null);
         }
         const session = yield* Ref.make(claim);
@@ -1158,6 +1169,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               attemptId: nextAttemptId,
               identity,
               ...(verification === undefined ? {} : { verification }),
+              ...(currentPrepared?.descriptor === undefined ? { beforeDescriptor: true } : {}),
             });
             if (verification !== undefined) {
               const settled = yield* pollOpeningVerification(verification);
@@ -1186,12 +1198,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         // from their cursor, in memory or from the cache. Anything else reloads the HTTP
         // snapshot so a valid cursor cannot preserve stale or incomplete data. A `resumable`
         // answer is checked again too: the rows can pass their age limit while the socket opens.
-        const now = yield* Clock.currentTimeMillis;
         const resumingHeldRows =
           loaded?.kind !== "snapshot" &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
-          canResumeFrom(yield* Ref.get(origin), identity, now);
-        if (!resumingHeldRows && loaded === null && !canPipelineSocket(currentPrepared, now)) {
+          canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
+        if (!resumingHeldRows && loaded === null && !canPipelineDirectSocket(currentPrepared)) {
           // No descriptor vouched for this host, so no request goes to it over HTTP until the
           // session's config does. A session that fails stays here until it is withdrawn.
           if (currentPrepared?.descriptor === undefined) {

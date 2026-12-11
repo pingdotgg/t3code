@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -712,96 +713,100 @@ describe("ConnectionDriver", () => {
         }),
     );
 
-    it.effect("evicts a stale cached relay token and retries once on a fresh endpoint", () =>
-      Effect.gen(function* () {
-        const evicted: Array<string> = [];
-        let attempt = 0;
+    it.effect(
+      "a silent cached relay socket times out, closes, and retries once with a fresh token",
+      () =>
+        Effect.gen(function* () {
+          const events: Array<string> = [];
+          let attempt = 0;
 
-        const layer = ConnectionDriver.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(ConnectionResolver.ConnectionResolver, {
-                prepare: () => Effect.die("unused"),
-                prepareConnect: () =>
-                  Effect.sync((): PreparedConnection => {
-                    attempt += 1;
-                    return attempt === 1
-                      ? {
-                          environmentId,
-                          label: "Mac mini",
-                          httpBaseUrl: "https://stale-tunnel.example.test",
-                          socketUrl: "wss://stale-tunnel.example.test/ws",
-                          socketHeaders: { authorization: "DPoP stale-tok", dpop: "proof-1" },
-                          httpAuthorization: {
-                            _tag: "Dpop",
-                            accessToken: "stale-tok",
-                            expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-                          },
-                          fromCachedRelayToken: true,
-                          target,
-                        }
-                      : {
-                          environmentId,
-                          label: "Mac mini",
-                          httpBaseUrl: "https://fresh-tunnel.example.test",
-                          socketUrl: "wss://fresh-tunnel.example.test/ws",
-                          socketHeaders: { authorization: "DPoP fresh-tok", dpop: "proof-2" },
-                          httpAuthorization: {
-                            _tag: "Dpop",
-                            accessToken: "fresh-tok",
-                            expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-                          },
-                          descriptor: descriptor(),
-                          target,
-                        };
-                  }),
-                prepareForUpdate: () => Effect.die("unused"),
-              }),
-              Layer.succeed(RpcSession.RpcSessionFactory, {
-                connect: (prepared) => {
-                  if (prepared.fromCachedRelayToken) {
-                    const err = new ConnectionTransientError({
-                      reason: "transport",
-                      detail: "Bad Gateway",
-                      httpStatus: 502,
-                    });
+          const layer = ConnectionDriver.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                  prepare: () => Effect.die("unused"),
+                  prepareConnect: () =>
+                    Effect.sync((): PreparedConnection => {
+                      attempt += 1;
+                      return attempt === 1
+                        ? {
+                            environmentId,
+                            label: "Mac mini",
+                            httpBaseUrl: "https://stale-tunnel.example.test",
+                            socketUrl: "wss://stale-tunnel.example.test/ws",
+                            socketHeaders: { authorization: "DPoP stale-tok", dpop: "proof-1" },
+                            httpAuthorization: {
+                              _tag: "Dpop",
+                              accessToken: "stale-tok",
+                              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                            },
+                            fromCachedRelayToken: true,
+                            target,
+                          }
+                        : {
+                            environmentId,
+                            label: "Mac mini",
+                            httpBaseUrl: "https://fresh-tunnel.example.test",
+                            socketUrl: "wss://fresh-tunnel.example.test/ws",
+                            socketHeaders: { authorization: "DPoP fresh-tok", dpop: "proof-2" },
+                            httpAuthorization: {
+                              _tag: "Dpop",
+                              accessToken: "fresh-tok",
+                              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                            },
+                            descriptor: descriptor(),
+                            target,
+                          };
+                    }),
+                  prepareForUpdate: () => Effect.die("unused"),
+                }),
+                Layer.succeed(RpcSession.RpcSessionFactory, {
+                  connect: (prepared) => {
+                    if (prepared.fromCachedRelayToken) {
+                      // A stale tunnel accepts the connection and never answers.
+                      return Effect.addFinalizer(() =>
+                        Effect.sync(() => events.push("closed")),
+                      ).pipe(
+                        Effect.as({
+                          ready: Effect.never,
+                          initialConfig: Effect.never,
+                        } as unknown as RpcSession.RpcSession),
+                      );
+                    }
                     return Effect.succeed({
-                      ready: Effect.fail(err),
-                      initialConfig: Effect.fail(err),
+                      ready: Effect.void,
+                      initialConfig: Effect.succeed({ environment: descriptor() }),
                     } as unknown as RpcSession.RpcSession);
-                  }
-                  return Effect.succeed({
-                    ready: Effect.void,
-                    initialConfig: Effect.succeed({ environment: descriptor() }),
-                  } as unknown as RpcSession.RpcSession);
-                },
-              }),
-              Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
-                authorizeBearer: () => Effect.die("unused"),
-                rememberCheckedDescriptor: () => Effect.void,
-                authorizeDpop: () => Effect.die("unused"),
-                authorizeDirectDpop: () => Effect.die("unused"),
-                authorizeDirectDpopHttp: () => Effect.die("unused"),
-                authorizeDpopHttp: () => Effect.die("unused"),
-                renewDpopBeforeExpiry: () => Effect.never,
-                evictCachedDpopToken: (_id, token) =>
-                  Effect.sync(() => {
-                    evicted.push(token);
-                  }),
-              }),
-              FetchHttpClient.layer,
+                  },
+                }),
+                Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                  authorizeBearer: () => Effect.die("unused"),
+                  rememberCheckedDescriptor: () => Effect.void,
+                  authorizeDpop: () => Effect.die("unused"),
+                  authorizeDirectDpop: () => Effect.die("unused"),
+                  authorizeDirectDpopHttp: () => Effect.die("unused"),
+                  authorizeDpopHttp: () => Effect.die("unused"),
+                  renewDpopBeforeExpiry: () => Effect.never,
+                  evictCachedDpopToken: (_id, token) =>
+                    Effect.sync(() => {
+                      events.push(`evicted ${token}`);
+                    }),
+                }),
+                FetchHttpClient.layer,
+              ),
             ),
-          ),
-        );
+          );
 
-        const lease = yield* Effect.gen(function* () {
-          const driver = yield* ConnectionDriver.ConnectionDriver;
-          return yield* driver.connect(entry, () => Effect.void);
-        }).pipe(Effect.scoped, Effect.provide(layer));
+          const connecting = yield* Effect.gen(function* () {
+            const driver = yield* ConnectionDriver.ConnectionDriver;
+            return yield* driver.connect(entry, () => Effect.void);
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.forkChild);
 
-        expect(evicted).toEqual(["stale-tok"]);
-        expect(lease.prepared.httpBaseUrl).toBe("https://fresh-tunnel.example.test");
-      }),
+          yield* TestClock.adjust("3 seconds");
+          const lease = yield* Fiber.join(connecting);
+          expect(events).toEqual(["closed", "evicted stale-tok"]);
+          expect(lease.prepared.httpBaseUrl).toBe("https://fresh-tunnel.example.test");
+        }),
     );
   });
 });

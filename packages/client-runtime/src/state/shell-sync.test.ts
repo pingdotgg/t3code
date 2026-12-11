@@ -1196,7 +1196,6 @@ describe("environment shell cold start", () => {
           initialConfig: RpcSession.RpcSession["initialConfig"],
           options?: {
             readonly relay?: boolean;
-            readonly relayDpopExpiresAt?: number;
             readonly holdEarlyLoad?: boolean;
             readonly skippedDescriptor?: Persistence.ShellCacheOrigin | null;
           },
@@ -1234,15 +1233,6 @@ describe("environment shell cold start", () => {
                       ...PREPARED.target,
                       _tag: "RelayConnectionTarget",
                     } as unknown as PreparedConnection["target"],
-                    ...(options.relayDpopExpiresAt !== undefined
-                      ? {
-                          httpAuthorization: {
-                            _tag: "Dpop" as const,
-                            accessToken: "relay-dpop-token",
-                            expiresAtEpochMs: options.relayDpopExpiresAt,
-                          },
-                        }
-                      : {}),
                   }
                 : {}),
               ...(cachedOrigin === undefined ? { descriptor: FAMILY_DESCRIPTOR } : {}),
@@ -1303,6 +1293,7 @@ describe("environment shell cold start", () => {
             releaseLoad,
             httpLoads,
             openingSession,
+            prepared,
             supervisorState,
             client,
           };
@@ -1503,15 +1494,19 @@ describe("environment shell cold start", () => {
         yield* TestClock.adjust("1 millis");
         expect(yield* Ref.get(unchecked.httpLoads)).toBe(0);
 
-        // 6. A relay opening socket with an unexpired DPoP token pipelines instead of racing HTTP.
-        const relayConfig = yield* Deferred.make<never>();
-        const relayPipelined = yield* makeOpeningHarness(Deferred.await(relayConfig) as never, {
+        // 6. The verified lease of a relay socket that resumed this way starts no HTTP snapshot.
+        const resumed = yield* makeOpeningHarness(Effect.succeed(FAMILY_CONFIG) as never, {
           relay: true,
-          relayDpopExpiresAt: Number.MAX_SAFE_INTEGER,
+          skippedDescriptor: { ...CURRENT_ORIGIN, ...FAMILY_FLAGS, snapshotAt: 0 },
         });
-        const relaySub = yield* Queue.take(relayPipelined.subscriptions);
-        expect(relaySub.input).toMatchObject(FAMILY_FLAGS);
-        expect(yield* Ref.get(relayPipelined.httpLoads)).toBe(0);
+        const resumedSub = yield* Queue.take(resumed.subscriptions);
+        expect(resumedSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+        yield* SubscriptionRef.update(
+          resumed.prepared,
+          Option.map((current) => ({ ...current, descriptor: FAMILY_DESCRIPTOR })),
+        );
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(resumed.httpLoads)).toBe(0);
       }),
   );
 

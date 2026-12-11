@@ -40,7 +40,8 @@ model.
 - **Credentials before the descriptor.** A client reads `GET /.well-known/t3/environment` before it
   sends a credential, with one exception: a mobile header upgrade with a key-bound DPoP token over
   TLS or loopback opens the socket first, and the first `ServerConfig` validates the expected
-  `environmentId` and orchestration protocol before any subscriber sees it
+  `environmentId` and orchestration protocol before any subscriber sees it. The supervisor
+  publishes that connection for HTTP requests only after the check
   ([`service.ts`](../../packages/client-runtime/src/authorization/service.ts),
   [`session.ts`](../../packages/client-runtime/src/rpc/session.ts)). This saves a round trip on
   each cold connect, and a wrong host gets a token it cannot use without the proof key. A renewal
