@@ -393,11 +393,10 @@ export function EnvironmentVoiceStatus(props: {
   );
   if (pending)
     return <VoiceModelRow model={pending} voice={voice} separated={false} language={language} />;
-  // An install that finished elsewhere shows in the list before the status is asked again.
+  // The polled list sees a model chosen elsewhere before the status is asked again.
   const active =
-    status.state !== "missing-model"
-      ? status.model
-      : voice.models.find((model) => model.active && model.state === "installed")?.name;
+    voice.models.find((model) => model.active && model.state === "installed")?.name ??
+    (status.state !== "missing-model" ? status.model : undefined);
   if (active !== undefined)
     return (
       <ListRow

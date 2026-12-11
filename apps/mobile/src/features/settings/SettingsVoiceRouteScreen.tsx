@@ -257,6 +257,7 @@ export function SettingsVoiceRouteScreen() {
     <CloudVoiceStatus environment={grantEnvironment} active={destination} />
   ) : (
     <EnvironmentVoiceStatus
+      key={grantEnvironment.environmentId}
       environmentId={grantEnvironment.environmentId}
       label={grantEnvironment.label}
     />
