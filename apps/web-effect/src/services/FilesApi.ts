@@ -125,6 +125,7 @@ export class FilesRequestError extends Schema.TaggedError<FilesRequestError>()(
     operation: Schema.Literals([
       "listEntries",
       "searchEntries",
+      "pathKinds",
       "readFile",
       "openInEditor",
       "getGitDiff",
@@ -193,7 +194,13 @@ export class FilesApi extends Context.Service<
     readonly searchEntries: (input: {
       readonly cwd: string;
       readonly query: string;
+      readonly kind?: "file" | "directory";
+      readonly limit?: number;
     }) => Effect.Effect<WorkspaceEntryList, FilesRequestError>;
+    /** What each absolute path is on the host, in order; null where it is missing or unreadable. */
+    readonly pathKinds: (
+      paths: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<"file" | "directory" | "other" | null>, FilesRequestError>;
     readonly readFile: (input: {
       readonly cwd: string;
       readonly relativePath: string;
@@ -360,15 +367,25 @@ const make = Effect.gen(function* () {
   );
 
   const searchEntries: FilesApi["Service"]["searchEntries"] = Effect.fn("FilesApi.searchEntries")(
-    function* ({ cwd, query }) {
+    function* ({ cwd, query, kind, limit }) {
       const result = yield* request("searchEntries", cwd, (c) =>
         c[WS_METHODS.projectsSearchEntries]({
           cwd,
           query: query.trim().slice(0, 256),
-          limit: SEARCH_LIMIT,
+          limit: limit ?? SEARCH_LIMIT,
+          ...(kind === undefined ? {} : { kind }),
         }),
       );
       return toEntryList(result);
+    },
+  );
+
+  const pathKinds: FilesApi["Service"]["pathKinds"] = Effect.fn("FilesApi.pathKinds")(
+    function* (paths) {
+      const result = yield* request("pathKinds", paths[0] ?? "", (c) =>
+        c[WS_METHODS.filesystemGetMetadata]({ paths: [...paths] }),
+      );
+      return result.entries.map((entry) => entry?.kind ?? null);
     },
   );
 
@@ -773,6 +790,7 @@ const make = Effect.gen(function* () {
   return {
     listEntries,
     searchEntries,
+    pathKinds,
     readFile,
     openInEditor,
     getGitDiff,

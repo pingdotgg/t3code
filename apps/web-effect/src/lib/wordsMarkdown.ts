@@ -2071,6 +2071,8 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
     line: Schema.NullOr(Schema.Number),
     column: Schema.NullOr(Schema.Number),
     isDirectory: Schema.Boolean,
+    /** The link as written when relative: the owner may find the file it means elsewhere. */
+    lookupPath: Schema.optional(Schema.String),
   },
   RequestedOpenInEditor: {
     path: Schema.String,
@@ -2390,6 +2392,9 @@ const openFileEvent = (target: FileChipTarget) =>
     line: target.line,
     column: target.column,
     isDirectory: target.isDirectory,
+    ...(target.lookupPath === undefined || target.isDirectory
+      ? {}
+      : { lookupPath: target.lookupPath }),
   });
 
 const openInEditorEvent = (target: FileChipTarget) =>

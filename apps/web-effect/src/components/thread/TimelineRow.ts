@@ -415,6 +415,9 @@ export const timelineRowEventFields = {
     line: Schema.NullOr(Schema.Number),
     column: Schema.NullOr(Schema.Number),
     isDirectory: Schema.Boolean,
+    /** The link as written when relative, and the row it is in, for apps/web's file lookup. */
+    lookupPath: Schema.optional(Schema.String),
+    rowId: Schema.optional(Schema.String),
   },
   RequestedOpenInEditor: {
     path: Schema.String,
@@ -4555,7 +4558,7 @@ const timelineRowCommonUpdate = defineCommonUpdate({
   EmittedMarkdown: ($, { event }) => {
     switch (event._tag) {
       case "RequestedOpenFile":
-        return $.emit(TimelineRowEvents.RequestedOpenFile(event));
+        return $.emit(TimelineRowEvents.RequestedOpenFile({ ...event, rowId: $.props.row.id }));
       case "RequestedOpenInEditor":
         return $.emit(TimelineRowEvents.RequestedOpenInEditor(event));
       case "RequestedRevealFile":

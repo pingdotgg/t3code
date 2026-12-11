@@ -217,6 +217,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     path: Schema.String,
     line: Schema.Number,
     directory: Schema.optional(Schema.Boolean),
+    /** A relative chat link as written, looked up as apps/web's before the panel opens it. */
+    lookup: Schema.optional(Schema.Struct({ path: Schema.String, rowId: Schema.String })),
   },
   RequestedOpenPreviewInPanel: { tabId: Schema.String },
   RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },

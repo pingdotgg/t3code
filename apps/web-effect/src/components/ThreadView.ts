@@ -108,6 +108,9 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { findChatFileLink, replyWorkingDirectories } from "../lib/markdown/fileLinkLookup.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -830,6 +833,57 @@ export class ResolveRelatedThread extends Command.Service<ResolveRelatedThread>(
           return now.url !== startedOn.url || now.hash !== startedOn.hash
             ? Component.noop
             : ThreadViewMessage.ResolvedRelatedThread({ threadId: args.threadId, open });
+        });
+    }),
+  );
+}
+
+/**
+ * apps/web ChatMarkdown's findWorkspaceFileMatch: the file a relative chat link means, from the
+ * thread's folder, the environment's other projects or the folders the agent `cd`-ed into. Null
+ * opens the link as written.
+ */
+class FindChatFileLink extends Command.Service<FindChatFileLink>()("t3/thread/FindChatFileLink", {
+  args: {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    cwd: Schema.String,
+    lookupPath: Schema.String,
+    agentDirectories: Schema.Array(Schema.String),
+  },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      // Optional so a client without the shell sync (play tests) searches the thread's folder.
+      const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
+      return ({ environmentId, threadId, cwd, lookupPath, agentDirectories }) =>
+        Effect.gen(function* () {
+          const snapshot = Option.isNone(shells)
+            ? Option.none()
+            : Option.flatMap(
+                yield* Stream.runHead(shells.value.changes(environmentId)),
+                (state) => state.snapshot,
+              );
+          const projectId = Option.match(snapshot, {
+            onNone: () => undefined,
+            onSome: (shell) => shell.threads.find((thread) => thread.id === threadId)?.projectId,
+          });
+          const projectRoots = Option.match(snapshot, {
+            onNone: () => [],
+            onSome: (shell) =>
+              shell.projects.flatMap((project) =>
+                project.id === projectId ? [] : [project.workspaceRoot],
+              ),
+          });
+          const found = yield* findChatFileLink(files, {
+            lookupPath,
+            cwd,
+            projectRoots,
+            agentDirectories,
+          });
+          return found === null ? null : resolveWorkspaceFilePath(found, cwd);
         });
     }),
   );
@@ -1799,6 +1853,9 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
         path: event.path,
         line: event.line ?? 1,
         ...(event.isDirectory ? { directory: true } : {}),
+        ...(event.lookupPath === undefined || event.rowId === undefined
+          ? {}
+          : { lookup: { path: event.lookupPath, rowId: event.rowId } }),
       });
     case "RequestedToolCallDiff":
       return ThreadViewMessage.RequestedToolCallDiffInPanel({
@@ -2760,12 +2817,29 @@ const ThreadViewBase = Html.component({
               $,
               ComposerAsk.Insert({ text, ...(restore.length > 0 ? { restore } : {}) }),
             ),
-      RequestedOpenFileInPanel: ($, { path, line, directory }) =>
-        askPanel(
-          $,
-          PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
-          $.props.diffPanelOpen,
-        ),
+      RequestedOpenFileInPanel: ($, { path, line, directory, lookup }) =>
+        lookup !== undefined && $.props.cwd.length > 0
+          ? $.run(
+              FindChatFileLink.make({
+                environmentId: $.props.environmentId,
+                threadId: $.props.threadId,
+                cwd: $.props.cwd,
+                lookupPath: lookup.path,
+                agentDirectories: replyWorkingDirectories(
+                  snapshotOf($.queries.thread)?.detail.items ?? [],
+                  lookup.rowId,
+                ),
+              }).pipe(
+                Command.map((found) =>
+                  ThreadViewMessage.RequestedOpenFileInPanel({ path: found ?? path, line }),
+                ),
+              ),
+            )
+          : askPanel(
+              $,
+              PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
+              $.props.diffPanelOpen,
+            ),
       RequestedToolCallDiffInPanel: ($, { itemId, path }) =>
         askPanel(
           $,
@@ -4440,6 +4514,7 @@ const ThreadViewBase = Html.component({
       RespondApproval.layer,
       RespondUserInput.layer,
       DismissUserInput.layer,
+      FindChatFileLink.layer,
       ForkFromRun.layer,
       RetryWorkspacePreparation.layer,
       StartSideChatDraft.layer,

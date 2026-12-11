@@ -1,0 +1,63 @@
+import { TurnItemId } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { TimelineItem } from "../../model.ts";
+import { findChatFileLink, replyWorkingDirectories } from "./fileLinkLookup.ts";
+
+const command = (id: string, input: string) =>
+  TimelineItem.CommandExecution({
+    id: TurnItemId.make(id),
+    input,
+    output: "",
+    exitCode: 0,
+    status: "completed",
+  });
+const reply = (id: string) =>
+  TimelineItem.AssistantMessage({
+    id: TurnItemId.make(id),
+    text: "See `http.ts`.",
+    streaming: false,
+    createdAt: "2026-12-10T00:00:00.000Z",
+  });
+
+it("a reply's working folders are the ones the commands above it cd-ed into (#51029)", () => {
+  const items = [
+    command("c1", "cd /work/api && ls"),
+    command("c2", 'bash -lc "cd /work/web && vp test"'),
+    reply("r1"),
+    command("c3", "cd /work/later"),
+  ];
+  assert.deepStrictEqual(replyWorkingDirectories(items, "r1"), ["/work/web", "/work/api"]);
+});
+
+// The thread's folder has nothing by that name; the folder the agent worked in has it.
+const files = {
+  searchEntries: ({ cwd }: { readonly cwd: string }) =>
+    Effect.succeed({
+      entries:
+        cwd === "/work/web"
+          ? [{ path: "src/cloud/http.ts", kind: "file" as const, ignored: false }]
+          : [],
+      truncated: false,
+    }),
+  pathKinds: (paths: ReadonlyArray<string>) =>
+    Effect.succeed(paths.map((path) => (path === "/work/web/cloud/http.ts" ? "file" : null))),
+};
+
+it.effect("a relative chat link opens the file in the folder the agent cd-ed into", () =>
+  Effect.gen(function* () {
+    const input = { cwd: "/repo", projectRoots: [], agentDirectories: ["/work/web"] };
+    assert.strictEqual(
+      yield* findChatFileLink(files, { ...input, lookupPath: "cloud/http.ts" }),
+      "/work/web/cloud/http.ts",
+    );
+    assert.strictEqual(
+      yield* findChatFileLink(files, { ...input, lookupPath: "http.ts" }),
+      "/work/web/src/cloud/http.ts",
+    );
+    assert.isNull(
+      yield* findChatFileLink(files, { ...input, agentDirectories: [], lookupPath: "http.ts" }),
+    );
+  }),
+);

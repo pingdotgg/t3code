@@ -67,13 +67,20 @@ export const layerMemory = Layer.sync(FilesApi, () => {
         truncated: false,
       }),
     ),
-    searchEntries: Effect.fn("FilesApiMemory.searchEntries")(({ query }) => {
+    searchEntries: Effect.fn("FilesApiMemory.searchEntries")(({ query, kind }) => {
       const needle = query.trim().toLowerCase();
       return Effect.succeed({
-        entries: memoryEntries().filter((entry) => entry.path.toLowerCase().includes(needle)),
+        entries: memoryEntries().filter(
+          (entry) =>
+            entry.path.toLowerCase().includes(needle) &&
+            (kind === undefined || entry.kind === kind),
+        ),
         truncated: false,
       });
     }),
+    pathKinds: Effect.fn("FilesApiMemory.pathKinds")((paths) =>
+      Effect.succeed(paths.map(() => null)),
+    ),
     readFile: Effect.fn("FilesApiMemory.readFile")(function* ({ relativePath }) {
       const contents = contentsByPath[relativePath];
       if (contents === undefined) {

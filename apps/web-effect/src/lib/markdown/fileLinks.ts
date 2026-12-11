@@ -12,7 +12,7 @@ import {
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -30,6 +30,8 @@ export interface FileChip {
   readonly line?: number | undefined;
   readonly column?: number | undefined;
   readonly endLine?: number | undefined;
+  /** The path as written when the link is relative to the thread's folder, for apps/web's lookup. */
+  readonly lookupPath?: string | undefined;
 }
 
 /** What a chip's menu and click act on. */
@@ -43,6 +45,7 @@ export const FileChipTarget = Schema.Struct({
   isDirectory: Schema.Boolean,
   relativePath: Schema.NullOr(Schema.String),
   media: Schema.NullOr(Schema.Literals(["image", "video"])),
+  lookupPath: Schema.optional(Schema.String),
 });
 export type FileChipTarget = typeof FileChipTarget.Type;
 
@@ -55,7 +58,16 @@ export function resolveFileChip(
   const resolved = resolveMarkdownFileLink(source, cwd, baseDir);
   if (resolved === null) return null;
   const { path, ...lines } = resolved.position;
-  return { filePath: path, targetPath: resolved.targetPath, ...lines };
+  const lookup =
+    !isAbsolutePath(resolved.sourcePath) &&
+    baseDir !== undefined &&
+    workspaceRelativeFilePath(baseDir, cwd) === ".";
+  return {
+    filePath: path,
+    targetPath: resolved.targetPath,
+    ...lines,
+    ...(lookup ? { lookupPath: resolved.sourcePath } : {}),
+  };
 }
 
 /** apps/web resolveInlineCodeFileLinkMeta: a code span that is a file path. */
@@ -87,6 +99,7 @@ export function fileChipTarget(
         ? null
         : `${relative}${chip.targetPath.slice(splitFilePathPosition(chip.targetPath).path.length)}`,
     media: media === "image" || media === "video" ? media : null,
+    ...(chip.lookupPath === undefined ? {} : { lookupPath: chip.lookupPath }),
   };
 }
 
