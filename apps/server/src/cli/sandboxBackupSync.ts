@@ -9,7 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
 
 const R2_REGION = "auto";
 const R2_SERVICE = "s3";
@@ -26,6 +26,8 @@ export class SandboxBackupSyncError extends Schema.TaggedError<SandboxBackupSync
     detail: Schema.String,
   },
 ) {}
+
+const isSandboxBackupSyncError = Schema.is(SandboxBackupSyncError);
 
 function sha256Hex(data: string | Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(data).digest("hex");
@@ -230,7 +232,10 @@ function collectLocalFiles(stateDir: string): ReadonlyArray<{
   return results;
 }
 
-const executeSigned = Effect.fn("SandboxBackupSync.executeSigned")(function* (input: {
+const executeSigned = Effect.fn("SandboxBackupSync.executeSigned")(function* <
+  A = void,
+  E = never,
+>(input: {
   readonly httpClient: HttpClient.HttpClient;
   readonly operation: SandboxBackupSyncError["operation"];
   readonly method: "GET" | "PUT" | "DELETE";
@@ -238,6 +243,9 @@ const executeSigned = Effect.fn("SandboxBackupSync.executeSigned")(function* (in
   readonly key?: string | undefined;
   readonly query?: Readonly<Record<string, string>> | undefined;
   readonly body?: Uint8Array | undefined;
+  readonly readBody?:
+    | ((response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E>)
+    | undefined;
 }) {
   const nowMs = yield* Clock.currentTimeMillis;
   const signed = signS3Request({
@@ -258,31 +266,38 @@ const executeSigned = Effect.fn("SandboxBackupSync.executeSigned")(function* (in
   if (input.body !== undefined) {
     request = HttpClientRequest.bodyUint8Array(request, input.body, "application/octet-stream");
   }
-  const response = yield* input.httpClient.execute(request).pipe(
+  const outcome = yield* Effect.gen(function* () {
+    const response = yield* input.httpClient.execute(request);
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new SandboxBackupSyncError({
+        operation: input.operation,
+        detail: `R2 ${input.operation} returned HTTP ${response.status}`,
+      });
+    }
+    if (input.readBody === undefined) {
+      return undefined as A;
+    }
+    return yield* input.readBody(response);
+  }).pipe(
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Effect.timeoutOption(REQUEST_TIMEOUT),
-    Effect.mapError(
-      (error) =>
-        new SandboxBackupSyncError({
-          operation: input.operation,
-          detail: String(error),
-        }),
+    Effect.mapError((error) =>
+      isSandboxBackupSyncError(error)
+        ? error
+        : new SandboxBackupSyncError({
+            operation: input.operation,
+            detail: String(error),
+          }),
     ),
   );
-  if (Option.isNone(response)) {
+  if (Option.isNone(outcome)) {
     return yield* new SandboxBackupSyncError({
       operation: input.operation,
       detail: `R2 ${input.operation} request timed out`,
     });
   }
-  if (response.value.status < 200 || response.value.status >= 300) {
-    return yield* new SandboxBackupSyncError({
-      operation: input.operation,
-      detail: `R2 ${input.operation} returned HTTP ${response.value.status}`,
-    });
-  }
-  return response.value;
+  return outcome.value;
 });
 
 function filesPrefix(credentials: SandboxBackupCredentials): string {
@@ -304,7 +319,7 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
   let continuationToken: string | undefined;
 
   for (;;) {
-    const response = yield* executeSigned({
+    const xml = yield* executeSigned({
       httpClient: input.httpClient,
       operation: "list",
       method: "GET",
@@ -314,12 +329,8 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
         prefix,
         ...(continuationToken === undefined ? {} : { "continuation-token": continuationToken }),
       },
+      readBody: (response) => response.text,
     });
-    const xml = yield* response.text.pipe(
-      Effect.mapError(
-        (error) => new SandboxBackupSyncError({ operation: "list", detail: String(error) }),
-      ),
-    );
     const parsed = parseListObjectsV2Xml(xml);
     allKeys.push(...parsed.keys);
     if (parsed.nextContinuationToken === undefined) break;
@@ -335,18 +346,14 @@ export const restoreSandboxFiles = Effect.fn("SandboxBackupSync.restore")(functi
         const destPath = resolveSafeStatePath(input.stateDir, relPath);
         if (destPath === undefined) return;
 
-        const response = yield* executeSigned({
+        const buffer = yield* executeSigned({
           httpClient: input.httpClient,
           operation: "get",
           method: "GET",
           credentials: input.credentials,
           key: objectKey,
+          readBody: (response) => response.arrayBuffer,
         });
-        const buffer = yield* response.arrayBuffer.pipe(
-          Effect.mapError(
-            (error) => new SandboxBackupSyncError({ operation: "get", detail: String(error) }),
-          ),
-        );
         const bytes = new Uint8Array(buffer);
         yield* Effect.sync(() => {
           NodeFS.mkdirSync(NodePath.dirname(destPath), { recursive: true, mode: 0o700 });
@@ -381,42 +388,29 @@ export const syncSandboxFiles = Effect.fn("SandboxBackupSync.sync")(function* (i
 }) {
   const prefix = filesPrefix(input.credentials);
   const localFiles = collectLocalFiles(input.stateDir);
-  const presentRelPaths = new Set<string>();
+  const presentRelPaths = new Set(localFiles.map((file) => file.relPath));
 
-  const toUpload: Array<{
-    readonly relPath: string;
-    readonly bytes: Uint8Array;
-    readonly digest: string;
-  }> = [];
-
-  for (const file of localFiles) {
-    presentRelPaths.add(file.relPath);
-    const bytes = readFileBytesOrUndefined(file.fullPath);
-    if (bytes === undefined) continue;
-    const digest = sha256Hex(bytes);
-    if (input.syncedDigests.get(file.relPath) === digest) {
-      continue;
-    }
-    toUpload.push({ relPath: file.relPath, bytes, digest });
-  }
-
+  // Read, hash, and upload inside the concurrency-limited loop so memory stays bounded.
   yield* Effect.forEach(
-    toUpload,
-    (item) =>
-      executeSigned({
-        httpClient: input.httpClient,
-        operation: "put",
-        method: "PUT",
-        credentials: input.credentials,
-        key: `${prefix}${item.relPath}`,
-        body: item.bytes,
-      }).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            input.syncedDigests.set(item.relPath, item.digest);
-          }),
-        ),
-      ),
+    localFiles,
+    (file) =>
+      Effect.gen(function* () {
+        const bytes = readFileBytesOrUndefined(file.fullPath);
+        if (bytes === undefined) return;
+        const digest = sha256Hex(bytes);
+        if (input.syncedDigests.get(file.relPath) === digest) {
+          return;
+        }
+        yield* executeSigned({
+          httpClient: input.httpClient,
+          operation: "put",
+          method: "PUT",
+          credentials: input.credentials,
+          key: `${prefix}${file.relPath}`,
+          body: bytes,
+        });
+        input.syncedDigests.set(file.relPath, digest);
+      }),
     { concurrency: SYNC_CONCURRENCY, discard: true },
   );
 
