@@ -219,19 +219,19 @@ final class ThreadSettingsViewController: SettingsList {
     }
 
     private func confirmReset() {
-        let alert = UIAlertController(title: String(localized: "Reset all tools?"),
-                                      message: String(localized: "This thread will use the default MCP servers and skills."),
-                                      preferredStyle: .alert)
+        guard let tools else { return }
+        let alert = tools.paneAlert(title: String(localized: "Reset all tools?"),
+                                    message: String(localized: "This thread will use the default MCP servers and skills."))
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Reset"), style: .destructive) { [weak self, shown = preferences.overrides] _ in
             guard let self else { return }
             guard shown == preferences.overrides else {
-                tools?.failure(String(localized: "The tool settings changed. Review them and try again."))
+                self.tools?.failure(String(localized: "The tool settings changed. Review them and try again."))
                 return
             }
             send(.resetTools)
         })
-        tools?.present(alert, animated: true)
+        tools.present(alert, animated: true)
     }
 
     private func toolRow(_ tool: ThreadTool, overrides: JSON, canChange: Bool) -> Row {
@@ -243,9 +243,10 @@ final class ThreadSettingsViewController: SettingsList {
         var items: [UIMenuElement] = []
         if let description = tool.detail, !description.isEmpty {
             items.append(UIAction(title: String(localized: "Details"), image: UIImage(systemName: "info.circle")) { [weak self] _ in
-                let alert = UIAlertController(title: tool.name, message: description, preferredStyle: .alert)
+                guard let tools = self?.tools else { return }
+                let alert = tools.paneAlert(title: tool.name, message: description)
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                self?.tools?.present(alert, animated: true)
+                tools.present(alert, animated: true)
             })
         }
         if canChange {

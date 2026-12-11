@@ -21,6 +21,20 @@ extension UIViewController {
         }
         present(navigation, animated: true, completion: completion)
     }
+
+    func paneAlert(title: String, message: String) -> UIAlertController {
+        // A regular alert centers on the full display, even when the presenting sheet is on one side.
+        guard let workspace = enclosingWorkspace, workspace.hasHinge, workspace.canShowInspector,
+              let bar = navigationController?.navigationBar, bar.window != nil else {
+            return UIAlertController(title: title, message: message, preferredStyle: .alert)
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
+        let popover = alert.popoverPresentationController
+        popover?.sourceView = bar
+        popover?.sourceRect = CGRect(x: bar.bounds.midX, y: bar.bounds.midY, width: 1, height: 1)
+        popover?.permittedArrowDirections = .up
+        return alert
+    }
 }
 
 final class WorkspaceController: UISplitViewController, UISplitViewControllerDelegate {

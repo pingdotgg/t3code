@@ -46,10 +46,20 @@ final class FileCopyViewController: UITableViewController {
         name.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Create"), style: .done,
                                                           target: self, action: #selector(submit))
+        navigationItem.rightBarButtonItem?.accessibilityLabel = String(localized: "Create")
         updateLocation("\(files.environment.name) · \(CheckoutPath.folderName(files.cwd))")
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let window = view.window, let create = navigationItem.rightBarButtonItem else { return }
+        let cover = enclosingWorkspace?.hasHinge == true && window.bounds.width < 600
+        guard cover != (create.image != nil) else { return }
+        create.title = cover ? nil : String(localized: "Create")
+        create.image = cover ? UIImage(systemName: "checkmark") : nil
+    }
 
     func updateLocation(_ location: String) {
         let display = visibleApprovalText([location, checkout?.name].compactMap { $0 }.joined(separator: " · "))
@@ -127,7 +137,6 @@ final class FileCopyViewController: UITableViewController {
         stack.spacing = 14
         let cell = ProjectFormCell(stack)
         cell.isAccessibilityElement = false
-        cell.accessibilityElements = stack.arrangedSubviews
         return cell
     }
 
@@ -175,6 +184,7 @@ final class FileCopyViewController: UITableViewController {
         problem.text = error
         problem.isHidden = error == nil
         suggestion.isHidden = true
+        suggestion.setTitle(nil, for: .normal)
         resizeForm()
     }
 
@@ -209,7 +219,7 @@ final class FileCopyViewController: UITableViewController {
         guard name.isEnabled, let value = name.text, CopyName.valid(value),
               navigationController?.topViewController === self else { return }
         lookup?.cancel()
-        if !suggestion.isHidden { suggestion.isHidden = true; resizeForm() }
+        if !suggestion.isHidden { updateName() }
         name.isEnabled = false
         versions.isEnabled = false
         navigationItem.rightBarButtonItem?.isEnabled = false

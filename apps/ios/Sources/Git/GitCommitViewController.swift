@@ -176,8 +176,7 @@ final class GitCommitViewController: UITableViewController {
             ? String(localized: "Create a branch from \(name).")
             : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
         let scope = String(localized: "Include changes in the selected files (\(selected.count)).")
-        let alert = UIAlertController(
-            title: action.title, message: [destination, target, scope].joined(separator: "\n"), preferredStyle: .alert)
+        let alert = paneAlert(title: action.title, message: [destination, target, scope].joined(separator: "\n"))
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(
             UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self] _ in

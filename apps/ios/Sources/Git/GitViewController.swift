@@ -628,7 +628,7 @@ extension GitViewController {
     }
 
     private func confirm(_ title: String, _ message: String, action: @escaping () -> Void) {
-        let alert = UIAlertController(title: title, message: destination + "\n" + message, preferredStyle: .alert)
+        let alert = paneAlert(title: title, message: destination + "\n" + message)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(
             UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self, cwd] _ in

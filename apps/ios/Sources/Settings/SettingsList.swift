@@ -195,8 +195,7 @@ class SettingsList: UITableViewController {
     }
 
     func failure(_ message: String) {
-        let alert = UIAlertController(title: String(localized: "Couldn’t complete this request"),
-                                      message: message, preferredStyle: .alert)
+        let alert = paneAlert(title: String(localized: "Couldn’t complete this request"), message: message)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, animated: true)
     }
