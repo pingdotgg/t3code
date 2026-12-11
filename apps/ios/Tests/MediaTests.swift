@@ -6,6 +6,30 @@ import XCTest
 @testable import T3Code
 
 final class MediaTests: XCTestCase {
+    func testZIPAuthenticatesTheContentsBeforeOfferingFiles() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Stored "notes" from the mobile client's zip.js writer. AE-2 has no CRC to catch changes.
+        var zip = try XCTUnwrap(Data(base64Encoded:
+            "UEsDBDMAAQBjAAAYxVoAAAAAIQAAAAUAAAAFAAsAYS50eHQBmQcAAgBBRQMAAAjYOZCrIRMFMe3P" +
+            "vxg+mM8zP7cUmYH8ELuuXBPBHImUc1BLAQIAAzMAAQBjAAAYxVoAAAAAIQAAAAUAAAAFAAsAAAAA" +
+            "AAAAAACkgQAAAABhLnR4dAGZBwACAEFFAwAAUEsFBgAAAAABAAEAPgAAAE8AAAAAAA=="))
+        try zip.write(to: url)
+        let entries = try await ArchiveEntry.read(from: url, password: "cedar")
+        XCTAssertEqual(try entries.first?.contents(), Data("notes".utf8))
+        do {
+            _ = try await ArchiveEntry.read(from: url, password: "wrong")
+            XCTFail("Accepted a wrong password")
+        } catch ArchiveEntry.Problem.unlockFailed {}
+
+        zip[64] ^= 1 // Change the ciphertext without changing the password verifier or tag.
+        try zip.write(to: url)
+        do {
+            _ = try await ArchiveEntry.read(from: url, password: "cedar")
+            XCTFail("Offered a file with a bad authentication code")
+        } catch ArchiveEntry.Problem.damaged {}
+    }
+
     func testZIPRejectsExtraDeflatedBytesEvenWhenThePrefixMatchesItsChecksum() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

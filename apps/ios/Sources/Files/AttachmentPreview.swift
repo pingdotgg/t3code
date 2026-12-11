@@ -371,11 +371,13 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
             do {
                 let file = try await fetch()
                 var entries: [ArchiveEntry]?
+                var locked = false
                 var reason: String?
                 if isArchiveEntry, file.type == .zip {
                     reason = String(localized: "Open this nested ZIP in another app.")
                 } else if file.type == .zip {
                     do { entries = try await ArchiveEntry.read(from: file.url) }
+                    catch ArchiveEntry.Problem.locked { locked = true }
                     catch { reason = error.localizedDescription }
                 }
                 guard let self, !Task.isCancelled else { return }
@@ -387,9 +389,12 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                         self?.share()
                     })
                 if forSharing, viewIfLoaded?.window != nil, navigationController?.topViewController === self { share() }
+                if locked {
+                    embed(ArchivePasswordViewController(file: file) { [weak self] in self?.browse($0) })
+                    return
+                }
                 if let entries {
-                    navigationItem.backButtonDisplayMode = .minimal
-                    embed(ArchiveViewController(entries: entries, machine: machine) { [weak self] in self?.show($0) })
+                    browse(entries)
                     return
                 }
                 if isArchiveEntry, let insert {
@@ -453,6 +458,11 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                 contentUnavailableConfiguration = state
             }
         }
+    }
+
+    private func browse(_ entries: [ArchiveEntry]) {
+        navigationItem.backButtonDisplayMode = .minimal
+        embed(ArchiveViewController(entries: entries, machine: machine) { [weak self] in self?.show($0) })
     }
 
     private func show(_ entry: ArchiveEntry) {
