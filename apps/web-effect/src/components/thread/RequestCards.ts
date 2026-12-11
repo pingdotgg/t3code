@@ -344,7 +344,10 @@ export const SecretRequestCard = Html.component({
               h.span.class("text-muted-foreground").children(ThreadIcons.key(h, 13)),
               h.span.children(row.label),
             ),
-          row.reason.length > 0 && h.p.class("text-muted-foreground").children(row.reason),
+          row.reason.trim().length > 0 &&
+            h.p
+              .class("wrap-anywhere whitespace-pre-line text-muted-foreground")
+              .children(row.reason),
           row.link !== null &&
             h.a
               .attr("href", row.link.href)
