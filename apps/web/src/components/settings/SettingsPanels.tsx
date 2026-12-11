@@ -1881,6 +1881,7 @@ function PromptSuggestionsRow() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["promptSuggestionsEnabled"]);
   const gt = useGT();
   return (
     <SettingsRow
@@ -1889,6 +1890,7 @@ function PromptSuggestionsRow() {
       settingKeys={["promptSuggestionsEnabled"]}
       description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
       resetAction={
+        mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
           <SettingResetButton
             ariaLabel={gt`Reset suggest next prompt to default`}
