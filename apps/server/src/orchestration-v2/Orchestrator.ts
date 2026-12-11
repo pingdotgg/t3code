@@ -2859,10 +2859,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         ) {
           if (options?.queuedRunId !== undefined) return;
-          storedQueuedRun = queuedRunsInDeliveryOrder(projection).find(
+          const bufferedWake = queuedRunsInDeliveryOrder(projection).find(
             (run) => run.queueHeld !== true && isBufferedWake(run),
           );
-          if (storedQueuedRun === undefined) return;
+          if (bufferedWake === undefined) return;
+          return bufferedWake.id;
         }
       }
       const queuedMessageId = storedQueuedRun.userMessageId;
@@ -3712,8 +3713,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      Effect.flatMap((next) =>
+        next === true
+          ? startNextQueuedRunOnce(args[0])
+          : typeof next === "string"
+            ? startNextQueuedRunOnce(args[0], { ...args[1], queuedRunId: next })
+            : Effect.void,
       ),
     );
 
