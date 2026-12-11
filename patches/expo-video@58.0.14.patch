@@ -1,3 +1,77 @@
+diff --git a/android/src/main/java/expo/modules/video/cache/CacheVariantIndex.kt b/android/src/main/java/expo/modules/video/cache/CacheVariantIndex.kt
+index 2a1c4e325c0beafbcee189ae29efbc190604ff0f..89b82feb9ba684a9e2e7ac084f5bf46bea5ca371 100644
+--- a/android/src/main/java/expo/modules/video/cache/CacheVariantIndex.kt
++++ b/android/src/main/java/expo/modules/video/cache/CacheVariantIndex.kt
+@@ -3,6 +3,7 @@ package expo.modules.video.cache
+ import android.content.Context
+ import androidx.annotation.OptIn
+ import androidx.media3.common.util.UnstableApi
++import expo.modules.kotlin.exception.Exceptions
+ import expo.modules.video.managers.VideoManager
+ import org.json.JSONArray
+ import org.json.JSONObject
+@@ -152,8 +153,8 @@ internal object CacheVariantIndex {
+     } catch (e: IllegalStateException) {
+       // SimpleCache released.
+       false
+-    } catch (e: UninitializedPropertyAccessException) {
+-      // `VideoManager.cache` not assigned yet (runs before `onModuleCreated`).
++    } catch (e: Exceptions.ReactContextLost) {
++      // No React context to create `VideoManager.cache` with.
+       false
+     }
+   }
+@@ -174,8 +175,8 @@ internal object CacheVariantIndex {
+     } catch (e: IllegalStateException) {
+       // SimpleCache released; nothing to prune against.
+       return variants
+-    } catch (e: UninitializedPropertyAccessException) {
+-      // `VideoManager.cache` not assigned yet; nothing to prune against.
++    } catch (e: Exceptions.ReactContextLost) {
++      // No React context to create `VideoManager.cache` with; nothing to prune against.
+       return variants
+     }
+     val live = variants.filter { variant ->
+diff --git a/android/src/main/java/expo/modules/video/managers/VideoManager.kt b/android/src/main/java/expo/modules/video/managers/VideoManager.kt
+index 5f9ad2a5bdf5e9e79f0d80b9d6d2cf635bd8704c..f8a3a8c3f30992ba6b0d6a190e71ac70f1753289 100644
+--- a/android/src/main/java/expo/modules/video/managers/VideoManager.kt
++++ b/android/src/main/java/expo/modules/video/managers/VideoManager.kt
+@@ -30,22 +30,28 @@ object VideoManager {
+   private var playersRequestingKeepAwake = weakMutableHashSetOf<VideoPlayer>()
+ 
+   private lateinit var audioFocusManager: AudioFocusManager
+-  lateinit var cache: VideoCache
++  private var cacheInstance: VideoCache? = null
++
++  // Created on first use: its database, SharedPreferences, and SimpleCache would otherwise load at launch.
++  val cache: VideoCache
++    get() = synchronized(this) {
++      cacheInstance ?: VideoCache(
++        appContext.get()?.reactContext ?: throw Exceptions.ReactContextLost()
++      ).also { cacheInstance = it }
++    }
+ 
+   private var listeners = mutableListOf<WeakReference<VideoManagerListener>>()
+ 
+   fun onModuleCreated(appContext: AppContext) = synchronized(this) {
+-    val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
++    if (appContext.reactContext == null) throw Exceptions.ReactContextLost()
+ 
+     this.pictureInPicture = PictureInPictureManager(appContext)
+     if (!this::audioFocusManager.isInitialized) {
+       audioFocusManager = AudioFocusManager(appContext)
+     }
+-    if (!this::cache.isInitialized) {
+-      cache = VideoCache(context)
+-    } else if (this.appContext.get()?.reactContext != appContext.reactContext) {
+-      cache.release()
+-      cache = VideoCache(context)
++    if (this.appContext.get()?.reactContext != appContext.reactContext) {
++      cacheInstance?.release()
++      cacheInstance = null
+     }
+     this.appContext = WeakReference(appContext)
+   }
 diff --git a/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 index 7ccce9681477328701755792fdc3bab09b428e30..b6f30dfeaf1638454a8370656bb761fd4f6e2cd5 100644
 --- a/android/src/main/java/expo/modules/video/player/VideoPlayer.kt

@@ -1,3 +1,61 @@
+diff --git a/android/src/main/java/expo/modules/ui/ExpoUIModule.kt b/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
+index 48a0fd7c9d3741b600a400373462809aac731b8c..39ddec1f76bd652bc54147e75c224699a0fca78e 100644
+--- a/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
++++ b/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
+@@ -63,22 +63,20 @@ import kotlinx.coroutines.launch
+ import okhttp3.OkHttpClient
+ 
+ class ExpoUIModule : Module() {
+-  var okHttpClient: OkHttpClient? = null
+-    private set
+-  var imageLoader: ImageLoader? = null
+-    private set
++  // Created on first image or icon instead of when every module is created at launch.
++  private val lazyOkHttpClient = lazy { appContext.createOkHttpClientBuilder().build() }
++  val okHttpClient: OkHttpClient by lazyOkHttpClient
++  private val lazyImageLoader = lazy {
++    val context = requireNotNull(appContext.reactContext) {
++      "ExpoUIModule requires an active React context"
++    }
++    ImageLoader(context, okHttpClient)
++  }
++  val imageLoader: ImageLoader by lazyImageLoader
+ 
+   override fun definition() = ModuleDefinition {
+     Name("ExpoUI")
+ 
+-    OnCreate {
+-      val context = requireNotNull(appContext.reactContext) {
+-        "ExpoUIModule requires an active React context"
+-      }
+-      okHttpClient = appContext.createOkHttpClientBuilder().build()
+-      imageLoader = ImageLoader(context, requireNotNull(okHttpClient))
+-    }
+-
+     OnDestroy {
+       // `RNHostView` publishes its content origin into a process-global registry keyed by view tag.
+       // Tags restart in the next app context, so an entry whose view was never torn down would be
+@@ -87,12 +85,14 @@ class ExpoUIModule : Module() {
+       // React Native destroys modules on a background thread, but `ZeroContentOrigins` is UI-thread only.
+       Handler(Looper.getMainLooper()).post { ZeroContentOrigins.clear() }
+ 
+-      imageLoader?.close()
+-      imageLoader = null
+-      okHttpClient?.dispatcher?.executorService?.shutdown()
+-      okHttpClient?.connectionPool?.evictAll()
+-      okHttpClient?.cache?.close()
+-      okHttpClient = null
++      if (lazyImageLoader.isInitialized()) {
++        imageLoader.close()
++      }
++      if (lazyOkHttpClient.isInitialized()) {
++        okHttpClient.dispatcher.executorService.shutdown()
++        okHttpClient.connectionPool.evictAll()
++        okHttpClient.cache?.close()
++      }
+     }
+ 
+     // MARK: - Observable State
 diff --git a/android/src/main/java/expo/modules/ui/RNHostView.kt b/android/src/main/java/expo/modules/ui/RNHostView.kt
 index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80eb914ba80 100644
 --- a/android/src/main/java/expo/modules/ui/RNHostView.kt
@@ -23,3 +81,238 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/build/State/index.fx.d.ts b/build/State/index.fx.d.ts
+index cb0ff5c3b541f646105198ee23ac0fc3d805023e..dbe4170b9d6fd1b293cf0d850f8416d15df9b0fd 100644
+--- a/build/State/index.fx.d.ts
++++ b/build/State/index.fx.d.ts
+@@ -1 +1,5 @@
+-export {};
++/**
++ * Installs Expo Modules on the UI runtime and registers the SharedObject serializer once.
++ * Call it before creating an `ObservableState` or `WorkletCallback`.
++ */
++export declare function ensureWorkletsInstalled(): void;
+diff --git a/build/State/index.fx.js b/build/State/index.fx.js
+index bba036c2fc54e9300f41a151117133722562093b..61303d04f6f3aa154844822a05454871ff995667 100644
+--- a/build/State/index.fx.js
++++ b/build/State/index.fx.js
+@@ -1,4 +1,5 @@
+-// Side effect file to load shared object support in worklets
++// Loads shared object support in worklets on first use. Installing blocks the JS thread on the
++// main thread, so it waits for the first state or worklet callback instead of the first import.
+ import { installOnUIRuntime } from 'expo';
+ import { worklets } from './optionalWorklets';
+ import { EXPO_SHARED_OBJECT_ID_KEY, isExpoUISharedObject } from './sharedObjectBrand';
+@@ -52,13 +53,23 @@ let _serializerRegistered = false;
+         }
+     });
+ }
+-try {
+-    if (worklets) {
+-        installOnUIRuntime(worklets.getUIRuntimeHolder());
+-        registerSharedObjectSerializer();
++let _workletsInstalled = false;
++/**
++ * Installs Expo Modules on the UI runtime and registers the SharedObject serializer once.
++ * Call it before creating an `ObservableState` or `WorkletCallback`.
++ */ export function ensureWorkletsInstalled() {
++    if (_workletsInstalled) {
++        return;
++    }
++    _workletsInstalled = true;
++    try {
++        if (worklets) {
++            installOnUIRuntime(worklets.getUIRuntimeHolder());
++            registerSharedObjectSerializer();
++        }
++    } catch  {
++    // Fail silently as worklet support is currently optional in Expo UI
+     }
+-} catch  {
+-// Fail silently as worklet support is currently optional in Expo UI
+ }
+ 
+ //# sourceMappingURL=index.fx.js.map
+diff --git a/build/State/index.js b/build/State/index.js
+index 1dc9d6bc526f13128fd8b4494e3f8cb03da64465..7bd278592ffa2518eac97c5d60966a5359f323f0 100644
+--- a/build/State/index.js
++++ b/build/State/index.js
+@@ -1,8 +1,3 @@
+-// Side-effect: installs the iOS UI worklet runtime and SharedObject
+-// support in the worklet runtime. Routed through this barrel so the
+-// installation happens exactly once per the bundler's module cache,
+-// regardless of which entry consumers import from.
+-import './index.fx';
+ export { useNativeState } from './useNativeState';
+ export { useWorkletProp } from './useWorkletProp';
+ export { useWorkletCallback } from './useWorkletCallback';
+diff --git a/build/State/useNativeState.js b/build/State/useNativeState.js
+index 777bbac20b7293f4acc074ec4608ae7522591514..328477f50d6bc8a650a5c4808ba8b2508fa66793 100644
+--- a/build/State/useNativeState.js
++++ b/build/State/useNativeState.js
+@@ -1,5 +1,6 @@
+ import { requireNativeModule, useReleasingSharedObject } from 'expo';
+ import { useRef } from 'react';
++import { ensureWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ const ExpoUI = requireNativeModule('ExpoUI');
+ /**
+@@ -8,6 +9,7 @@ const ExpoUI = requireNativeModule('ExpoUI');
+  */ export function useNativeState(initialValue) {
+     const initialValueRef = useRef(initialValue);
+     return useReleasingSharedObject(()=>{
++        ensureWorkletsInstalled();
+         const state = new ExpoUI.ObservableState({
+             value: initialValueRef.current
+         });
+diff --git a/build/State/useWorkletProp.js b/build/State/useWorkletProp.js
+index 77b8e3a81429bf5d32b535ecdc0c28f8b0e59ee1..bb93719b42acdc6b7eded4d5fa62c1dc53d5ea75 100644
+--- a/build/State/useWorkletProp.js
++++ b/build/State/useWorkletProp.js
+@@ -1,4 +1,5 @@
+ import { requireNativeModule, useReleasingSharedObjectWithLifecycle } from 'expo';
++import { ensureWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ const ExpoUI = requireNativeModule('ExpoUI');
+ function createSerializable(callback, propName) {
+@@ -9,6 +10,7 @@ function createSerializable(callback, propName) {
+         const name = propName ? `'${propName}'` : 'The callback';
+         throw new Error(`${name} must be a worklet function. Add the 'worklet' directive as the first statement in your callback.`);
+     }
++    ensureWorkletsInstalled();
+     return worklets.createSerializable(callback);
+ }
+ /**
+diff --git a/build/swift-ui/withAnimation.js b/build/swift-ui/withAnimation.js
+index bcf922e1415de791ae15553abc2356b6c42c3b7d..dd2d46539ddf86ea5879c64f6209acee8ca3d05d 100644
+--- a/build/swift-ui/withAnimation.js
++++ b/build/swift-ui/withAnimation.js
+@@ -1,5 +1,6 @@
+ import { requireNativeModule } from 'expo';
+ import { worklets } from '../State';
++import { ensureWorkletsInstalled } from '../State/index.fx';
+ import { VALUE_SYMBOL } from './modifiers/animation/constants';
+ const ExpoUI = requireNativeModule('ExpoUI');
+ /**
+@@ -27,6 +28,7 @@ const ExpoUI = requireNativeModule('ExpoUI');
+     if (!worklets.isWorkletFunction(body)) {
+         throw new Error('withAnimation body must be a worklet. Worklets run synchronously on the UI thread ' + "so state changes are captured by SwiftUI's animation transaction. " + "Add the 'worklet' directive as the first statement: " + "() => { 'worklet'; state.value = next; }.");
+     }
++    ensureWorkletsInstalled();
+     let completionCallback = null;
+     if (completion) {
+         if (!worklets.isWorkletFunction(completion)) {
+diff --git a/src/State/index.fx.ts b/src/State/index.fx.ts
+index 4b9034cc90b0fa2d215fceedb02e2462cf029359..333ee7e3ed4e014d3d9177fd98965fa811cb368b 100644
+--- a/src/State/index.fx.ts
++++ b/src/State/index.fx.ts
+@@ -1,4 +1,5 @@
+-// Side effect file to load shared object support in worklets
++// Loads shared object support in worklets on first use. Installing blocks the JS thread on the
++// main thread, so it waits for the first state or worklet callback instead of the first import.
+ 
+ import { installOnUIRuntime } from 'expo';
+ 
+@@ -60,11 +61,22 @@ function registerSharedObjectSerializer(): void {
+   });
+ }
+ 
+-try {
+-  if (worklets) {
+-    installOnUIRuntime(worklets.getUIRuntimeHolder());
+-    registerSharedObjectSerializer();
++let _workletsInstalled = false;
++/**
++ * Installs Expo Modules on the UI runtime and registers the SharedObject serializer once.
++ * Call it before creating an `ObservableState` or `WorkletCallback`.
++ */
++export function ensureWorkletsInstalled(): void {
++  if (_workletsInstalled) {
++    return;
++  }
++  _workletsInstalled = true;
++  try {
++    if (worklets) {
++      installOnUIRuntime(worklets.getUIRuntimeHolder());
++      registerSharedObjectSerializer();
++    }
++  } catch {
++    // Fail silently as worklet support is currently optional in Expo UI
+   }
+-} catch {
+-  // Fail silently as worklet support is currently optional in Expo UI
+ }
+diff --git a/src/State/index.ts b/src/State/index.ts
+index 4208682e863e90eefb62dccd03aff63478a607e1..bc5dd2a3a78083fdf05680d01e125cc600d197ec 100644
+--- a/src/State/index.ts
++++ b/src/State/index.ts
+@@ -1,9 +1,3 @@
+-// Side-effect: installs the iOS UI worklet runtime and SharedObject
+-// support in the worklet runtime. Routed through this barrel so the
+-// installation happens exactly once per the bundler's module cache,
+-// regardless of which entry consumers import from.
+-import './index.fx';
+-
+ export { useNativeState, type ObservableState } from './useNativeState';
+ export { useWorkletProp } from './useWorkletProp';
+ export { useWorkletCallback, type WorkletCallback } from './useWorkletCallback';
+diff --git a/src/State/useNativeState.ts b/src/State/useNativeState.ts
+index 8056e0a6036ccff1a44559850f10c018dee523a5..32eb6e37c2569f8709e35c451b6f027063ce277d 100644
+--- a/src/State/useNativeState.ts
++++ b/src/State/useNativeState.ts
+@@ -1,6 +1,7 @@
+ import { requireNativeModule, type SharedObject, useReleasingSharedObject } from 'expo';
+ import { useRef } from 'react';
+ 
++import { ensureWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ 
+ const ExpoUI = requireNativeModule('ExpoUI');
+@@ -60,6 +61,7 @@ export type ObservableState<T> = SharedObject & {
+ export function useNativeState<T>(initialValue: T): ObservableState<T> {
+   const initialValueRef = useRef(initialValue);
+   return useReleasingSharedObject(() => {
++    ensureWorkletsInstalled();
+     const state = new ExpoUI.ObservableState({ value: initialValueRef.current });
+     defineValueProperty(state);
+     defineOnChangeProperty(state);
+diff --git a/src/State/useWorkletProp.ts b/src/State/useWorkletProp.ts
+index c7d93d3fb5589bcf1ffdd5865b62750f17499d74..3d625577d742b0c842acadd4ed3d173a538cf73c 100644
+--- a/src/State/useWorkletProp.ts
++++ b/src/State/useWorkletProp.ts
+@@ -4,6 +4,7 @@ import {
+   useReleasingSharedObjectWithLifecycle,
+ } from 'expo';
+ 
++import { ensureWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ 
+ const ExpoUI = requireNativeModule('ExpoUI');
+@@ -18,6 +19,7 @@ function createSerializable(callback?: (...args: any[]) => void, propName?: stri
+       `${name} must be a worklet function. Add the 'worklet' directive as the first statement in your callback.`
+     );
+   }
++  ensureWorkletsInstalled();
+   return worklets.createSerializable(callback);
+ }
+ 
+diff --git a/src/swift-ui/withAnimation.ts b/src/swift-ui/withAnimation.ts
+index a7d63a6a77a578113fcae2eb198a79a8674be4f3..7112215d6b3b0c53980cba9cced2ab3170586555 100644
+--- a/src/swift-ui/withAnimation.ts
++++ b/src/swift-ui/withAnimation.ts
+@@ -1,6 +1,7 @@
+ import { requireNativeModule } from 'expo';
+ 
+ import { worklets } from '../State';
++import { ensureWorkletsInstalled } from '../State/index.fx';
+ import { VALUE_SYMBOL } from './modifiers/animation/constants';
+ import type { AnimationObject, ChainableAnimationType } from './modifiers/animation/types';
+ 
+@@ -52,6 +53,7 @@ export function withAnimation(
+     );
+   }
+ 
++  ensureWorkletsInstalled();
+   let completionCallback: object | null = null;
+   if (completion) {
+     if (!worklets.isWorkletFunction(completion)) {
