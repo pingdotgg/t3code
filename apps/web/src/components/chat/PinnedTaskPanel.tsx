@@ -15,7 +15,9 @@ export function PinnedTaskPanel({ plan }: { readonly plan: TaskListPlan }) {
   const percent = total === 0 ? 0 : Math.round((done / total) * 100);
 
   return (
-    <div className="mx-2 mb-2 overflow-hidden rounded-2xl border border-[#26262a] bg-[#0f0f10] shadow-[0_10px_30px_rgba(0,0,0,0.55)]">
+    <div
+      data-pinned-task-panel
+      className="mx-2 mb-2 overflow-hidden rounded-2xl border border-[#26262a] bg-[#0f0f10] shadow-[0_10px_30px_rgba(0,0,0,0.55)]">
       <button
         type="button"
         aria-expanded={expanded}

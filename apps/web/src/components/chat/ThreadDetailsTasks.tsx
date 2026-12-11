@@ -49,7 +49,7 @@ export function ThreadDetailsTasks({
         showHeading={false}
         data-thread-details-compact-rows
       >
-        <div className="mx-2 flex h-7 min-w-0 items-center gap-2 rounded-full bg-muted/40 px-2.5 text-xs transition-colors">
+        <div className="mx-2 flex h-6 min-w-0 items-center gap-2 rounded-full bg-muted/40 px-2.5 text-xs transition-colors">
           <span
             aria-hidden
             className={cn(
