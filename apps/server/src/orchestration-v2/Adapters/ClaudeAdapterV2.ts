@@ -26,7 +26,7 @@ import {
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
 import {
-  claudeAutoMemoryRestores,
+  createClaudeAutoMemoryRestoreCollector,
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 
@@ -77,7 +77,7 @@ import type {
   AskUserQuestionInput,
   WebSearchOutput,
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
@@ -153,7 +153,7 @@ import {
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure note filter.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
@@ -2754,6 +2754,8 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   steps.push(step);
   return steps;
 }
+
+const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
 
 // Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 // to reach for t3_background_wait.
@@ -7247,6 +7249,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const lastKnownOpaqueTasks = yield* Ref.make(
           new Map<string, OrchestrationV2PendingBackgroundTask>(),
         );
+        // Outlives the roster entry, so an unmatched wait can tell a late call from a made-up id.
+        const listedBackgroundTaskIds = yield* Ref.make(new Set<string>());
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
         const claudeMonitors = yield* Ref.make<{
@@ -8190,7 +8194,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   updated.delete(oldest);
                 }
                 return updated;
-              });
+              }).pipe(
+                Effect.andThen(
+                  Ref.update(listedBackgroundTaskIds, (current) => {
+                    if (tasks.every((task) => current.has(task.taskId))) return current;
+                    const updated = new Set(current);
+                    for (const task of tasks) updated.add(task.taskId);
+                    for (const oldest of updated) {
+                      if (updated.size <= LISTED_BACKGROUND_TASK_IDS_MAX) break;
+                      updated.delete(oldest);
+                    }
+                    return updated;
+                  }),
+                ),
+              );
 
         const replacePendingBackgroundTasks =
           /* Provider events include streaming deltas; avoid a span for each update. */
@@ -8679,7 +8696,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         : { patterns: [...webSearchPatterns] }),
                       ...(webSearchResults.length > 0
                         ? { results: [...webSearchResults] }
-                        : input.classification.normalizedName === "webfetch" &&
+                        : (input.classification.normalizedName === "webfetch" ||
+                              input.status === "failed") &&
                             outputText.trim().length > 0
                           ? {
                               results: [
@@ -14878,20 +14896,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const transcriptPath = yield* locateClaudeTranscript(input.nativeThreadId);
             if (transcriptPath === undefined) return;
             const projectsDir = yield* claudeProjectsDir;
-            const restores = claudeAutoMemoryRestores({
-              transcriptLines: (yield* fileSystem.readFileString(transcriptPath)).split("\n"),
+            const collector = createClaudeAutoMemoryRestoreCollector((filePath) => {
+              const relative = path.relative(projectsDir, path.resolve(filePath));
+              const [project, folder, ...rest] = relative.split(path.sep);
+              return (
+                !path.isAbsolute(relative) &&
+                project !== ".." &&
+                folder === "memory" &&
+                rest.length > 0
+              );
+            });
+            yield* fileSystem.stream(transcriptPath).pipe(
+              Stream.decodeText(),
+              Stream.splitLines,
+              Stream.runForEach((line) => Effect.sync(() => collector.push(line))),
+            );
+            const restores = collector.resolve({
               headUuid: yield* getNativeConversationHeadId(input.providerThread),
               cursorUuid: input.cursorUuid,
-              isMemoryPath: (filePath) => {
-                const relative = path.relative(projectsDir, path.resolve(filePath));
-                const [project, folder, ...rest] = relative.split(path.sep);
-                return (
-                  !path.isAbsolute(relative) &&
-                  project !== ".." &&
-                  folder === "memory" &&
-                  rest.length > 0
-                );
-              },
             });
             for (const restore of restores) {
               const current = yield* fileSystem
@@ -16990,7 +17012,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId,
               );
               const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
-              if (matched.length === 0) return { matched };
+              if (matched.length === 0) {
+                const listed = yield* Ref.get(listedBackgroundTaskIds);
+                if (taskIds.some((taskId) => listed.has(taskId))) {
+                  return { matched, unmatchedKind: "finished" as const };
+                }
+                // A full history has dropped ids, so an absent one may still have been listed.
+                return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
+                  ? { matched, unmatchedKind: "never_listed" as const }
+                  : { matched };
+              }
               if (awaited) {
                 yield* addTaskIdsToNativeThreadSet(
                   awaitedBackgroundTasksByNativeThread,

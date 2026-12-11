@@ -540,6 +540,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "chat.newLocal": msg("Chat: New Local"),
   "chat.newWithoutProject": msg("Chat: New Without Project"),
   "chat.find": msg("Chat: Find"),
+  "chat.citeSelection": msg("Chat: Cite Selection"),
   "editor.openFavorite": msg("Editor: Open Favorite"),
   "modelPicker.toggle": msg("Model Picker: Toggle"),
   "modelPicker.previousProvider": msg("Model Picker: Previous Provider"),
@@ -656,17 +657,24 @@ function normalizeShortcutKeyToken(key: string): string | null {
 }
 
 export function keybindingFromKeyboardEvent(
-  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
+    Partial<Pick<KeyboardEvent, "getModifierState">>,
   platform: string,
   options?: {
     readonly layoutCharacter?: boolean;
   },
 ): string | null {
-  const keyToken = normalizeShortcutKeyToken(
-    options?.layoutCharacter
-      ? recordedLayoutShortcutKey(event, platform)
-      : shortcutKeyFromEvent(event, platform),
-  );
+  const key = options?.layoutCharacter
+    ? recordedLayoutShortcutKey(event, platform)
+    : shortcutKeyFromEvent(event, platform);
+  // Matching resolves a dead letter key (US Mac Option+E) to its letter, except under AltGr off macOS.
+  const deadLetter =
+    key === "dead" &&
+    (event.altKey || event.metaKey || event.ctrlKey) &&
+    (isMacPlatform(platform) || !event.getModifierState?.("AltGraph"))
+      ? event.code.match(/^Key([A-Z])$/)?.[1]
+      : undefined;
+  const keyToken = normalizeShortcutKeyToken(deadLetter ?? key);
   if (!keyToken) return null;
 
   const parts: string[] = [];
