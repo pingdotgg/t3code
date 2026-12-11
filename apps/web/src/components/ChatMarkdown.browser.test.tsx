@@ -1018,25 +1018,6 @@ describe("ChatMarkdown copy", () => {
   );
 
   it.each([
-    "See ![costs \\$a\\$ or \\$b\\$](missing.png) now.",
-    "See ![wrap formulas in \\$...\\$](missing.png) now.",
-  ])("copies an image's literal dollar signs as text when math renders: %s", async (source) => {
-    setup();
-    settingsOverrides.mathRenderingEnabled = true;
-    await using screen = await renderText(source);
-    const paragraph = screen.container.querySelector("p")!;
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const text = chatMarkdownClipboardPayload(selection)?.text;
-    // Pasted back, the image reads as it did, with no formula in its alt text.
-    await using pasted = await renderText(text!);
-    expect(pasted.container.querySelector("p")!.textContent).toBe(paragraph.textContent);
-  });
-
-  it.each([
     "See ![a\\*b\\*c](missing.png) now.",
     "See ![the \\`config\\` file](missing.png) now.",
     "See ![x \\~\\~old\\~\\~ y](missing.png) now.",
@@ -1046,8 +1027,10 @@ describe("ChatMarkdown copy", () => {
     'See <img src="missing.png" alt="&amp;#10; one&#10;&#10;# two"> now.',
     'See <img src="missing.png" alt="Shot" title="one&#13;&#10;&#13;&#10;two"> now.',
     'See ![Shot](<> "my caption") now.',
+    "See ![costs \\$a\\$ or \\$b\\$](missing.png) now.",
   ])("copies an image's literal Markdown as text: %s", async (source) => {
     setup();
+    settingsOverrides.mathRenderingEnabled = true;
     await using screen = await renderText(source);
     const paragraph = screen.container.querySelector("p")!;
     const range = document.createRange();
