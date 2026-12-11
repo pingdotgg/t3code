@@ -8,12 +8,15 @@ export function snippetTitleSuggestion(text: string, heading?: string) {
     .map((line) => line.trim())
     .filter(Boolean);
   const firstHeading = lines.find((line) => /^#{1,6}\s/u.test(line));
+  const passage = compactSnippetTitle(text);
+  if (heading && passage !== compactSnippetTitle(heading)) {
+    return compactSnippetTitle(`${heading}: ${passage}`);
+  }
   return compactSnippetTitle(
-    heading ||
-      (firstHeading ?? lines.find((line) => !line.startsWith("```")) ?? text).replace(
-        /^#{1,6}\s+/u,
-        "",
-      ),
+    (firstHeading ?? lines.find((line) => !line.startsWith("```")) ?? text).replace(
+      /^#{1,6}\s+/u,
+      "",
+    ),
   );
 }
 

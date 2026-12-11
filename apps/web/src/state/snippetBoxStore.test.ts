@@ -125,7 +125,7 @@ it("renames the heading without changing the saved passage", () => {
     heading: "Before you push",
     source: "chat",
   })!;
-  expect(saved.title).toBe("Before you push");
+  expect(saved.title).toBe("Before you push: vp run check:changed");
   store.updateSnippet(threadB, saved.id, { title: "Pre-push checks" });
   expect(selectThreadSnippets(useSnippetBoxStore.getState().byThreadKey, threadB)[0]).toMatchObject(
     { title: "Pre-push checks", text: "vp run check:changed" },
