@@ -214,6 +214,32 @@ describe("SlackSender", () => {
     );
   });
 
+  it.effect("keeps a DM's newer list entry and newest message when the sent one is older", () => {
+    const newer = "1700000300.000001";
+    const setup = harness({ outcome: posted });
+    return run(
+      setup,
+      Effect.gen(function* () {
+        const store = yield* SlackStore;
+        yield* store.upsertConversations([
+          { ...conversation(DM), latestTs: newer, lastReadTs: newer },
+        ]);
+        yield* store.upsertListEntries([
+          { tab: "dms", channelId: DM, threadTs: null, sortTs: newer, reason: "dm" },
+        ]);
+        yield* (yield* SlackSender.SlackSender).send({ channelId: DM, text: "Late" });
+        expect((yield* topLevel(DM)).map(({ ts }) => ts)).toEqual([POSTED]);
+        expect((yield* store.conversations([DM])).get(DM)).toMatchObject({
+          latestTs: newer,
+          lastReadTs: newer,
+        });
+        expect((yield* allEntries).dms).toEqual([
+          { tab: "dms", channelId: DM, threadTs: null, sortTs: newer, reason: "dm" },
+        ]);
+      }),
+    );
+  });
+
   it.effect(
     "posts to a channel without adding it to any list or inventing its conversation",
     () => {

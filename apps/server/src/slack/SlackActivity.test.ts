@@ -222,7 +222,7 @@ const start = Effect.fnUntraced(function* (options: {
       if (state === undefined) return yield* Effect.die(new Error("No snapshot arrived."));
       return state;
     });
-    return { queue, received, next, until, settle, quiet };
+    return { queue, received, next, until, settle, quiet, drain: drainReady };
   });
 
   const invalidations = yield* Queue.unbounded<ReadonlyArray<SlackListTab>, Cause.Done>();
@@ -2522,7 +2522,11 @@ describe("SlackActivity local copy", () => {
       expect(benChanges()).toEqual([{ ref: { channelId: DM_BEN }, latestTs: TS_B }]);
 
       yield* store.upsertMessages([storedMessage({ channelId: DM_BEN, ts: TS_C })]);
-      yield* subscription.settle((current) => current.conversationVersions?.[DM_BEN] === TS_C);
+      yield* TestClock.adjust("99 millis");
+      yield* subscription.drain;
+      expect(benChanges()).toEqual([{ ref: { channelId: DM_BEN }, latestTs: TS_B }]);
+      yield* TestClock.adjust("1 millis");
+      yield* subscription.drain;
       expect(benChanges()).toEqual([
         { ref: { channelId: DM_BEN }, latestTs: TS_B },
         { ref: { channelId: DM_BEN }, latestTs: TS_C },
