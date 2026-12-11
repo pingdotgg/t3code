@@ -11,6 +11,9 @@ import { HttpServer } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
+import { ChildProcessSpawner } from "effect/process";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
@@ -157,6 +160,29 @@ describe("closeNonPrivateNetworkConnections", () => {
   );
 });
 
+const tailscaleStatusSpawner = ChildProcessSpawner.make(() =>
+  Effect.succeed(
+    ChildProcessSpawner.makeHandle({
+      pid: ChildProcessSpawner.ProcessId(1),
+      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+      exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+      isRunning: Effect.succeed(false),
+      kill: () => Effect.void,
+      unref: Effect.succeed(Effect.void),
+      stdin: Sink.drain,
+      stdout: Stream.make(
+        new TextEncoder().encode(
+          `{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.100.100.100"]}}`,
+        ),
+      ),
+      stderr: Stream.empty,
+      all: Stream.empty,
+      getInputFd: () => Sink.drain,
+      getOutputFd: () => Stream.empty,
+    }),
+  ),
+);
+
 describe("headlessServeOutput", () => {
   const output = (
     serviceManaged: boolean,
@@ -181,6 +207,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, tailscaleStatusSpawner),
             Layer.effect(
               ServerConfig.ServerConfig,
               Effect.map(ServerConfig.ServerConfig, (base) => ({ ...base, ...config })),
@@ -223,10 +250,15 @@ describe("headlessServeOutput", () => {
 
   it.effect("does not hand out a loopback pairing URL when Tailscale Serve is enabled", () =>
     Effect.gen(function* () {
-      const { text } = yield* output(false, { tailscaleServeEnabled: true });
+      const { text } = yield* output(false, {
+        tailscaleServeEnabled: true,
+        tailscaleServePort: 8443,
+      });
       const pairingUrl = text.match(/^Pairing URL: (\S+)$/mu)?.[1];
       expect(pairingUrl).toBeDefined();
       expect(new URL(pairingUrl ?? "").hostname).not.toBe("127.0.0.1");
+      expect(pairingUrl).toBe("https://desktop.tail.ts.net:8443/pair#token=FIXTURECODE1");
+      expect(text).not.toContain("plain HTTP");
     }),
   );
 });

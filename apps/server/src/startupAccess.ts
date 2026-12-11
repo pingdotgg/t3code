@@ -12,6 +12,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildTailscaleHttpsBaseUrl, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
@@ -253,6 +254,11 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
   return rows.join("\n");
 };
 
+const isPlainHttpRemote = (connectionString: string): boolean => {
+  const url = new URL(connectionString);
+  return url.protocol === "http:" && !isLoopbackHost(url.hostname);
+};
+
 const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
   [
     "T3 Code server is ready.",
@@ -260,20 +266,36 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
-    ...(isLoopbackHost(new URL(accessInfo.connectionString).hostname)
-      ? []
-      : [
+    ...(isPlainHttpRemote(accessInfo.connectionString)
+      ? [
           "",
           "Warning: this address uses plain HTTP. Anyone on the same network can read the",
           "token and control this machine. Use it over a VPN or tailnet you trust.",
-        ]),
+        ]
+      : []),
     "",
     renderTerminalQrCode(accessInfo.pairingUrl),
     "",
   ].join("\n");
 
+// Tailscale Serve is what another device reaches; the bound address may be loopback only.
+const resolveTailscaleServeOrigin = (servePort: number) =>
+  readTailscaleStatus.pipe(
+    Effect.map((status) =>
+      status.running !== false && status.magicDnsName !== null
+        ? new URL(buildTailscaleHttpsBaseUrl({ magicDnsName: status.magicDnsName, servePort }))
+            .origin
+        : undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 const resolveServeConnectionString = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
+  if (serverConfig.tailscaleServeEnabled) {
+    const origin = yield* resolveTailscaleServeOrigin(serverConfig.tailscaleServePort);
+    if (origin !== undefined) return origin;
+  }
   const httpServer = yield* HttpServer.HttpServer;
   const platform = yield* HostProcess.Platform;
   return resolveHeadlessConnectionString(
