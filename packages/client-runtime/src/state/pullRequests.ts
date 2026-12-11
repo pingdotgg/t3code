@@ -1558,7 +1558,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       if (config?.environment.capabilities.linkedThreadRefreshes === true) {
         return [signal, get(linkedThreadSignals(environmentId))];
       }
-      // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
       const handle = setTimeout(() => get.refreshSelf(), 10_000);
       get.addFinalizer(() => clearTimeout(handle));
       return (legacyPollTick += 1);
