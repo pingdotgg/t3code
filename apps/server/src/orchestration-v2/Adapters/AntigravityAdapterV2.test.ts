@@ -2579,6 +2579,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       commandStatuses,
       send: opened.send,
       inactivityChecks: opened.inactivityChecks,
+      opened,
     };
   });
 
@@ -2623,45 +2624,61 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("ends the silent command once when its session log records the finished reply", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-cmd-" });
-      const conversations = path.join(profile, "antigravity-acp", "conversations");
-      yield* fileSystem.makeDirectory(conversations, { recursive: true });
-      const appendStep = (type: number, status: number) => {
-        const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
-        try {
-          database.exec(
-            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+  // The restart kills a released command, so it must not outlive the turn as background work.
+  it.effect.each([
+    { case: "awaited", released: false, endStatus: "completed" },
+    { case: "released", released: true, endStatus: "failed" },
+  ])(
+    "ends a silent $case command once when its session log records the finished reply",
+    ({ released, endStatus }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-cmd-" });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const appendStep = (type: number, status: number) => {
+          const database = new NodeSqlite.DatabaseSync(
+            path.join(conversations, "mock-session-1.db"),
           );
-          database
-            .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
-            .run(type, status, Buffer.from(""));
-        } finally {
-          database.close();
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            database
+              .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
+              .run(type, status, Buffer.from(""));
+          } finally {
+            database.close();
+          }
+        };
+        // USER_INPUT before the prompt, then the finished PLANNER_RESPONSE after the reply.
+        appendStep(14, 3);
+        const { started, terminal, reply, commandStatuses, inactivityChecks, opened } =
+          yield* steerPastSilentCommand({ WaitMsBeforeAsync: 10000 }, profile);
+        if (released) {
+          yield* opened.session.awaitBackgroundTasks!({
+            providerThread: opened.providerThread,
+            taskIds: ["mock-session-1/task-2"],
+            awaited: false,
+          });
         }
-      };
-      // USER_INPUT before the prompt, then the finished PLANNER_RESPONSE after the reply.
-      appendStep(14, 3);
-      const { started, terminal, reply, commandStatuses, inactivityChecks } =
-        yield* steerPastSilentCommand({ WaitMsBeforeAsync: 10000 }, profile);
-      yield* reply;
-      appendStep(15, 3);
-      // Each check reads the profile first, so let the first one re-arm before the clock moves on.
-      yield* TestClock.adjust("15 minutes");
-      assert.equal(yield* Queue.take(inactivityChecks), "rearm");
-      // Exactly the deadline: a longer jump would also fire the outcome check's own timeout.
-      yield* TestClock.adjust("15 minutes");
-      const run = [...started, ...(yield* Fiber.join(terminal))];
-      const ended = run.at(-1);
-      assert.equal(ended?.type === "turn.terminal" && ended.status, "completed");
-      assert.deepEqual(
-        commandStatuses(run).filter((status) => status !== "running"),
-        ["completed"],
-      );
-    }).pipe(Effect.provide(layerSession)),
+        yield* reply;
+        appendStep(15, 3);
+        // Each check reads the profile first, so let the first one re-arm before the clock moves on.
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(inactivityChecks), "rearm");
+        // Exactly the deadline: a longer jump would also fire the outcome check's own timeout.
+        yield* TestClock.adjust("15 minutes");
+        const run = [...started, ...(yield* Fiber.join(terminal))];
+        const ended = run.at(-1);
+        assert.equal(ended?.type === "turn.terminal" && ended.status, "completed");
+        assert.deepEqual(
+          commandStatuses(run).filter((status) => status !== "running"),
+          [endStatus],
+        );
+        assert.isFalse(yield* opened.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
   );
 
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and

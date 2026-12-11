@@ -3776,8 +3776,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const [toolCallId, owner] of owners) {
             const tool = owner.tools.get(toolCallId);
             const status = tool === undefined ? undefined : toolStatus(tool.status);
-            if (tool !== undefined && (status === "pending" || status === "running"))
+            if (tool !== undefined && (status === "pending" || status === "running")) {
               yield* emitTool(owner, tool, terminalStatus);
+              // A completed turn re-detaches its released commands unless the row reads ended.
+              owner.tools.set(toolCallId, { ...tool, status: "failed" });
+            }
           }
         });
         const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
