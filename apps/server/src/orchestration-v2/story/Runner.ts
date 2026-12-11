@@ -89,6 +89,13 @@ const run = Effect.fn("Story.run")(function* (
   const adapters = providers.map(([key, config]) =>
     StubAdapter.make({ key, config, calls, turns }),
   );
+  const continuationKeys = providers.some(([, config]) => config.continuationKey !== undefined)
+    ? Object.fromEntries(
+        providers.flatMap(([key, config]) =>
+          config.continuationKey === undefined ? [] : [[key, config.continuationKey]],
+        ),
+      )
+    : undefined;
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const runtime = yield* Layer.build(
@@ -96,7 +103,10 @@ const run = Effect.fn("Story.run")(function* (
       layerDatabase,
       ProviderReplayHarness.layerWithRegistry(
         { name: storyName },
-        ProviderAdapterRegistry.layerFromAdapters(adapters),
+        ProviderAdapterRegistry.layerFromAdapters(
+          adapters,
+          continuationKeys === undefined ? undefined : { continuationKeys },
+        ),
         // Stories drive the effect worker one claim at a time instead of running its daemon.
         {
           ...harnessOptions,
