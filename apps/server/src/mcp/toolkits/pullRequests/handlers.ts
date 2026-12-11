@@ -1,5 +1,7 @@
 import {
   CommandId,
+  GitCommandError,
+  GitManagerError,
   NonNegativeInt,
   type ProviderApprovalPushHooks,
   type PullRequestActivity,
@@ -61,6 +63,7 @@ import {
   PullRequestBranchHasNoneError,
   PullRequestCursorInvalidError,
   PullRequestForgeError,
+  type PullRequestLocalFailure,
   PullRequestNothingToDoError,
   type PullRequestReadSection,
   type ReadPullRequestResult,
@@ -305,6 +308,36 @@ const forgeFailureReason = (
     : {};
 };
 const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
+const isGitManagerError = Schema.is(GitManagerError);
+const isGitCommandError = Schema.is(GitCommandError);
+
+/**
+ * Why a call stopped before any host was asked, for analytics. Git's own reason comes first: why
+ * it refused a push says more than that the push failed.
+ */
+const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined => {
+  const chain: Array<object> = [];
+  for (let at = error; chain.length <= 3 && typeof at === "object" && at !== null;) {
+    chain.push(at);
+    at = "cause" in at ? at.cause : undefined;
+  }
+  const git = chain.find(isGitCommandError);
+  const reason = git?.reason ?? chain.find(isGitManagerError)?.reason;
+  if (reason !== undefined) return reason;
+  if (chain.some(isPushHooksUnapproved)) return "push-hooks-unapproved";
+  // No provider has this kind: the remote is no forge T3 Code knows, so no host was asked.
+  if (chain.some((cause) => isSourceControlProviderError(cause) && cause.provider === "unknown")) {
+    return "unknown-host";
+  }
+  return git === undefined ? undefined : "git-failed";
+};
+
+/** The forge's reason for a failure, else the reason it stopped before the forge. */
+const failureReason = (error: unknown) => {
+  const forge = forgeFailureReason(error);
+  const local = forge.reason === undefined ? localFailureReason(error) : undefined;
+  return local === undefined ? forge : { local };
+};
 
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
@@ -316,6 +349,14 @@ const LABELS_NOT_ADDED =
   "Its labels could not be added. Add them with pull_request_update, which says why if it fails.";
 const PUSH_HOOKS_SKIPPED =
   "The repository's push hooks were not run, because this client cannot ask a person to approve them.";
+
+const pushHooksRefused = (answer: "declined" | "unconfirmed") =>
+  answer === "declined"
+    ? new PullRequestForgeError({ local: "push-hooks-declined", detail: PUSH_HOOKS_DECLINED })
+    : new PullRequestForgeError({
+        local: "push-hooks-unconfirmed",
+        detail: PUSH_HOOKS_UNCONFIRMED,
+      });
 
 // Each request is followed by one push, so the last approval is tried too.
 const PUSH_HOOKS_MAX_REQUESTS = 3;
@@ -452,6 +493,7 @@ const make = Effect.gen(function* () {
     const repositories = folders.filter((folder) => folder.isGitRepository);
     if (repositories.length <= 1) return repositories[0]?.path ?? own;
     return yield* new PullRequestForgeError({
+      local: "several-repositories",
       detail: `This project's folder is not a repository and holds several (${repositories
         .map((folder) => folder.name)
         .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
@@ -566,7 +608,7 @@ const make = Effect.gen(function* () {
   const forgeFailure = (error: { readonly message: string }) =>
     new PullRequestForgeError({
       detail: error.message,
-      ...forgeFailureReason(error),
+      ...failureReason(error),
       cause: error,
     });
 
@@ -1249,7 +1291,7 @@ const make = Effect.gen(function* () {
                   : isPullRequestNotOpened(error)
                     ? new PullRequestForgeError({
                         detail: `${error.message} ${error.cause.message}`,
-                        ...forgeFailureReason(error),
+                        ...failureReason(error),
                         cause: error,
                       })
                     : forgeFailure(error),
@@ -1266,9 +1308,7 @@ const make = Effect.gen(function* () {
           // any push: a decline pushes nothing, whatever the hooks are by now.
           const reply = yield* McpClientInput.answered("push-hooks");
           if (reply !== undefined && reply.answer !== "accepted") {
-            return yield* new PullRequestForgeError({
-              detail: reply.answer === "declined" ? PUSH_HOOKS_DECLINED : PUSH_HOOKS_UNCONFIRMED,
-            });
+            return yield* pushHooksRefused(reply.answer);
           }
           const approved = reply === undefined ? undefined : pushHooksRequestOf(reply.state);
           let approvedDigest: string | null = approved?.digest ?? null;
@@ -1284,7 +1324,10 @@ const make = Effect.gen(function* () {
             );
             if (!isPushHooksUnapproved(outcome)) return outcome;
             if (requests >= PUSH_HOOKS_MAX_REQUESTS) {
-              return yield* new PullRequestForgeError({ detail: PUSH_HOOKS_KEPT_CHANGING });
+              return yield* new PullRequestForgeError({
+                local: "push-hooks-changing",
+                detail: PUSH_HOOKS_KEPT_CHANGING,
+              });
             }
             const pushHooks = pushHooksNamed(cwd, outcome);
             const answer = yield* McpClientInput.askApproval({
@@ -1303,15 +1346,10 @@ const make = Effect.gen(function* () {
                 Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }),
               );
             }
-            return yield* new PullRequestForgeError({
-              detail:
-                answer === "declined"
-                  ? PUSH_HOOKS_DECLINED
-                  : answer === "unconfirmed"
-                    ? PUSH_HOOKS_UNCONFIRMED
-                    : // Never read: the question is this call's answer.
-                      "Waiting for approval.",
-            });
+            return yield* answer === "asked"
+              ? // Never read: the question is this call's answer.
+                new PullRequestForgeError({ detail: "Waiting for approval." })
+              : pushHooksRefused(answer);
           }
         });
         const created = yield* fullAccess
