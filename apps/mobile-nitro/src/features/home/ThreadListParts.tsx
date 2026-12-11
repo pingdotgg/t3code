@@ -17,6 +17,7 @@ import { useTheme, type Theme } from "../../ui/theme.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
+  waiting: msg({ context: "thread list section" })`Waiting`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
   settled: msg({ context: "thread list section" })`Settled`,
 } as const;

@@ -1,5 +1,20 @@
 {
   "20bcb51b72f81d18": "Wczytaj mimo to",
+  "0668127573310264": "Oczekujące",
+  "f060f97f8a45de7d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekujący wątek"],
+        "few": [["count"], " oczekujące wątki"],
+        "many": [["count"], " oczekujących wątków"],
+        "other": [["count"], " oczekującego wątku"]
+      }
+    ]
+  ],
+  "4d08aaf8bd897ff4": "Zwija oczekujące wątki.",
+  "d5b7c7300bde3c23": "Rozwija oczekujące wątki.",
   "ff043b6f11a3c75e": "Ten plik jest za duży, aby wyświetlić podgląd.",
   "1cddd78588e82fc5": "Czaty",
   "b6bcd5a674924f68": "Pull requesty",

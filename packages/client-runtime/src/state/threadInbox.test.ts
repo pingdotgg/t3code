@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   createInboxReturnTracker,
+  isThreadWaiting,
   isThreadWorking,
   sortInboxThreadsByReturn,
 } from "./threadInbox.ts";
@@ -260,5 +261,42 @@ describe("resolveThreadListStatus", () => {
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
     ).toBe("waiting");
+  });
+});
+
+describe("isThreadWaiting", () => {
+  const runtime = (status: "idle" | "running") => ({
+    ...thread("a", true).runtime!,
+    status,
+  });
+  const prWatch = {
+    taskId: "pull-request-watch:github.com/o/r#1",
+    kind: "monitor" as const,
+    awaited: true as const,
+  };
+  const devServer = { taskId: "command:1", kind: "monitor" as const, awaited: true as const };
+
+  it("waits on a pull request watch alone after the turn ended", () => {
+    const base = { runtime: runtime("idle"), blockedOnThreadWait: false };
+    expect(isThreadWaiting({ ...base, pendingBackgroundTasks: [prWatch] })).toBe(true);
+    expect(isThreadWaiting({ ...base, pendingBackgroundTasks: [prWatch, devServer] })).toBe(false);
+    expect(isThreadWaiting({ ...base, pendingBackgroundTasks: [] })).toBe(false);
+  });
+
+  it("waits on a child thread only while the turn is running", () => {
+    expect(
+      isThreadWaiting({
+        runtime: runtime("running"),
+        blockedOnThreadWait: true,
+        pendingBackgroundTasks: [],
+      }),
+    ).toBe(true);
+    expect(
+      isThreadWaiting({
+        runtime: runtime("running"),
+        blockedOnThreadWait: false,
+        pendingBackgroundTasks: [prWatch],
+      }),
+    ).toBe(false);
   });
 });
