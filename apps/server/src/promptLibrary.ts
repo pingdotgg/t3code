@@ -57,7 +57,7 @@ interface PublishedLibrary {
 }
 
 /** Applies `change` to both files' contents; an item lives in the one its scope names. */
-export function applyPromptLibraryChange(
+function applyPromptLibraryChange(
   stores: { readonly profile: PromptLibrary; readonly shared: PromptLibrary },
   change: PromptLibraryChange,
 ): { readonly profile: PromptLibrary; readonly shared: PromptLibrary } {
