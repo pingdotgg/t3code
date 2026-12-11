@@ -43,8 +43,10 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         keyboardDismissMode = .interactive
         accessibilityBeginReading = { [weak self] in self?.beginReadingScroll() }
         accessibilityIdentifier = "file.contents"
+        accessibilityLabel = String(localized: "Source")
         autocapitalizationType = .none
         autocorrectionType = .no
+        inlinePredictionType = .no
         spellCheckingType = .no
         smartDashesType = .no
         smartQuotesType = .no
@@ -133,7 +135,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     private func revealPosition(at offset: Int) {
         repairedViewport = false
-        // A distant paragraph can have the same estimated rectangle as a visible line.
+        // Find centers a range. Scrolling to its estimated rectangle can show a different paragraph in long files.
         if let layout = textLayoutManager, let content = layout.textContentManager,
            let location = content.location(content.documentRange.location, offsetBy: offset),
            let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(location) {
