@@ -30,24 +30,45 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   );
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
   const recording = state.phase === "recording";
+  const threadLabel = target.label ?? gt`Untitled thread`;
   const status = resolveSpeechPresentation(state, null, m).status ?? "";
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
       <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full bg-popover p-0.5 shadow-lg/5 ring-1 ring-border [-webkit-app-region:no-drag]">
-        <Button
-          type="button"
-          size="sm-pill"
-          variant="ghost"
-          disabled={!target.open}
-          onClick={() => target.open?.()}
-          className="min-w-0 shrink"
-        >
-          {recording ? (
-            <VoiceLevelLine level={level} className="h-4 w-9 shrink-0 text-foreground" />
-          ) : null}
-          <span className="truncate">{target.label ?? gt`Untitled thread`}</span>
-        </Button>
+        {state.phase === "error" ? (
+          <Button
+            type="button"
+            size="sm-pill"
+            variant="ghost"
+            disabled={!target.open}
+            onClick={() => target.open?.()}
+            className="min-w-0 shrink"
+          >
+            <span className="truncate">{threadLabel}</span>
+          </Button>
+        ) : (
+          // The level is the whole face of the pill; the thread it records into is its tooltip.
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="sm-pill"
+                variant="ghost"
+                disabled={!target.open}
+                onClick={() => target.open?.()}
+                className="shrink-0"
+              />
+            }
+            label={threadLabel}
+          >
+            <span className="sr-only">{threadLabel}</span>
+            <VoiceLevelLine
+              level={recording ? level : 0}
+              className="h-4 w-16 shrink-0 text-foreground"
+            />
+          </SharedTooltipTrigger>
+        )}
         {state.phase === "error" ? (
           <VoiceInputErrorPill
             error={state.error}
