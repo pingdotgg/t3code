@@ -488,6 +488,8 @@ function withVaryOrigin(
   );
 }
 
+const EXTENSION_ORIGIN = /^(?:chrome|moz|safari-web)-extension:\/\//;
+
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -518,7 +520,10 @@ export const layerBrowserApiCors = Layer.unwrap(
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
           if (!withDevCors) return withWildcardCors;
-          if (request.headers.origin !== undefined) return withDevCors;
+          // The browser extension authenticates with DPoP, never cookies, so it gets the
+          // non-credentialed wildcard a packaged server gives every origin.
+          const origin = request.headers.origin;
+          if (origin !== undefined && !EXTENSION_ORIGIN.test(origin)) return withDevCors;
           if (request.method === "OPTIONS") {
             return Effect.map(withWildcardCors, withVaryOrigin);
           }
