@@ -86,3 +86,80 @@ it.live("a text selection dragged past the top lets go of the live end, as apps/
     document.getSelection()?.removeAllRanges();
   }),
 );
+
+const ThreadHost = Html.component({
+  name: "ComposerPageKeysHost",
+  model: Schema.Struct({}),
+  message: HostMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    NavigatedUp: ($) => {
+      navigations++;
+      return $.model;
+    },
+  },
+  view: (h) =>
+    h.div.attr("data-thread-view", "").children(
+      h.div
+        .attr("data-test-scroller", "")
+        .style({ height: "200px", overflowY: "auto" })
+        .children(
+          h.div
+            .onMount(
+              TrackTimelineNavigation({ scrollContainer: "[data-test-scroller]" }).pipe(
+                Mount.map(() => HostMessage.NavigatedUp()),
+              ),
+            )
+            .children(
+              Array.from({ length: 80 }, (_, index) =>
+                h.p.key(String(index)).children(`Line ${index}`),
+              ),
+            ),
+        ),
+      h.div
+        .attr("data-chat-composer-surface", "true")
+        .children(
+          h.div.attr("contenteditable", "true").attr("data-test-prompt", "").children("Hi"),
+        ),
+    ),
+});
+
+it.live(
+  "PageDown in the composer pages the timeline, and PageUp lets go of its end, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      navigations = 0;
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(ThreadHost, {}, container));
+      const scroller = yield* Effect.promise(async () => {
+        await expectBrowser
+          .poll(() => container.querySelector("[data-test-scroller] p"))
+          .not.toBe(null);
+        const element = container.querySelector<HTMLElement>("[data-test-scroller]");
+        if (element === null) throw new Error("no scroller");
+        return element;
+      });
+      const prompt = container.querySelector<HTMLElement>("[data-test-prompt]");
+      prompt?.focus();
+      const key = (type: "keydown" | "keyup", name: string) =>
+        prompt?.dispatchEvent(
+          new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true }),
+        );
+      key("keydown", "PageDown");
+      key("keyup", "PageDown");
+      yield* Effect.promise(() =>
+        expectBrowser.poll(() => scroller.scrollTop, { timeout: 2_000 }).toBeGreaterThan(100),
+      );
+      const paged = scroller.scrollTop;
+      key("keydown", "PageUp");
+      key("keyup", "PageUp");
+      yield* Effect.promise(() =>
+        expectBrowser.poll(() => scroller.scrollTop, { timeout: 2_000 }).toBeLessThan(paged),
+      );
+      expect(navigations).toBeGreaterThan(0);
+    }),
+);

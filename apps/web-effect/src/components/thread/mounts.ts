@@ -19,6 +19,7 @@ import {
   transitionThreadHistoryAutoLoad,
 } from "@t3tools/client-runtime/state/threads";
 import { MessagesSquare, Quote, Volume2 } from "lucide";
+import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
 import {
@@ -1113,6 +1114,82 @@ export const TrackTimelineNavigation = Mount.makeStream(
               return;
             navigated();
           };
+          // apps/web's composer page keys: PageUp/PageDown in this view's composer page the
+          // timeline once the prompt itself can't scroll that way.
+          const viewRoot = (element: Element) =>
+            element.closest("[data-side-chat-pane], [data-thread-view]");
+          const ownRoot = viewRoot(scroller);
+          const composerTarget = (target: EventTarget | null) =>
+            ownRoot !== null &&
+            target instanceof Element &&
+            target.closest("[data-chat-composer-surface]") !== null &&
+            viewRoot(target) === ownRoot
+              ? target
+              : null;
+          const composerOverlap = () => {
+            const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
+            if (!surface) return 0;
+            const overlap =
+              scroller.getBoundingClientRect().bottom - surface.getBoundingClientRect().top;
+            return Math.max(0, overlap);
+          };
+          const pages = createPageScrollController({
+            getContainer: () => scroller,
+            getScrollPaddingBottomPx: composerOverlap,
+            onScrollStart: (pageKey) => {
+              const atEnd = scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+              if (pageKey === "PageUp" || !atEnd) navigated();
+            },
+          });
+          const promptScroller = (element: Element) => {
+            for (
+              let current: Element | null = element;
+              current !== null && current.closest("[data-chat-composer-surface]") !== null;
+              current = current.parentElement
+            ) {
+              if (
+                current instanceof HTMLElement &&
+                current.scrollHeight > current.clientHeight + 1 &&
+                /(auto|scroll)/.test(getComputedStyle(current).overflowY)
+              ) {
+                return current;
+              }
+            }
+            return null;
+          };
+          const pageKeyDown = (event: KeyboardEvent) => {
+            const target = composerTarget(event.target);
+            if (target === null) return;
+            if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) pages.releaseActiveKey();
+            if (event.key !== "PageUp" && event.key !== "PageDown") return;
+            const prompt = promptScroller(target);
+            const pageKey = getTimelinePageScrollKey({
+              altKey: event.altKey,
+              clientHeight: prompt?.clientHeight ?? 0,
+              ctrlKey: event.ctrlKey,
+              defaultPrevented: event.defaultPrevented,
+              isComposing: event.isComposing,
+              key: event.key,
+              keyCode: event.keyCode,
+              metaKey: event.metaKey,
+              scrollHeight: prompt?.scrollHeight ?? 0,
+              scrollTop: prompt?.scrollTop ?? 0,
+              shiftKey: event.shiftKey,
+            });
+            if (pageKey === null) {
+              pages.releaseActiveKey();
+              return;
+            }
+            event.preventDefault();
+            pages.handleKeyDown(pageKey);
+          };
+          const pageKeyUp = (event: KeyboardEvent) => pages.handleKeyUp(event.key);
+          const pageBlur = (event: FocusEvent) => {
+            if (composerTarget(event.target) !== null) pages.releaseActiveKey();
+          };
+          scroller.ownerDocument.addEventListener("keydown", pageKeyDown);
+          scroller.ownerDocument.addEventListener("keyup", pageKeyUp);
+          scroller.ownerDocument.addEventListener("focusout", pageBlur);
           scroller.addEventListener("wheel", wheel, { passive: true });
           scroller.addEventListener("touchmove", touch, { passive: true });
           scroller.addEventListener("pointerdown", pointer, { passive: true });
@@ -1129,6 +1206,10 @@ export const TrackTimelineNavigation = Mount.makeStream(
             view?.removeEventListener("pointerup", release, true);
             view?.removeEventListener("pointercancel", release, true);
             scroller.ownerDocument.removeEventListener("keydown", key);
+            scroller.ownerDocument.removeEventListener("keydown", pageKeyDown);
+            scroller.ownerDocument.removeEventListener("keyup", pageKeyUp);
+            scroller.ownerDocument.removeEventListener("focusout", pageBlur);
+            pages.dispose();
           };
         }),
         (release) => Effect.sync(release),
