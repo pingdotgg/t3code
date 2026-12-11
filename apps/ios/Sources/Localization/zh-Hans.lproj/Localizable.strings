@@ -82,6 +82,7 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
 "One line" = "一行";
 "Originally queued, then promoted to steer the active turn" = "原本在排队，随后改为引导当前这一轮";
+"Partial table. Choose Show Source to see more." = "仅显示部分表格。请选择“显示源代码”查看更多内容。";
 "Pause reading" = "暂停朗读";
 "Play in background" = "在后台播放";
 "Play preview" = "播放试听";
@@ -116,6 +117,7 @@
 "Stop reading" = "停止朗读";
 "Studio Mac" = "工作室 Mac";
 "System voices" = "系统语音";
+"Table" = "表格";
 "The connection or checkout changed. Review your draft before committing." = "连接或工作副本已更改。请在提交前检查草稿。";
 "The file changed. Open Changes to review it again." = "文件已更改。请打开“更改”重新检查。";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "所选文件已更改，未提交任何内容。请检查更改并重试。";

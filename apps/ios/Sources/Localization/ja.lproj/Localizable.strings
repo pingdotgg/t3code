@@ -82,6 +82,7 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "接続先のマシンで「設定」→「Labs」の「リンクされた環境」をオンにしてください。";
 "One line" = "1行";
 "Originally queued, then promoted to steer the active turn" = "最初はキューに追加され、その後アクティブなターンの軌道修正に昇格しました";
+"Partial table. Choose Show Source to see more." = "表の一部を表示しています。「ソースを表示」で続きを確認できます。";
 "Pause reading" = "読み上げを一時停止";
 "Play in background" = "バックグラウンドで再生";
 "Play preview" = "プレビューを再生";
@@ -116,6 +117,7 @@
 "Stop reading" = "読み上げを停止";
 "Studio Mac" = "スタジオの Mac";
 "System voices" = "システムの音声";
+"Table" = "表";
 "The connection or checkout changed. Review your draft before committing." = "接続またはチェックアウトが変わりました。コミット前に下書きを確認してください。";
 "The file changed. Open Changes to review it again." = "ファイルが変更されました。「変更」を開いてもう一度確認してください。";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "選択したファイルが変更されたため、コミットしませんでした。変更を確認してもう一度お試しください。";

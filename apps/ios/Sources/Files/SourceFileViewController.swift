@@ -191,6 +191,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
     private var hasRecovery = false
     private var renderedMarkdown = false
+    private var prefersTable = false
+    private var table: DelimitedTable?
+    private var scrolling: Bool {
+        if let table { return table.isDragging || table.isDecelerating }
+        return text.isDragging || text.isDecelerating
+    }
     private var width: CGFloat = 0
     private var request: Task<Void, Never>? {
         didSet {
@@ -339,6 +345,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var ext: String { (path as NSString).pathExtension.lowercased() }
     private var isMarkdown: Bool { ["md", "markdown", "mdown"].contains(ext) }
+    private var isTable: Bool { ext == "csv" || ext == "tsv" }
     private var editable: WorkspaceDocument? {
         guard !serverCopy, document?.editable == true, !WorkspaceFiles.isAbsolute(path),
               files.environment.permissions.contains("filesystem:write") else { return nil }
@@ -355,6 +362,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
         renderedMarkdown = isMarkdown && line == nil
+        prefersTable = isTable && line == nil
         navigationItem.largeTitleDisplayMode = .never
     }
 
@@ -581,7 +589,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     // Coalesce changes that arrive during a read. A fast writer must not starve a slow connection.
     private func refreshChangedFile(accepting checkout: FileCheckout? = nil) {
         guard fileChanged, refresh == nil, !saving, request == nil, !openingEditor,
-              viewIfLoaded?.window != nil, !text.isDragging, !text.isDecelerating else { return }
+              viewIfLoaded?.window != nil, !scrolling else { return }
         fileChanged = false
         if edit == nil, document == nil {
             read(keepingPosition: true)
@@ -597,7 +605,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             do {
                 let latest = try await files.read(path, forDraft: pending != nil, watching: !serverCopy)
                 guard let self, !Task.isCancelled, !saving else { return }
-                if text.isDragging || text.isDecelerating {
+                if scrolling {
                     fileChanged = true
                     return
                 }
@@ -690,6 +698,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         request?.cancel()
         render?.cancel()
         document = nil
+        removeTable()
         navigationItem.pinnedTrailingGroup = nil
         navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu([]) }
         if !keepingPosition { text.attributedText = nil }
@@ -796,6 +805,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         if edit != nil { readingStatus.text = nil }
         else if document?.truncated == true { readingStatus.text = String(localized: "Partial file. Open the full file from the menu.") }
+        else if table?.limited == true { readingStatus.text = String(localized: "Partial table. Choose Show Source to see more.") }
         else { readingStatus.text = editable == nil && copyLanguage == nil ? String(localized: "Read only") : nil }
     }
 
@@ -886,7 +896,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var findAction: UIAction {
         UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
-            [weak self] _ in self?.search.open()
+            [weak self] _ in self?.findInFile()
         }
     }
 
@@ -957,6 +967,38 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         updateFormatting()
     }
 
+    private func showTable(_ content: DelimitedTable.Content) {
+        let grid = table ?? DelimitedTable()
+        if table == nil {
+            search.close()
+            text.isHidden = true
+            grid.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(grid)
+            NSLayoutConstraint.activate([
+                grid.leadingAnchor.constraint(equalTo: text.leadingAnchor),
+                grid.trailingAnchor.constraint(equalTo: text.trailingAnchor),
+                grid.topAnchor.constraint(equalTo: text.topAnchor),
+                grid.bottomAnchor.constraint(equalTo: text.bottomAnchor),
+            ])
+            grid.open = { [weak self] heading, contents in
+                guard let self else { return }
+                let value = AgentTextController(title: heading ?? title ?? "", text: contents)
+                navigationController?.pushViewController(value, animated: true)
+            }
+            grid.didStop = { [weak self] in self?.refreshChangedFile() }
+            table = grid
+        }
+        grid.show(content)
+        updateFileStatus()
+    }
+
+    private func removeTable() {
+        guard let table else { return }
+        table.removeFromSuperview()
+        self.table = nil
+        text.isHidden = false
+    }
+
     private func configureReader() {
         guard let document else { return }
         let open = UIAction(
@@ -966,6 +1008,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         var actions = [findAction, open, reloadAction]
         if !document.truncated { actions.insert(copyAll, at: 1) }
+        if isTable {
+            let toggle = UIAction(title: prefersTable ? String(localized: "Show Source") : String(localized: "Table"),
+                                  image: UIImage(systemName: prefersTable ? "doc.text" : "tablecells")) { [weak self] _ in
+                guard let self else { return }
+                prefersTable.toggle()
+                display()
+            }
+            actions.insert(toggle, at: 0)
+        }
         if isMarkdown, document.canFormat {
             let toggle = UIAction(
                 title: renderedMarkdown ? String(localized: "Show Source") : String(localized: "Show Preview"),
@@ -999,6 +1050,21 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let category = traitCollection.preferredContentSizeCategory
         let sizes = ReadingSizes.current
         let font = sizes.codeFont(for: category, base: 14)
+        if prefersTable, edit == nil, let file {
+            let content = await DelimitedTable.read(file, tsv: ext == "tsv", font: font)
+            guard !Task.isCancelled, edit == nil, prefersTable else { return }
+            if let next {
+                guard !saving, !openingEditor else { return }
+                guard !scrolling else { fileChanged = true; return }
+                render?.cancel()
+                if refreshNotice { hideNotice() }
+                document = next
+                configureReader()
+                showFileUpdate()
+            }
+            showTable(content)
+            return
+        }
         let markdown = edit == nil && renderedMarkdown && file?.canFormat == true
         let indexed = edit != nil && text.hasLineNumbers
         let available = max(1, width)
@@ -1010,7 +1076,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if let next {
             guard edit == nil, !saving, !openingEditor else { return }
             // A fling, fold or change of font can start while syntax highlighting runs.
-            guard !text.isDragging, !text.isDecelerating, sizes == ReadingSizes.current,
+            guard !scrolling, !prefersTable, sizes == ReadingSizes.current,
                   category == traitCollection.preferredContentSizeCategory,
                   markdown == (renderedMarkdown && next.canFormat), !markdown || available == max(1, width)
             else { fileChanged = true; return }
@@ -1019,6 +1085,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             document = next
             configureReader()
         }
+        if table != nil { removeTable(); updateFileStatus() }
         let replacing = edit == nil && !markdown && !text.text.utf8.elementsEqual(source.utf8)
         text.preservingReadingPosition(replacingWith: replacing ? source : nil) {
             if self.edit != nil || (!self.search.isHidden && self.text.text.utf8.elementsEqual(styled.string.utf8)) {
@@ -1143,6 +1210,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func beginEditing(_ recovered: FileEdits.Draft?, offline: Bool = false) {
         render?.cancel()
+        removeTable()
         readingStatus.text = nil
         let original = editable
         let contents = original?.text ?? ""
@@ -1345,6 +1413,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 reader.serverCopy = true
                 reader.copyLanguage = ext
                 reader.renderedMarkdown = false
+                reader.prefersTable = false
                 let message = String(localized: "Copy saved: \(created)")
                 let status = message + " · " + String(localized: "Read only")
                 if let comparison = source as? FileComparisonViewController {
@@ -1374,6 +1443,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let reader = SourceFileViewController(files: files, path: path, line: nil)
         reader.serverCopy = true
         reader.renderedMarkdown = false
+        reader.prefersTable = false
         navigationController?.pushViewController(reader, animated: true)
     }
 
@@ -1495,7 +1565,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return keys
     }
 
-    @objc private func findInFile() { search.open() }
+    @objc private func findInFile() {
+        guard edit == nil, prefersTable else { search.open(); return }
+        prefersTable = false
+        display()
+        Task { [weak self, render] in
+            await render?.value
+            guard let self, table == nil, viewIfLoaded?.window != nil else { return }
+            search.open()
+        }
+    }
     @objc private func replaceInFile() { search.open(replacing: true) }
     @objc private func nextMatch() { search.forward() }
     @objc private func previousMatch() { search.back() }

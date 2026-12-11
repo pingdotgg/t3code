@@ -361,8 +361,9 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
                     return
                 }
                 let anchor = tableView.readingRow.flatMap { index, y -> (String, CGFloat)? in
-                    guard query.isEmpty, !showsPaths, !showsEdits(index.section), entries.indices.contains(index.row) else { return nil }
-                    return (entries[index.row].path, y)
+                    guard query.isEmpty, !self.showsPaths, !self.showsEdits(index.section),
+                          self.entries.indices.contains(index.row) else { return nil }
+                    return (self.entries[index.row].path, y)
                 }
                 let clearedSearch = showsPaths && query.isEmpty
                 emptyState = nil

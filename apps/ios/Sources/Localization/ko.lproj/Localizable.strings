@@ -82,6 +82,7 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
 "One line" = "한 줄";
 "Originally queued, then promoted to steer the active turn" = "원래 대기열에 있었지만 활성 턴의 방향 조정으로 승격됨";
+"Partial table. Choose Show Source to see more." = "표의 일부만 표시됩니다. 더 보려면 소스 보기를 선택하세요.";
 "Pause reading" = "읽기 일시정지";
 "Play in background" = "백그라운드에서 재생";
 "Play preview" = "미리 듣기 재생";
@@ -116,6 +117,7 @@
 "Stop reading" = "읽기 중지";
 "Studio Mac" = "스튜디오 Mac";
 "System voices" = "시스템 음성";
+"Table" = "표";
 "The connection or checkout changed. Review your draft before committing." = "연결 또는 체크아웃이 변경되었습니다. 커밋하기 전에 초안을 검토하세요.";
 "The file changed. Open Changes to review it again." = "파일이 변경되었습니다. 변경 사항을 열어 다시 검토하세요.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "선택한 파일이 변경되어 커밋하지 않았습니다. 변경 사항을 검토하고 다시 시도하세요.";

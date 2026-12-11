@@ -82,6 +82,7 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "Aktiviere auf dem anderen Rechner unter Einstellungen → Labs die verknüpften Umgebungen.";
 "One line" = "Eine Zeile";
 "Originally queued, then promoted to steer the active turn" = "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen";
+"Partial table. Choose Show Source to see more." = "Unvollständige Tabelle. Wähle „Quelltext anzeigen“, um mehr zu sehen.";
 "Pause reading" = "Vorlesen pausieren";
 "Play in background" = "Im Hintergrund abspielen";
 "Play preview" = "Vorschau abspielen";
@@ -116,6 +117,7 @@
 "Stop reading" = "Vorlesen beenden";
 "Studio Mac" = "Studio-Mac";
 "System voices" = "Systemstimmen";
+"Table" = "Tabelle";
 "The connection or checkout changed. Review your draft before committing." = "Die Verbindung oder der Checkout hat sich geändert. Prüfe deinen Entwurf vor dem Commit.";
 "The file changed. Open Changes to review it again." = "Die Datei wurde geändert. Öffne „Änderungen“, um sie erneut zu prüfen.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Die ausgewählten Dateien haben sich geändert. Es wurde kein Commit erstellt. Prüfe die Änderungen und versuche es erneut.";

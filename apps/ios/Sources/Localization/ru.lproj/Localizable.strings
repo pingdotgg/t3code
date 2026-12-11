@@ -82,6 +82,7 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
 "One line" = "Одна строка";
 "Originally queued, then promoted to steer the active turn" = "Сначала было в очереди, затем стало корректировкой активного хода";
+"Partial table. Choose Show Source to see more." = "Часть таблицы скрыта. Выберите «Показать исходный код», чтобы увидеть больше.";
 "Pause reading" = "Приостановить чтение";
 "Play in background" = "Воспроизводить в фоне";
 "Play preview" = "Воспроизвести пример";
@@ -116,6 +117,7 @@
 "Stop reading" = "Остановить чтение";
 "Studio Mac" = "Mac в студии";
 "System voices" = "Системные голоса";
+"Table" = "Таблица";
 "The connection or checkout changed. Review your draft before committing." = "Подключение или рабочая копия изменились. Проверьте черновик перед коммитом.";
 "The file changed. Open Changes to review it again." = "Файл изменился. Откройте «Изменения» и проверьте его ещё раз.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Выбранные файлы изменились. Коммит не создан. Проверьте изменения и повторите попытку.";
