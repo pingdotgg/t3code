@@ -1019,10 +1019,10 @@ export async function openEpub(archive: JSZip) {
         const href = (node.attrs.src ?? "").trim();
         const embedded = /^data:/i.test(href);
         const src = embedded
-          ? embeddedAsset(href, "media")
+          ? embeddedAsset(href.split("#", 1)[0]!, "media")
           : await resource(localPath(archive, base, href));
         if (tag === "source" && !src) return "";
-        if (src) props += attr("src", src + (embedded ? "" : mediaFragment(href)));
+        if (src) props += attr("src", src + mediaFragment(href));
         if (tag !== "source") props += " controls" + attr("preload", node.attrs.preload);
         if (tag !== "source" && node.attrs.loop !== undefined) props += " loop";
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
