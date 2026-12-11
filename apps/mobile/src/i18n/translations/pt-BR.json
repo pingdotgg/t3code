@@ -2604,8 +2604,6 @@
   "54696ff0d5fe1b8e": "Conectar",
   "5124470f73c12ee5": "URL final em localhost",
   "d65c9ce2327b587d": ["Cancelar login no ", ["provider"]],
-  "64bc23ced3f6e6dc": ["Trocar de conta: ", ["method"]],
-  "51a4f2af5676c203": ["Entrar com ", ["method"]],
   "dee7577532a78229": "Trocar de conta",
   "d2c60c72dce56502": "Entrar",
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
@@ -12005,11 +12003,21 @@
   "76a590ec14e574b9": "Não foi possível abrir a documentação do provedor.",
   "59c47b8b26ebf553": ["Opções da conta do ", ["provider"]],
   "0f76020eb2fe072e": ["Entrar no ", ["provider"]],
+  "6807a49afa0a3a1a": "Entrar com",
   "ee2a86b9e8fc959c": ["Conectar ao ", ["provider"]],
   "f40cc9d7837350f8": "Oculta o e-mail da conta",
   "0adc7b8dee7ac46e": "Mostra o e-mail da conta",
   "16bc6f6dc21e6167": "Selecione um ambiente conectado.",
   "229961ee1c32a532": "Permissões limitadas",
+  "7cc151a4ae532ee7": "Configure um provedor com login no app nas Configurações da web ou do desktop.",
+  "4072ed310308636f": [
+    "Digite o código ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " na página de login."
+  ],
   "b10ae6065e6c2f3f": "Indisponível nesta plataforma",
   "2c4a1f91841daf05": "Uma thread, mesma conversa",
   "f6073c3a3b8a7b7a": "Uma thread, sessão nova",
@@ -14076,43 +14084,13 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
-      }
+      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
   ],
-  "e3e3f1508155ea5b": "Não foi possível ler o estado da instalação.",
-  "eb7a86da6245fdae": ["Baixando ", ["downloaded"], " de ", ["total"], " MB…"],
-  "0c3591c4918b9e43": ["Baixando ", ["downloaded"], " MB…"],
-  "c779a650ff56af59": ["Extraindo ", ["provider"], "…"],
-  "887fc319c9b3e00a": ["Verificando ", ["provider"], "…"],
-  "04bc886780b74f52": "Digite o código abaixo no seu navegador",
-  "b30dfbd1a4f5d285": "Abra a página de login e cole seu código abaixo",
-  "35e3ab00b7e6a805": "Digite suas credenciais abaixo",
-  "e065a0b203f909f3": "Conclua o login no seu navegador",
-  "eee3f742e787e9b6": "Desativado · Modelos gratuitos e Zen/Go",
-  "2ebd51eff2293cd3": ["Conectado · ", ["label"]],
-  "e99d8959239277d6": "Modelos gratuitos prontos · Entre para Zen & Go",
-  "e0ba31a8b02bd1a8": "Ativar",
-  "f39ca7b2a0f96a60": ["Cancelar instalação de ", ["provider"]],
-  "d8f78e87d83ce2d9": ["Instalar ", ["provider"]],
-  "b039c5c2ce8c214f": "Código copiado",
-  "e7b00b08d7c6713c": ["Mostrar todos os outros ", ["count"], " métodos"],
-  "9deda1e8c90d6d82": ["Não conectado · ", ["method"]],
+  "bb13948928f4ce11": "Instalando…",
   "df56c63ff5b235be": ["Ativar ", ["provider"]],
-  "00170ec99e166656": "Instalar",
-  "e98ebd11ebec2476": "Não foi possível copiar o código de login.",
-  "da450271adc7e821": ["Mais métodos de login para ", ["provider"]],
-  "83f0f7f1fb6461f4": "Outros métodos de login",
-  "369e415498627f28": ["Mais métodos de login (", ["count"], ")"],
-  "24fc09978ce4178d": "Nenhum provedor com configuração no app está disponível neste ambiente.",
-  "baaf42d0cdf0ddc2": [
-    "Código: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a636e521150b3c51": "Outros métodos de login"
+  "cc6ed6f03686e2c4": ["Cancelar a instalação do ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Instalar ", ["provider"]],
+  "e0ba31a8b02bd1a8": "Ativar",
+  "00170ec99e166656": "Instalar"
 }

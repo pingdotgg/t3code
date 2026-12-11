@@ -13,6 +13,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import type { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -36,8 +37,7 @@ import {
   type AgentSetupStep,
   type WelcomeSetupStep,
 } from "../../onboarding/welcomeSetup.logic";
-import { resolveOnboardingProviderInstallCommand } from "../../onboarding/providerReadiness.logic";
-import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
+import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -527,7 +527,6 @@ export function SetupAgentRow({
   terminalAvailable,
   platform,
   setup,
-  onOptionalSignIn,
   onOpenTerminal,
   settingsLink,
 }: {
@@ -545,7 +544,6 @@ export function SetupAgentRow({
   readonly terminalAvailable: boolean;
   readonly platform: Platform;
   readonly setup: WelcomeSetup;
-  readonly onOptionalSignIn?: (() => void) | undefined;
   readonly onOpenTerminal: () => void;
   readonly settingsLink: (label: string) => ReactNode;
 }) {
@@ -576,21 +574,15 @@ export function SetupAgentRow({
 
   if (!open) {
     const installing = isInstallRunning(install);
-    const isOpenCodeFreeReady =
-      provider.driver === "opencode" && state === "ready" && provider.auth.type === "opencode-free";
     const installedLine =
       phase === "signIn" || phase === "terminalSignIn"
         ? gt`Installed · up next`
         : gt({ context: "agent setup status" })`Up next`;
     const detail =
       state === "ready" ? (
-        <span className="inline-flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5">
           <ReadyMark />
-          {isOpenCodeFreeReady ? (
-            <span>· {gt`Free models. Sign in for Zen & Go or other providers.`}</span>
-          ) : provider.auth.label ? (
-            <span>· {provider.auth.label}</span>
-          ) : null}
+          {provider.auth.label ? <span>· {provider.auth.label}</span> : null}
         </span>
       ) : installing ? (
         <InstallProgressText install={install} />
@@ -604,39 +596,28 @@ export function SetupAgentRow({
       ) : waiting ? (
         installedLine
       ) : provider.driver === "opencode" ? (
-        gt`Free models, no account. 1-click Zen & Go sign-in.`
+        gt`Free models, no account needed`
       ) : (
         gt`Not set up`
       );
-    const trailing = waiting ? null : state === "ready" ? (
-      isOpenCodeFreeReady && onOptionalSignIn ? (
+    const trailing =
+      state === "ready" || waiting ? null : phase === "done" ? (
+        settingsLink(
+          provider.installed && provider.compatibilityAdvisory?.status === "broken"
+            ? gt({ context: "verb, updates an agent CLI" })`Update`
+            : gt`Details`,
+        )
+      ) : phase === "wait" ? null : (
         <Button
           size="xs"
-          variant="outline"
-          aria-label={gt`Sign in to ${{ agent: name }}`}
+          variant={primary ? "default" : "outline"}
+          aria-label={gt`Set up ${{ agent: name }}`}
           disabled={!canSetUp}
-          onClick={onOptionalSignIn}
+          onClick={() => setup.start([instanceId])}
         >
-          <T>Sign in</T>
+          <T>Set up</T>
         </Button>
-      ) : null
-    ) : phase === "done" ? (
-      settingsLink(
-        provider.installed && provider.compatibilityAdvisory?.status === "broken"
-          ? gt({ context: "verb, updates an agent CLI" })`Update`
-          : gt`Details`,
-      )
-    ) : phase === "wait" ? null : (
-      <Button
-        size="xs"
-        variant={primary ? "default" : "outline"}
-        aria-label={gt`Set up ${{ agent: name }}`}
-        disabled={!canSetUp}
-        onClick={() => setup.start([instanceId])}
-      >
-        <T>Set up</T>
-      </Button>
-    );
+      );
     return <AgentRowLayout provider={provider} detail={detail} trailing={trailing} />;
   }
 
@@ -973,7 +954,9 @@ function StepBody({
       const running = isInstallRunning(install);
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
-      const command = resolveOnboardingProviderInstallCommand(provider.driver, platform);
+      const command = isFirstClassAgentDriver(provider.driver)
+        ? vendorCliInstallCommand(provider.driver, platform)
+        : null;
       return (
         <>
           {title}
@@ -996,13 +979,7 @@ function StepBody({
               {running ? (
                 <InstallProgressText install={install} />
               ) : setup.preparing.has(instanceId) ? (
-                provider.driver === "opencode" ? (
-                  gt`Starting OpenCode download…`
-                ) : (
-                  gt`Starting the official installer…`
-                )
-              ) : provider.driver === "opencode" ? (
-                gt`Installs standalone OpenCode 2.`
+                gt`Starting the official installer…`
               ) : (
                 gt`Installs with the official installer.`
               )}
@@ -1079,10 +1056,10 @@ function StepBody({
           ) : (
             <StepText>
               {step.status === "verifying"
-                ? step.message?.trim() || gt`Checking your sign-in…`
+                ? gt`Checking your sign-in…`
                 : step.status === "stopped" && !starting
                   ? gt`Sign-in stopped.`
-                  : step.message?.trim() || gt`Getting the sign-in page ready…`}
+                  : gt`Getting the sign-in page ready…`}
             </StepText>
           )}
           <StepActions>
@@ -1382,8 +1359,6 @@ function CodeForm({
   );
 }
 
-const INITIAL_OTHER_WAYS_VISIBLE = 6;
-
 /**
  * The quiet way out of the current sign-in: the server's other methods, such as an API key, and
  * a terminal. Picking a method restarts the sign-in with it.
@@ -1404,9 +1379,7 @@ function OtherWaysToSignIn({
   readonly onPickMethod: (methodId: string) => void;
   readonly onUseTerminal: () => void;
 }) {
-  const gt = useGT();
   const [open, setOpen] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const methods = auth?.methods ?? [];
   const active = activeMethod ?? methods[0]?.id ?? null;
   const others = methods.filter((method) => method.id !== active);
@@ -1418,10 +1391,9 @@ function OtherWaysToSignIn({
       </InlineButton>
     );
   }
-  const visibleOthers = showAll ? others : others.slice(0, INITIAL_OTHER_WAYS_VISIBLE);
   return (
     <span className="flex basis-full flex-wrap items-center gap-2">
-      {visibleOthers.map((method) => (
+      {others.map((method) => (
         <Button
           key={method.id}
           size="xs"
@@ -1429,18 +1401,12 @@ function OtherWaysToSignIn({
           disabled={disabled}
           onClick={() => {
             setOpen(false);
-            setShowAll(false);
             onPickMethod(method.id);
           }}
         >
           {method.name}
         </Button>
       ))}
-      {others.length > INITIAL_OTHER_WAYS_VISIBLE ? (
-        <InlineButton tone="muted" onClick={() => setShowAll((current) => !current)}>
-          {showAll ? gt`Show fewer` : gt`Show all ${{ count: others.length }}`}
-        </InlineButton>
-      ) : null}
       {terminalAvailable ? (
         <Button size="xs" variant="outline" disabled={disabled} onClick={onUseTerminal}>
           <T>Use a terminal</T>

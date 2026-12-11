@@ -9,6 +9,9 @@ import {
   ProviderSetupError,
   type ProviderSetupInput,
 } from "@t3tools/contracts";
+import { detectOpenCodeDatabaseGeneration } from "@t3tools/provider-opencode/server";
+import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
@@ -20,15 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import {
-  detectOpenCodeDatabaseGeneration,
-  resolveOpenCodeDatabasePath,
-} from "@t3tools/provider-opencode/server";
-import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as CodexInstallation from "./CodexInstallation.ts";
-import * as OpenCodeInstallation from "./OpenCodeInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
@@ -73,7 +68,6 @@ export class ProviderInstallation extends Context.Service<
 type InstallationError =
   | AntigravityInstallation.AntigravityInstallationError
   | CodexInstallation.CodexInstallationError
-  | OpenCodeInstallation.OpenCodeInstallationError
   | VendorCliInstallation.VendorCliInstallationError;
 
 /** One instance's installer: T3's managed download, or the vendor's own script. */
@@ -92,7 +86,6 @@ interface InstallRoute {
 const make = Effect.fn("makeProviderInstallation")(function* () {
   const antigravityInstallation = yield* AntigravityInstallation.AntigravityInstallation;
   const codexInstallation = yield* CodexInstallation.CodexInstallation;
-  const openCodeInstallation = yield* OpenCodeInstallation.OpenCodeInstallation;
   const vendorInstallation = yield* VendorCliInstallation.VendorCliInstallation;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = yield* ProviderRegistry.ProviderRegistry;
@@ -235,9 +228,10 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         detail:
           "This instance uses a custom executable. Clear its binary path to manage installation in T3 Code.",
       });
-    const instanceEnv = yield* mergeProviderInstanceEnvironment(entry?.environment);
     // The vendor scripts install into these folders, so their verify step must look there too.
-    const env = yield* withVendorCliInstallPath(instanceEnv);
+    const env = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(entry?.environment),
+    );
     if (driver === CODEX) {
       const config = yield* decodeCodexSettings(entry?.config ?? {}).pipe(
         Effect.mapError(invalidConfig),
@@ -265,186 +259,34 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       const config = yield* decodeOpenCodeSettings(entry?.config ?? {}).pipe(
         Effect.mapError(invalidConfig),
       );
-      if (refuseCustomExecutable && config.serverUrl.trim().length > 0) {
-        return yield* new ProviderSetupError({
-          instanceId,
-          operation,
-          detail:
-            "This instance connects to an external OpenCode server. Clear its server URL to manage installation in T3 Code.",
-        });
-      }
       const binaryPath = config.binaryPath.trim();
-      if (refuseCustomExecutable && binaryPath && binaryPath !== "opencode") {
+      if (
+        refuseCustomExecutable &&
+        ((binaryPath && binaryPath !== "opencode") || config.serverUrl.trim())
+      ) {
         return yield* customExecutable();
       }
-      const baseManaged = managedRoute(openCodeInstallation);
-      if (operation !== "install") {
-        return { driver, route: baseManaged };
-      }
-      // OpenCode 2 converts OpenCode 1's shared database in place, so re-check both database state
-      // and any local OpenCode 1 executable sharing a database under the installer gate.
-      const beforeAdmit = Effect.fn("beforeAdmit")(function* (hasManagedBinary: boolean) {
-        const freshEntries = yield* readEntries(instanceId, operation).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OpenCodeInstallation.OpenCodeInstallationError({
-                operation: "install",
-                detail: cause.detail,
-                cause,
-              }),
-          ),
-        );
-        const freshTargetEntry = freshEntries[instanceId];
-        const freshTargetConfig = yield* decodeOpenCodeSettings(
-          freshTargetEntry?.config ?? {},
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OpenCodeInstallation.OpenCodeInstallationError({
-                operation: "install",
-                detail: "The provider instance configuration is invalid.",
-                cause,
-              }),
-          ),
-        );
-        if (freshTargetConfig.serverUrl.trim().length > 0) {
-          return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-            operation: "install",
-            detail:
-              "This instance connects to an external OpenCode server. Clear its server URL to manage installation in T3 Code.",
-          });
-        }
-        const freshTargetBinary = freshTargetConfig.binaryPath.trim();
-        if (freshTargetBinary && freshTargetBinary !== "opencode") {
-          return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-            operation: "install",
-            detail:
-              "This instance uses a custom executable. Clear its binary path to manage installation in T3 Code.",
-          });
-        }
-        const freshTargetEnv = yield* mergeProviderInstanceEnvironment(
-          freshTargetEntry?.environment,
-        );
-        const targetDbPath = yield* resolveOpenCodeDatabasePath(freshTargetEnv, homeDirectory).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
-        const targetDbGeneration = yield* detectOpenCodeDatabaseGeneration(targetDbPath).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-        );
-        if (targetDbGeneration === "v1") {
-          return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-            operation: "install",
-            detail:
-              "This instance's database is still on OpenCode 1. Managed installation installs OpenCode 2, which converts the database in place; upgrade OpenCode manually when ready to migrate.",
-          });
-        }
-        if (targetDbGeneration === "unknown") {
-          return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-            operation: "install",
-            detail:
-              "This instance's OpenCode database exists but could not be inspected (it may be locked by a running OpenCode process or unreadable). Close any running OpenCode processes and retry.",
-          });
-        }
-        if (hasManagedBinary) return;
-
-        const allInstances = yield* instances.listInstances;
-        const localPeers: Array<{
-          readonly env: NodeJS.ProcessEnv;
-          readonly binaryPath: string;
-          readonly usesDefaultBinary: boolean;
-          readonly dbPath: string | null;
-          readonly dbGeneration: "v1" | "v2" | "absent" | "unknown";
-        }> = [];
-        const managedDbPaths = new Set<string>(targetDbPath === null ? [] : [targetDbPath]);
-
-        for (const other of allInstances) {
-          if (other.driverKind !== OPENCODE || other.instanceId === instanceId || !other.enabled) {
-            continue;
-          }
-          const otherEntry = freshEntries[other.instanceId];
-          const otherConfig = yield* decodeOpenCodeSettings(otherEntry?.config ?? {}).pipe(
-            Effect.option,
-          );
-          if (Option.isNone(otherConfig)) continue;
-          if (otherConfig.value.serverUrl.trim().length > 0) continue;
-          const otherEnv = yield* mergeProviderInstanceEnvironment(otherEntry?.environment);
-          const otherBinary = otherConfig.value.binaryPath.trim();
-          const otherUsesDefault = otherBinary.length === 0 || otherBinary === "opencode";
-          const otherDbPath = yield* resolveOpenCodeDatabasePath(otherEnv, homeDirectory).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
-          const otherDbGeneration = yield* detectOpenCodeDatabaseGeneration(otherDbPath).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-          );
-          // Only non-v1 default-binary peers switch onto the managed v2 runtime.
-          if (otherUsesDefault && otherDbGeneration !== "v1" && otherDbPath !== null) {
-            managedDbPaths.add(otherDbPath);
-          }
-          localPeers.push({
-            env: otherEnv,
-            binaryPath: otherBinary || "opencode",
-            usesDefaultBinary: otherUsesDefault,
-            dbPath: otherDbPath,
-            dbGeneration: otherDbGeneration,
-          });
-        }
-
-        const executablesToCheck: Array<{
-          readonly env: NodeJS.ProcessEnv;
-          readonly binaryPath: string;
-        }> = [{ env: freshTargetEnv, binaryPath: "opencode" }];
-
-        for (const peer of localPeers) {
-          const sharesManagedDb = peer.dbPath !== null && managedDbPaths.has(peer.dbPath);
-          if (!sharesManagedDb && !(peer.usesDefaultBinary && peer.dbGeneration !== "v1")) {
-            continue;
-          }
-          if (sharesManagedDb && peer.dbGeneration === "v1") {
-            return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-              operation: "install",
-              detail:
-                "An enabled OpenCode instance sharing this database is still on OpenCode 1. Upgrade OpenCode manually when ready to migrate.",
-            });
-          }
-          if (peer.dbGeneration === "unknown") {
-            return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-              operation: "install",
-              detail:
-                "An enabled OpenCode instance's database exists but could not be inspected (it may be locked by a running OpenCode process or unreadable). Close any running OpenCode processes and retry.",
-            });
-          }
-          executablesToCheck.push({ env: peer.env, binaryPath: peer.binaryPath });
-        }
-
-        for (const candidate of executablesToCheck) {
-          const generation = yield* openCodeInstallation.probeLocalGeneration(
-            candidate.env,
-            candidate.binaryPath,
-          );
-          if (generation === "v1") {
-            return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-              operation: "install",
-              detail:
-                "OpenCode 1 is installed on this machine. Managed installation installs OpenCode 2, which converts the shared OpenCode database in place; upgrade OpenCode manually when ready to migrate.",
-            });
-          }
-          if (generation === "unknown") {
-            return yield* new OpenCodeInstallation.OpenCodeInstallationError({
-              operation: "install",
-              detail:
-                "An existing OpenCode executable was found, but its version could not be determined (the check timed out or returned unreadable output). Verify your OpenCode installation and retry.",
-            });
-          }
-        }
-      });
+      const route = vendorRoute("opencode", env);
+      // The script installs OpenCode 2, which converts an OpenCode 1 database in place.
+      const refuseOpenCode1Data = detectOpenCodeDatabaseGeneration(env, homeDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.flatMap((generation) =>
+          generation === "v1"
+            ? Effect.fail(
+                new VendorCliInstallation.VendorCliInstallationError({
+                  driver: "opencode",
+                  operation: "install",
+                  detail:
+                    "This computer has OpenCode 1 data, which OpenCode 2 converts for good. Upgrade OpenCode yourself when you are ready.",
+                }),
+              )
+            : Effect.void,
+        ),
+      );
       return {
         driver,
-        route: {
-          ...baseManaged,
-          start: openCodeInstallation.startWithGuard(beforeAdmit),
-        },
+        route: { ...route, start: Effect.andThen(refuseOpenCode1Data, route.start) },
       };
     }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
@@ -511,6 +353,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   for (const [vendorDriver, driver] of [
     ["claudeAgent", CLAUDE],
     ["codex", CODEX],
+    ["opencode", OPENCODE],
   ] as const) {
     yield* vendorInstallation.changes(vendorDriver).pipe(
       succeededOnce,
@@ -567,30 +410,16 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) {
           return [];
         }
-        const rawBinaryPath = entry.config.binaryPath.trim();
-        const expandedBinaryPath = expandHomePath(rawBinaryPath, homeDirectory);
-        const resolved = yield* resolveCommandPath(expandedBinaryPath, {
+        const binaryPath = entry.config.binaryPath.trim();
+        const resolved = yield* resolveCommandPath(binaryPath, {
           env: yield* mergeProviderInstanceEnvironment(entry.environment),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        return [
-          rawBinaryPath,
-          ...(expandedBinaryPath !== rawBinaryPath ? [expandedBinaryPath] : []),
-          ...(resolved === null ? [] : [resolved]),
-        ];
+        return resolved === null ? [binaryPath] : [binaryPath, resolved];
       }),
     );
-    // Close idle owned OpenCode servers before removal so they release active binary leases.
-    if (driver === OPENCODE) {
-      const all = yield* instances.listInstances;
-      yield* Effect.forEach(
-        all.filter((instance) => instance.driverKind === OPENCODE),
-        (instance) => (instance.invalidateCaches ?? Effect.void).pipe(Effect.ignore),
-        { discard: true },
-      );
-    }
     const state = yield* route
       .remove(protectedPaths.flat())
       .pipe(Effect.mapError(failure(input.instanceId)));

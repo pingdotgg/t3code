@@ -2604,8 +2604,6 @@
   "54696ff0d5fe1b8e": "Conectar",
   "5124470f73c12ee5": "URL final de localhost",
   "d65c9ce2327b587d": ["Cancelar el inicio de sesión en ", ["provider"]],
-  "64bc23ced3f6e6dc": ["Cambiar de cuenta: ", ["method"]],
-  "51a4f2af5676c203": ["Iniciar sesión con ", ["method"]],
   "dee7577532a78229": "Cambiar de cuenta",
   "d2c60c72dce56502": "Iniciar sesión",
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
@@ -12026,11 +12024,21 @@
   "76a590ec14e574b9": "No se pudo abrir la documentación del proveedor.",
   "59c47b8b26ebf553": ["Opciones de la cuenta de ", ["provider"]],
   "0f76020eb2fe072e": ["Iniciar sesión en ", ["provider"]],
+  "6807a49afa0a3a1a": "Iniciar sesión con",
   "ee2a86b9e8fc959c": ["Conectar con ", ["provider"]],
   "f40cc9d7837350f8": "Oculta el correo de la cuenta",
   "0adc7b8dee7ac46e": "Muestra el correo de la cuenta",
   "16bc6f6dc21e6167": "Selecciona un entorno conectado.",
   "229961ee1c32a532": "Permisos limitados",
+  "7cc151a4ae532ee7": "Configura un proveedor con inicio de sesión en la app en los ajustes de la web o el escritorio.",
+  "4072ed310308636f": [
+    "Introduce el código ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " en la página de inicio de sesión."
+  ],
   "b10ae6065e6c2f3f": "No disponible en esta plataforma",
   "2c4a1f91841daf05": "Un solo hilo, misma conversación",
   "f6073c3a3b8a7b7a": "Un solo hilo, sesión nueva",
@@ -14096,43 +14104,13 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
-      }
+      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
   ],
-  "e3e3f1508155ea5b": "No se pudo leer el estado de instalación.",
-  "eb7a86da6245fdae": ["Descargando ", ["downloaded"], " de ", ["total"], " MB…"],
-  "0c3591c4918b9e43": ["Descargando ", ["downloaded"], " MB…"],
-  "c779a650ff56af59": ["Extrayendo ", ["provider"], "…"],
-  "887fc319c9b3e00a": ["Comprobando ", ["provider"], "…"],
-  "04bc886780b74f52": "Introduce el siguiente código en tu navegador",
-  "b30dfbd1a4f5d285": "Abre la página de inicio de sesión y pega tu código abajo",
-  "35e3ab00b7e6a805": "Introduce tus credenciales abajo",
-  "e065a0b203f909f3": "Termina de iniciar sesión en tu navegador",
-  "eee3f742e787e9b6": "Desactivado · Modelos gratuitos y Zen/Go",
-  "2ebd51eff2293cd3": ["Sesión iniciada · ", ["label"]],
-  "e99d8959239277d6": "Modelos gratuitos listos · Inicia sesión para Zen & Go",
-  "e0ba31a8b02bd1a8": "Activar",
-  "f39ca7b2a0f96a60": ["Cancelar la instalación de ", ["provider"]],
-  "d8f78e87d83ce2d9": ["Instalar ", ["provider"]],
-  "b039c5c2ce8c214f": "Código copiado",
-  "e7b00b08d7c6713c": ["Mostrar los otros ", ["count"], " métodos"],
-  "9deda1e8c90d6d82": ["Sin sesión iniciada · ", ["method"]],
+  "bb13948928f4ce11": "Instalando…",
   "df56c63ff5b235be": ["Activar ", ["provider"]],
-  "00170ec99e166656": "Instalar",
-  "e98ebd11ebec2476": "No se pudo copiar el código de inicio de sesión.",
-  "da450271adc7e821": ["Más métodos de inicio de sesión para ", ["provider"]],
-  "83f0f7f1fb6461f4": "Otros métodos de inicio de sesión",
-  "369e415498627f28": ["Más métodos de inicio de sesión (", ["count"], ")"],
-  "24fc09978ce4178d": "No hay proveedores con configuración integrada disponibles en este entorno.",
-  "baaf42d0cdf0ddc2": [
-    "Código: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a636e521150b3c51": "Otros métodos de inicio de sesión"
+  "cc6ed6f03686e2c4": ["Cancelar la instalación de ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Instalar ", ["provider"]],
+  "e0ba31a8b02bd1a8": "Activar",
+  "00170ec99e166656": "Instalar"
 }

@@ -185,43 +185,17 @@ export const probeOpenCodeRuntime = (
 
 // Only 2.x is kept: 1.x can be upgraded in place while T3 runs, and 2.x converts the shared
 // database, so going back is unsupported.
-export const makeOpenCodeRuntimeProbe = <E>(
-  probe: (binaryPath: string) => Effect.Effect<ProbedOpenCode, E>,
-  resolveKey: Effect.Effect<string>,
-) =>
+export const makeOpenCodeRuntimeProbe = <E>(probe: Effect.Effect<ProbedOpenCode, E>) =>
   Effect.map(
-    Cache.makeWith((key: string) => probe(key), {
+    Cache.makeWith(() => probe, {
       capacity: 1,
       timeToLive: (exit) =>
         Exit.isSuccess(exit) && exit.value.generation === "v2" ? Duration.infinity : Duration.zero,
     }),
-    (cache) => {
-      let lastKey: string | undefined;
-      const syncKey = Effect.flatMap(resolveKey, (key) => {
-        if (lastKey !== undefined && lastKey !== key) {
-          lastKey = key;
-          return Cache.invalidateAll(cache).pipe(Effect.as(key));
-        }
-        lastKey = key;
-        return Effect.succeed(key);
-      });
-      return {
-        get: Effect.flatMap(syncKey, (key) => Cache.get(cache, key)),
-        refresh: Effect.flatMap(syncKey, (key) => Cache.refresh(cache, key)),
-        lastSuccess: Effect.flatMap(syncKey, (key) => Cache.getSuccess(cache, key)),
-        record: (key: string, probed: ProbedOpenCode) =>
-          Effect.suspend(() => {
-            if (lastKey !== undefined && lastKey !== key) {
-              lastKey = key;
-              return Cache.invalidateAll(cache).pipe(Effect.andThen(Cache.set(cache, key, probed)));
-            }
-            lastKey = key;
-            return Cache.set(cache, key, probed);
-          }),
-        invalidate: Effect.suspend(() => {
-          lastKey = undefined;
-          return Cache.invalidateAll(cache);
-        }),
-      };
-    },
+    (cache) => ({
+      get: Cache.get(cache, undefined),
+      refresh: Cache.refresh(cache, undefined),
+      lastSuccess: Cache.getSuccess(cache, undefined),
+      record: (probed: ProbedOpenCode) => Cache.set(cache, undefined, probed),
+    }),
   );

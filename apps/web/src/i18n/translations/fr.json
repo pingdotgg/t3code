@@ -18081,6 +18081,7 @@
   "445d87468187ff0e": "Ce lien de connexion n’est pas une adresse web, il n’a donc pas été ouvert.",
   "fc4d22d805be5987": "Compte",
   "50528e41401a698f": "Méthode de connexion",
+  "1327f20ad8a52cb1": "Valeur par défaut du fournisseur",
   "21ed11c81a6d836a": "Copier le lien de connexion",
   "d1ed830af3585884": "Impossible de copier le lien de connexion.",
   "e3149348ae6d1a75": "Annuler la connexion",
@@ -18104,6 +18105,7 @@
       "i": 1
     }
   ],
+  "f507d41f66760d83": "Valeur par défaut du fournisseur",
   "366e370da9d8b04c": "Ouvrir le navigateur",
   "50c877d9fa8db3ec": "Copier le lien de connexion",
   "663df6ba60de573b": "Ouvrir la documentation",
@@ -23320,43 +23322,5 @@
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
-  "3a0b06ce45547697": "Modèles gratuits. Connectez-vous pour Zen & Go ou d’autres fournisseurs.",
-  "0cc20787d95bab6d": "Modèles gratuits sans compte. Connexion à Zen & Go en 1 clic.",
-  "61a7e09ecc3d7c50": "Démarrage du téléchargement d’OpenCode…",
-  "94f6b0418b3fad68": "Installe OpenCode 2 autonome.",
-  "557302853a6fc25b": ["Afficher les ", ["count"]],
-  "314d6f9a948db42e": "Échec de la configuration d’OpenCode. Réessayez.",
-  "89ac6ba706e628ea": "Échec de la configuration d’OpenCode.",
-  "328b7ed7e2479763": "Extraction d’OpenCode.",
-  "3b91e3507e5e0153": "Vérification d’OpenCode.",
-  "6ed40275ada29312": ["Utilisation de votre OpenCode installé · v", ["version"], "."],
-  "63b707c8e40d7a9d": "Télécharge OpenCode 2 autonome (aucun besoin de Node ou npm).",
-  "8c87e99a590ba97b": "Téléchargement d’OpenCode",
-  "8ee86dbc271f7d0b": [
-    "Supprimer l’environnement d’exécution OpenCode téléchargé de ",
-    ["environment"],
-    " ? Les identifiants enregistrés et l’historique des fils sont conservés."
-  ],
-  "1d57aca56b0483b8": "Configuration d’OpenCode",
-  "e0c364990314baaa": "Installer et gérer OpenCode 2 autonome.",
-  "310cafef11133af5": "Mettre à jour OpenCode",
-  "c770f9b398055b86": "Réinstaller OpenCode",
-  "3a034d557754af1c": "Installer OpenCode",
-  "f83d8e6d38a5fd54": "L’API Presse-papiers n’est pas disponible pour copier le code de connexion de l’appareil.",
-  "3bd37c00d23371a6": "Impossible de copier le code de connexion de l’appareil dans le presse-papiers.",
-  "2aa14d2b86dae6a0": "Saisissez le code ci-dessous dans votre navigateur.",
-  "181dd2fed9634309": "Ouvrez la page de connexion, puis collez votre code ci-dessous.",
-  "faee457c9672619c": ["Connecté (", ["label"], ")."],
-  "b716c145b995d001": "Modèles gratuits prêts. Connectez-vous avec OpenCode Zen & Go ou connectez un autre fournisseur.",
-  "51a4f2af5676c203": ["Se connecter avec ", ["method"]],
-  "e98ebd11ebec2476": "Impossible de copier le code de connexion.",
-  "e7b00b08d7c6713c": ["Afficher les ", ["count"], " autres méthodes"],
-  "a636e521150b3c51": "Autres méthodes de connexion",
-  "f82588b7e017fbe7": [
-    "Supprimer l’environnement d’exécution ",
-    ["name"],
-    " téléchargé de ",
-    ["environment"],
-    " ? Les identifiants enregistrés et l’historique des fils sont conservés."
-  ]
+  "a440976e7320c254": "Modèles gratuits, sans compte"
 }

@@ -109,7 +109,6 @@ import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
-import { OpenCodeSetupSection } from "./OpenCodeSetupSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
@@ -1421,25 +1420,6 @@ function ProviderInstanceRow({
             onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
             displayName={driverOption?.label ?? "Antigravity"}
             managedRuntime
-          />
-        ) : mode === "editor" && driver === "opencode" ? (
-          <OpenCodeSetupSection
-            environmentId={environmentId}
-            environmentLabel={environmentLabel}
-            instanceId={instanceId}
-            provider={liveProvider}
-            binaryPath={configuredBinaryPath(instance.config)}
-            serverUrl={
-              instance.config !== null &&
-              typeof instance.config === "object" &&
-              "serverUrl" in instance.config &&
-              typeof instance.config.serverUrl === "string"
-                ? instance.config.serverUrl
-                : undefined
-            }
-            enabled={resolveProviderInstanceEnabled(instance)}
-            onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
-            readOnly={readOnly}
           />
         ) : mode === "editor" && codexSetupMode === "managed" ? (
           <CodexSetupSection

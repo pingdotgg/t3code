@@ -17991,6 +17991,7 @@
   "445d87468187ff0e": "Este enlace de inicio de sesión no es una dirección web, así que no se abrió.",
   "fc4d22d805be5987": "Cuenta",
   "50528e41401a698f": "Método de inicio de sesión",
+  "1327f20ad8a52cb1": "Predeterminado del proveedor",
   "21ed11c81a6d836a": "Copiar enlace de inicio de sesión",
   "d1ed830af3585884": "No se pudo copiar el enlace de inicio de sesión.",
   "e3149348ae6d1a75": "Cancelar inicio de sesión",
@@ -18014,6 +18015,7 @@
       "i": 1
     }
   ],
+  "f507d41f66760d83": "Predeterminado del proveedor",
   "366e370da9d8b04c": "Abrir navegador",
   "50c877d9fa8db3ec": "Copiar enlace de inicio de sesión",
   "663df6ba60de573b": "Abrir documentación",
@@ -23213,43 +23215,5 @@
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
-  "3a0b06ce45547697": "Modelos gratuitos. Inicia sesión para usar Zen & Go u otros proveedores.",
-  "0cc20787d95bab6d": "Modelos gratuitos sin cuenta. Inicio de sesión en Zen & Go con 1 clic.",
-  "61a7e09ecc3d7c50": "Iniciando la descarga de OpenCode…",
-  "94f6b0418b3fad68": "Instala OpenCode 2 independiente.",
-  "557302853a6fc25b": ["Mostrar todos (", ["count"], ")"],
-  "314d6f9a948db42e": "Error al configurar OpenCode. Inténtalo de nuevo.",
-  "89ac6ba706e628ea": "Error al configurar OpenCode.",
-  "328b7ed7e2479763": "Extrayendo OpenCode.",
-  "3b91e3507e5e0153": "Comprobando OpenCode.",
-  "6ed40275ada29312": ["Usando tu OpenCode instalado · v", ["version"], "."],
-  "63b707c8e40d7a9d": "Descarga OpenCode 2 independiente (no requiere Node ni npm).",
-  "8c87e99a590ba97b": "Descarga de OpenCode",
-  "8ee86dbc271f7d0b": [
-    "¿Quitar el runtime de OpenCode descargado de ",
-    ["environment"],
-    "? Se conservan las credenciales guardadas y el historial de los hilos."
-  ],
-  "1d57aca56b0483b8": "Configuración de OpenCode",
-  "e0c364990314baaa": "Instala y gestiona OpenCode 2 independiente.",
-  "310cafef11133af5": "Actualizar OpenCode",
-  "c770f9b398055b86": "Reinstalar OpenCode",
-  "3a034d557754af1c": "Instalar OpenCode",
-  "f83d8e6d38a5fd54": "La API del portapapeles no está disponible al copiar el código de inicio de sesión del dispositivo.",
-  "3bd37c00d23371a6": "No se pudo copiar el código de inicio de sesión del dispositivo al portapapeles.",
-  "2aa14d2b86dae6a0": "Introduce el siguiente código en tu navegador.",
-  "181dd2fed9634309": "Abre la página de inicio de sesión y pega tu código abajo.",
-  "faee457c9672619c": ["Sesión iniciada (", ["label"], ")."],
-  "b716c145b995d001": "Modelos gratuitos listos. Inicia sesión con OpenCode Zen & Go o conecta otro proveedor.",
-  "51a4f2af5676c203": ["Iniciar sesión con ", ["method"]],
-  "e98ebd11ebec2476": "No se pudo copiar el código de inicio de sesión.",
-  "e7b00b08d7c6713c": ["Mostrar los otros ", ["count"], " métodos"],
-  "a636e521150b3c51": "Otros métodos de inicio de sesión",
-  "f82588b7e017fbe7": [
-    "¿Quitar el runtime de ",
-    ["name"],
-    " descargado de ",
-    ["environment"],
-    "? Se conservan las credenciales guardadas y el historial de los hilos."
-  ]
+  "a440976e7320c254": "Modelos gratis, sin cuenta"
 }

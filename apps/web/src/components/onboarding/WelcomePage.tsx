@@ -9,6 +9,7 @@ import type {
   ServerConfig,
   ServerProvider,
 } from "@t3tools/contracts";
+import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -64,13 +65,11 @@ import {
   type OnboardingProjectGroup,
   splitOnboardingProjectPath,
 } from "../../onboarding/projectImport.logic";
-import {
-  resolveOnboardingProviderInstallCommand,
-  resolveOnboardingProviderLoginCommand,
-} from "../../onboarding/providerReadiness.logic";
+import { resolveOnboardingProviderLoginCommand } from "../../onboarding/providerReadiness.logic";
 import {
   groupWelcomeAgents,
   isBrokenVersion,
+  isFirstClassAgentDriver,
   turnedOnInstance,
   welcomeAgentState,
   welcomeOffersPhone,
@@ -79,7 +78,6 @@ import {
   openSetupAgent,
   setUpInstance,
   welcomeSetupStep,
-  type WelcomeSetupStep,
 } from "../../onboarding/welcomeSetup.logic";
 import {
   StoredWelcomeImportSelection,
@@ -497,7 +495,9 @@ function terminalCommandFor(provider: ServerProvider, serverConfig: ServerConfig
   if (provider.installed) {
     return resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, os);
   }
-  return resolveOnboardingProviderInstallCommand(provider.driver, os);
+  return isFirstClassAgentDriver(provider.driver)
+    ? vendorCliInstallCommand(provider.driver, os)
+    : null;
 }
 
 // Shared by the page (to enable Start) and the agents section, so both agree on what is ready.
@@ -547,9 +547,6 @@ function AgentsSection({
   const [terminalSession, setTerminalSession] = useState<AgentTerminalSession | null>(null);
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [addingProvider, setAddingProvider] = useState(false);
-  const [optionalSignInIds, setOptionalSignInIds] = useState<ReadonlySet<ProviderInstanceId>>(
-    () => new Set(),
-  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
@@ -565,20 +562,6 @@ function AgentsSection({
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const settings = serverConfig?.settings;
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, settings);
-  const isOpenCodeFreeReady = (provider: ServerProvider) =>
-    provider.driver === "opencode" &&
-    stateOf(provider) === "ready" &&
-    provider.auth.type === "opencode-free";
-  const keepOptionalSignIn = (id: ProviderInstanceId) => {
-    const provider = firstClass.find((entry) => entry.instanceId === id);
-    if (!provider || provider.driver !== "opencode") return false;
-    const state = stateOf(provider);
-    if (state === "ready" && provider.auth.type !== "opencode-free") return false;
-    return state === "checking" || isOpenCodeFreeReady(provider);
-  };
-  if (optionalSignInIds.size > 0 && [...optionalSignInIds].some((id) => !keepOptionalSignIn(id))) {
-    setOptionalSignInIds(new Set([...optionalSignInIds].filter(keepOptionalSignIn)));
-  }
   const setupModeLocked = (provider: ServerProvider) =>
     managedInstanceLocks(managedPolicy, provider.driver, m)?.configKeys.has("setupMode") ?? false;
   const stepOf = (provider: ServerProvider) => {
@@ -589,17 +572,6 @@ function AgentsSection({
       terminalCommandFor(provider, serverConfig) === null
       ? "done"
       : step;
-  };
-  // Free-ready OpenCode can still open the optional Zen & Go sign-in step on demand,
-  // and keeps that step open across transient "checking" refreshes.
-  const phaseOf = (provider: ServerProvider): WelcomeSetupStep => {
-    if (optionalSignInIds.has(provider.instanceId)) {
-      if (stateOf(provider) === "checking") return "signIn";
-      if (isOpenCodeFreeReady(provider)) {
-        return provider.setup?.canAuthenticate ? "signIn" : "done";
-      }
-    }
-    return stepOf(provider);
   };
   // Other rows keep their instance's mode; only a first-class row's Set up changes it.
   const terminalStepOf = (provider: ServerProvider) => {
@@ -675,34 +647,15 @@ function AgentsSection({
     turnOn: (provider) => turnOn(provider, true),
     finished: (instanceId) =>
       firstClass.some(
-        (provider) => provider.instanceId === instanceId && phaseOf(provider) === "done",
+        (provider) => provider.instanceId === instanceId && stepOf(provider) === "done",
       ),
-    onCancel: (instanceId) => {
-      if (optionalSignInIds.has(instanceId)) {
-        setOptionalSignInIds((current) => {
-          const next = new Set(current);
-          next.delete(instanceId);
-          return next;
-        });
-      }
-      closeTerminalFor(instanceId);
-    },
+    onCancel: closeTerminalFor,
   });
   const canSetUp = canManageProviders && serverConfig !== null;
   const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
-    firstClass.some(
-      (provider) => provider.instanceId === instanceId && phaseOf(provider) !== "done",
-    );
+    toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(setup.queue, needsWork);
-  const startOptionalSignIn = (instanceId: ProviderInstanceId) => {
-    setOptionalSignInIds((current) => {
-      const next = new Set(current);
-      next.add(instanceId);
-      return next;
-    });
-    setup.start([instanceId]);
-  };
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
@@ -815,7 +768,7 @@ function AgentsSection({
               environmentId={environmentId}
               provider={provider}
               settings={settings}
-              phase={phaseOf(provider)}
+              phase={stepOf(provider)}
               open={openId === provider.instanceId}
               waiting={
                 openId !== provider.instanceId &&
@@ -829,11 +782,6 @@ function AgentsSection({
               }
               platform={serverConfig?.environment.platform.os ?? "unknown"}
               setup={setup}
-              onOptionalSignIn={
-                isOpenCodeFreeReady(provider) && provider.setup?.canAuthenticate
-                  ? () => startOptionalSignIn(provider.instanceId)
-                  : undefined
-              }
               onOpenTerminal={() => openTerminal(provider)}
               settingsLink={(actionLabel) => settingsAction(provider, actionLabel)}
             />

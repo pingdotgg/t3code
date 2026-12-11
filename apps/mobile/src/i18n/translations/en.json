@@ -2565,8 +2565,6 @@
   "54696ff0d5fe1b8e": "Connect",
   "5124470f73c12ee5": "Final localhost URL",
   "d65c9ce2327b587d": ["Cancel ", ["provider"], " sign-in"],
-  "64bc23ced3f6e6dc": ["Change account: ", ["method"]],
-  "51a4f2af5676c203": ["Sign in with ", ["method"]],
   "dee7577532a78229": "Change account",
   "d2c60c72dce56502": "Sign in",
   "e0aa6fd386bfdbbc": "New thread each run",
@@ -11831,11 +11829,21 @@
   "76a590ec14e574b9": "Could not open the provider docs.",
   "59c47b8b26ebf553": [["provider"], " account options"],
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
+  "6807a49afa0a3a1a": "Sign in with",
   "ee2a86b9e8fc959c": ["Connect to ", ["provider"]],
   "f40cc9d7837350f8": "Hides the account email",
   "0adc7b8dee7ac46e": "Reveals the account email",
   "16bc6f6dc21e6167": "Select a connected environment.",
   "229961ee1c32a532": "Limited permissions",
+  "7cc151a4ae532ee7": "Configure a provider with in-app sign-in in web or desktop Settings.",
+  "4072ed310308636f": [
+    "Enter code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " on the sign-in page."
+  ],
   "b10ae6065e6c2f3f": "Unavailable on this platform",
   "2c4a1f91841daf05": "One thread, same conversation",
   "f6073c3a3b8a7b7a": "One thread, fresh session",
@@ -13870,46 +13878,12 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
   ],
-  "e3e3f1508155ea5b": "Could not read the installation state.",
-  "eb7a86da6245fdae": ["Downloading ", ["downloaded"], " of ", ["total"], " MB…"],
-  "0c3591c4918b9e43": ["Downloading ", ["downloaded"], " MB…"],
-  "c779a650ff56af59": ["Extracting ", ["provider"], "…"],
-  "887fc319c9b3e00a": ["Checking ", ["provider"], "…"],
-  "04bc886780b74f52": "Enter the code below in your browser",
-  "b30dfbd1a4f5d285": "Open the sign-in page, then paste your code below",
-  "35e3ab00b7e6a805": "Enter your credentials below",
-  "e065a0b203f909f3": "Finish signing in in your browser",
-  "eee3f742e787e9b6": "Turned off · Free models & Zen/Go",
-  "2ebd51eff2293cd3": ["Signed in · ", ["label"]],
-  "e99d8959239277d6": "Free models ready · Sign in for Zen & Go",
-  "e0ba31a8b02bd1a8": "Turn on",
-  "f39ca7b2a0f96a60": ["Cancel ", ["provider"], " installation"],
-  "d8f78e87d83ce2d9": ["Install ", ["provider"]],
-  "b039c5c2ce8c214f": "Copied code",
-  "e7b00b08d7c6713c": ["Show all ", ["count"], " other methods"],
-  "9deda1e8c90d6d82": ["Not signed in · ", ["method"]],
+  "bb13948928f4ce11": "Installing…",
   "df56c63ff5b235be": ["Turn on ", ["provider"]],
-  "00170ec99e166656": "Install",
-  "e98ebd11ebec2476": "Could not copy the sign-in code.",
-  "da450271adc7e821": ["More sign-in methods for ", ["provider"]],
-  "83f0f7f1fb6461f4": "Other sign-in methods",
-  "369e415498627f28": ["More sign-in methods (", ["count"], ")"],
-  "24fc09978ce4178d": "No providers with in-app setup are available on this environment.",
-  "baaf42d0cdf0ddc2": [
-    "Code: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a636e521150b3c51": "Other sign-in methods"
+  "cc6ed6f03686e2c4": ["Cancel ", ["provider"], " install"],
+  "d8f78e87d83ce2d9": ["Install ", ["provider"]],
+  "e0ba31a8b02bd1a8": "Turn on",
+  "00170ec99e166656": "Install"
 }

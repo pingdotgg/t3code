@@ -1,87 +1,43 @@
-// @effect-diagnostics nodeBuiltinImport:off - Uses readonly node:sqlite inspection to distinguish OpenCode 1 and 2 databases.
+// @effect-diagnostics nodeBuiltinImport:off - Effect has no SQLite reader; this opens the file read-only.
 import * as NodeSqlite from "node:sqlite";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-export type OpenCodeDatabaseGeneration = "v1" | "v2" | "absent" | "unknown";
-
-export const resolveOpenCodeDatabasePath = Effect.fn("resolveOpenCodeDatabasePath")(function* (
-  environment: NodeJS.ProcessEnv,
-  homeDirectory: string,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const pathService = yield* Path.Path;
-  const databaseFile = environment.OPENCODE_DB?.trim() || "opencode.db";
-  if (databaseFile === ":memory:") return null;
-  const dataHome =
-    environment.XDG_DATA_HOME?.trim() ||
-    pathService.join(
-      environment.HOME?.trim() || environment.USERPROFILE?.trim() || homeDirectory,
-      ".local",
-      "share",
-    );
-  const resolvedDb = pathService.resolve(dataHome, "opencode", databaseFile);
-  let current = resolvedDb;
-  const pendingSegments: Array<string> = [];
-  while (true) {
-    const canonical = yield* fileSystem.realPath(current).pipe(Effect.option);
-    if (Option.isSome(canonical)) {
-      return pendingSegments.length === 0
-        ? canonical.value
-        : pathService.join(canonical.value, ...pendingSegments.toReversed());
-    }
-    const parent = pathService.dirname(current);
-    if (parent === current) {
-      return resolvedDb;
-    }
-    pendingSegments.push(pathService.basename(current));
-    current = parent;
-  }
-});
-
+/** Which OpenCode wrote the database an OpenCode started with `environment` would open. */
 export const detectOpenCodeDatabaseGeneration = Effect.fn("detectOpenCodeDatabaseGeneration")(
-  function* (databasePath: string | null) {
-    if (databasePath === null) return "absent" as OpenCodeDatabaseGeneration;
+  function* (environment: NodeJS.ProcessEnv, homeDirectory: string) {
     const fileSystem = yield* FileSystem.FileSystem;
-    const statResult = yield* fileSystem.stat(databasePath).pipe(
-      Effect.map(() => "exists" as const),
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed("absent" as const),
-      ),
-      Effect.orElseSucceed(() => "unknown" as const),
-    );
-    if (statResult !== "exists") return statResult as OpenCodeDatabaseGeneration;
+    const path = yield* Path.Path;
+    const file = environment.OPENCODE_DB?.trim() || "opencode.db";
+    if (file === ":memory:") return "absent" as const;
+    const dataHome =
+      environment.XDG_DATA_HOME?.trim() ||
+      path.join(environment.HOME?.trim() || homeDirectory, ".local", "share");
+    const database = path.resolve(dataHome, "opencode", file);
+    if (!(yield* fileSystem.exists(database).pipe(Effect.orElseSucceed(() => false)))) {
+      return "absent" as const;
+    }
     return yield* Effect.try({
-      try: (): OpenCodeDatabaseGeneration => {
-        const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+      try: () => {
+        const sqlite = new NodeSqlite.DatabaseSync(database, { readOnly: true });
         try {
-          database.exec("PRAGMA busy_timeout = 100");
-          const rows = database
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-            .all() as ReadonlyArray<{ readonly name?: unknown }>;
           const tables = new Set(
-            rows.map((row) => row.name).filter((name): name is string => typeof name === "string"),
+            sqlite
+              .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+              .all()
+              .map((row) => row.name),
           );
-          if (
-            tables.has("session_v2") ||
-            tables.has("session_message") ||
-            tables.has("credential")
-          ) {
-            return "v2";
-          }
-          if (tables.has("message") || tables.has("session")) {
-            return "v1";
-          }
-          return tables.size === 0 ? "absent" : "unknown";
+          // OpenCode 2 adds these tables when it converts an OpenCode 1 database.
+          if (tables.has("session_v2") || tables.has("credential")) return "v2" as const;
+          return tables.has("session") ? ("v1" as const) : ("absent" as const);
         } finally {
-          database.close();
+          sqlite.close();
         }
       },
-      catch: () => "unknown" as OpenCodeDatabaseGeneration,
-    }).pipe(Effect.orElseSucceed((): OpenCodeDatabaseGeneration => "unknown"));
+      // Locked or unreadable: the caller treats it as not OpenCode 1.
+      catch: () => "unknown" as const,
+    }).pipe(Effect.orElseSucceed(() => "unknown" as const));
   },
 );

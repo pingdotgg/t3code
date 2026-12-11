@@ -5,7 +5,6 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -45,23 +44,7 @@ export function getOnboardingProviderState(provider: ServerProvider | undefined)
   return "attention";
 }
 
-/** The install command for first-class Welcome agents; other agents have none. */
-export function resolveOnboardingProviderInstallCommand(
-  driver: string,
-  platform: ExecutionEnvironmentPlatformOs,
-): string | null {
-  if (driver === "claudeAgent" || driver === "codex" || driver === "antigravity") {
-    return vendorCliInstallCommand(driver, platform);
-  }
-  if (driver === "opencode") {
-    return platform === "windows"
-      ? "irm https://opencode.ai/v2/install.ps1 | iex"
-      : "curl -fsSL https://opencode.ai/v2/install | bash";
-  }
-  return null;
-}
-
-/** The terminal sign-in command for Claude Code, Codex, and OpenCode; other agents have none. */
+/** The terminal sign-in command for Claude Code and Codex; other agents have none. */
 export function resolveOnboardingProviderLoginCommand(
   provider: ServerProvider,
   settings: ServerSettings,
@@ -79,18 +62,6 @@ export function resolveOnboardingProviderLoginCommand(
     const config = decodeCodexSettings(instance?.config ?? {});
     const binaryPath = Option.isSome(config) ? config.value.binaryPath : "codex";
     return `${quoteProviderBinary(binaryPath, "codex", platform)} login`;
-  }
-
-  if (provider.driver === "opencode") {
-    const rawBinary =
-      instance?.config !== null &&
-      typeof instance?.config === "object" &&
-      "binaryPath" in instance.config &&
-      typeof instance.config.binaryPath === "string" &&
-      instance.config.binaryPath.trim().length > 0
-        ? instance.config.binaryPath.trim()
-        : "opencode";
-    return `${quoteProviderBinary(rawBinary, "opencode", platform)} auth login`;
   }
 
   return null;

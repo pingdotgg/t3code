@@ -6,7 +6,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { WizardFooter, WizardPanel } from "../ui/wizard";
-import { OpenCodeSetupSection } from "./OpenCodeSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { ProviderSetupSection } from "./ProviderSetupSection";
 import { SettingsGroup } from "./SettingsGroup";
@@ -27,41 +26,24 @@ export function ProviderWizardAuthenticationStep({
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-  const shouldSubscribeAuth =
-    provider?.driver !== "opencode" ||
-    (provider.enabled && provider.setup?.canAuthenticate === true);
   const query = useEnvironmentQuery(
-    shouldSubscribeAuth
-      ? serverEnvironment.providerAuthState({ environmentId, input: { instanceId } })
-      : null,
+    serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }),
     useMessages(),
   );
   const auth = query.data;
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const isFreeOnly = provider?.driver === "opencode" && provider.auth.type === "opencode-free";
   const signedIn =
-    (!isFreeOnly && provider?.auth.status === "authenticated") ||
+    provider?.auth.status === "authenticated" ||
     (provider?.auth.status === "unknown" && auth?.phase === "succeeded");
-  const isDiscovering =
-    shouldSubscribeAuth && !signedIn && !query.error && auth?.methods === undefined;
+  const isDiscovering = !signedIn && !query.error && auth?.methods === undefined;
   const canAuthenticate = (auth?.methods?.length ?? 0) > 0;
 
   return (
     <>
       <WizardPanel className="min-h-72">
         <SettingsGroup variant="plain">
-          {provider?.driver === "opencode" &&
-          (provider.setup?.canInstall || provider.setup?.canAuthenticate) ? (
-            <OpenCodeSetupSection
-              environmentId={environmentId}
-              environmentLabel={environmentLabel}
-              instanceId={instanceId}
-              provider={provider}
-              enabled={provider.enabled}
-              readOnly={false}
-            />
-          ) : provider?.setup?.canInstall ? (
+          {provider?.setup?.canInstall ? (
             // Installs the provider's CLI first when it is missing, then signs in.
             <ProviderSetupSection
               environmentId={environmentId}

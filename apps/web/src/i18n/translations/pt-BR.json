@@ -18029,6 +18029,7 @@
   "445d87468187ff0e": "Este link de login não é um endereço web, então não foi aberto.",
   "fc4d22d805be5987": "Conta",
   "50528e41401a698f": "Método de login",
+  "1327f20ad8a52cb1": "Padrão do provedor",
   "21ed11c81a6d836a": "Copiar link de login",
   "d1ed830af3585884": "Não foi possível copiar o link de login.",
   "e3149348ae6d1a75": "Cancelar login",
@@ -18052,6 +18053,7 @@
       "i": 1
     }
   ],
+  "f507d41f66760d83": "Padrão do provedor",
   "366e370da9d8b04c": "Abrir navegador",
   "50c877d9fa8db3ec": "Copiar link de login",
   "663df6ba60de573b": "Abrir documentação",
@@ -23221,43 +23223,5 @@
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
-  "3a0b06ce45547697": "Modelos gratuitos. Entre para usar Zen & Go ou outros provedores.",
-  "0cc20787d95bab6d": "Modelos gratuitos sem conta. Login em 1 clique no Zen & Go.",
-  "61a7e09ecc3d7c50": "Iniciando o download do OpenCode…",
-  "94f6b0418b3fad68": "Instala o OpenCode 2 independente.",
-  "557302853a6fc25b": ["Mostrar todos (", ["count"], ")"],
-  "314d6f9a948db42e": "Falha ao configurar o OpenCode. Tente novamente.",
-  "89ac6ba706e628ea": "Falha ao configurar o OpenCode.",
-  "328b7ed7e2479763": "Extraindo o OpenCode.",
-  "3b91e3507e5e0153": "Verificando o OpenCode.",
-  "6ed40275ada29312": ["Usando seu OpenCode instalado · v", ["version"], "."],
-  "63b707c8e40d7a9d": "Baixa o OpenCode 2 independente (sem precisar de Node ou npm).",
-  "8c87e99a590ba97b": "Download do OpenCode",
-  "8ee86dbc271f7d0b": [
-    "Remover o runtime do OpenCode baixado de ",
-    ["environment"],
-    "? As credenciais salvas e o histórico das threads são mantidos."
-  ],
-  "1d57aca56b0483b8": "Configuração do OpenCode",
-  "e0c364990314baaa": "Instale e gerencie o OpenCode 2 independente.",
-  "310cafef11133af5": "Atualizar OpenCode",
-  "c770f9b398055b86": "Reinstalar OpenCode",
-  "3a034d557754af1c": "Instalar OpenCode",
-  "f83d8e6d38a5fd54": "A API da área de transferência não está disponível ao copiar o código de login do dispositivo.",
-  "3bd37c00d23371a6": "Falha ao copiar o código de login do dispositivo para a área de transferência.",
-  "2aa14d2b86dae6a0": "Digite o código abaixo no seu navegador.",
-  "181dd2fed9634309": "Abra a página de login e cole seu código abaixo.",
-  "faee457c9672619c": ["Conectado (", ["label"], ")."],
-  "b716c145b995d001": "Modelos gratuitos prontos. Entre com o OpenCode Zen & Go ou conecte outro provedor.",
-  "51a4f2af5676c203": ["Entrar com ", ["method"]],
-  "e98ebd11ebec2476": "Não foi possível copiar o código de login.",
-  "e7b00b08d7c6713c": ["Mostrar todos os outros ", ["count"], " métodos"],
-  "a636e521150b3c51": "Outros métodos de login",
-  "f82588b7e017fbe7": [
-    "Remover o runtime do ",
-    ["name"],
-    " baixado de ",
-    ["environment"],
-    "? As credenciais salvas e o histórico das threads são mantidos."
-  ]
+  "a440976e7320c254": "Modelos grátis, sem conta"
 }
