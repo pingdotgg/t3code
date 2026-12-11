@@ -35,6 +35,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  isAntigravityChildConversation,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
@@ -56,10 +57,12 @@ import {
   createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
+  isAntigravitySwarmLaunchCandidate,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
+  parseAntigravityChildToolCallId,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
@@ -169,6 +172,24 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const runtimeKnownChildIds = new Set<ReadonlyMap<string, ReadonlySet<string>>>();
+  const resolveChildToolCall: NonNullable<AcpAdapterV2Flavor["resolveChildToolCall"]> = Effect.fn(
+    "AntigravityAdapterV2.resolveChildToolCall",
+  )(function* ({ sessionId, toolCallId, knownChildSessionIds }) {
+    const parsed = parseAntigravityChildToolCallId(sessionId, toolCallId);
+    if (parsed === undefined) return undefined;
+    if (knownChildSessionIds.has(parsed.childSessionId)) return parsed;
+    for (const map of runtimeKnownChildIds) {
+      if (map.get(sessionId)?.has(parsed.childSessionId) === true) return parsed;
+    }
+    if (profileDirectory === undefined) return undefined;
+    const isChild = yield* isAntigravityChildConversation({
+      profileDirectory,
+      rootSessionId: sessionId,
+      candidateId: parsed.childSessionId,
+    });
+    return isChild ? parsed : undefined;
+  });
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -197,6 +218,23 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
+      const knownChildIdsBySession = new Map<string, Set<string>>();
+      runtimeKnownChildIds.add(knownChildIdsBySession);
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          runtimeKnownChildIds.delete(knownChildIdsBySession);
+        }),
+      );
+      const swarmAddCalls = new Set<string>();
+      const rememberChildId = (sessionId: string, childId: string) => {
+        let known = knownChildIdsBySession.get(sessionId);
+        if (known === undefined) {
+          known = new Set();
+          knownChildIdsBySession.set(sessionId, known);
+        }
+        known.add(childId);
+      };
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
@@ -263,10 +301,67 @@ export function makeAntigravityAcpAdapterFlavor(
         ).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
-          return runtime.handleSessionUpdate((notification) => {
-            const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(handler(update));
-          });
+          return runtime.handleSessionUpdate((notification) =>
+            Effect.gen(function* () {
+              const inner = notification.update;
+              if (
+                inner.sessionUpdate === "tool_call" ||
+                inner.sessionUpdate === "tool_call_update"
+              ) {
+                if (inner.title === "Run update_steps") {
+                  const known =
+                    knownChildIdsBySession.get(notification.sessionId) ?? new Set<string>();
+                  const child = yield* resolveChildToolCall({
+                    sessionId: notification.sessionId,
+                    toolCallId: inner.toolCallId,
+                    knownChildSessionIds: known,
+                  });
+                  if (child !== undefined) {
+                    rememberChildId(notification.sessionId, child.childSessionId);
+                    return yield* updates.withPermit(handler(reads.repair(notification)));
+                  }
+                }
+                const callKey = `${notification.sessionId}\u0000${inner.toolCallId}`;
+                if (
+                  isAntigravitySwarmLaunchCandidate(
+                    {
+                      toolCallId: inner.toolCallId,
+                      ...(inner.kind === undefined || inner.kind === null
+                        ? {}
+                        : { kind: inner.kind }),
+                      ...(inner.title === undefined || inner.title === null
+                        ? {}
+                        : { title: inner.title }),
+                      data: {
+                        ...(inner.rawInput === undefined ? {} : { rawInput: inner.rawInput }),
+                        ...(inner.rawOutput === undefined ? {} : { rawOutput: inner.rawOutput }),
+                        ...(inner._meta === undefined ? {} : { meta: inner._meta }),
+                      },
+                    },
+                    notification,
+                  )
+                ) {
+                  swarmAddCalls.add(callKey);
+                }
+                if (swarmAddCalls.has(callKey)) {
+                  const childId = antigravitySwarmAddChildSessionId({
+                    toolCallId: inner.toolCallId,
+                    data: inner.rawOutput === undefined ? {} : { rawOutput: inner.rawOutput },
+                  });
+                  if (childId !== null) {
+                    rememberChildId(notification.sessionId, childId);
+                  }
+                  if (inner.status === "completed" || inner.status === "failed") {
+                    swarmAddCalls.delete(callKey);
+                  }
+                }
+              }
+              const update = plans(reads.repair(notification));
+              if (update !== undefined) {
+                yield* updates.withPermit(handler(update));
+              }
+            }),
+          );
         },
         start: () =>
           runtime.start().pipe(
@@ -378,6 +473,7 @@ export function makeAntigravityAcpAdapterFlavor(
     extractElicitationForm: extractAntigravityElicitationForm,
     normalizeToolCall: normalizeAntigravityToolCall,
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
+    resolveChildToolCall,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,

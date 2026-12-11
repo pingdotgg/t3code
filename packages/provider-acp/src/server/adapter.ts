@@ -760,6 +760,15 @@ export interface AcpAdapterV2Flavor {
   readonly extractSubagentUpdate?: (
     toolCall: AcpToolCallState,
   ) => AcpAdapterV2SubagentUpdate | undefined;
+  /**
+   * Identifies a tool update multiplexed onto the root session by a child conversation
+   * (for example, `<childSessionId>:<toolCallId>`), returning the child session and bare tool id.
+   */
+  readonly resolveChildToolCall?: (input: {
+    readonly sessionId: string;
+    readonly toolCallId: string;
+    readonly knownChildSessionIds: ReadonlySet<string>;
+  }) => Effect.Effect<{ readonly childSessionId: string; readonly toolCallId: string } | undefined>;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
@@ -2094,6 +2103,8 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
+  /** Open child tool calls multiplexed onto the root session, kept only for permission policy lookup. */
+  readonly childTools: Map<string, AcpToolCallState>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -3010,6 +3021,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
         const nativeBuildConfigurationBySessionId = new Map<string, AcpNativeBuildConfiguration>();
         const plansBySessionId = new Map<string, ActiveAcpTurn["plans"]>();
+        const knownSubagentSessionIdsByRootSession = new Map<string, Set<string>>();
+        const rememberKnownSubagentSessionId = (rootSessionId: string, childSessionId: string) => {
+          let known = knownSubagentSessionIdsByRootSession.get(rootSessionId);
+          if (known === undefined) {
+            known = new Set();
+            knownSubagentSessionIdsByRootSession.set(rootSessionId, known);
+          }
+          known.add(childSessionId);
+        };
         const initialSessionActivationFailure = yield* Ref.make<{
           readonly sessionId: string;
           readonly error: EffectAcpErrors.AcpError;
@@ -3653,11 +3673,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
             const context = yield* Ref.get(activeTurn);
+            const knownChildrenForTurn =
+              context === null
+                ? undefined
+                : knownSubagentSessionIdsByRootSession.get(context.nativeThreadId);
             if (
               context === null ||
               (notification !== undefined &&
                 notification.sessionId !== context.nativeThreadId &&
-                !context.subagentsBySessionId.has(notification.sessionId))
+                !context.subagentsBySessionId.has(notification.sessionId) &&
+                knownChildrenForTurn?.has(notification.sessionId) !== true)
             ) {
               return;
             }
@@ -3795,9 +3820,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const fromRootSession =
               unread.sessionId === undefined ||
               unread.sessionId === (yield* Ref.get(activeSessionId));
+            const active = fromRootSession ? yield* Ref.get(activeTurn) : null;
             unreadToolCalls.add(
               unread,
-              fromRootSession ? ((yield* Ref.get(activeTurn))?.tools.keys() ?? []) : [],
+              active === null ? [] : [...active.tools.keys(), ...active.childTools.keys()],
             );
           },
         );
@@ -4689,7 +4715,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* emitSubagentAssistant(subagent, text, "append", update.messageId);
             }
           } else if (update.sessionUpdate === "tool_call_content_chunk") {
-            yield* projectSubagentTool(subagent, notification.sessionId, update, undefined, owner);
+            if (flavor.readSubagentTranscript === undefined) {
+              yield* projectSubagentTool(
+                subagent,
+                notification.sessionId,
+                update,
+                undefined,
+                owner,
+              );
+            }
           } else if (update.sessionUpdate === "agent_message") {
             if (update.content === undefined) return;
             const text = (update.content ?? [])
@@ -5500,6 +5534,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (childSessionId !== null && subagent.childSessionId === null) {
             subagent.childSessionId = childSessionId;
             context.subagentsBySessionId.set(childSessionId, subagent);
+            rememberKnownSubagentSessionId(context.nativeThreadId, childSessionId);
             const providerThread = makeProviderThread({
               driver,
               providerInstanceId: context.input.modelSelection.instanceId,
@@ -5667,13 +5702,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
             const subagentUpdate = extractSubagentUpdate(toolCall);
             if (subagentUpdate === undefined) {
-              yield* projectSubagentTool(
-                subagent,
-                notification.sessionId,
-                toolCall,
-                undefined,
-                owner,
-              );
+              if (flavor.readSubagentTranscript === undefined) {
+                yield* projectSubagentTool(
+                  subagent,
+                  notification.sessionId,
+                  toolCall,
+                  undefined,
+                  owner,
+                );
+              }
             } else if (
               owner !== undefined &&
               (subagentUpdate.nativeTaskId === nativeTaskId ||
@@ -5829,6 +5866,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 subagent,
               );
               context.subagentsBySessionId.set(sessionId, subagent);
+              rememberKnownSubagentSessionId(context.nativeThreadId, sessionId);
               yield* publishNativeChildStatus(child, "running");
               for (const [key, tool] of subagent.toolState.tools) {
                 const toolSessionId = subagent.toolSessionIds.get(key);
@@ -9038,11 +9076,82 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!promptStarts(notification.update)) return;
           yield* Deferred.succeed(context.promptStarted, undefined);
         });
+        const trackChildToolCallForPermission = Effect.fnUntraced(function* (
+          originalToolCallId: string,
+          notification: EffectAcpSchema.SessionNotification,
+        ) {
+          const context = yield* Ref.get(activeTurn);
+          if (context === null || context.finalized) return;
+          const update = notification.update;
+          if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+            for (const event of parseSessionUpdateEvent(notification).events) {
+              if (event._tag !== "ToolCallUpdated") continue;
+              const previous = context.childTools.get(originalToolCallId);
+              const merged = mergeToolCallState(previous, {
+                ...event.toolCall,
+                toolCallId: originalToolCallId,
+              });
+              const normalized = flavor.normalizeToolCall?.(merged) ?? merged;
+              if (normalized.status === "completed" || normalized.status === "failed") {
+                context.childTools.delete(originalToolCallId);
+              } else {
+                context.childTools.set(originalToolCallId, normalized);
+              }
+            }
+          } else if (update.sessionUpdate === "tool_call_content_chunk") {
+            const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
+            if (chunkPaths === "unknown" || chunkPaths.length > 0) {
+              const previous = context.childTools.get(originalToolCallId) ?? {
+                toolCallId: originalToolCallId,
+                status: "inProgress" as const,
+                data: { toolCallId: originalToolCallId },
+              };
+              context.childTools.set(originalToolCallId, {
+                ...previous,
+                changedPaths: mergeAcpChangedPaths(previous.changedPaths, chunkPaths),
+              });
+            }
+          }
+        });
         const projectAcpRuntimeSessionUpdateEffect =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(
-            function* (rawNotification: EffectAcpSchema.SessionNotification) {
-              if (flavor.ignoreSessionUpdate?.(rawNotification) === true) return;
+            function* (incomingNotification: EffectAcpSchema.SessionNotification) {
+              if (flavor.ignoreSessionUpdate?.(incomingNotification) === true) return;
+              let rawNotification = incomingNotification;
+              let originalChildToolCallId: string | undefined;
+              if (
+                flavor.resolveChildToolCall !== undefined &&
+                (incomingNotification.update.sessionUpdate === "tool_call" ||
+                  incomingNotification.update.sessionUpdate === "tool_call_update" ||
+                  incomingNotification.update.sessionUpdate === "tool_call_content_chunk")
+              ) {
+                const knownChildSessionIds =
+                  knownSubagentSessionIdsByRootSession.get(incomingNotification.sessionId) ??
+                  new Set<string>();
+                const resolved = yield* flavor
+                  .resolveChildToolCall({
+                    sessionId: incomingNotification.sessionId,
+                    toolCallId: incomingNotification.update.toolCallId,
+                    knownChildSessionIds,
+                  })
+                  .pipe(Effect.catchCause(() => Effect.undefined));
+                if (resolved !== undefined) {
+                  rememberKnownSubagentSessionId(
+                    incomingNotification.sessionId,
+                    resolved.childSessionId,
+                  );
+                  originalChildToolCallId = incomingNotification.update.toolCallId;
+                  rawNotification = {
+                    ...incomingNotification,
+                    sessionId: resolved.childSessionId,
+                    update: {
+                      ...incomingNotification.update,
+                      toolCallId: resolved.toolCallId,
+                    },
+                  };
+                }
+              }
               // Replayed history feeds snapshots only; it must not drive live turn or wake state.
               if (sessionUpdateIsReplay(rawNotification)) {
                 const normalized =
@@ -9098,6 +9207,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* publishSessionConfiguration(runtime);
               }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
+              if (originalChildToolCallId !== undefined) {
+                yield* trackChildToolCallForPermission(originalChildToolCallId, normalized);
+              }
               // Turn projection misses compactions that finish while idle or after settlement.
               if (
                 normalized.update.sessionUpdate === "compaction_update" &&
@@ -9327,11 +9439,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return { outcome: { outcome: "cancelled" } } as const;
               }
               const trackedTurn = yield* Ref.get(activeTurn);
+              const trackedPermissionTool = (
+                turn: ActiveAcpTurn | null,
+                toolCallId: string,
+              ): AcpToolCallState | undefined =>
+                turn?.tools.get(toolCallId) ?? turn?.childTools.get(toolCallId);
               const params =
                 trackedTurn !== null && nativeParams.sessionId === (yield* Ref.get(activeSessionId))
                   ? withTrackedPermissionToolCall(
                       nativeParams,
-                      trackedTurn.tools.get(nativeParams.toolCall.toolCallId),
+                      trackedPermissionTool(trackedTurn, nativeParams.toolCall.toolCallId),
                     )
                   : nativeParams;
               const transportRequestId = requestContext.requestId;
@@ -9383,7 +9500,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
               const arrivalTool =
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
-                  ? trackedTurn.tools.get(params.toolCall.toolCallId)
+                  ? trackedPermissionTool(trackedTurn, params.toolCall.toolCallId)
                   : undefined;
               if (
                 (followsAgentWorkState &&
@@ -9403,7 +9520,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
                     policyRequest(
                       params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
+                        ? trackedPermissionTool(context, params.toolCall.toolCallId)
                         : undefined,
                     ),
                   );
@@ -12020,6 +12137,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
+              childTools: new Map(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),
@@ -12077,6 +12195,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 if (subagent.childSessionId !== null) {
                   context.subagentsBySessionId.set(subagent.childSessionId, subagent);
+                  rememberKnownSubagentSessionId(context.nativeThreadId, subagent.childSessionId);
                 }
               }
             } else if (carryover !== null) {

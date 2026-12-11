@@ -4830,6 +4830,755 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
   );
 });
 
+describe("AntigravityAdapterV2 swarm child tool routing", () => {
+  const openSwarmRoutingSession = Effect.fnUntraced(function* (input: {
+    readonly profileDirectory?: string;
+    readonly cwd?: string;
+    readonly runtimeMode?: "full-access" | "approval-required" | "auto-accept-edits";
+    readonly onPrompt: (helpers: {
+      readonly turn: number;
+      readonly send: (
+        update: EffectAcpSchema.SessionUpdate,
+      ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+      readonly readTextFile: (
+        request: EffectAcpSchema.ReadTextFileRequest,
+      ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
+      readonly requestPermission: (
+        request: EffectAcpSchema.RequestPermissionRequest,
+      ) => Effect.Effect<EffectAcpSchema.RequestPermissionResponse, EffectAcpErrors.AcpError>;
+    }) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
+  }) {
+    const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const path = yield* Path.Path;
+    const crypto = yield* SecureRandom.SecureRandom;
+    const mockAgentPath = yield* path.fromFileUrl(
+      new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+    );
+    type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+    let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+    let readTextFileHandler: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+    let permissionHandler: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+    let onOutgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
+    let promptCount = 0;
+    const instanceId = ProviderInstanceId.make("antigravity-swarm-routing-test");
+    const threadId = ThreadId.make("thread-antigravity-swarm-routing");
+    const cwd = input.cwd ?? process.cwd();
+    const send = (update: EffectAcpSchema.SessionUpdate) =>
+      sessionUpdate === undefined
+        ? Effect.die("the adapter must handle session updates")
+        : sessionUpdate(normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }));
+    const readTextFile = (request: EffectAcpSchema.ReadTextFileRequest) =>
+      readTextFileHandler === undefined
+        ? Effect.die("the adapter must handle client file reads")
+        : readTextFileHandler(request, {
+            requestId: `read-${request.path}`,
+            method: "fs/read_text_file",
+          });
+    const requestPermission = (request: EffectAcpSchema.RequestPermissionRequest) => {
+      const requestId = `perm-${request.toolCall.toolCallId}`;
+      return permissionHandler === undefined
+        ? Effect.die("the adapter must handle permission requests")
+        : permissionHandler(request, {
+            requestId,
+            method: "session/request_permission",
+          }).pipe(Effect.tap(() => onOutgoingResponse?.(requestId) ?? Effect.void));
+    };
+    const adapter = yield* makeAntigravityAdapterV2({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      ...(input.profileDirectory === undefined ? {} : { profileDirectory: input.profileDirectory }),
+      makeRuntime: (runtimeInput) => {
+        onOutgoingResponse = runtimeInput.onOutgoingResponse;
+        return makeAntigravityAcpRuntime({
+          ...runtimeInput,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: runtimeInput.cwd,
+            env: { T3_ACP_ANTIGRAVITY: "1" },
+          },
+        }).pipe(
+          Effect.provideService(SecureRandom.SecureRandom, crypto),
+          Effect.map((runtime): RuntimeService => ({
+            ...runtime,
+            handleSessionUpdate: (handler) =>
+              Effect.sync(() => {
+                sessionUpdate = handler;
+              }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+            handleReadTextFile: (handler) =>
+              Effect.sync(() => {
+                readTextFileHandler = handler;
+              }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
+            handleRequestPermission: (handler) =>
+              Effect.sync(() => {
+                permissionHandler = handler;
+              }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+            prompt: () => {
+              promptCount += 1;
+              return input.onPrompt({ turn: promptCount, send, readTextFile, requestPermission });
+            },
+          })),
+        );
+      },
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+    });
+    const runtimeMode = input.runtimeMode ?? "full-access";
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode,
+      interactionMode: "default",
+      cwd,
+    });
+    const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+    const session = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-antigravity-swarm-routing"),
+      modelSelection,
+      runtimePolicy,
+    });
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    yield* session.events.pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const until = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+      Effect.gen(function* () {
+        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (true) {
+          const event = yield* Queue.take(events);
+          seen.push(event);
+          if (done(event)) return seen;
+        }
+      });
+    const providerThread = yield* session.ensureThread({
+      threadId,
+      modelSelection,
+      runtimePolicy,
+    });
+    const now = yield* DateTime.now;
+    const startTurn = (ordinal: number) =>
+      session.startTurn({
+        appThread: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project-antigravity-swarm-routing"),
+          title: "Antigravity swarm routing",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode,
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        threadId,
+        runId: RunId.make(`run-antigravity-swarm-routing-${ordinal}`),
+        runOrdinal: ordinal,
+        providerTurnOrdinal: ordinal,
+        attemptId: RunAttemptId.make(`attempt-antigravity-swarm-routing-${ordinal}`),
+        rootNodeId: NodeId.make(`node-antigravity-swarm-routing-${ordinal}`),
+        providerThread,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(`message-antigravity-swarm-routing-${ordinal}`),
+          text: `turn ${ordinal}`,
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy,
+      });
+    return { session, threadId, startTurn, until };
+  });
+
+  it.effect(
+    "keeps swarm worker tool calls off the parent timeline without duplicating transcript items or breaking colon tool ids",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-routing-",
+        });
+        const workerOneId = "9259a964-7b2f-4e51-9e65-e10519ce33f8";
+        const workerTwoId = "a1b2c3d4-0000-4000-8000-000000000002";
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        yield* writeJson(records("mock-session-1", "swarm"), "members.json", {
+          members: {
+            coordinator: { conversation_id: "mock-session-1", role: "coordinator" },
+            worker: { conversation_id: workerOneId, role: "worker", wake_mode: "mentions" },
+            helper: { conversation_id: workerTwoId, role: "worker", wake_mode: "mentions" },
+          },
+        });
+        yield* writeJson(records("mock-session-1", "subagents"), `${workerOneId}.json`, {
+          conversationId: workerOneId,
+          subagentDescriptor: { role: "Swarm Worker (worker)" },
+        });
+        yield* writeJson(records(workerOneId, "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Edit worker.ts",
+          sourceMetadata: {
+            tool: { toolCall: { id: "call_swarm_add", name: "swarm" } },
+          },
+        });
+        const transcriptDir = records(workerOneId, "logs");
+        yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(transcriptDir, "transcript.jsonl"),
+          `${[
+            { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Edit worker.ts" },
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              tool_calls: [
+                {
+                  name: "edit_file",
+                  args: {
+                    Path: '"/project/worker.ts"',
+                    Target: '"old"',
+                    Replacement: '"new"',
+                  },
+                },
+              ],
+            },
+            { step_index: 2, type: "GENERIC", status: "DONE", content: "Edited worker.ts" },
+            { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "Done." },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n")}\n`,
+        );
+
+        const { threadId, startTurn, until } = yield* openSwarmRoutingSession({
+          profileDirectory: profile,
+          onPrompt: ({ turn, send }) =>
+            Effect.gen(function* () {
+              if (turn === 1) {
+                yield* send({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_swarm_add",
+                  title: "Run swarm",
+                  kind: "other",
+                  status: "in_progress",
+                  rawInput: { action: "add", name: "worker", brief: "Edit worker.ts" },
+                });
+                yield* send({
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "call_swarm_add",
+                  status: "completed",
+                  rawOutput: { conversation_id: workerOneId, model: "gemini-test-low" },
+                });
+                // Normal colon-containing root tool calls (auto-approved step id & namespaced id) must stay on parent.
+                yield* send({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "mock-session-1:12",
+                  title: "Read root.ts",
+                  kind: "read",
+                  status: "completed",
+                  locations: [{ path: "/project/root.ts" }],
+                });
+                yield* send({
+                  sessionUpdate: "tool_call",
+                  toolCallId: "mcp:custom:1",
+                  title: "Custom colon tool",
+                  kind: "other",
+                  status: "completed",
+                });
+                // Worker-prefixed tool calls must not leak onto parent, hold turn settlement, or overwrite parent plans.
+                yield* send({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${workerOneId}:call_edit_1`,
+                  title: "Edit worker.ts",
+                  kind: "edit",
+                  status: "in_progress",
+                  locations: [{ path: "/project/worker.ts" }],
+                });
+                yield* send({
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: `${workerOneId}:call_edit_1`,
+                  status: "completed",
+                });
+                yield* send({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${workerOneId}:call_cmd_1`,
+                  title: "Run worker tests",
+                  kind: "execute",
+                  status: "in_progress",
+                  rawInput: { CommandLine: "pnpm test" },
+                });
+                yield* send({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${workerOneId}:call_steps_1`,
+                  title: "Run update_steps",
+                  kind: "other",
+                  status: "in_progress",
+                  rawInput: { steps: [{ title: "Worker private step", status: "in_progress" }] },
+                });
+                yield* send({
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: `${workerOneId}:call_steps_1`,
+                  status: "completed",
+                });
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Coordinator waiting." },
+                });
+                yield* send({ sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+                return { stopReason: "end_turn" as const };
+              }
+              // Turn 2: earlier-turn worker (known from Turn 1) and disk-known helper worker (only in members.json).
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerOneId}:call_turn2_read`,
+                title: "Read worker-turn2.ts",
+                kind: "read",
+                status: "completed",
+                locations: [{ path: "/project/worker-turn2.ts" }],
+              });
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerTwoId}:call_helper_edit`,
+                title: "Edit helper.ts",
+                kind: "edit",
+                status: "completed",
+                locations: [{ path: "/project/helper.ts" }],
+              });
+              yield* send({ sessionUpdate: "usage_update", used: 1200, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1);
+        const turn1PromptEvents = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === threadId &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.status === "completed",
+        );
+
+        const parentTurn1PromptNativeIds = new Set(
+          turn1PromptEvents.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === threadId &&
+            event.turnItem.nativeItemRef !== null
+              ? [event.turnItem.nativeItemRef.nativeId]
+              : [],
+          ),
+        );
+        assert.isTrue(parentTurn1PromptNativeIds.has("mock-session-1:12"));
+        assert.isTrue(parentTurn1PromptNativeIds.has("mcp:custom:1"));
+        assert.isFalse(
+          parentTurn1PromptNativeIds.has(`${workerOneId}:call_edit_1`),
+          "swarm worker edit tool must not leak onto the parent timeline",
+        );
+        assert.isFalse(
+          parentTurn1PromptNativeIds.has(`${workerOneId}:call_cmd_1`),
+          "swarm worker command tool must not leak onto the parent timeline",
+        );
+        assert.isFalse(
+          parentTurn1PromptNativeIds.has(`${workerOneId}:call_steps_1`),
+          "swarm worker update_steps must not leak onto the parent timeline",
+        );
+        assert.isEmpty(
+          turn1PromptEvents.filter((event) => event.type === "plan.updated"),
+          "a worker's update_steps must not overwrite the coordinator's task list",
+        );
+
+        const turn1Events = [
+          ...turn1PromptEvents,
+          ...(yield* until((event) => event.type === "turn.terminal")),
+        ];
+        const turn1Terminal = turn1Events.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+
+        const childThread = turn1Events.find((event) => event.type === "app_thread.created");
+        assert.isDefined(childThread);
+        const childThreadId =
+          childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+        assert.isDefined(childThreadId);
+
+        const childTurn1Items = turn1Events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
+            ? [event.turnItem]
+            : [],
+        );
+        assert.isTrue(
+          childTurn1Items.some((item) => item.type === "file_change"),
+          "readSubagentTranscript projects the worker's typed file edit",
+        );
+        assert.isFalse(
+          childTurn1Items.some(
+            (item) =>
+              item.type === "dynamic_tool" &&
+              item.nativeItemRef?.nativeId?.includes("call_edit_1") === true,
+          ),
+          "forwarded worker tool calls must not duplicate readSubagentTranscript items",
+        );
+
+        yield* startTurn(2);
+        const turn2Events = yield* until((event) => event.type === "turn.terminal");
+        const parentTurn2NativeIds = new Set(
+          turn2Events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === threadId &&
+            event.turnItem.nativeItemRef !== null
+              ? [event.turnItem.nativeItemRef.nativeId]
+              : [],
+          ),
+        );
+        assert.isFalse(parentTurn2NativeIds.has(`${workerOneId}:call_turn2_read`));
+        assert.isFalse(parentTurn2NativeIds.has(`${workerTwoId}:call_helper_edit`));
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "routes swarm worker tool calls to the child thread when no transcript reader is configured",
+    () =>
+      Effect.gen(function* () {
+        const workerId = "9259a964-7b2f-4e51-9e65-e10519ce33f8";
+        const actionlessWorkerId = "53c2f7be-8501-43c1-bc5a-9b818c37e4a2";
+        const { threadId, startTurn, until } = yield* openSwarmRoutingSession({
+          onPrompt: ({ send }) =>
+            Effect.gen(function* () {
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add",
+                title: "Run swarm",
+                kind: "other",
+                status: "in_progress",
+                rawInput: { action: "add", name: "worker", brief: "Inspect foo.ts" },
+              });
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call_swarm_add",
+                status: "completed",
+                rawOutput: { conversation_id: workerId },
+              });
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_ack_no_action",
+                title: "Run swarm",
+                kind: "other",
+                status: "completed",
+                rawOutput: { conversation_id: actionlessWorkerId },
+              });
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerId}:call_read_1`,
+                title: "Read foo.ts",
+                kind: "read",
+                status: "in_progress",
+                locations: [{ path: "/project/foo.ts" }],
+              });
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: `${workerId}:call_read_1`,
+                status: "completed",
+              });
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${actionlessWorkerId}:call_steps_no_action`,
+                title: "Run update_steps",
+                kind: "other",
+                status: "completed",
+                rawInput: { steps: [{ title: "Worker step", status: "in_progress" }] },
+              });
+              yield* send({ sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1);
+        const events = yield* until((event) => event.type === "turn.terminal");
+        const childThread = events.find((event) => event.type === "app_thread.created");
+        const childThreadId =
+          childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+        assert.isDefined(childThreadId);
+
+        assert.isFalse(
+          events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes("call_read_1") === true ||
+                event.turnItem.nativeItemRef?.nativeId?.includes("call_steps_no_action") === true),
+          ),
+        );
+        assert.isEmpty(events.filter((event) => event.type === "plan.updated"));
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.nativeItemRef?.nativeId === "call_swarm_add:tool:call_read_1" &&
+              event.turnItem.status === "completed",
+          ),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each(["full-access", "approval-required"] as const)(
+    "handles session/request_permission for swarm worker tool calls in %s mode",
+    (runtimeMode) =>
+      Effect.gen(function* () {
+        const workerId = "9259a964-7b2f-4e51-9e65-e10519ce33f8";
+        const permissionOutcome = yield* Deferred.make<EffectAcpSchema.RequestPermissionResponse>();
+        const { session, threadId, startTurn, until } = yield* openSwarmRoutingSession({
+          runtimeMode,
+          onPrompt: ({ send, requestPermission }) =>
+            Effect.gen(function* () {
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add",
+                title: "Run swarm",
+                kind: "other",
+                status: "completed",
+                rawInput: { action: "add", name: "worker", brief: "Run command" },
+                rawOutput: { conversation_id: workerId },
+              });
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerId}:call_perm_1`,
+                title: "Run rm -rf build",
+                status: "pending",
+                rawInput: { CommandLine: "rm -rf build" },
+              });
+              const response = yield* requestPermission({
+                sessionId: "mock-session-1",
+                toolCall: {
+                  toolCallId: `${workerId}:call_perm_1`,
+                  title: "Run rm -rf build",
+                },
+                options: [
+                  { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                  { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+                ],
+              });
+              yield* Deferred.succeed(permissionOutcome, response);
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: `${workerId}:call_perm_1`,
+                status: "completed",
+              });
+              yield* send({ sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1);
+        const events =
+          runtimeMode === "approval-required"
+            ? yield* Effect.gen(function* () {
+                const beforeApproval = yield* until(
+                  (event) =>
+                    event.type === "runtime_request.updated" &&
+                    event.runtimeRequest.status === "pending",
+                );
+                const pending = beforeApproval.findLast(
+                  (event) => event.type === "runtime_request.updated",
+                );
+                assert.equal(pending?.type, "runtime_request.updated");
+                assert.equal(
+                  pending?.type === "runtime_request.updated" && pending.runtimeRequest.kind,
+                  "command",
+                  "tracked child tool kind must be preserved for permission classification",
+                );
+                if (pending?.type === "runtime_request.updated") {
+                  yield* session.respondToRuntimeRequest({
+                    requestId: pending.runtimeRequest.id,
+                    decision: "accept",
+                  });
+                }
+                return [
+                  ...beforeApproval,
+                  ...(yield* until((event) => event.type === "turn.terminal")),
+                ];
+              })
+            : yield* until((event) => event.type === "turn.terminal");
+
+        const response = yield* Deferred.await(permissionOutcome);
+        assert.deepEqual(response, { outcome: { outcome: "selected", optionId: "allow_once" } });
+        assert.isFalse(
+          events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              event.turnItem.type !== "approval_request" &&
+              event.turnItem.nativeItemRef?.nativeId?.includes("call_perm_1") === true,
+          ),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "repairs swarm worker client_view_file reads without leaking to parent or poisoning coordinator reads on the same path",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-reads-",
+        });
+        const sharedFile = path.join(workspace, "shared.ts");
+        const secondFile = path.join(workspace, "second.ts");
+        yield* fileSystem.writeFileString(sharedFile, "export const shared = 1;\n");
+        yield* fileSystem.writeFileString(secondFile, "export const second = 2;\n");
+
+        const workerId = "9259a964-7b2f-4e51-9e65-e10519ce33f8";
+        const { threadId, startTurn, until } = yield* openSwarmRoutingSession({
+          cwd: workspace,
+          onPrompt: ({ send, readTextFile }) =>
+            Effect.gen(function* () {
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add",
+                title: "Run swarm",
+                kind: "other",
+                status: "completed",
+                rawInput: { action: "add", name: "worker", brief: "Read shared files" },
+                rawOutput: { conversation_id: workerId },
+              });
+              // Worker read 1: served, never receives a terminal update from agy.
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerId}:call_worker_read_open`,
+                title: "Running client_view_file",
+                kind: "read",
+                status: "pending",
+                rawInput: { absolute_path: sharedFile },
+                locations: [{ path: sharedFile }],
+              });
+              const workerOpenExit = yield* readTextFile({
+                sessionId: workerId,
+                path: sharedFile,
+              }).pipe(Effect.exit);
+              assert.isTrue(Exit.isSuccess(workerOpenExit));
+
+              // Worker read 2: served, then agy sends an unrelated step error failure.
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerId}:call_worker_read_failed`,
+                title: "Running client_view_file",
+                kind: "read",
+                status: "pending",
+                rawInput: { absolute_path: secondFile },
+                locations: [{ path: secondFile }],
+              });
+              const workerFailedExit = yield* readTextFile({
+                sessionId: workerId,
+                path: secondFile,
+              }).pipe(Effect.exit);
+              assert.isTrue(Exit.isSuccess(workerFailedExit));
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: `${workerId}:call_worker_read_failed`,
+                status: "failed",
+                rawOutput: "unrelated step error",
+              });
+
+              // Coordinator subsequently reads the same path after it disappears, so its read fails.
+              yield* fileSystem.remove(sharedFile).pipe(Effect.orDie);
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_coord_read_failed",
+                title: "Running client_view_file",
+                kind: "read",
+                status: "pending",
+                rawInput: { absolute_path: sharedFile },
+                locations: [{ path: sharedFile }],
+              });
+              const coordReadExit = yield* readTextFile({
+                sessionId: "mock-session-1",
+                path: sharedFile,
+              }).pipe(Effect.exit);
+              assert.isTrue(Exit.isFailure(coordReadExit));
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call_coord_read_failed",
+                status: "failed",
+                rawOutput: "file not found",
+              });
+
+              yield* send({ sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1);
+        const events = yield* until((event) => event.type === "turn.terminal");
+        const childThread = events.find((event) => event.type === "app_thread.created");
+        const childThreadId =
+          childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+        assert.isDefined(childThreadId);
+
+        assert.isFalse(
+          events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes("call_worker_read_open") === true ||
+                event.turnItem.nativeItemRef?.nativeId?.includes("call_worker_read_failed") ===
+                  true),
+          ),
+          "worker client_view_file reads and synthetic completions must stay off the parent timeline",
+        );
+
+        const childReadStatuses = (callId: string) =>
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.nativeItemRef?.nativeId === `call_swarm_add:tool:${callId}`
+              ? [event.turnItem.status]
+              : [],
+          );
+        assert.equal(
+          childReadStatuses("call_worker_read_open").at(-1),
+          "completed",
+          "served worker client_view_file read should complete on the child thread",
+        );
+        assert.equal(
+          childReadStatuses("call_worker_read_failed").at(-1),
+          "completed",
+          "later unrelated failure on a served worker read should be repaired to completed",
+        );
+
+        const coordReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === threadId &&
+          event.turnItem.nativeItemRef?.nativeId === "call_coord_read_failed"
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.isNotEmpty(coordReadStatuses);
+        assert.isFalse(
+          coordReadStatuses.includes("completed"),
+          "worker served read must not poison a subsequent coordinator read on the same path",
+        );
+        assert.equal(coordReadStatuses.at(-1), "failed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
 describe("AntigravityAdapterV2 command exits", () => {
   it.effect("records a completed run_command with a nonzero exit code as failed", () =>
     Effect.gen(function* () {
