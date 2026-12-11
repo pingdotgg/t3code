@@ -1855,29 +1855,13 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /**
-   * A new child's model on another instance: the project's default model when it is on this
-   * instance, else the user's top starred model here, else their top visible model.
-   */
+  /** The user's top starred model on this instance, else their top visible model. */
   const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
     provider: ServerProvider,
-    projectId: ProjectId,
   ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const project = yield* projects.getById(projectId).pipe(
-      Effect.map(Option.getOrNull),
-      Effect.orElseSucceed(() => null),
-    );
-    const defaultSelection = resolveProjectSettings(settings, projectId, project).settings
-      .defaultModelSelection;
-    if (
-      defaultSelection?.instanceId === provider.instanceId &&
-      provider.models.some((model) => model.slug === defaultSelection.model)
-    ) {
-      return defaultSelection.model;
-    }
     const starred = new Set(
       (settings.favorites ?? [])
         .filter((favorite) => favorite.provider === provider.instanceId)
@@ -1982,7 +1966,7 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : yield* instanceDefaultModel(provider, input.parent.thread.projectId));
+        : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",

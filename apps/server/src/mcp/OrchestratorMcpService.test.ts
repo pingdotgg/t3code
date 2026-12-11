@@ -3845,15 +3845,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: "peer-second" },
           },
           {
-            name: "change provider without a model takes the default model when it is on that instance",
-            settings: {
-              defaultModelSelection: { instanceId: peerId, model: "peer-third" },
-              favorites: [{ provider: peerId, model: "peer-second" }],
-            },
-            target: { providerInstanceId: peerId },
-            expected: { instanceId: peerId, model: "peer-third" },
-          },
-          {
             name: "Antigravity model with a thinking suffix",
             target: { providerInstanceId: antigravityId, model: "gemini-4-neon-high" },
             expected: {
