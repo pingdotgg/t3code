@@ -63,8 +63,8 @@ export function headingIds(
 
 const HEADING = "h1, h2, h3, h4, h5, h6";
 
-/** Gives each heading under `root` without an id its `headingIds` id. */
-export function assignHeadingIds(root: ParentNode) {
+/** Gives each heading under `root` without an id its `headingIds` id, returning those it named. */
+export function assignHeadingIds(root: ParentNode): ReadonlySet<Element> {
   // A heading inside another's content, as raw HTML can write, keeps no id of its own.
   const headings = Array.from(root.querySelectorAll(HEADING)).filter(
     (heading) => !heading.hasAttribute("id") && !heading.parentElement?.closest(HEADING),
@@ -74,10 +74,14 @@ export function assignHeadingIds(root: ParentNode) {
     headings.map((heading) => heading.textContent ?? ""),
     taken,
   );
+  const named = new Set<Element>();
   headings.forEach((heading, index) => {
     const id = ids[index];
-    if (id) heading.id = id;
+    if (!id) return;
+    heading.id = id;
+    named.add(heading);
   });
+  return named;
 }
 
 /** The first element under `root` whose id names the same fragment as `normalizedId`. */

@@ -80,6 +80,7 @@ import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
 import {
   assignHeadingIds,
+  githubHeadingSlug,
   listenForFragmentLinks,
   normalizeMarkdownFragmentId,
 } from "./markdown/fragments.ts";
@@ -432,23 +433,30 @@ export function markdownFindText(
     .join("\0");
 }
 
+/** An id a piece of a split file draws; `slug` is set for a heading's id derived from its text. */
+export interface MarkdownFragment {
+  readonly id: string;
+  readonly slug: string | null;
+}
+
 /**
- * The fragment ids `markdown`'s headings get once drawn, without their sanitizer prefix, for a
+ * The fragment ids `markdown` draws, in document order and without their sanitizer prefix, for a
  * piece of a split file outside the DOM.
  */
-export function markdownHeadingIds(markdown: string, footnotes?: FootnoteMode): Set<string> {
-  if (typeof document === "undefined") return new Set();
+export function markdownFragments(
+  markdown: string,
+  footnotes?: FootnoteMode,
+): ReadonlyArray<MarkdownFragment> {
+  if (typeof document === "undefined") return [];
   const template = document.createElement("template");
   template.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
   if (footnotes) applyFootnoteMode(template.content, footnotes);
   drawMath(template.content);
-  assignHeadingIds(template.content);
-  return new Set(
-    Array.from(
-      template.content.querySelectorAll("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]"),
-      (heading) => normalizeMarkdownFragmentId(heading.id),
-    ),
-  );
+  const named = assignHeadingIds(template.content);
+  return Array.from(template.content.querySelectorAll("[id]"), (element) => ({
+    id: normalizeMarkdownFragmentId(element.id),
+    slug: named.has(element) ? githubHeadingSlug(element.textContent ?? "") : null,
+  }));
 }
 
 export function markdownPlainText(markdown: string, userMessage: boolean): string {

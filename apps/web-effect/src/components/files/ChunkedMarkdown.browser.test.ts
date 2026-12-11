@@ -177,6 +177,36 @@ it.live("a #heading link scrolls to its heading, in a piece not drawn too, as ap
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.live("heading links number repeated headings across the whole file, as apps/web", () =>
+  Effect.gen(function* () {
+    const headed = [
+      "[First setup](#setup-1) [Second setup](#setup-2)\n\n## Setup\n\n",
+      ...Array.from(
+        { length: PARAGRAPHS },
+        (_, index) =>
+          `${index === NEAR ? "## Setup\n\n" : ""}Paragraph ${index} says nothing worth finding here.\n\n`,
+      ),
+      // A later explicit id takes the bare slug, so the headings are setup-1 and setup-2.
+      '<a id="setup">Explicit</a>\n',
+    ].join("");
+    const { container } = yield* mountPreview(headed);
+    const setups = () =>
+      [...container.querySelectorAll("h2")].filter((element) => element.textContent === "Setup");
+    const scroller = () => container.querySelector("[data-virtual-list-viewport]");
+    const atTop = (target: Element | undefined) =>
+      target !== undefined &&
+      Math.abs(
+        target.getBoundingClientRect().top - (scroller()?.getBoundingClientRect().top ?? NaN),
+      ) < 4;
+
+    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Second setup" })));
+    yield* Effect.promise(() => expectElement.poll(() => atTop(setups()[1])).toBe(true));
+    scroller()?.scrollTo({ top: 0 });
+    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "First setup" })));
+    yield* Effect.promise(() => expectElement.poll(() => atTop(setups()[0])).toBe(true));
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.live(
   "Cmd/Ctrl+F in the text takes an open find's focus and selects its query, as apps/web",
   () =>

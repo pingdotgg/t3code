@@ -24,7 +24,12 @@ import {
   isPlainClick,
   normalizeMarkdownFragmentId,
 } from "../../lib/markdown/fragments.ts";
-import { ChatMarkdown, markdownFindText, markdownHeadingIds } from "../../lib/wordsMarkdown.ts";
+import {
+  ChatMarkdown,
+  markdownFindText,
+  markdownFragments,
+  type MarkdownFragment,
+} from "../../lib/wordsMarkdown.ts";
 import { Spinner, VirtualList } from "../../ui/index.ts";
 import { selectAllWithin } from "./openXml/workerClient.ts";
 import { type FindRows, RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
@@ -39,6 +44,12 @@ const ROW_SELECTOR = "[data-markdown-find-row]";
 
 type FootnoteMode = "omit" | "omit-seeded" | "only";
 
+/** A piece to draw and the fragment id to scroll to inside it. */
+interface Destination {
+  readonly index: number;
+  readonly id: string;
+}
+
 /** The file's pieces, with the trailing footnotes section when the file has one. */
 interface Pieces {
   readonly split: SplitMarkdown;
@@ -46,8 +57,11 @@ interface Pieces {
   /** The file's lines, which estimate a piece's height before it is drawn. */
   readonly lines: number;
   readonly find: FindRows;
-  /** The first piece with a heading for this fragment, drawn or not. */
-  readonly headingPiece: (normalizedId: string) => number | null;
+  /**
+   * The piece holding the fragment, drawn or not, and the id that piece draws for it: a single
+   * render numbers repeated heading slugs across the whole file, but each piece numbers its own.
+   */
+  readonly documentFragment: (normalizedId: string) => Destination | null;
 }
 
 const PiecesSchema = Schema.declare(
@@ -88,17 +102,43 @@ function piecesOf(text: string, cwd: string): Pieces {
     findText[row] = shown;
     return shown;
   };
-  const headingIds: Array<ReadonlySet<string> | undefined> = [];
-  const headingPiece = (normalizedId: string) => {
-    for (const [row, chunk] of split.chunks.entries()) {
-      if (chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
-      let ids = headingIds[row];
-      if (ids === undefined) {
-        const prepared = prepareMarkdownChunk(chunk.text, row, split.definitions, split.footnotes);
-        ids = markdownHeadingIds(prepared.text, prepared.footnotesMode);
-        headingIds[row] = ids;
+  const fragments: Array<ReadonlyArray<MarkdownFragment> | undefined> = [];
+  const pieceFragments = (row: number, text: string) => {
+    const known = fragments[row];
+    if (known !== undefined) return known;
+    const prepared = prepareMarkdownChunk(text, row, split.definitions, split.footnotes);
+    const found = markdownFragments(prepared.text, prepared.footnotesMode);
+    fragments[row] = found;
+    return found;
+  };
+  const documentFragment = (normalizedId: string): Destination | null => {
+    const drawn = split.chunks.flatMap((chunk, index) =>
+      chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+        ? []
+        : [{ index, fragments: pieceFragments(index, chunk.text) }],
+    );
+    // Explicit ids anywhere in the file come before any slug is numbered.
+    const taken = new Set(
+      drawn.flatMap((piece) =>
+        piece.fragments.flatMap((fragment) => (fragment.slug === null ? [fragment.id] : [])),
+      ),
+    );
+    const nextSuffix = new Map<string, number>();
+    for (const { index, fragments } of drawn) {
+      for (const fragment of fragments) {
+        let id = fragment.id;
+        if (fragment.slug !== null) {
+          let count = nextSuffix.get(fragment.slug) ?? 0;
+          id = fragment.slug;
+          while (taken.has(id)) {
+            count += 1;
+            id = `${fragment.slug}-${count}`;
+          }
+          nextSuffix.set(fragment.slug, count);
+          taken.add(id);
+        }
+        if (id === normalizedId) return { index, id: fragment.id };
       }
-      if (ids.has(normalizedId)) return row;
     }
     return null;
   };
@@ -107,7 +147,7 @@ function piecesOf(text: string, cwd: string): Pieces {
     footnotes,
     lines: split.chunks.reduce((lines, chunk) => lines + chunk.lines, 0),
     find: { count: split.chunks.length + (footnotes === null ? 0 : 1), text: rowText },
-    headingPiece,
+    documentFragment,
   };
   recentPieces.unshift({ text, cwd, pieces });
   recentPieces.length = Math.min(recentPieces.length, MAX_RECENT_PIECES);
@@ -131,21 +171,23 @@ function savePosition(key: string, position: Position) {
   }
 }
 
-/** The piece that draws the fragment `id`, a footnote's or a heading's. */
-function targetPiece(pieces: Pieces, id: string): number | null {
+/** Where the fragment `id` is drawn, a footnote's or any other element's, such as a heading. */
+function destinationOf(pieces: Pieces, id: string): Destination | null {
   const footnotes = pieces.split.footnotes;
-  if (FOOTNOTE_TARGET_ID.test(id)) {
-    // Without shared footnotes each piece keeps its own section.
-    return footnotes && pieces.footnotes !== null ? pieces.split.chunks.length : null;
+  // Without shared footnotes each piece keeps its own section.
+  if (footnotes && FOOTNOTE_TARGET_ID.test(id)) {
+    return pieces.footnotes === null ? null : { index: pieces.split.chunks.length, id };
   }
-  const refMatch = FOOTNOTE_REF_ID.exec(id);
-  if (refMatch) {
-    if (!footnotes) return null;
+  const refMatch = footnotes ? FOOTNOTE_REF_ID.exec(id) : null;
+  if (footnotes && refMatch) {
     const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
-    return findFootnoteRefChunkIndex(footnotes, Number(refMatch[1]), occurrence);
+    const index = findFootnoteRefChunkIndex(footnotes, Number(refMatch[1]), occurrence);
+    return index === null ? null : { index, id };
   }
-  return pieces.headingPiece(id);
+  return pieces.documentFragment(id);
 }
+
+const HEADING_TAG = /^h[1-6]$/i;
 
 const rowIndexOf = (row: Element) => Number(row.getAttribute("data-markdown-find-row"));
 
@@ -169,7 +211,7 @@ const MountChunkedScroller = Mount.makeStream(
       Effect.gen(function* () {
         let args = initial;
         let restore = initial.restore;
-        let fragment: string | null = null;
+        let fragment: Destination | null = null;
         let frame = 0;
 
         const settle = () => {
@@ -188,7 +230,7 @@ const MountChunkedScroller = Mount.makeStream(
             node.scrollTop += shift - restore.viewOffset;
             restore = null;
           }
-          const target = fragment === null ? null : findFragmentIn(node, fragment);
+          const target = fragment === null ? null : drawnTarget(fragment);
           if (target) {
             fragment = null;
             target.scrollIntoView({ block: "start" });
@@ -200,6 +242,10 @@ const MountChunkedScroller = Mount.makeStream(
               viewOffset: first.getBoundingClientRect().top - top,
             });
           }
+        };
+        const drawnTarget = ({ index, id }: Destination) => {
+          const row = node.querySelector(`[data-markdown-find-row="${index}"]`);
+          return row === null ? null : findFragmentIn(row, id);
         };
         const schedule = () => {
           if (frame === 0) frame = requestAnimationFrame(settle);
@@ -236,15 +282,24 @@ const MountChunkedScroller = Mount.makeStream(
           const href = fragmentHrefOf(event);
           if (href === null || !isPlainClick(event)) return;
           const id = normalizeMarkdownFragmentId(href);
-          // A target already drawn is the piece's own to scroll to, as any Markdown's link.
-          const local = findFragmentIn(node, id);
-          if (local) return;
-          const index = targetPiece(args.pieces, id);
-          if (index === null) return;
+          if (!id) return;
+          // A target already drawn is the piece's own to scroll to, as any Markdown's link. Heading
+          // ids restart per piece, so a drawn heading may not be the one the link names.
+          const anchor = event.target instanceof Element ? event.target : null;
+          const piece = anchor?.closest(ROW_SELECTOR) ?? null;
+          const local = (piece && findFragmentIn(piece, id)) ?? findFragmentIn(node, id);
+          if (local && !HEADING_TAG.test(local.tagName)) return;
+          const destination = destinationOf(args.pieces, id);
+          if (destination === null) return;
           event.preventDefault();
           event.stopPropagation();
-          fragment = id;
-          Queue.offerUnsafe(queue, index);
+          const drawn = drawnTarget(destination);
+          if (drawn) {
+            drawn.scrollIntoView({ block: "start" });
+            return;
+          }
+          fragment = destination;
+          Queue.offerUnsafe(queue, destination.index);
         };
 
         const observer = new MutationObserver(schedule);
