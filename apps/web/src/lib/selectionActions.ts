@@ -48,7 +48,8 @@ export function resolveSelectionToolbarPosition(
     }
     const below = release.y + SELECTION_TOOLBAR_GAP;
     const above = release.y - SELECTION_TOOLBAR_GAP - size.height;
-    return { x, y: below <= maxTop ? below : Math.max(minTop, above) };
+    // A drag can let go over the composer or above the timeline.
+    return { x, y: Math.max(minTop, Math.min(below <= maxTop ? below : above, maxTop)) };
   }
   const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
   const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;

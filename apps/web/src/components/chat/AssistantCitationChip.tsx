@@ -60,12 +60,20 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
 const SAVE_FROM_POPUP_CORNER = { x: 35, y: 25 };
 
 /** Where the comment popup attaches; its in-view check must use the same rect. */
-function resolveCommentAnchorRect({ source, range, clickedAt }: AssistantCitationSourceAnchor) {
+function resolveCommentAnchorRect({
+  source,
+  range,
+  viewport,
+  clickedAt,
+}: AssistantCitationSourceAnchor) {
   const bounds = source.getBoundingClientRect();
   if (clickedAt) {
+    const y = bounds.top + clickedAt.y;
+    // A click low on the toolbar must not push the anchor past the timeline's bottom edge.
+    const bottom = viewport.getBoundingClientRect().bottom - 1;
     return new DOMRect(
       bounds.left + clickedAt.x + SAVE_FROM_POPUP_CORNER.x,
-      bounds.top + clickedAt.y + SAVE_FROM_POPUP_CORNER.y,
+      Math.max(y, Math.min(y + SAVE_FROM_POPUP_CORNER.y, bottom)),
       0,
       0,
     );
