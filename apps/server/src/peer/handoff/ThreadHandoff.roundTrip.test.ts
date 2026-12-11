@@ -321,3 +321,133 @@ it.live(
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
+
+/** A nested repository at `relative` with one commit; returns that commit. */
+const nestedRepository = (checkout: string, relative: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = path.join(checkout, relative);
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    yield* git(directory, ["init", "--quiet", "--initial-branch=main"]);
+    yield* fileSystem.writeFileString(path.join(directory, "README.md"), `# ${relative}\n`);
+    yield* git(directory, ["add", "."]);
+    yield* git(directory, ["commit", "--quiet", "-m", "nested start"]);
+    return (yield* git(directory, ["rev-parse", "HEAD"])).trim();
+  });
+
+const shellOf = (environment: Environment, id: ThreadId) =>
+  environment.orchestrator
+    .getShellSnapshot()
+    .pipe(Effect.map((snapshot) => snapshot.threads.find((shell) => shell.id === id)));
+
+it.live(
+  "a move leaves nested repositories on the laptop and names them, and the return stays in place",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const a = yield* boot(laptop, {
+          root,
+          repo: laptopRepo,
+          captured: yield* Ref.make<ReadonlyArray<CapturedTurn>>([]),
+        });
+        const b = yield* boot(box, {
+          root,
+          repo: boxRepo,
+          captured: yield* Ref.make<ReadonlyArray<CapturedTurn>>([]),
+        });
+        yield* link(a.environment, b.environment, "full-access");
+        yield* link(b.environment, a.environment, "full-access");
+        yield* seedThread(a.environment, laptopRepo);
+        yield* workOnLaptop(laptopRepo);
+        const vendorHead = yield* nestedRepository(laptopRepo, "vendor/lib");
+        const runbooksHead = yield* nestedRepository(laptopRepo, ".claude/docs/runbooks");
+
+        const moved = yield* a.environment.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        });
+        if (moved.state !== "departed") return yield* Effect.die("not departed");
+        const boxThreadId = moved.threadId;
+        const there = yield* idle(b.environment.orchestrator, boxThreadId);
+
+        expect((yield* shellOf(b.environment, boxThreadId))?.handoffLeftOut).toEqual({
+          paths: [".claude/docs/runbooks", "vendor/lib"],
+          total: 2,
+        });
+        const worktree = there.thread.worktreePath!;
+        for (const left of ["vendor/lib", ".claude/docs/runbooks"]) {
+          expect(yield* fileSystem.exists(path.join(worktree, left))).toBe(false);
+        }
+        expect(
+          yield* fileSystem.readFileString(path.join(worktree, ".claude", "plans", "x.md")),
+        ).toBe("# the plan\n");
+        expect(
+          (yield* git(path.join(laptopRepo, "vendor/lib"), ["rev-parse", "HEAD"])).trim(),
+        ).toBe(vendorHead);
+        expect(
+          (yield* git(path.join(laptopRepo, ".claude/docs/runbooks"), [
+            "rev-parse",
+            "HEAD",
+          ])).trim(),
+        ).toBe(runbooksHead);
+
+        yield* b.environment.handoff.start({
+          threadId: boxThreadId,
+          environmentId: laptop.environmentId,
+          projectId: ProjectId.make("project:laptop"),
+        });
+        yield* until(
+          a.environment.orchestrator,
+          threadId,
+          ({ thread, runs }) =>
+            thread.handoff === undefined &&
+            runs.length === 2 &&
+            runs.every((run) => run.status === "completed"),
+        );
+        expect(yield* flakyThreads(a.environment)).toEqual([threadId]);
+        expect((yield* shellOf(a.environment, threadId))?.handoffLeftOut).toBeUndefined();
+        expect(yield* statusOf(laptopRepo)).toEqual([" M app.ts", "?? notes.md", "?? vendor/lib/"]);
+        expect(
+          (yield* git(path.join(laptopRepo, "vendor/lib"), ["rev-parse", "HEAD"])).trim(),
+        ).toBe(vendorHead);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move with nothing left out leaves the moved thread without a left-out list", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const a = yield* boot(laptop, {
+        root,
+        repo: laptopRepo,
+        captured: yield* Ref.make<ReadonlyArray<CapturedTurn>>([]),
+      });
+      const b = yield* boot(box, {
+        root,
+        repo: boxRepo,
+        captured: yield* Ref.make<ReadonlyArray<CapturedTurn>>([]),
+      });
+      yield* link(a.environment, b.environment, "full-access");
+      yield* link(b.environment, a.environment, "full-access");
+      yield* seedThread(a.environment, laptopRepo);
+      yield* workOnLaptop(laptopRepo);
+
+      const moved = yield* a.environment.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      yield* idle(b.environment.orchestrator, moved.threadId);
+      const shell = yield* shellOf(b.environment, moved.threadId);
+      expect(shell).toBeDefined();
+      expect(shell?.handoffLeftOut).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);

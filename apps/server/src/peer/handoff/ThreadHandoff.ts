@@ -459,6 +459,7 @@ const make = Effect.gen(function* () {
                   branch: packed.branch,
                   tip: packed.tip,
                   snapshot: packed.snapshot,
+                  ...(packed.leftOut.length === 0 ? {} : { leftOut: packed.leftOut }),
                 },
               }),
         },

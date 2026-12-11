@@ -92,9 +92,9 @@ You can also tell the agent to move it, for example "I need to wrap up, move thi
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Thread moves require a repository without Git submodules.
+The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. A nested repository (a folder with its own Git history) stays behind on the source machine, and the moved thread names it in a notice. A repository with Git submodules or Git LFS files cannot be moved.
 
-If the other machine has the thread's branch checked out at another commit, or that branch has commits of its own, the thread continues on a new branch named after it, such as `main-1a2b3c4d`, and the other machine's branch stays as it was. Repositories with Git LFS files stay on the source machine.
+If the other machine has the thread's branch checked out at another commit, or that branch has commits of its own, the thread continues on a new branch named after it, such as `main-1a2b3c4d`, and the other machine's branch stays as it was.
 
 A move is also refused while another thread or a dispatch run is working in the same checkout (a live run using the same worktree), while background subagents are still working, and for an archived thread. Let the work finish or stop it, then move the thread again.
 
