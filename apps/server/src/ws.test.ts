@@ -156,6 +156,7 @@ import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
+import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -1653,6 +1654,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
   Layer.mock(PreviewManager.PreviewManager)({}),
   Layer.mock(ExternalBrowserGateway.ExternalBrowserGateway)({}),
+  Layer.mock(ExternalBrowserInstaller.ExternalBrowserInstaller)({}),
   Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
   Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),

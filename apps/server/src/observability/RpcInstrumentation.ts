@@ -271,6 +271,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribePreviewEvents]: "preview",
   [WS_METHODS.externalBrowserBindThread]: "preview",
   [WS_METHODS.externalBrowserResolveOriginApproval]: "preview",
+  [WS_METHODS.externalBrowserInstall]: "preview",
   [WS_METHODS.subscribeExternalBrowserEvents]: "preview",
   [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
