@@ -40,6 +40,8 @@ interface Fixture {
   readonly specs: Map<string, string>;
   readonly calls: Array<string>;
   readonly callQueue: Queue.Queue<string>;
+  readonly pairWatchReady: Queue.Queue<void>;
+  readonly pairChanges: Queue.Queue<void>;
   readonly warnings: Array<string>;
 }
 
@@ -124,6 +126,39 @@ const executor = (phase: string, disposition: string) => ({
   disposition,
 });
 
+const registryEntry = (fixture: Fixture, overrides: Record<string, unknown> = {}) => ({
+  slug: "alpha",
+  closed: false,
+  totalWave: 2,
+  totalRunning: 1,
+  totalSettled: 0,
+  totalCostUsd: 0,
+  reportedCostUsd: 0,
+  started: "2026-11-21T10:00:00Z",
+  touched: "2026-11-21T11:00:00Z",
+  liveUntil: "2026-11-21T13:00:00Z",
+  repos: [
+    { root: fixture.repo, worktrees: [fixture.worktree("part-a"), fixture.worktree("part-b")] },
+  ],
+  parts: {
+    "part-a": {
+      wave: 0,
+      running: 1,
+      settled: 1,
+      costUsd: 0,
+      costByChild: { "phase-executor:exec-2|1|1795255200": 0 },
+    },
+    "part-c": {
+      wave: 1,
+      running: 0,
+      settled: 1,
+      costUsd: 0,
+      costByChild: { "fixer:fix-1|1|1795255200": 0 },
+    },
+  },
+  ...overrides,
+});
+
 const waveLive = (
   dir: string,
   part: string,
@@ -141,7 +176,23 @@ const waveLive = (
         dir,
         initiative: "alpha",
         complete: !run.alive,
-        children: [executor("1", "settled"), executor("2", run.secondPhase)],
+        children: [
+          executor("1", "settled"),
+          {
+            ...executor("2", run.secondPhase),
+            engine: "codex",
+            model: "gpt-6.2-sol",
+            started: "2026-11-21T10:00:00Z",
+          },
+          {
+            ...executor("2", ""),
+            id: "review-1",
+            kind: "review-thread",
+            engine: "claude",
+            model: "opus",
+            alive: false,
+          },
+        ],
         gate: null,
         phases: [
           { id: "1", name: "Contract", wave: 0, tier: "standard" },
@@ -195,6 +246,8 @@ const withBoard = <A, E, R>(
       specs: new Map(),
       calls: [],
       callQueue: yield* Queue.unbounded<string>(),
+      pairWatchReady: yield* Queue.unbounded<void>(),
+      pairChanges: yield* Queue.unbounded<void>(),
       warnings: [],
     };
     const bin = path.join(root, "bin");
@@ -205,22 +258,11 @@ const withBoard = <A, E, R>(
     yield* fs.writeFileString(path.join(bin, "dp"), "", { mode: 0o755 });
     yield* fs.makeDirectory(path.join(procRoot, String(ALIVE_PID)), { recursive: true });
     yield* write(path.join(fixture.initiativesRoot, "alpha", "ledger.jsonl"), "{}\n");
-    yield* write(path.join(fixture.initiativesRoot, ".pairs", "alpha", "record.json"), {
+    const pairDir = path.join(fixture.initiativesRoot, ".pairs", "alpha");
+    yield* write(path.join(pairDir, "record.json"), {
       spend_ceiling_usd: 20,
     });
-    yield* write(path.join(fixture.initiativesRoot, ".live", "alpha.json"), {
-      slug: "alpha",
-      closed: false,
-      totalWave: 2,
-      totalRunning: 1,
-      totalSettled: 0,
-      totalCostUsd: 0,
-      reportedCostUsd: 0,
-      started: "2026-11-21T10:00:00Z",
-      touched: "2026-11-21T11:00:00Z",
-      liveUntil: "2026-11-21T13:00:00Z",
-      repos: [{ root: fixture.repo, worktrees: [partA, fixture.worktree("part-b")] }],
-    });
+    yield* write(path.join(fixture.initiativesRoot, ".live", "alpha.json"), registryEntry(fixture));
     yield* write(path.join(partA, ".git", "HEAD"), "ref: refs/heads/feature/part-a\n");
     yield* write(path.join(partA, ".claude", "work", "wave-run-1.json"), "{}");
     yield* write(path.join(partA, ".claude", "work", "wave-run-1.json.alive"), {
@@ -271,6 +313,27 @@ const withBoard = <A, E, R>(
       return yield* body(fixture, board);
     }).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        watch: (dir, options) =>
+          dir !== pairDir
+            ? fs.watch(dir, options)
+            : fs
+                .watch(dir, {
+                  ...options,
+                  onReady: () => {
+                    options?.onReady?.();
+                    Queue.offerUnsafe(fixture.pairWatchReady, undefined);
+                  },
+                })
+                .pipe(
+                  Stream.tap((event) =>
+                    path.basename(event.path) === "record.json"
+                      ? Queue.offer(fixture.pairChanges, undefined)
+                      : Effect.void,
+                  ),
+                ),
+      }),
       Effect.provideService(HostProcess.Environment, { PATH: bin }),
       Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
     );
@@ -324,6 +387,36 @@ it.layer(NodeServices.layer)("initiative board", (it) => {
           assert.strictEqual(first.asOf, "2026-11-21T12:00:00.000Z");
           assert.strictEqual(first.currentWave, 1);
           assert.strictEqual(first.spend.ceilingUsd, 20);
+          assert.deepStrictEqual(first.agents, {
+            running: [{ engine: "codex", model: "gpt-6.2-sol", role: "executor", part: "part-a" }],
+            soFar: {
+              runs: 4,
+              byModel: [
+                {
+                  engine: "codex",
+                  model: "gpt-6.2-sol",
+                  runs: 1,
+                  roles: [{ role: "executor", runs: 1 }],
+                },
+                {
+                  engine: "claude",
+                  model: "opus",
+                  runs: 1,
+                  roles: [{ role: "reviewer", runs: 1 }],
+                },
+                {
+                  engine: null,
+                  model: null,
+                  runs: 2,
+                  roles: [
+                    { role: "executor", runs: 1 },
+                    { role: "fixer", runs: 1 },
+                  ],
+                },
+              ],
+              complete: false,
+            },
+          });
           assert.deepStrictEqual(
             first.waves.map((wave) => wave.number),
             [1, 2],
@@ -365,6 +458,198 @@ it.layer(NodeServices.layer)("initiative board", (it) => {
           ]);
         }),
       ),
+  );
+
+  it.effect("marks history incomplete when one of two started worktrees is removed", () =>
+    withBoard((fixture, board) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const partB = fixture.worktree("part-b");
+        fixture.shows.set(
+          "alpha",
+          initiativeShow(fixture, {
+            parts: [
+              ["part-a", "gating"],
+              ["part-b", "queued"],
+              ["part-c", "planned"],
+              ["part-e", "briefed"],
+              ["part-f", "specced"],
+            ].map(([id, status]) => ({
+              id,
+              title: id,
+              status,
+              repo: "acme/app",
+              zone: null,
+              wave: 0,
+            })),
+          }),
+        );
+        yield* write(`${partB}/.claude/work/wave-run-1.json`, "{}");
+        fixture.waveLive.set(
+          partB,
+          waveLive(partB, "part-b", { alive: false, secondPhase: "settled" }),
+        );
+
+        const boards = yield* collectBoards(board);
+        const first = yield* Queue.take(boards);
+        assert.deepStrictEqual(
+          { complete: first.agents?.soFar?.complete, runs: first.agents?.soFar?.runs },
+          { complete: true, runs: 7 },
+        );
+
+        yield* fs.remove(partB, { recursive: true });
+        yield* recheck;
+        const next = yield* Queue.take(boards);
+        assert.deepStrictEqual(
+          { complete: next.agents?.soFar?.complete, runs: next.agents?.soFar?.runs },
+          { complete: false, runs: 4 },
+        );
+        assert.deepStrictEqual(waveCalls(fixture), [
+          `wave ${fixture.worktree("part-a")}`,
+          `wave ${partB}`,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "the registry file is missing", record: null },
+    { name: "the registry file is malformed", record: "{" },
+    { name: "the registry has no parts field", record: { parts: undefined } },
+    { name: "the registry parts field is empty", record: { parts: {} } },
+  ])("marks empty history incomplete when $name", ({ record }) =>
+    withBoard((fixture, board) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const file = `${fixture.initiativesRoot}/.live/alpha.json`;
+        if (record === null) yield* fs.remove(file);
+        else
+          yield* write(file, typeof record === "string" ? record : registryEntry(fixture, record));
+        fixture.shows.set("alpha", initiativeShow(fixture, { parts: null }));
+
+        const [first] = yield* Stream.runCollect(Stream.take(board.subscribe("alpha"), 1));
+        assert.deepStrictEqual(first?.agents, {
+          running: [],
+          soFar: { runs: 0, byModel: [], complete: false },
+        });
+        assert.deepStrictEqual(waveCalls(fixture), []);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    {
+      name: "a model change",
+      state: "running",
+      model: "opus",
+      sessionId: "driver-session",
+      driverModel: "opus",
+      hasSupervisor: true,
+    },
+    {
+      name: "a closed pair",
+      state: "closed",
+      model: "sonnet",
+      sessionId: "driver-session",
+      driverModel: null,
+      hasSupervisor: false,
+    },
+    {
+      name: "an empty session id",
+      state: "running",
+      model: "sonnet",
+      sessionId: "",
+      driverModel: null,
+      hasSupervisor: true,
+    },
+    {
+      name: "a missing session id",
+      state: "running",
+      model: "sonnet",
+      sessionId: undefined,
+      driverModel: null,
+      hasSupervisor: true,
+    },
+  ])(
+    "re-emits the running seats after $name without rereading wave data",
+    ({ state, model, sessionId, driverModel, hasSupervisor }) =>
+      withBoard((fixture, board) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const pairRecord = `${fixture.initiativesRoot}/.pairs/alpha/record.json`;
+          const child = {
+            engine: "codex",
+            model: "gpt-6.2-sol",
+            role: "executor",
+            part: "part-a",
+          } as const;
+          const driver = { engine: "claude", model: "sonnet", role: "driver", part: null } as const;
+          const supervisor = {
+            engine: "claude",
+            model: null,
+            role: "supervisor",
+            part: null,
+          } as const;
+          const supervisorRecord = { session_id: "supervisor-session", model: "", incarnation: 1 };
+          yield* write(pairRecord, {
+            spend_ceiling_usd: 20,
+            state: "running",
+            roles: {
+              driver: { session_id: "driver-session", model: "sonnet", incarnation: 2 },
+              supervisor: supervisorRecord,
+            },
+          });
+
+          const boards = yield* collectBoards(board);
+          const first = yield* Queue.take(boards);
+          assert.deepStrictEqual(first.agents?.running, [driver, supervisor, child]);
+          assert.strictEqual(first.agents?.soFar?.runs, 7);
+          yield* Queue.take(fixture.pairWatchReady);
+
+          const nextRecord = `${fixture.root}/next-pair-record.json`;
+          yield* write(nextRecord, {
+            spend_ceiling_usd: 20,
+            state,
+            roles: {
+              driver: { session_id: sessionId, model, incarnation: 2 },
+              supervisor: supervisorRecord,
+            },
+          });
+          yield* fs.rename(nextRecord, pairRecord);
+          yield* Queue.take(fixture.pairChanges);
+          yield* TestClock.adjust("250 millis");
+          const next = yield* Queue.take(boards);
+
+          assert.deepStrictEqual(next.agents?.running, [
+            ...(driverModel === null ? [] : [{ ...driver, model: driverModel }]),
+            ...(hasSupervisor ? [supervisor] : []),
+            child,
+          ]);
+          assert.strictEqual(next.agents?.soFar?.runs, 7);
+          assert.deepStrictEqual(waveCalls(fixture), [`wave ${fixture.worktree("part-a")}`]);
+        }),
+      ),
+  );
+
+  it.effect.each([
+    { record: null, name: "missing" },
+    { record: "{", name: "malformed" },
+  ])("keeps child runs and no seats when the pair record is $name", ({ record }) =>
+    withBoard((fixture, board) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const file = `${fixture.initiativesRoot}/.pairs/alpha/record.json`;
+        if (record === null) yield* fs.remove(file);
+        else yield* write(file, record);
+
+        const [first] = yield* Stream.runCollect(Stream.take(board.subscribe("alpha"), 1));
+        assert.deepStrictEqual(first?.agents?.running, [
+          { engine: "codex", model: "gpt-6.2-sol", role: "executor", part: "part-a" },
+        ]);
+        assert.strictEqual(first?.agents?.soFar?.runs, 4);
+        assert.strictEqual(first?.spend.ceilingUsd, null);
+      }),
+    ),
   );
 
   it.effect.each([
@@ -539,6 +824,22 @@ it.layer(NodeServices.layer)("initiative board", (it) => {
         yield* appendLedger(fixture, "{}\n{}\n");
         yield* TestClock.adjust("10 minutes");
         assert.strictEqual(fixture.calls.length, afterFirst);
+      }),
+    ),
+  );
+
+  it.effect("keeps each concurrent subscription's wave reads independent", () =>
+    withBoard((fixture, board) =>
+      Effect.gen(function* () {
+        const firstBoard = Stream.runCollect(Stream.take(board.subscribe("alpha"), 1));
+        const [[left], [right]] = yield* Effect.all([firstBoard, firstBoard], { concurrency: 2 });
+        const running = [
+          { engine: "codex", model: "gpt-6.2-sol", role: "executor", part: "part-a" },
+        ] as const;
+        assert.deepStrictEqual(left?.agents?.running, running);
+        assert.deepStrictEqual(right?.agents?.running, running);
+        const partA = fixture.worktree("part-a");
+        assert.deepStrictEqual(waveCalls(fixture), [`wave ${partA}`, `wave ${partA}`]);
       }),
     ),
   );
