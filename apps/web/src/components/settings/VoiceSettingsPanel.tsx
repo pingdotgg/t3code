@@ -1740,7 +1740,7 @@ export function VoiceSettingsPanel() {
             />
           }
         />
-        <AdvancedSettings targetIds={advancedTargetIds}>
+        <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
               {...setting("voice-microphone")}
