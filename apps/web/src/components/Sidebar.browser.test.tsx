@@ -624,6 +624,45 @@ describe("sidebar thread click", () => {
   });
 });
 
+describe("sidebar thread hover card", () => {
+  it("lays a right-to-left project name out right to left", async () => {
+    const projectName = "مشروع الموقع الجديد";
+    const rtlProject = { ...project("rtl"), title: projectName };
+    const threads = [threadShell(rtlProject.id, 0)];
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: rtlProject.environmentId,
+      threadId: threads[0]!.id,
+    };
+    vi.mocked(useProjects).mockReturnValue([rtlProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: rtlProject.environmentId, projectId: rtlProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+
+    await userEvent.hover(screen.getByText("Thread 0").first().element());
+
+    const hoverCardProjectName = () =>
+      [...document.querySelectorAll(".text-foreground\\/75")].find(
+        (element) => element.textContent === projectName,
+      );
+    await expect.poll(hoverCardProjectName).toBeTruthy();
+    expect(hoverCardProjectName()).toHaveAttribute("dir", "rtl");
+  });
+});
+
 describe("sidebar settled pagination", () => {
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
