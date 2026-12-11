@@ -919,15 +919,15 @@ describe("MessagesTimeline work rows", () => {
       />
     );
     await using screen = await renderElement(timeline(parent));
-    const group = screen.getByRole("button", { name: "2 subagents" });
-    await group.click();
-    await expect.element(group).toHaveAttribute("aria-expanded", "true");
+    // The redesign draws each subagent as its own row, without a group disclosure; keyed by
+    // thread, a fork's rows mount fresh, so no per-row state carries over from the parent.
+    const rows = () => [...screen.container.querySelectorAll('[data-v2-item-type="subagent"]')];
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const parentRows = rows();
 
     await screen.rerender(timeline(fork));
-    await expect.element(group).toHaveAttribute("aria-expanded", "false");
-
-    await screen.rerender(timeline(parent));
-    await expect.element(group).toHaveAttribute("aria-expanded", "true");
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows().some((row) => parentRows.includes(row))).toBe(false);
   });
 
   it("wraps fetched file reads and highlights more lines as they scroll into view", async () => {

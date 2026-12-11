@@ -158,7 +158,11 @@ describe("SidebarUpdatePill update everything", () => {
     const checkForUpdate = vi.fn(async () => ({ checked: false, state: disabled }));
     using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
     setup(disabled, { isElectron: true, hasUpdates: true });
-    await using screen = await render(<SidebarUpdatePill />);
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarUpdatePill />
+      </SidebarProvider>,
+    );
 
     const button = screen.getByRole("button", { name: "Update everything" });
     await expect.element(button).toBeVisible();
