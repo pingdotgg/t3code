@@ -1,6 +1,7 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
@@ -2175,6 +2176,7 @@ export const DiffPanelNoDeps = Html.component({
                                         .children(
                                           h.span
                                             .class("min-w-0 flex-1 truncate")
+                                            .attr("dir", textDirection(commit.subject))
                                             .children(commit.subject),
                                           h.span
                                             .class(
