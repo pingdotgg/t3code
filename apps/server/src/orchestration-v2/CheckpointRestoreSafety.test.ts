@@ -153,12 +153,10 @@ it.effect.each([
           }),
           Layer.mock(CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
-            prepareRestore: () =>
-              Effect.succeed({
-                apply: Effect.gen(function* () {
-                  calls.push("files");
-                  yield* fs.remove(otherFile).pipe(Effect.orDie);
-                }),
+            restore: () =>
+              Effect.gen(function* () {
+                calls.push("files");
+                yield* fs.remove(otherFile).pipe(Effect.orDie);
               }),
           }),
           Layer.mock(EventSinkV2)({ write: () => Effect.succeed([]) }),

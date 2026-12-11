@@ -74,7 +74,7 @@ it.effect.each(["waiting"])(
     const checkpointId = CheckpointId.make("checkpoint:rollback-non-ready");
     const scopeId = CheckpointScopeId.make("checkpoint-scope:rollback-non-ready");
     const providerInstanceId = ProviderInstanceId.make("provider_rollback_non_ready");
-    const prepareRestore = vi.fn(() => Effect.die("checkpoint restore must not run"));
+    const restore = vi.fn(() => Effect.die("checkpoint restore must not run"));
     const open = vi.fn(() => Effect.die("provider session open must not run"));
     const resolveRuntimePolicy = vi.fn(() => Effect.die("runtime policy resolution must not run"));
     const readEntered = Deferred.makeUnsafe<void>();
@@ -104,7 +104,7 @@ it.effect.each(["waiting"])(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
-            prepareRestore,
+            restore,
             discardRepositorySnapshots: () => Effect.void,
           }),
           Layer.mock(EventSink.EventSinkV2)({}),
@@ -173,7 +173,7 @@ it.effect.each(["waiting"])(
       assert.equal(error.cause, undefined);
       assert.equal(resolveRuntimePolicy.mock.calls.length, 0);
       assert.equal(open.mock.calls.length, 0);
-      assert.equal(prepareRestore.mock.calls.length, 0);
+      assert.equal(restore.mock.calls.length, 0);
     }).pipe(Effect.provide(testLayer));
   },
 );
@@ -284,14 +284,12 @@ it.effect.each([
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
-            prepareRestore: () =>
-              Effect.succeed({
-                apply: Effect.gen(function* () {
-                  assert.isTrue(
-                    yield* fileSystem.exists(path.join(worktreePath, ".git")).pipe(Effect.orDie),
-                  );
-                  calls.push("files");
-                }),
+            restore: () =>
+              Effect.gen(function* () {
+                assert.isTrue(
+                  yield* fileSystem.exists(path.join(worktreePath, ".git")).pipe(Effect.orDie),
+                );
+                calls.push("files");
               }),
           }),
           Layer.mock(EventSink.EventSinkV2)({
@@ -522,13 +520,11 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               discardRepositorySnapshots: () => Effect.void,
-              prepareRestore: () =>
-                Effect.succeed({
-                  apply: Deferred.succeed(restoreEntered, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseRestore)),
-                    Effect.andThen(Effect.sync(() => void calls.push("files"))),
-                  ),
-                }),
+              restore: () =>
+                Deferred.succeed(restoreEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseRestore)),
+                  Effect.andThen(Effect.sync(() => calls.push("files"))),
+                ),
             }),
             Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
             IdAllocator.layer,
@@ -861,13 +857,11 @@ const seedRollbackHistory = Effect.gen(function* () {
         ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
-          prepareRestore: ({ targets }) =>
-            Effect.succeed({
-              apply: Effect.sync(() => {
-                restored.push(
-                  ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
-                );
-              }),
+          restore: ({ targets }) =>
+            Effect.sync(() => {
+              restored.push(
+                ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
+              );
             }),
           deleteStaleRefs: ({ checkpoints }) =>
             Effect.suspend(() => cleanupLock.wait).pipe(
@@ -1148,135 +1142,3 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 });
-
-it.effect.each([false, true])(
-  "prepares checkpoint restore alongside provider rollback and skips apply when provider fails (fail=%s)",
-  (providerFails) =>
-    Effect.gen(function* () {
-      const threadId = ThreadId.make("thread:prepare-overlap");
-      const providerThreadId = ProviderThreadId.make("provider-thread:prepare-overlap");
-      const providerSessionId = ProviderSessionId.make("provider-session:prepare-overlap");
-      const providerInstanceId = ProviderInstanceId.make("provider_prepare_overlap");
-      const checkpointId = CheckpointId.make("checkpoint:prepare-overlap");
-      const scopeId = CheckpointScopeId.make("scope:prepare-overlap");
-      const targetRef = CheckpointRef.make("refs/t3/prepare-overlap/ordinal/0");
-      const openStarted = yield* Deferred.make<void>();
-      const prepareStarted = yield* Deferred.make<void>();
-      const events: string[] = [];
-      const projection = {
-        thread: {
-          id: threadId,
-          projectId: ProjectId.make("project:prepare-overlap"),
-          worktreePath: process.cwd(),
-          branch: null,
-          activeProviderThreadId: providerThreadId,
-          modelSelection: { instanceId: providerInstanceId, model: "test" },
-          deletedAt: null,
-        },
-        providerThread: {
-          id: providerThreadId,
-          providerSessionId,
-          providerInstanceId,
-          driver: ProviderDriverKind.make("codex"),
-          nativeThreadRef: { driver: ProviderDriverKind.make("codex"), nativeId: "native-1" },
-        },
-        providerSession: undefined,
-        checkpoint: {
-          id: checkpointId,
-          scopeId,
-          status: "ready",
-          ordinalWithinScope: 0,
-          appRunOrdinal: 0,
-          ref: targetRef,
-        },
-        scope: { id: scopeId, cwd: process.cwd() },
-        runsToRollback: [{ id: RunId.make("run:prepare-overlap:1"), ordinal: 1, rootNodeId: null }],
-        targetAttempt: undefined,
-        rolledBackAttemptIds: [],
-        staleCheckpoints: [],
-        rootNodes: [],
-        providerTurns: [],
-      } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
-      const testLayer = layerCheckpointRollbackService.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ThreadCommandExecutor.layer,
-            IdAllocator.layer,
-            Layer.mock(CheckpointService.CheckpointServiceV2)({
-              prepareRestore: () =>
-                Effect.gen(function* () {
-                  yield* Effect.addFinalizer(() =>
-                    Effect.sync(() => {
-                      events.push("finalizer");
-                    }),
-                  );
-                  events.push("prepare");
-                  yield* Deferred.succeed(prepareStarted, undefined);
-                  // Must overlap with open: would deadlock if prepare waited for open to finish.
-                  yield* Deferred.await(openStarted);
-                  return {
-                    apply: Effect.sync(() => {
-                      events.push("apply");
-                    }),
-                  };
-                }),
-              deleteStaleRefs: () => Effect.void,
-              discardRepositorySnapshots: () => Effect.void,
-            }),
-            Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getThread: () => Effect.succeed(projection.thread),
-              getCheckpointRollbackContext: () => Effect.succeed(projection),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  schemaVersion: 1,
-                  snapshotSequence: 0,
-                  threads: [],
-                  archivedThreads: [],
-                }),
-            }),
-            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-              open: () =>
-                Effect.gen(function* () {
-                  events.push("open");
-                  yield* Deferred.succeed(openStarted, undefined);
-                  yield* Deferred.await(prepareStarted);
-                  return {
-                    rollbackThread: () =>
-                      providerFails
-                        ? Effect.fail(
-                            new ProviderSessionManager.ProviderSessionOpenError({
-                              instanceId: providerInstanceId,
-                              providerSessionId,
-                            }),
-                          )
-                        : Effect.sync(() => {
-                            events.push("rollbackThread");
-                            return { providerThread: projection.providerThread };
-                          }),
-                  } as never;
-                }),
-            }),
-            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
-              resolve: () => Effect.succeed({} as never),
-            }),
-          ),
-        ),
-      );
-      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
-        Effect.provide(testLayer),
-      );
-      const call = service.execute({ threadId, providerThreadId, checkpointId, scopeId });
-      if (providerFails) {
-        const error = yield* Effect.flip(call);
-        assert.equal(error.reason, "unexpected-failure");
-        assert.notInclude(events, "apply");
-        assert.include(events, "finalizer");
-      } else {
-        yield* call;
-        assert.isBelow(events.indexOf("rollbackThread"), events.indexOf("apply"));
-        // Closing the preparation scope first would delete the backups apply relies on.
-        assert.isBelow(events.indexOf("apply"), events.indexOf("finalizer"));
-      }
-    }),
-);
