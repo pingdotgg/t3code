@@ -324,6 +324,32 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("lists every repository inside a project folder that holds more than 128", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeTempDir;
+      const names = Array.from(
+        { length: 130 },
+        (_, index) => `repo-${String(index + 1).padStart(3, "0")}`,
+      );
+      for (const name of names) {
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, name, ".git"), {
+          recursive: true,
+        });
+      }
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const { folders } = yield* workspaceFolders.list({ projectId });
+        assert.deepEqual(
+          folders.map((folder) => folder.name),
+          names,
+        );
+      }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [] })));
+    }),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "skips a FIFO t3.json or .gitmodules instead of blocking discovery",
     () =>
