@@ -1387,7 +1387,11 @@ export function messageFoldRunId(
   let runlessKey: RunId | null = null;
   const lastSteerIdByRunId = new Map<RunId, string>();
   const { wakeTargetByRunId } = groupFeedEntriesByRun(feed);
-  const foldKey = (runId: RunId) => wakeTargetByRunId.get(runId) ?? runId;
+  // A wake that kept its own fold (still live, or a latest run that failed) opens that fold.
+  const foldKey = (runId: RunId) =>
+    presented.some((row) => row.type === "run-fold" && row.runId === runId)
+      ? runId
+      : (wakeTargetByRunId.get(runId) ?? runId);
   for (const entry of feed) {
     if (entry.type === "message" && entry.message.role === "user") {
       if (entry.id === entryId) return null;
