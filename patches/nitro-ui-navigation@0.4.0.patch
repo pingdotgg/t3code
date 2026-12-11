@@ -50,7 +50,7 @@ index 4f57d30..5b74eca 100644
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16..ef8f71a 100644
+index c226d16..6758337 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
 @@ -57,6 +57,23 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
@@ -273,7 +273,7 @@ index c226d16..ef8f71a 100644
        }
        return
      }
-@@ -437,12 +534,109 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +534,110 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -358,11 +358,12 @@ index c226d16..ef8f71a 100644
 +
 +  @available(iOS 26.0, *)
 +  private func hideInspectorColumn() {
-+    if let width = inspector.navigation.viewIfLoaded?.bounds.width, width > 0,
-+      inspector.navigation.viewIfLoaded?.window != nil,
-+      abs(width - splitController.preferredInspectorColumnWidth) >= 1
-+    {
-+      userInspectorWidth = width
++    // UIKit widens the column by its safe area (the Duo's rail), so the width it was given excludes it.
++    if let view = inspector.navigation.viewIfLoaded, view.window != nil {
++      let width = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
++      if width > 0, abs(width - splitController.preferredInspectorColumnWidth) >= 1 {
++        userInspectorWidth = width
++      }
 +    }
 +    splitController.hide(.inspector)
 +    uncoverAfterTransition()
@@ -386,7 +387,7 @@ index c226d16..ef8f71a 100644
    // The user closed the inspector. React hears of it here and hides it as well.
    private func didCloseInspector() {
      showsInspectorColumn = false
-@@ -457,14 +651,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +652,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -590,7 +591,7 @@ index c226d16..ef8f71a 100644
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +860,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +861,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
