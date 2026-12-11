@@ -20,6 +20,7 @@ export {
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
+  shiftedBracketKey,
   shortcutKeyFromEvent,
   type ShortcutEventLike,
   type ShortcutModifierStateLike,
