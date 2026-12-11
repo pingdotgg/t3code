@@ -1,10 +1,11 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { providerSkillSearchText } from "@t3tools/client-runtime/providerSkills";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 
 /** Lower is better; `null` when the skill does not match. */
 export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
   if (!skill.enabled) return null;
-  const normalizedQuery = query.toLowerCase();
+  const normalizedQuery = providerSkillSearchText(query);
   const skillQuery =
     normalizedQuery === "skill"
       ? ""
@@ -14,7 +15,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
   if (!skillQuery) return 0;
   const scores = [
     scoreQueryMatch({
-      value: skill.name.toLowerCase(),
+      value: providerSkillSearchText(skill.name),
       query: skillQuery,
       exactBase: 0,
       prefixBase: 2,
@@ -23,7 +24,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: skill.displayName?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.displayName),
       query: skillQuery,
       exactBase: 1,
       prefixBase: 3,
@@ -31,7 +32,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
       includesBase: 7,
     }),
     scoreQueryMatch({
-      value: skill.shortDescription?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.shortDescription),
       query: skillQuery,
       exactBase: 20,
       prefixBase: 22,
@@ -39,7 +40,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
       includesBase: 26,
     }),
     scoreQueryMatch({
-      value: skill.description?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.description),
       query: skillQuery,
       exactBase: 30,
       prefixBase: 32,

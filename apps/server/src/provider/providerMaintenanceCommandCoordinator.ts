@@ -26,8 +26,7 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
 
 const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
 
-/** @internal */
-export const machineLockFile = (lockKey: string) =>
+const machineLockFile = (lockKey: string) =>
   NodePath.join(
     lockDirectory(),
     NodeCrypto.createHash("sha256").update(lockKey).digest("hex").slice(0, 32),
@@ -103,14 +102,15 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
       onQueued,
       run,
     }) {
-      const acquired = yield* acquireTarget(targetKey);
-      if (!acquired) {
-        return yield* Effect.fail(input.makeAlreadyRunningError(targetKey));
-      }
-
-      return yield* (onQueued ?? Effect.void).pipe(
-        Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
-        Effect.ensuring(releaseTarget(targetKey)),
+      return yield* Effect.acquireUseRelease(
+        acquireTarget(targetKey),
+        (acquired) =>
+          acquired
+            ? (onQueued ?? Effect.void).pipe(
+                Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
+              )
+            : Effect.fail(input.makeAlreadyRunningError(targetKey)),
+        (acquired) => (acquired ? releaseTarget(targetKey) : Effect.void),
       );
     });
 
