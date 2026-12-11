@@ -25,6 +25,7 @@ import { epubSource, prepareEpubDocument } from "./epubSource";
 import { EpubNarration } from "./EpubNarration";
 import { EpubMediaDialog } from "./EpubMediaDialog";
 import { Button } from "~/components/ui/button";
+import { textDirection } from "~/textDirection";
 import { previewFailureText } from "./previewFailureMessages";
 
 type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
@@ -248,7 +249,9 @@ export default function EpubViewer(props: {
                 aria-label={gt({ context: "noun, book chapter picker" })`Chapter`}
                 size="xs"
               >
-                <SelectValue>{options[selected]?.title ?? chapterLabel(index)}</SelectValue>
+                <SelectValue dir={textDirection(options[selected]?.title ?? "")}>
+                  {options[selected]?.title ?? chapterLabel(index)}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {options.map((option, i) => (
