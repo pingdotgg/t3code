@@ -544,6 +544,19 @@ describe("queued task launches", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });
+
+  it("retires an unedited launch left in the outbox by a restart instead of handing it back", async () => {
+    // The server created the thread from this launch, then the app stopped before the
+    // outbox removal landed; a fresh delivery service has no record of the launch.
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedTask());
+    appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "new-thread" }]);
+
+    await runDrain();
+
+    expect(state.draftText).toBe("Keep this draft separate");
+    expect(remaining()).toEqual([]);
+  });
 });
 
 describe("compaction before a queued send", () => {
