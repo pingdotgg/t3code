@@ -1969,9 +1969,8 @@ const make = Effect.gen(function* () {
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
         : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its receipt, so settings must not refuse it here either.
-            ((yield* instanceDefaultModel(provider).pipe(Effect.orElseSucceed(() => undefined))) ??
-            provider.models[0]?.slug)
+          ? // A retry only replays its accepted command, so it resolves as before preferences.
+            provider.models[0]?.slug
           : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
@@ -1988,12 +1987,16 @@ const make = Effect.gen(function* () {
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const requestedOptions = yield* validateModelOptions(
+    const validatedOptions = validateModelOptions(
       provider,
       model,
       input.target?.options,
       optionCatalogModel,
     );
+    // A retry only replays its accepted command; options it can no longer validate must not refuse it.
+    const requestedOptions = yield* input.skipAgentModeRefusal === true
+      ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
+      : validatedOptions;
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,

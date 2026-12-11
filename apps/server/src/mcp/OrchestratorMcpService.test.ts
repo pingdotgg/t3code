@@ -3856,6 +3856,12 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: inherited.model },
           },
           {
+            name: "a retry is not refused for options its model no longer accepts",
+            retry: true,
+            target: { model: "ultracode-model", options: { effort: "low" } },
+            expected: { instanceId: codexInstanceId, model: "ultracode-model" },
+          },
+          {
             name: "change provider without a model prefers the user's top starred model",
             settings: {
               favorites: [{ provider: peerId, model: "peer-second-previous" }],
