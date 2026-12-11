@@ -332,6 +332,8 @@ function PullRequestAuthorChoices({
   const login = value?.toLowerCase() ?? "";
   const selected = selectedPullRequestAuthor(options, remembered, value);
   const choices = pullRequestAuthorChoices(options, hosted.authors, query);
+  const hasMatchingPinnedAuthor =
+    selected !== undefined && pullRequestAuthorChoices([selected], [], query).length > 0;
   const visible = [
     ...(selected ? [selected] : []),
     ...choices.filter((option) => option.actor.login.toLowerCase() !== login),
@@ -375,7 +377,7 @@ function PullRequestAuthorChoices({
               </span>
             </MenuRadioItem>
           ))}
-          {choices.length === 0 && !hosted.isPending ? (
+          {choices.length === 0 && !hasMatchingPinnedAuthor && !hosted.isPending ? (
             <MenuItem disabled>
               {hosted.error === null
                 ? gt`No authors found`
@@ -443,13 +445,15 @@ function PullRequestLabelChoices({
   const remembered = rememberPullRequestLabels(seen, hosted.labels);
   if (remembered !== seen) setSeen(remembered);
   const selected = new Set(value.map((name) => name.toLowerCase()));
+  const selectedLabels = selectedPullRequestLabels(options, remembered, value);
   const choices = pullRequestLabelChoices(options, hosted.labels, query);
   const visible = [
-    ...selectedPullRequestLabels(options, remembered, value).filter(
+    ...selectedLabels.filter(
       (label) => !choices.some((option) => option.name.toLowerCase() === label.name.toLowerCase()),
     ),
     ...choices,
   ];
+  const hasMatchingPinnedLabel = pullRequestLabelChoices(selectedLabels, [], query).length > 0;
   return (
     <>
       <MenuSearchInput
@@ -493,7 +497,7 @@ function PullRequestLabelChoices({
             </MenuCheckboxItem>
           );
         })}
-        {choices.length === 0 && !hosted.isPending ? (
+        {choices.length === 0 && !hasMatchingPinnedLabel && !hosted.isPending ? (
           <MenuItem disabled>
             {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
           </MenuItem>
