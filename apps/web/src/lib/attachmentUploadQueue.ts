@@ -391,7 +391,8 @@ export function startAttachmentUpload(input: {
   if (
     !input.force &&
     existing?.status === "ready" &&
-    existing.environmentId === input.environmentId
+    existing.environmentId === input.environmentId &&
+    !existing.unverified
   ) {
     // A file restored into a draft after its upload finished (stash, failed send) missed the
     // completion stamp; stamping here keeps it from re-uploading after a reload.
@@ -404,7 +405,8 @@ export function startAttachmentUpload(input: {
   if (
     existing &&
     "previous" in existing &&
-    existing.previous?.environmentId === input.environmentId
+    existing.previous?.environmentId === input.environmentId &&
+    !existing.previous.unverified
   ) {
     cancelAttachmentUpload(input.image.id);
     if (existing.status === "failed" && existing.attachmentId) {
@@ -419,17 +421,31 @@ export function startAttachmentUpload(input: {
   if (existingHold) {
     cancelAttachmentUpload(input.image.id);
   }
-  const previous = existing?.status === "ready" ? existing : existing?.previous;
+  if (existing?.status === "failed" && existing.attachmentId) {
+    deletePendingUpload(existing.environmentId, existing.attachmentId);
+  }
+  const previous =
+    existing?.status !== "ready"
+      ? existing?.previous
+      : existing.environmentId === input.environmentId
+        ? { ...existing, unverified: true as const }
+        : existing;
+  const reverify =
+    !input.force && previous?.unverified && previous.environmentId === input.environmentId;
   const job: UploadJob = {
     image: input.image,
     environmentId: input.environmentId,
     ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
     ...(previous ? { previous } : {}),
     ...(!input.force &&
+    !reverify &&
     input.image.type === "file" &&
     input.image.uploadEnvironmentId === input.environmentId &&
     input.image.uploadedAttachmentId
       ? { persistedAttachmentId: input.image.uploadedAttachmentId }
+      : {}),
+    ...(reverify && readEnvironmentScope(input.environmentId, AuthOrchestrationReadScope)
+      ? { persistedAttachmentId: previous.attachmentId }
       : {}),
   };
 
@@ -602,7 +618,7 @@ export async function refreshExpiredAttachmentUploads(input: {
           setUploadState(image.id, {
             status: "failed",
             environmentId: input.environmentId,
-            previous: upload,
+            previous: { ...upload, unverified: true },
             ...uploadFailureReason(
               msg("Uploaded attachment could not be verified. Attach the file again."),
             ),
@@ -630,7 +646,7 @@ export async function refreshExpiredAttachmentUploads(input: {
       setUploadState(image.id, {
         status: "failed",
         environmentId: input.environmentId,
-        previous: upload,
+        ...(verification.status === "failed" ? { previous: { ...upload, unverified: true } } : {}),
         ...uploadFailureReason(
           verification.status === "missing"
             ? msg("Uploaded attachment expired. Remove it and attach it again.")

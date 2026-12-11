@@ -8,6 +8,8 @@ export type ReadyAttachmentUpload = {
   readonly status: "ready";
   readonly environmentId: EnvironmentId;
   readonly attachmentId: string;
+  /** A same-environment copy kept for removal after its check failed; never restore it as ready. */
+  readonly unverified?: true;
 };
 
 export type AttachmentUploadState =
