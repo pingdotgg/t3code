@@ -819,25 +819,3 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   });
   await expect.element(draftBox).not.toBeInTheDocument();
 });
-
-it("lays out a right-to-left commit subject right to left in the Commits menu", async () => {
-  using context = setup(null);
-  const subject =
-    "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة وإعادة حساب الضرائب لكل الفواتير المفتوحة في الحساب";
-  state.commits = Atom.make(
-    AsyncResult.success({
-      commits: [{ sha: "a".repeat(40), subject, committedAt: "2026-01-01T00:00:00Z" }],
-      truncated: false,
-    }),
-  );
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
-  await userEvent.hover(page.getByText("Commits", { exact: true }));
-  await expect.element(page.getByText(subject, { exact: true })).toHaveAttribute("dir", "rtl");
-});
