@@ -805,13 +805,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private var folderTitle: String {
-        let directory = (displayPath as NSString).deletingLastPathComponent
-        let folder = directory.isEmpty ? checkoutName : "\(checkoutName)/\(directory)"
-        if #available(iOS 26, *), navigationController is ThreadTools { return folder }
-        return "\(machine) · \(folder)"
-    }
-
     private var fileIdentity: String {
         let location = fileLocation
         let file = displayPath
@@ -1321,7 +1314,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
               let navigationController, navigationController.topViewController === (source ?? self) else { return }
         let directory = (displayPath as NSString).deletingLastPathComponent
         let page = FileCopyViewController(filename: (displayPath as NSString).lastPathComponent,
-                                          folder: folderTitle, files: files, directory: directory, contents: contents) {
+                                          files: files, directory: directory, contents: contents) {
             [weak self] name, result in
             guard let self, stillEditing(draft), canEditDraft else {
                 return .failure(.message(String(localized: "Couldn’t save")))

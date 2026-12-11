@@ -372,6 +372,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             detail = files.map { checkoutName(rpc: $0.rpc, directory: $0.cwd) }
         }
         let location = detail.map { "\(machine) · \($0)" } ?? machine
+        (page as? FileCopyViewController)?.updateLocation(location)
         if #available(iOS 26, *) {
             page.navigationItem.setMachineSubtitle(machine, in: location)
         } else if page is TerminalViewController || page is TimelineToolController || (detail != nil && !(page is SourceFileViewController)) {
@@ -395,7 +396,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         #endif
         item.backButtonDisplayMode = .minimal
         // A pushed preview or picker already has Back. A link opened directly from chat needs Close.
-        if !root, page is LocalPreviewViewController || page is GitRepositoryPicker { return }
+        if !root, page is LocalPreviewViewController || page is GitRepositoryPicker || page is FileCopyViewController { return }
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
         let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
             [weak page] _ in (page?.navigationController as? ThreadTools)?.close()

@@ -13,7 +13,7 @@ final class FileCopyViewController: UITableViewController {
     }
 
     private let name = ProjectField()
-    private let folder: String
+    private let path = UIButton(configuration: .plain())
     let files: WorkspaceFiles
     private let directory: String
     private let contents: Contents
@@ -26,9 +26,8 @@ final class FileCopyViewController: UITableViewController {
     private var occupied = Set<String>()
     private var lookup: Task<Void, Never>?
 
-    init(filename: String, folder: String, files: WorkspaceFiles, directory: String, contents: Contents,
+    init(filename: String, files: WorkspaceFiles, directory: String, contents: Contents,
          create: @escaping (String, String?) async -> Result<SourceFileViewController, Failure>) {
-        self.folder = folder
         self.files = files
         self.directory = directory
         self.contents = contents
@@ -45,9 +44,16 @@ final class FileCopyViewController: UITableViewController {
         name.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Create"), style: .done,
                                                           target: self, action: #selector(submit))
+        updateLocation("\(files.environment.name) · \(CheckoutPath.folderName(files.cwd))")
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func updateLocation(_ location: String) {
+        let display = visibleApprovalText(location)
+        path.configuration?.title = display
+        path.accessibilityLabel = display
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -67,30 +73,35 @@ final class FileCopyViewController: UITableViewController {
         height.priority = .defaultHigh
         height.isActive = true
         suggestion.addTarget(self, action: #selector(useSuggestion), for: .touchUpInside)
+        configureFolder()
         updateName()
         suggest(afterConflict: false)
+    }
+
+    private func configureFolder() {
+        let fullPath = directory.isEmpty ? files.cwd : (files.cwd as NSString).appendingPathComponent(directory)
+        var config = path.configuration ?? .plain()
+        config.titleLineBreakMode = .byWordWrapping
+        config.subtitle = visibleApprovalText(fullPath)
+        config.subtitleLineBreakMode = .byWordWrapping
+        config.image = UIImage(systemName: "folder")
+        config.imagePadding = 8
+        config.contentInsets = .zero
+        path.configuration = config
+        path.contentHorizontalAlignment = .leading
+        path.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        path.menu = UIMenu(children: [
+            UIAction(title: String(localized: "Copy full path"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = fullPath
+            }
+        ])
+        path.showsMenuAsPrimaryAction = true
+        path.accessibilityValue = config.subtitle
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        var config = UIButton.Configuration.plain()
-        config.title = folder
-        config.titleLineBreakMode = .byTruncatingMiddle
-        config.image = UIImage(systemName: "folder")
-        config.imagePadding = 8
-        config.contentInsets = .zero
-        let path = UIButton(configuration: config)
-        path.contentHorizontalAlignment = .leading
-        path.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        let fullPath = directory.isEmpty ? files.cwd : (files.cwd as NSString).appendingPathComponent(directory)
-        path.menu = UIMenu(children: [
-            UIAction(title: String(localized: "Copy path"), subtitle: fullPath, image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = fullPath
-            }
-        ])
-        path.showsMenuAsPrimaryAction = true
-        path.accessibilityValue = fullPath
         help.textColor = .secondaryLabel
         for label in [problem, help] {
             label.font = .preferredFont(forTextStyle: .subheadline)
