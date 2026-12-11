@@ -182,6 +182,7 @@ import {
   ComposerDictationLevel,
   ComposerSpeechControls,
   ComposerSpeechDownload,
+  ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
@@ -1291,7 +1292,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     null,
   );
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
-  const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
@@ -1855,7 +1855,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const measureCompactLayouts = () => {
       const composerFormWidth = composerForm.clientWidth;
       const options = { hasWideActions: composerFooterHasWideActions };
-      setIsComposerFooterCompact(shouldUseCompactComposerFooter(composerFormWidth));
       setIsComposerPrimaryActionsCompact(
         shouldUseCompactComposerFooter(composerFormWidth, options) &&
           shouldUseCompactComposerPrimaryActions(composerFormWidth, options),
@@ -2315,10 +2314,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? { draftKey: `${composerDraftTargetKey}\u0000answer`, draft: questionVoicePersistentDraft }
         : null;
   });
-  // A compact footer gives a dictation error or a model download the row beside the send button.
-  const dictationTakesFooter =
-    isComposerFooterCompact &&
-    (speechInput.state.phase === "error" || speechInput.download !== undefined);
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -2351,9 +2346,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
-  // The mic shares the send button's capsule. An error keeps its own capsule, and a pending
-  // question's text Submit stays apart.
-  const joinsSpeechControls = speechInput.state.phase !== "error" && pendingPrimaryAction === null;
+  // The mic shares the send button's pill, and its status floats above it, so no dictation state
+  // moves the footer. A pending question's text Submit stays apart, with the status inline.
+  const joinsSpeechControls = pendingPrimaryAction === null;
   // The level row covers the draft from the first sound until the transcript lands, so stopping
   // never flashes the placeholder.
   const dictationCoversDraft =
@@ -2361,24 +2356,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speechInput.state.phase === "transcribing" ||
     speechInput.state.phase === "post-processing";
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
-  const speechControls = speechDownload ? (
-    <ComposerSpeechDownload
-      joined={joinsSpeechControls}
-      progress={speechDownload}
-      onCancel={() => void speechInput.setup.cancelDownload()}
-    />
-  ) : speechInput.available ? (
-    <ComposerSpeechControls
-      joined={joinsSpeechControls}
-      state={speechInput.state}
-      shortcutLabel={dictationShortcutLabel}
-      disabled={dictationDisabled}
-      onStart={() => void speechInput.start()}
-      onStop={() => void speechInput.stop()}
-      onCancel={() => speechInput.cancel()}
-      onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-    />
-  ) : null;
+  const speechControls =
+    speechDownload && !joinsSpeechControls ? (
+      <ComposerSpeechDownload
+        progress={speechDownload}
+        onCancel={() => void speechInput.setup.cancelDownload()}
+      />
+    ) : speechInput.available || speechDownload ? (
+      <ComposerSpeechControls
+        joined={joinsSpeechControls}
+        floatingStatus={joinsSpeechControls}
+        download={speechDownload}
+        state={speechInput.state}
+        shortcutLabel={dictationShortcutLabel}
+        disabled={dictationDisabled}
+        onStart={() => void speechInput.start()}
+        onStop={() => void speechInput.stop()}
+        onCancel={() => speechInput.cancel()}
+        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+      />
+    ) : null;
 
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -4830,9 +4827,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
-                  <div className="me-2">{composerAttachButton}</div>
-                ) : null}
+                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4845,10 +4840,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
-                      dictationTakesFooter && "hidden",
-                    )}
+                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
                   >
                     {composerControls}
                   </div>
@@ -4879,10 +4871,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
-                    hideCompactToggle={dictationTakesFooter}
+                    hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    speechActionExpanded={speechDownload !== null}
+                    speechNotice={
+                      joinsSpeechControls ? (
+                        <ComposerSpeechNotice
+                          state={speechInput.state}
+                          download={speechDownload}
+                          disabled={dictationDisabled}
+                          onStart={() => void speechInput.start()}
+                          onCancel={() => speechInput.cancel()}
+                          onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                        />
+                      ) : null
+                    }
                     speechAction={joinsSpeechControls ? speechControls : null}
                   >
                     {joinsSpeechControls ? null : speechControls}

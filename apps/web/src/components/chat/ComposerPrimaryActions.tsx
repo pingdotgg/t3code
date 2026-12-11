@@ -45,8 +45,8 @@ interface ComposerPrimaryActionsProps {
   children?: ReactNode;
   /** Dictation's mic, or its recording controls, sharing one capsule with send and stop. */
   speechAction?: ReactNode;
-  /** The capsule holds the recording controls and may take the footer's free width. */
-  speechActionExpanded?: boolean;
+  /** Dictation's floating status: an error, a model download, or transcript cleanup. */
+  speechNotice?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
@@ -118,45 +118,46 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
  */
 function ComposerJoinedActions(props: {
   speechAction: ReactNode;
-  expanded: boolean;
+  /** Dictation's error, download or cleanup status. It floats, so nothing beside the pill moves. */
+  notice: ReactNode;
   /** Send's own fill, spread behind the mic too. Absent for Stop, which stays a separate button. */
   fill?: { readonly art: ReactNode } | undefined;
   children: ReactNode;
 }) {
   if (!props.speechAction) return props.children;
-  // A model download reports in a wide neutral capsule; a filled one that long would shout.
-  if (props.expanded) {
-    return (
-      <span
-        data-composer-joined-actions="true"
-        className="flex max-w-fit min-w-0 grow-[1.5] basis-0 items-center gap-0.5 rounded-full bg-muted/48 ps-0.5 ring-1 ring-border ring-inset"
-      >
-        {props.speechAction}
-        {props.children}
-      </span>
-    );
-  }
+  const notice = props.notice ? (
+    <span className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]">
+      {props.notice}
+    </span>
+  ) : null;
   if (!props.fill) {
     return (
-      <span data-composer-joined-actions="true" className="flex shrink-0 items-center gap-2">
+      // The gaps make this as wide as the filled pill, so a turn starting or ending moves nothing.
+      <span
+        data-composer-joined-actions="true"
+        className="relative flex shrink-0 items-center gap-2 sm:gap-1"
+      >
+        {notice}
         {props.speechAction}
         {props.children}
       </span>
     );
   }
   return (
-    <span
-      data-composer-joined-actions="true"
-      className={cn(
-        "relative isolate flex shrink-0 items-center overflow-hidden rounded-full shadow-xs",
-        props.fill.art
-          ? "text-white shadow-black/24"
-          : "bg-message-action text-message-action-foreground shadow-message-action/24",
-      )}
-    >
-      {props.fill.art}
-      <ComposerFilledPillContext value={true}>{props.speechAction}</ComposerFilledPillContext>
-      {props.children}
+    <span data-composer-joined-actions="true" className="relative flex shrink-0">
+      {notice}
+      <span
+        className={cn(
+          "relative isolate flex items-center overflow-hidden rounded-full shadow-xs",
+          props.fill.art
+            ? "text-white shadow-black/24"
+            : "bg-message-action text-message-action-foreground shadow-message-action/24",
+        )}
+      >
+        {props.fill.art}
+        <ComposerFilledPillContext value={true}>{props.speechAction}</ComposerFilledPillContext>
+        {props.children}
+      </span>
     </span>
   );
 }
@@ -297,7 +298,7 @@ export function CollapsedComposerStopAction({
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   speechAction = null,
-  speechActionExpanded = false,
+  speechNotice = null,
   compact,
   canOperateThread,
   pendingAction,
@@ -443,7 +444,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return (
       <>
         {children}
-        <ComposerJoinedActions speechAction={speechAction} expanded={speechActionExpanded}>
+        <ComposerJoinedActions speechAction={speechAction} notice={speechNotice}>
           {renderStopGenerationButton(false)}
         </ComposerJoinedActions>
       </>
@@ -505,7 +506,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     </span>
   ) : null;
   // Inside the filled pill the pill carries the fill, so Send is only its glyph and hover.
-  const sendSharesPill = Boolean(speechAction) && !speechActionExpanded;
+  const sendSharesPill = Boolean(speechAction);
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
@@ -566,7 +567,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <ComposerJoinedActions
       key="submit"
       speechAction={speechAction}
-      expanded={speechActionExpanded}
+      notice={speechNotice}
       fill={{ art: sendButtonArt }}
     >
       <Tooltip>
