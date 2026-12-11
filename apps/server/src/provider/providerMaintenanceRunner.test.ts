@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
 import {
   ProviderDriverKind,
@@ -275,6 +276,7 @@ const makeTestRunner = (
             refreshInBackground: Effect.void,
           }),
           latestVersions,
+          NodeFileSystem.layer,
           // Layers memoize by reference, so a test that provides the gate shares it.
           ProviderInstallationGate.layer,
         ),
@@ -387,6 +389,54 @@ describe("providerMaintenanceRunner", () => {
       const seen = (yield* fileSystem.readFileString(seenPath)).trim().split("\n");
       assert.deepStrictEqual(seen, ["[]"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("allows Homebrew to fail a stalled download and retries after releasing its lock", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { registry } = yield* makeRegistry(baseProvider);
+      const maintenance = makeProviderMaintenanceCapabilities({
+        provider: CODEX_DRIVER,
+        packageName: null,
+        updateExecutable: "brew",
+        updateArgs: ["upgrade", "--cask", "codex"],
+        updateLockKey: "homebrew",
+      });
+      let curlConfigPath: string | undefined;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          assert(command._tag === "StandardCommand");
+          const configPath = command.options.env?.HOMEBREW_CURLRC;
+          assert(typeof configPath === "string");
+          curlConfigPath = configPath;
+          const config = yield* fileSystem.readFileString(curlConfigPath).pipe(Effect.orDie);
+          assert.include(config, "speed-limit = 1");
+          assert.include(config, "speed-time = 120");
+          return mockHandle({ code: 1, stderr: "curl: (28) Operation too slow" });
+        }),
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(maintenance),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = yield* updater.updateProvider(CODEX_DRIVER);
+        assert.equal(result.providers[0]?.updateState?.status, "failed");
+        assert.include(result.providers[0]?.updateState?.output ?? "", "Operation too slow");
+        assert(curlConfigPath);
+        assert.isFalse(yield* fileSystem.exists(curlConfigPath));
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeFileSystem.layer,
+          layerLatestVersionHttpClient("1.0.0"),
+          Layer.succeed(HostProcess.Environment, {}),
+          layerNonWindowsPlatform,
+        ),
+      ),
+    ),
   );
 
   it.effect.each([
