@@ -14,6 +14,7 @@ const INSTALL_RUNNING = new Set<ProviderInstallState["phase"]>([
   "verifying",
 ]);
 const AUTH_RUNNING = new Set<ProviderAuthState["phase"]>(["starting", "waiting", "verifying"]);
+const REPORTS_SIGNED_OUT = new Set<string>(["claudeAgent", "codex"]);
 
 export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
   state != null && INSTALL_RUNNING.has(state.phase);
@@ -55,11 +56,15 @@ export function welcomeSetupStep(
     if (provider.setup === undefined) return "terminalInstall";
     return provider.setup.canInstall ? "install" : "done";
   }
+  // Claude Code and Codex report a missing sign-in, so a failed check there may be an API key or
+  // endpoint that works; it shows its message instead. Other agents, such as Antigravity, verify
+  // credentials only on first use, so an unverified install still gets a sign-in.
   const needsSignIn =
     state === "signIn" ||
     (state === "attention" &&
       isProviderAvailable(provider) &&
-      provider.auth.status !== "authenticated");
+      provider.auth.status !== "authenticated" &&
+      !REPORTS_SIGNED_OUT.has(provider.driver));
   // Welcome never offers the ChatGPT account sign-in; Settings has it.
   if (needsSignIn && managed) return "done";
   if (needsSignIn) return provider.setup?.canAuthenticate ? "signIn" : "terminalSignIn";
