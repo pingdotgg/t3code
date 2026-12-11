@@ -138,6 +138,7 @@ describe("attachment preview classification", () => {
     ["app.coffee", "application/vnd.coffeescript", "text"],
     ["renovate.json5", "application/json5", "text"],
     ["renovate.json5", "application/octet-stream", "text"],
+    ["api.raml", "application/raml+yaml", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
     [".dockerignore", "application/octet-stream", "text"],
