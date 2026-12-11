@@ -486,7 +486,7 @@ const MAX_SNAPSHOT_LOG_ENTRIES = 40;
 const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 const PICTURE_WITHHELD =
-  "No picture was captured: the agent's tab was not the visible tab in the user's browser, so the screenshot was withheld. The page text above is current.";
+  "No picture included: the user's browser could not capture this tab safely or within the size limit. The page text above is current.";
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
