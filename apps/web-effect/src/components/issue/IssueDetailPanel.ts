@@ -2,6 +2,7 @@ import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { foldSearchText } from "@t3tools/shared/path";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { matchingIssueLabels } from "@t3tools/client-runtime/issue-selection";
 import {
   IssueCandidates,
@@ -1594,6 +1595,7 @@ export const IssueDetailPanel = Html.component({
                   .on("submit", Msg.PressedSubmitComment())
                   .children(
                     Textarea(h, { appearance: "comment" })
+                      .attr("dir", markdownProseDirection(model.commentDraft))
                       .attr("rows", "2")
                       .attr("aria-label", m(msg("Add a comment")))
                       .attr(

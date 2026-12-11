@@ -288,6 +288,18 @@ it.effect("issues and pull requests: label pickers find labels typed without the
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("issues: the comment box follows the direction of its prose, as apps/web (#52548)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+    const box = HtmlLocator.label("Add a comment");
+    yield* play.type(box, "בבקשה בדוק את התיקון לפני המיזוג.");
+    yield* play.expect(box).toHaveAttribute("dir", "rtl");
+    yield* play.type(box, "Please check the fix.");
+    yield* play.expect(box).toHaveAttribute("dir", "ltr");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("Cmd/Ctrl+Alt+Enter in an issue's comment box does not post", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
