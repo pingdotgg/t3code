@@ -187,6 +187,7 @@ import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./Reque
 import { HandoffRequestCard } from "./ThreadHandoff.ts";
 import { ThreadIcons } from "./threadIcons.ts";
 import {
+  assistantShowsMeta,
   dividerModelText,
   formatWorkspaceRelativePath,
   ThreadRow,
@@ -1776,10 +1777,6 @@ const statusBadge = (h: H, status: string) =>
     )
     .children(status);
 
-/** As apps/web, only a run's settled answer carries the meta row, not the messages before it. */
-export const assistantShowsMeta = (row: Extract<ThreadRow, { _tag: "AssistantMessage" }>) =>
-  row.foldId === null && !row.streaming && row.showMeta !== false;
-
 function renderAssistantMessage(
   h: H,
   m: M,
@@ -1820,51 +1817,72 @@ function renderAssistantMessage(
       !meta &&
         row.status === "interrupted" &&
         h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),
-      meta &&
-        h.div.class(hoverActions, "mt-1.5 gap-2").children(
-          row.status !== "completed" && statusBadge(h, row.status),
-          !empty &&
-            copyButton(
-              h,
-              model,
-              row.id,
-              // apps/web: a citation copies as its link, a follow-up as its label, a template as its name.
-              row.text,
-              m(msg("Copy message")),
-              "copy",
-              true,
-            ),
-          row.canFork &&
-            !props.readOnly &&
-            row.runId !== null &&
-            Button(h, {
-              variant: "ghost",
-              size: "icon-xs",
-              disabled: props.busy,
-              onPress: TimelineRowMessage.PressedFork({ runId: row.runId }),
-            })
-              .attr("aria-label", m(msg("Fork from this response")))
-              .attr("title", m(msg("Fork from this response")))
-              .children(ThreadIcons.gitFork(h, 12)),
-          !props.readOnly &&
-            !empty &&
-            props.environmentId !== undefined &&
-            Button(h, {
-              variant: "ghost-muted",
-              size: "icon-xs",
-              onPress: TimelineRowMessage.PressedReply(),
-            })
-              .attr("aria-label", m(msg("Reply to this response")))
-              .attr("title", m(msg("Reply to this response")))
-              .children(ThreadIcons.reply(h, 12)),
-          !empty &&
-            readAloudEnabled &&
-            ReadAloudButton(h, {
-              key: "read-aloud",
-              props: { id: speechId, text: row.text },
-            }),
-          timestampText(h, m, row.updatedAt, props, locale),
+      meta && assistantMeta(h, m, row, props, model, locale, false),
+    );
+}
+
+/** apps/web AssistantMessageMeta: a reply's status, copy, fork, reply and read-aloud row. */
+function assistantMeta(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "AssistantMeta" }>["reply"],
+  props: TimelineRowProps,
+  model: Model,
+  locale: string | undefined,
+  alwaysVisible: boolean,
+) {
+  const empty = row.text.trim().length === 0;
+  const readAloudEnabled = props.readAloudEnabled !== false;
+  const speechId = readAloudId(readAloudThreadKey(props), row.messageId);
+  return h.div
+    .class(
+      alwaysVisible
+        ? "mt-0.5 flex items-center gap-2 text-xs tabular-nums"
+        : `${hoverActions} mt-1.5 gap-2`,
+    )
+    .children(
+      row.status !== "completed" && statusBadge(h, row.status),
+      !empty &&
+        copyButton(
+          h,
+          model,
+          row.id,
+          // apps/web: a citation copies as its link, a follow-up as its label, a template as its name.
+          row.text,
+          m(msg("Copy message")),
+          "copy",
+          true,
         ),
+      row.canFork &&
+        !props.readOnly &&
+        row.runId !== null &&
+        Button(h, {
+          variant: "ghost",
+          size: "icon-xs",
+          disabled: props.busy,
+          onPress: TimelineRowMessage.PressedFork({ runId: row.runId }),
+        })
+          .attr("aria-label", m(msg("Fork from this response")))
+          .attr("title", m(msg("Fork from this response")))
+          .children(ThreadIcons.gitFork(h, 12)),
+      !props.readOnly &&
+        !empty &&
+        props.environmentId !== undefined &&
+        Button(h, {
+          variant: "ghost-muted",
+          size: "icon-xs",
+          onPress: TimelineRowMessage.PressedReply(),
+        })
+          .attr("aria-label", m(msg("Reply to this response")))
+          .attr("title", m(msg("Reply to this response")))
+          .children(ThreadIcons.reply(h, 12)),
+      !empty &&
+        readAloudEnabled &&
+        ReadAloudButton(h, {
+          key: "read-aloud",
+          props: { id: speechId, text: row.text },
+        }),
+      timestampText(h, m, row.updatedAt, props, locale),
     );
 }
 
@@ -4465,6 +4483,12 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return renderUserMessage(h, m, row, props, model, locale);
     case "AssistantMessage":
       return renderAssistantMessage(h, m, row, props, model, locale);
+    case "AssistantMeta":
+      return h.div
+        .attr("data-timeline-row", "assistant-meta")
+        .attr("data-timeline-row-id", row.id)
+        .class("px-1")
+        .children(assistantMeta(h, m, row.reply, props, model, locale, true));
     case "SentMessage":
       return (
         h.div
@@ -4859,12 +4883,15 @@ const timelineRowCommonUpdate = defineCommonUpdate({
   PressedOpenToolDiff: ($, { itemId, path }) =>
     $.emit(TimelineRowEvents.RequestedToolCallDiff({ itemId, path })),
   PressedReply: ($) => {
-    const row = $.props.row;
+    const row =
+      $.props.row._tag === "AssistantMeta"
+        ? $.props.row.reply
+        : $.props.row._tag === "AssistantMessage"
+          ? $.props.row
+          : null;
     const environmentId = $.props.environmentId;
-    const opening = row._tag === "AssistantMessage" ? responseOpening(row.text) : null;
-    if (row._tag !== "AssistantMessage" || environmentId === undefined || opening === null) {
-      return $;
-    }
+    const opening = row === null ? null : responseOpening(row.text);
+    if (row === null || environmentId === undefined || opening === null) return $;
     return $.emit(
       TimelineRowEvents.RequestedReply({
         citation: {

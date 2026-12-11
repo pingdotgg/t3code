@@ -518,6 +518,36 @@ it("gives the meta row only to a run's last reply, and none while the run still 
   ]);
 });
 
+it("moves a reply's footer below the tool work that followed it in its run, as apps/web (#9384)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Running the tests now.",
+        streaming: false,
+      }),
+      item(2, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage"
+        ? [`reply:${String(row.showMeta)}`]
+        : row._tag === "WorkGroup"
+          ? ["work"]
+          : row._tag === "AssistantMeta"
+            ? [`meta:${row.reply.id}`]
+            : [],
+    ),
+    ["reply:false", "work", "meta:answer-1"],
+  );
+});
+
 it("an async notification after the answer neither ends the turn nor takes its meta row (#48522)", () => {
   const rows = projectThreadSnapshot({
     ...projection,

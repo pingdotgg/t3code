@@ -403,6 +403,30 @@ const RequestState = {
   statusLabel: Schema.String,
 } as const;
 
+const AssistantMessageFields = {
+  id: Schema.String,
+  messageId: Schema.String,
+  foldId: FoldId,
+  runId: Schema.NullOr(RunId),
+  text: Schema.String,
+  streaming: Schema.Boolean,
+  createdAt: Schema.String,
+  /** When it last changed: its timestamp, as apps/web's meta row shows. */
+  updatedAt: Schema.String,
+  /** The item's status; anything but `completed` shows as a badge. */
+  status: Schema.String,
+  /** Its run drew an HTML render or app, so an empty reply is not "(empty response)". */
+  embedsResult: Schema.Boolean,
+  canFork: Schema.Boolean,
+  /** The subagents whose results it reported on, which a reply to it names. */
+  replySubagents: Schema.optional(Schema.Array(ResponseSubagent)),
+  /**
+   * apps/web's showAssistantMeta: only a run's last reply carries the copy, fork and reply row,
+   * and not while that run still answers. Absent counts as shown.
+   */
+  showMeta: Schema.optional(Schema.Boolean),
+} as const;
+
 export const ThreadRow = UiSchema.TaggedEnum({
   TurnFold: {
     id: Schema.String,
@@ -461,28 +485,14 @@ export const ThreadRow = UiSchema.TaggedEnum({
      */
     workflowOpening: Schema.optional(WorkflowOpening),
   },
-  AssistantMessage: {
+  AssistantMessage: AssistantMessageFields,
+  /**
+   * apps/web's assistant-meta row: a reply's copy, fork and reply row, moved below the tool work
+   * that followed it in its run so the work does not sit between the reply and its footer.
+   */
+  AssistantMeta: {
     id: Schema.String,
-    messageId: Schema.String,
-    foldId: FoldId,
-    runId: Schema.NullOr(RunId),
-    text: Schema.String,
-    streaming: Schema.Boolean,
-    createdAt: Schema.String,
-    /** When it last changed: its timestamp, as apps/web's meta row shows. */
-    updatedAt: Schema.String,
-    /** The item's status; anything but `completed` shows as a badge. */
-    status: Schema.String,
-    /** Its run drew an HTML render or app, so an empty reply is not "(empty response)". */
-    embedsResult: Schema.Boolean,
-    canFork: Schema.Boolean,
-    /** The subagents whose results it reported on, which a reply to it names. */
-    replySubagents: Schema.optional(Schema.Array(ResponseSubagent)),
-    /**
-     * apps/web's showAssistantMeta: only a run's last reply carries the copy, fork and reply row,
-     * and not while that run still answers. Absent counts as shown.
-     */
-    showMeta: Schema.optional(Schema.Boolean),
+    reply: Schema.Struct(AssistantMessageFields),
   },
   WorkGroup: {
     id: Schema.String,
@@ -3588,7 +3598,7 @@ export function projectThreadSnapshot(
 
   return {
     detail,
-    rows: withAssistantMeta(rows, projection),
+    rows: withAssistantMeta(rows, projection, entries),
     meta: {
       queued: queuedMessages(projection),
       guestShare: projection.thread.guestShare ?? null,
@@ -3741,6 +3751,7 @@ const threadHasStarted = (
 function withAssistantMeta(
   rows: ReadonlyArray<ThreadRow>,
   projection: OrchestrationV2ThreadProjection,
+  entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<ThreadRow> {
   const activeRuns = new Set<string>(
     projection.runs.filter((run) => isThreadActiveStatus(run.status)).map((run) => run.id),
@@ -3757,7 +3768,7 @@ function withAssistantMeta(
     }
   }
   const terminal = new Set(lastByResponse.values());
-  return rows.map((row) =>
+  const withMeta = rows.map((row) =>
     row._tag === "AssistantMessage"
       ? ThreadRow.AssistantMessage({
           ...row,
@@ -3765,7 +3776,80 @@ function withAssistantMeta(
         })
       : row,
   );
+  return withTrailingAssistantMeta(withMeta, entries);
 }
+
+/**
+ * apps/web attachTrailingToolGroupsToAssistant: when tool work of the reply's run follows it, the
+ * reply's footer moves below that work, so the work reads as part of the answer.
+ */
+function withTrailingAssistantMeta(
+  rows: ReadonlyArray<ThreadRow>,
+  entries: ReadonlyArray<Entry>,
+): ReadonlyArray<ThreadRow> {
+  const workById = new Map<string, Extract<Entry, { kind: "work" }>>();
+  const itemByRowId = new Map<string, OrchestrationV2TurnItem>();
+  for (const entry of entries) {
+    if (entry.kind === "work") workById.set(entry.entry.id, entry);
+    else itemByRowId.set(entry.row.id, entry.item);
+  }
+  const trailsRun = (row: ThreadRow, runId: RunId): "tool" | "other" | "none" => {
+    switch (row._tag) {
+      case "WorkGroup": {
+        const work = row.entries.flatMap((entry) => workById.get(entry.id) ?? []);
+        if (!work.some((entry) => entry.runId === runId)) return "none";
+        return work.some(
+          ({ presentation, item }) =>
+            isToolLike(presentation) || (item.type === "error" && item.status === "failed"),
+        )
+          ? "tool"
+          : "other";
+      }
+      case "ProviderError": {
+        const item = itemByRowId.get(row.id);
+        return item?.runId === runId && item.type === "error" && item.status === "failed"
+          ? "tool"
+          : "none";
+      }
+      default:
+        return "none";
+    }
+  };
+  const movedAfter = new Map<number, Extract<ThreadRow, { _tag: "AssistantMessage" }>>();
+  const moved = new Set<string>();
+  rows.forEach((row, at) => {
+    if (row._tag !== "AssistantMessage" || row.runId === null || !assistantShowsMeta(row)) {
+      return;
+    }
+    let last = -1;
+    let hasTool = false;
+    for (let index = at + 1; index < rows.length; index += 1) {
+      const candidate = rows[index]!;
+      if (candidate._tag === "UserMessage" || candidate._tag === "AssistantMessage") break;
+      const trails = trailsRun(candidate, row.runId);
+      if (trails === "none") continue;
+      if (trails === "tool") hasTool = true;
+      if (hasTool) last = index;
+    }
+    if (last < 0) return;
+    moved.add(row.id);
+    movedAfter.set(last, row);
+  });
+  if (moved.size === 0) return rows;
+  return rows.flatMap((row, index) => {
+    const reply = movedAfter.get(index);
+    const shown =
+      row._tag === "AssistantMessage" && moved.has(row.id)
+        ? ThreadRow.AssistantMessage({ ...row, showMeta: false })
+        : row;
+    if (reply === undefined) return [shown];
+    return [shown, ThreadRow.AssistantMeta({ id: `assistant-meta:${reply.id}`, reply })];
+  });
+}
+
+/** As apps/web, only a run's settled answer carries the meta row, not the messages before it. */
+export const assistantShowsMeta = (row: Extract<ThreadRow, { _tag: "AssistantMessage" }>) =>
+  row.foldId === null && !row.streaming && row.showMeta !== false;
 
 /** apps/web timelineEntryFailedItem: the failure that ended a run, not a nested one. */
 const isRunFailure = (item: OrchestrationV2TurnItem) =>

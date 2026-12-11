@@ -16,9 +16,8 @@ import { Icons } from "../Icons.ts";
 import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { LoadThreadFindText } from "../../queries/LoadThreadFindText.ts";
 import { findInRows } from "./threadFind.ts";
-import { ThreadRow } from "../../domain/thread/timeline.ts";
+import { assistantShowsMeta, ThreadRow } from "../../domain/thread/timeline.ts";
 import {
-  assistantShowsMeta,
   formatTime,
   needsTimelineRowQueries,
   SimpleTimelineRowCore,
@@ -407,7 +406,8 @@ function row(
         ? { modelNames: props.modelNames }
         : {}),
       // Only an assistant reply mounts ReadAloud controls.
-      ...(value._tag === "AssistantMessage" && props.readAloudEnabled === false
+      ...((value._tag === "AssistantMessage" || value._tag === "AssistantMeta") &&
+      props.readAloudEnabled === false
         ? { readAloudEnabled: false }
         : {}),
       ...(continuesSteer ? { continuesSteer: true } : {}),
