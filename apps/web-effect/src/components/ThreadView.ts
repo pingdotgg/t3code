@@ -135,6 +135,7 @@ import {
   CloseFloatingDevice,
   ExpandFloatingDevice,
   floatingDevicesAtom,
+  savedPanelActiveId,
   savedPanelTabIds,
 } from "./device/agentOpenedDevices.ts";
 import { agentRevealedPreviews, revealAction } from "./preview/agentRevealedPreviews.ts";
@@ -3287,8 +3288,13 @@ const ThreadViewBase = Html.component({
           inPanel: known && savedPanelTabIds($.props.threadId).includes(`browser:${tabId}`),
           panelOpen: $.props.diffPanelOpen,
         });
+        // The panel shows the tab, so it does not float too.
         if (action === "show-panel") {
-          return $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+          return askPanel(
+            $.model.floatingPreviewTabId === tabId ? $.evolve({ floatingPreviewTabId: null }) : $,
+            PanelAsk.ShowPreviewTab({ tabId }),
+            $.props.diffPanelOpen,
+          );
         }
         return action === "float"
           ? $.evolve({ floatingPreviewTabId: tabId }).run(
@@ -3314,8 +3320,19 @@ const ThreadViewBase = Html.component({
           : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
       },
       ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
-      // A closed popup's opener, still open, floats in its place, as in apps/web.
-      EndedFloatingPreview: ($, { openerTabId }) => $.evolve({ floatingPreviewTabId: openerTabId }),
+      // A closed popup's opener, still open, floats in its place, as in apps/web, unless the
+      // open panel already shows it.
+      EndedFloatingPreview: ($, { openerTabId }) =>
+        $.evolve({
+          floatingPreviewTabId:
+            openerTabId !== null &&
+            $.props.diffPanelOpen &&
+            savedPanelActiveId($.props.threadId) === `browser:${openerTabId}`
+              ? null
+              : openerTabId,
+        }),
+      PanelShowedPreviewTab: ($, { tabId }) =>
+        $.model.floatingPreviewTabId === tabId ? $.evolve({ floatingPreviewTabId: null }) : $,
       ExpandedFloatingPreview: ($) => {
         const step = $.evolve({ floatingPreviewTabId: null });
         return $.props.diffPanelOpen
@@ -4498,6 +4515,8 @@ const ThreadViewBase = Html.component({
                       });
                     case "RequestedFloatPreview":
                       return ThreadViewMessage.RequestedFloatPreview({ tabId: event.tabId });
+                    case "ShowedPreviewTab":
+                      return ThreadViewMessage.PanelShowedPreviewTab({ tabId: event.tabId });
                     case "RequestedAddThreadToChat":
                       return ThreadViewMessage.RequestedComposerThreadMention({
                         threadId: event.threadId,

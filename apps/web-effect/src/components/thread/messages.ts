@@ -214,6 +214,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ClosedFloatingDevice: {},
   ExpandedFloatingDevice: {},
   EndedFloatingPreview: { openerTabId: Schema.NullOr(Schema.String) },
+  /** The open panel brought this browser tab to the front. */
+  PanelShowedPreviewTab: { tabId: Schema.String },
   ExpandedFloatingPreview: {},
   RequestedOpenFileInPanel: {
     path: Schema.String,

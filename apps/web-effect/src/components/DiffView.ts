@@ -504,6 +504,8 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   RequestedComposerMention: { path: Schema.String },
   /** Floats a browser tab over the chat; the thread view hosts the mini player. */
   RequestedFloatPreview: { tabId: Schema.String },
+  /** A preview session change brought this browser tab to the front, so it no longer floats. */
+  ShowedPreviewTab: { tabId: Schema.String },
   /** Adds a side chat to the main thread's next message as a thread chip. */
   RequestedAddThreadToChat: { threadId: ThreadId, title: Schema.String },
   /** The panel acted on `request`. */
@@ -921,6 +923,23 @@ const openerAfterClose = (
   if (opener === undefined || !sessions[opener]) return activeId;
   const id = previewSurfaceId(opener);
   return surfaces.some((surface) => surface.id === id) ? id : activeId;
+};
+
+/**
+ * A tab a preview session change brought to the front: saved, so the panel reopens on it, and
+ * reported, so the thread docks a float of the same browser.
+ */
+const followedSessions = (
+  $: Update,
+  next: Pick<DiffViewModel, "sessions" | "surfaces" | "activeId" | "closingTabIds">,
+) => {
+  const step = $.evolve(next).run(...focusChanged($.model.activeId, next.activeId));
+  if (next.activeId === $.model.activeId && next.surfaces === $.model.surfaces) return step;
+  const saved = step.run(persistPanel($.props, next));
+  const shown = next.surfaces.find((surface) => surface.id === next.activeId);
+  return next.activeId !== $.model.activeId && shown?.kind === "preview"
+    ? saved.emit(DiffViewEvents.ShowedPreviewTab({ tabId: shown.path }))
+    : saved;
 };
 
 const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbackIndex = 0) =>
@@ -1892,9 +1911,7 @@ export const DiffViewNoDeps = Html.component({
         surfaces,
         openerAfterClose(surfaces, $.model.activeId, $.model.sessions, byTab),
       );
-      return $.evolve({ sessions: byTab, surfaces, activeId, closingTabIds }).run(
-        ...focusChanged($.model.activeId, activeId),
-      );
+      return followedSessions($, { sessions: byTab, surfaces, activeId, closingTabIds });
     },
     ReceivedPreviewEvent: ($, { event }) => {
       if (event.threadId !== $.props.threadId) return $;
@@ -1906,9 +1923,7 @@ export const DiffViewNoDeps = Html.component({
           surfaces,
           openerAfterClose(surfaces, $.model.activeId, $.model.sessions, sessions),
         );
-        return $.evolve({ sessions, surfaces, activeId, closingTabIds }).run(
-          ...focusChanged($.model.activeId, activeId),
-        );
+        return followedSessions($, { sessions, surfaces, activeId, closingTabIds });
       }
       if (event.type === "failed") {
         const session = $.model.sessions[event.tabId];
@@ -1938,9 +1953,12 @@ export const DiffViewNoDeps = Html.component({
       const activeId = reveal
         ? previewSurfaceId(event.tabId)
         : activeAfter(surfaces, $.model.activeId);
-      return $.evolve({ sessions, surfaces, activeId }).run(
-        ...focusChanged($.model.activeId, activeId),
-      );
+      return followedSessions($, {
+        sessions,
+        surfaces,
+        activeId,
+        closingTabIds: $.model.closingTabIds,
+      });
     },
     OpenedPreviewStart: ($, { surfaceId, snapshot }) => {
       const id = previewSurfaceId(snapshot.tabId);
@@ -1964,7 +1982,10 @@ export const DiffViewNoDeps = Html.component({
       const surfaces = $.model.surfaces.some((surface) => surface.id === id)
         ? $.model.surfaces
         : [...$.model.surfaces, previewSurface(tabId)];
-      return $.evolve({ surfaces, activeId: id }).run(...focusChanged($.model.activeId, id));
+      return $.evolve({ surfaces, activeId: id }).run(
+        persistPanel($.props, { surfaces, activeId: id }),
+        ...focusChanged($.model.activeId, id),
+      );
     },
     RequestedFloatPreviewTab: ($, { tabId }) =>
       $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),

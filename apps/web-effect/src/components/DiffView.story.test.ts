@@ -81,6 +81,7 @@ it("a new browser tab whose session arrived first is drawn once", () => {
   s.resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ListedPreviews({ sessions: [snapshot] }))
+    .resolve(PersistStoredValue, Component.noop)
     .send(DiffViewMessage.OpenedPreviewStart({ surfaceId: "browser:new", snapshot }));
   assert.deepStrictEqual(
     s.current.model.surfaces.map((surface) => surface.id),
@@ -109,6 +110,8 @@ it("the browser shortcut opens the person's newest tab, never an agent's backgro
         sessions: [session("tab_a", true), session("tab_b", true), session("tab_agent", false)],
       }),
     )
+    .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab_a" }))
+    .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
     .resolve(PersistStoredValue, Component.noop)
@@ -571,6 +574,8 @@ it("closing a popup's tab in front returns to the tab that opened it", () => {
         sessions: [session("other"), session("opener"), session("popup", "opener")],
       }),
     )
+    .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "other" }))
+    .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PressedTab({ id: "browser:popup" }))
     .resolve(PersistStoredValue, Component.noop)
@@ -588,6 +593,10 @@ it("closing a popup's tab in front returns to the tab that opened it", () => {
       }),
     );
   assert.strictEqual(s.current.model.activeId, "browser:opener");
+  // Saved, so the panel reopens on it; reported, so a float of the same browser docks.
+  s.emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "opener" }));
+  const saved = pendingOf(s).find(({ name }) => name === PersistStoredValue.name);
+  assert.include(JSON.stringify(saved?.args), '\\"activeId\\":\\"browser:opener\\"');
 });
 
 it("a failed page updates Back and Forward, keeping them when an older server omits them, as apps/web (#50624)", () => {
@@ -615,6 +624,8 @@ it("a failed page updates Back and Forward, keeping them when an older server om
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.ListedPreviews({ sessions: [session] }))
+    .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab-1" }))
+    .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
     .send(
       DiffViewMessage.ReceivedPreviewEvent({
@@ -654,6 +665,8 @@ it("a closed browser tab stays closed while the server close is in flight, as ap
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.ListedPreviews({ sessions: [session("tab-1"), session("tab-2")] }))
+    .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab-1" }))
+    .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-1" }))
     .keepPending(ClosePreview)

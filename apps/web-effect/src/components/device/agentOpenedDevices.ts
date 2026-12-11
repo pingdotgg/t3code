@@ -75,7 +75,17 @@ export function withDismissedDevices(
   };
 }
 
-const SavedTabs = Schema.Struct({ surfaces: Schema.Array(Schema.Struct({ id: Schema.String })) });
+const SavedTabs = Schema.Struct({
+  surfaces: Schema.Array(Schema.Struct({ id: Schema.String })),
+  activeId: Schema.optional(Schema.String),
+});
+
+/** The tab a thread's panel saved as in front, as DiffView keeps it. */
+export const savedPanelActiveId = (threadId: string): string | null =>
+  Option.match(storedJson(rightPanelStorageKey(threadId), SavedTabs).read(), {
+    onNone: () => null,
+    onSome: (saved) => saved.activeId ?? null,
+  });
 
 /** The tab ids a thread's panel saved, as DiffView keeps them. */
 export const savedPanelTabIds = (threadId: string): ReadonlyArray<string> =>

@@ -947,6 +947,54 @@ const turn = (status: string, ids: ReadonlyArray<string>) => {
 
 // apps/web's scrolling: a turn's message is held near the top while its reply comes in, and
 // "Scroll to end" shows only once the reader moved away, not whenever content runs past the view.
+describe("ThreadView floating browser", () => {
+  const floating = (panelOpen: boolean) =>
+    Effect.map(Story.make(ThreadView, { ...props, diffPanelOpen: panelOpen }), (s) =>
+      s
+        .given((model) => ({ ...model, floatingPreviewTabId: "tab-1" }))
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("thread", snapshot([])),
+    );
+
+  it.effect(
+    "a browser the open panel brings to the front no longer floats, as apps/web (#52434)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* floating(true);
+        s.send(ThreadViewMessage.PanelShowedPreviewTab({ tabId: "tab-2" }));
+        assert.strictEqual(s.model.floatingPreviewTabId, "tab-1");
+        s.send(ThreadViewMessage.PanelShowedPreviewTab({ tabId: "tab-1" }));
+        assert.isNull(s.model.floatingPreviewTabId);
+      }),
+  );
+
+  it.effect(
+    "a forced reveal of a panel tab opens the panel on that tab, as apps/web (#53149)",
+    () =>
+      Effect.gen(function* () {
+        const { storage } = memoryStorage({
+          [`t3code.effect.rightPanel.${threadId}`]: JSON.stringify({
+            surfaces: [{ id: "browser:tab-1" }],
+            activeId: "diff",
+          }),
+        });
+        vi.stubGlobal("window", { localStorage: storage });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+        const s = yield* floating(false);
+        s.send(ThreadViewMessage.RevealedPreviewTab({ tabId: "tab-1", force: true, known: true }));
+        s.emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        assert.deepStrictEqual(
+          s.model.panelRequest?.ask,
+          PanelAsk.ShowPreviewTab({ tabId: "tab-1" }),
+        );
+        assert.isNull(s.model.floatingPreviewTabId);
+      }),
+  );
+});
+
 describe("ThreadView timeline follow", () => {
   it.effect("holds a new turn's message near the top until the turn ends", () =>
     Effect.gen(function* () {
