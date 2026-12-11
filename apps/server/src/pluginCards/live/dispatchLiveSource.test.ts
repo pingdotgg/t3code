@@ -1036,7 +1036,6 @@ it.layer(NodeServices.layer)("dispatch live source", (it) => {
         fixture.shows.set("alpha", initiativeShow("alpha"));
         yield* source.snapshot;
         const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
-        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the OS delivers a file-watch event on its own schedule; nothing in-process marks its arrival.
         const realTime = (ms: number) => TestClock.withLive(Effect.sleep(ms));
         yield* realTime(100);
 
