@@ -155,11 +155,12 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app update", (it) => {
   it.effect.each(fenceRefusals)(
-    "refuses prepare and commit with an $outcome enforced fence before requesting desktop work",
+    "refuses prepare and commit with an $outcome enforced fence before reading protected work",
     ({ hold, reason }) =>
       Effect.gen(function* () {
         const { service, requests, commits } = yield* makeHarness({
           fence: { enforced: true, read: Effect.succeed(hold) },
+          protectedWork: Effect.die("An invalid fence must refuse before reading protected work"),
           reports: (requestId) => [preparedReport(requestId)],
         });
         for (const operation of [service.run(() => Effect.void), service.commit("prepared")]) {
@@ -178,35 +179,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
   it.effect.each([
     { work: { queuedRuns: 1, owedWakes: 2 }, reasons: ["queued runs 1", "owed wakes 2"] },
     { work: { unreadable: true }, reasons: ["protected work could not be read"] },
-  ])("checks work after subscribing for commit and refuses for $reasons", ({ work, reasons }) =>
-    Effect.gen(function* () {
-      const quiet = yield* RestartGuard.idle.protectedWork;
-      let protectedWork = quiet;
-      let prepared = false;
-      const { service, requests, commits } = yield* makeHarness({
-        fence: { enforced: true, read: Effect.succeed(closedFence) },
-        protectedWork: Effect.sync(() => protectedWork),
-        onSubscribe: Effect.sync(() => {
-          if (prepared) protectedWork = { ...quiet, ...work };
-        }),
-        reports: (requestId) => [preparedReport(requestId), failedInstall(requestId)],
-      });
-      const token = (yield* service.run(() => Effect.void)).desktopUpdateToken ?? "missing";
-      prepared = true;
-      const accepted: string[] = [];
-      const commit = service.commit(token, () => Effect.sync(() => void accepted.push(token)));
-      const error = yield* commit.pipe(Effect.flip);
-      expect(error.launchFence).toEqual(closedFence);
-      for (const reason of reasons) expect(error.reason).toContain(reason);
-      expect(commits).toEqual([]);
-      expect(accepted).toEqual([]);
+  ])(
+    "reads the fence before reading protected work at commit and refuses for $reasons",
+    ({ work, reasons }) =>
+      Effect.gen(function* () {
+        const quiet = yield* RestartGuard.idle.protectedWork;
+        let protectedWork = quiet;
+        let prepared = false;
+        const reads: string[] = [];
+        const { service, requests, commits } = yield* makeHarness({
+          fence: {
+            enforced: true,
+            read: Effect.sync(() => {
+              reads.push("fence");
+              return closedFence;
+            }),
+          },
+          protectedWork: Effect.sync(() => {
+            reads.push("protected work");
+            return protectedWork;
+          }),
+          onSubscribe: Effect.sync(() => {
+            if (prepared) protectedWork = { ...quiet, ...work };
+          }),
+          reports: (requestId) => [preparedReport(requestId), failedInstall(requestId)],
+        });
+        const token = (yield* service.run(() => Effect.void)).desktopUpdateToken ?? "missing";
+        prepared = true;
+        reads.length = 0;
+        const accepted: string[] = [];
+        const commit = service.commit(token, () => Effect.sync(() => void accepted.push(token)));
+        const error = yield* commit.pipe(Effect.flip);
+        expect(reads).toEqual(["fence", "protected work"]);
+        expect(error.launchFence).toEqual(closedFence);
+        for (const reason of reasons) expect(error.reason).toContain(reason);
+        expect(commits).toEqual([]);
+        expect(accepted).toEqual([]);
 
-      prepared = false;
-      protectedWork = quiet;
-      expect((yield* commit.pipe(Effect.flip)).reason).toBe("installer refused");
-      expect(commits).toEqual(requests);
-      expect(accepted).toEqual(requests);
-    }),
+        prepared = false;
+        protectedWork = quiet;
+        expect((yield* commit.pipe(Effect.flip)).reason).toBe("installer refused");
+        expect(commits).toEqual(requests);
+        expect(accepted).toEqual(requests);
+      }),
   );
 
   it.effect.each(fenceRefusals)(

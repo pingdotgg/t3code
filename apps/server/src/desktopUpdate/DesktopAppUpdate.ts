@@ -41,8 +41,8 @@ export const makeEnforcedUpdateCheck = Effect.gen(function* () {
   );
 
   return Effect.gen(function* () {
-    const work = yield* guard?.protectedWork ?? Effect.undefined;
     const hold = yield* requireClosedFence;
+    const work = yield* guard?.protectedWork ?? Effect.undefined;
     if (work === undefined || work.unreadable) {
       return yield* new ServerSelfUpdateError({
         reason: "The server's protected work could not be read.",
@@ -64,6 +64,7 @@ export const makeEnforcedUpdateCheck = Effect.gen(function* () {
         launchFence: hold,
       });
     }
+    yield* requireClosedFence;
   });
 });
 

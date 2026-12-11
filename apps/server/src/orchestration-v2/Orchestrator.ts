@@ -245,7 +245,7 @@ import {
   unsettledByNewWork,
 } from "./ExternalHistory.ts";
 import { ExternalSessionHolds, externalSessionHeldMessage } from "./ExternalSessionHolds.ts";
-import { LaunchFence, refuseLaunch } from "../launchFence/LaunchFence.ts";
+import { LaunchFence, readForLaunch, refuseLaunch } from "../launchFence/LaunchFence.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -1780,6 +1780,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const externalSessionHolds = yield* ExternalSessionHolds;
   const launchFence = yield* LaunchFence;
   const refuseFencedLaunch = refuseLaunch.pipe(Effect.provideService(LaunchFence, launchFence));
+  const readFenceForLaunch = readForLaunch.pipe(Effect.provideService(LaunchFence, launchFence));
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
@@ -2763,7 +2764,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
         return;
       }
-      if ((yield* launchFence.read) !== null) return;
+      if ((yield* readFenceForLaunch) !== null) return;
       // Failed worktree creation would run queued work in the project checkout; wait for the user.
       const failedRun = latestExecutedRun(projection.runs);
       const endedRunId = options?.latestRunEnded === true ? failedRun?.id : options?.endedRunId;
@@ -13552,7 +13553,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Run ${command.runId} is not awaiting workspace preparation.`,
         });
       }
-      const fenceHeld = (yield* launchFence.read) !== null;
+      const fenceHeld = (yield* readFenceForLaunch) !== null;
       const now = yield* DateTime.now;
       const emitEvent = emit(events, command);
       if (!fenceHeld) {

@@ -31,7 +31,7 @@ import {
   prunePinnedRuntimes,
   resolveLauncherPath,
 } from "./pinnedRuntime.ts";
-import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+import { SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 const version = "1.2.3";
 const archiveName = `t3-${version}-linux-x64.tar.gz`;
@@ -818,6 +818,34 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
           T3CODE_LAUNCH_FENCE_ENFORCE: "true",
         }),
       );
+    }),
+  );
+
+  it.effect("honors the enforced fence from service.env when pruning from a plain shell", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir, versionsDir } = yield* setup(["1.0.0", "2.0.0"]);
+      const fencePath = path.join(baseDir, "service-account.json");
+      yield* fs.writeFileString(fencePath, "{");
+      yield* fs.writeFileString(
+        path.join(baseDir, SERVICE_ENV_FILE),
+        [
+          `DP_FENCE_DIR=${JSON.stringify(baseDir)}`,
+          "DP_FENCE_ACCOUNT=service-account",
+          "T3CODE_LAUNCH_FENCE_ENFORCE=true",
+        ].join("\n"),
+      );
+      const prune = prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, { HOME: baseDir }),
+      );
+
+      assert.deepEqual(yield* prune, []);
+      assert.isTrue(yield* fs.exists(path.join(versionsDir, "1.0.0")));
+      yield* fs.remove(fencePath);
+      assert.deepEqual(yield* prune, ["1.0.0"]);
     }),
   );
 

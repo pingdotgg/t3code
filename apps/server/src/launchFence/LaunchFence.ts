@@ -41,9 +41,20 @@ export const LaunchFence = Context.Reference<LaunchFenceValue>("t3/launchFence/L
   defaultValue: () => ({ enforced: false, read: Effect.succeed(null) }),
 });
 
+const refusalCounts = new WeakMap<LaunchFenceValue, number>();
+
+export const launchRefusalCount = Effect.map(LaunchFence, (fence) => refusalCounts.get(fence) ?? 0);
+
+export const readForLaunch = Effect.gen(function* () {
+  const fence = yield* LaunchFence;
+  const hold = yield* fence.read;
+  if (hold !== null) refusalCounts.set(fence, (refusalCounts.get(fence) ?? 0) + 1);
+  return hold;
+});
+
 /** Fails for every state but open: held, stale and unreadable all stop new launches. */
 export const refuseLaunch = Effect.gen(function* () {
-  const hold = yield* (yield* LaunchFence).read;
+  const hold = yield* readForLaunch;
   if (hold !== null) return yield* new LaunchFenceHeldError({ hold });
 });
 
@@ -132,7 +143,11 @@ export const resolveLocation = Effect.gen(function* () {
   const enforced = yield* Config.Boolean("T3CODE_LAUNCH_FENCE_ENFORCE").pipe(
     Config.withDefault(false),
     (config) => config.parse(ConfigProvider.fromEnvRecord(env)),
-    Effect.orDie,
+    Effect.catch(() =>
+      Effect.logWarning(
+        "Invalid T3CODE_LAUNCH_FENCE_ENFORCE setting. Enforcing the launch fence.",
+      ).pipe(Effect.as(true)),
+    ),
   );
   return {
     dir: nonEmpty(env.DP_FENCE_DIR) ?? NodePath.join(stateHome, "dp", "fence"),

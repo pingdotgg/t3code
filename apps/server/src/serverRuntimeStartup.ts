@@ -554,7 +554,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           if (!initiallyHeld) yield* orchestrator.recoverDelegatedTasks;
           yield* FenceReleaseRecovery.start({
             initiallyHeld,
-            recover: orchestrator.recoverDelegatedTasks,
+            recover: orchestrator.recoverDelegatedTasks.pipe(
+              Effect.andThen(orchestrator.resumeQueuedRuns.pipe(Effect.ignore)),
+            ),
           });
         }),
       ),

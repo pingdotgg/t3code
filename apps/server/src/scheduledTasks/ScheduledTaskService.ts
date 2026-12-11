@@ -1,6 +1,5 @@
 import {
   CommandId,
-  LaunchFenceHeldError,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -511,6 +510,9 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const launchFence = yield* LaunchFence.LaunchFence;
+    const refuseFencedLaunch = LaunchFence.refuseLaunch.pipe(
+      Effect.provideService(LaunchFence.LaunchFence, launchFence),
+    );
     let fenceWasHeld = false;
     let lastFenceRelease: DateTime.DateTime | undefined;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
@@ -1034,11 +1036,9 @@ export const layer = Layer.effect(
     ) {
       const { trigger } = input;
       if (trigger === "manual") {
-        const hold = yield* launchFence.read;
-        if (hold !== null) {
-          const cause = new LaunchFenceHeldError({ hold });
-          return yield* taskError(cause.message, { taskId: task.id, cause });
-        }
+        yield* refuseFencedLaunch.pipe(
+          Effect.mapError((cause) => taskError(cause.message, { taskId: task.id, cause })),
+        );
       }
       const webhook = input.trigger === "webhook" ? input : undefined;
       // Read before reserving: nothing between the reservation and its release may fail.

@@ -29,6 +29,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
 
@@ -1087,9 +1088,23 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Standalone CLI calls can prune before constructing server layers.
-  const fence =
-    Context.getOrUndefined(yield* Effect.context(), LaunchFence.LaunchFence) ??
-    (yield* LaunchFence.resolveLocation.pipe(Effect.flatMap(LaunchFence.make)));
+  let fence = Context.getOrUndefined(yield* Effect.context(), LaunchFence.LaunchFence);
+  if (fence === undefined) {
+    const inherited = yield* HostProcess.Environment;
+    const environment = yield* Effect.promise(() =>
+      readServiceEnvironment(input.baseDir, inherited).catch(() => undefined),
+    );
+    if (environment === undefined) {
+      yield* Effect.logWarning("Could not read the service environment for runtime pruning.", {
+        baseDir: input.baseDir,
+      });
+      return [];
+    }
+    fence = yield* LaunchFence.resolveLocation.pipe(
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.flatMap(LaunchFence.make),
+    );
+  }
   const pruningAllowed = fence.enforced
     ? Effect.map(fence.read, (hold) => hold === null)
     : Effect.succeed(true);

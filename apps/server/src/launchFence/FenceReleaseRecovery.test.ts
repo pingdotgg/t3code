@@ -72,7 +72,7 @@ import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FenceReleaseRecovery from "./FenceReleaseRecovery.ts";
-import { LaunchFence } from "./LaunchFence.ts";
+import { LaunchFence, refuseLaunch } from "./LaunchFence.ts";
 
 const record = {
   v: 1,
@@ -163,6 +163,30 @@ it.effect("runs recovery once at each observed release on the five-second bounda
   }),
 );
 
+it.effect("recovers once when a launch is refused between two open samples", () =>
+  Effect.gen(function* () {
+    const { hold, firstRead, activation, passes, fence, start } = yield* fixture;
+    yield* start(false);
+    yield* Deferred.succeed(activation, undefined);
+    yield* Deferred.await(firstRead);
+
+    yield* Ref.set(hold, closed);
+    const refusal = yield* refuseLaunch.pipe(
+      Effect.provideService(LaunchFence, fence),
+      Effect.flip,
+    );
+    assert.equal(refusal._tag, "LaunchFenceHeldError");
+    yield* Ref.set(hold, null);
+
+    yield* TestClock.adjust("4999 millis");
+    assert.equal(yield* Ref.get(passes), 0);
+    yield* TestClock.adjust("1 millis");
+    assert.equal(yield* Ref.get(passes), 1);
+    yield* TestClock.adjust("10 seconds");
+    assert.equal(yield* Ref.get(passes), 1);
+  }),
+);
+
 it.effect("recovers a boot hold released before activation once the server activates", () =>
   Effect.gen(function* () {
     const { hold, firstRead, activation, passes, start } = yield* fixture;
@@ -207,6 +231,97 @@ it.effect("allows only one release pass at a time", () =>
   }),
 );
 
+const startupLayer = (
+  activation: Deferred.Deferred<void>,
+  ready: Deferred.Deferred<void>,
+  processLossPasses: Ref.Ref<number>,
+) => {
+  const summary = {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0,
+  };
+  const dependencies = Layer.mergeAll(
+    NodeCrypto.layer,
+    NodePath.layer,
+    Layer.effect(
+      ServerConfig.ServerConfig,
+      ServerConfig.ServerConfig.pipe(
+        Effect.map((config) => ({ ...config, mode: "desktop" as const, noBrowser: true })),
+      ),
+    ).pipe(
+      Layer.provide(ServerConfig.layerTest("/scratch", { prefix: "t3-fence-startup-" })),
+      Layer.provide(NodeServices.layer),
+    ),
+    Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
+    Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+      pendingThreadCount: Effect.succeed(0),
+      reconcileShells: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+      importPendingTranscripts: Effect.succeed({
+        importedThreadCount: 0,
+        importedMessageCount: 0,
+      }),
+    }),
+    Layer.mock(ProviderRuntimeRecovery.ProviderRuntimeRecoveryService)({
+      recover: Ref.update(processLossPasses, (count) => count + 1).pipe(Effect.as(summary)),
+      prepareForShutdown: Effect.void,
+      reconcile: () => Effect.succeed(summary),
+    }),
+    Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ shutdown: Effect.void }),
+    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ start: () => Effect.void }),
+    Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({ runOnce: () => Effect.never }),
+    Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({
+      publish: (event) =>
+        (event.type === "ready" ? Deferred.succeed(ready, undefined) : Effect.void).pipe(
+          Effect.as({ ...event, sequence: 1 } as ServerLifecycleStreamEvent),
+        ),
+    }),
+    Layer.mock(ServerSettings.ServerSettingsService)({
+      start: Effect.void,
+      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+    }),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({
+      getDescriptor: Effect.succeed({
+        environmentId: EnvironmentId.make("scratch"),
+        label: "Scratch",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0-test",
+        capabilities: { repositoryIdentity: true },
+      }),
+    }),
+    Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
+    Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
+      managed: false,
+      protocol: undefined,
+      prepareTrial: () => Effect.undefined,
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      snapshot: Effect.succeed({ projects: [], updatedAt: "2026-12-10T12:00:00Z" }),
+    }),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      countThreads: () => Effect.succeed(0),
+    }),
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+    Layer.mock(AnalyticsService.AnalyticsService)({
+      record: () => Effect.succeed(false),
+      recordOwners: () => Effect.void,
+    }),
+    Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({ shouldRunHostWork: Effect.succeed(false) }),
+    Layer.mock(HttpServer.HttpServer)({
+      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+    }),
+  );
+  return ServerRuntimeStartup.layerWithOptions({
+    activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
+  }).pipe(Layer.provideMerge(dependencies));
+};
+
 it.effect(
   "starts and serves reads with a held fence while delegated and steer recovery waits",
   () =>
@@ -217,93 +332,6 @@ it.effect(
       const recovered = yield* Deferred.make<void>();
       const processLossPasses = yield* Ref.make(0);
       const orchestrationPasses = yield* Ref.make(0);
-      const summary = {
-        terminalizedRuns: 0,
-        stoppedSessions: 0,
-        closedRequests: 0,
-        retiredEffects: 0,
-        requeuedEffects: 0,
-      };
-      const dependencies = Layer.mergeAll(
-        NodeCrypto.layer,
-        NodePath.layer,
-        Layer.effect(
-          ServerConfig.ServerConfig,
-          ServerConfig.ServerConfig.pipe(
-            Effect.map((config) => ({ ...config, mode: "desktop" as const, noBrowser: true })),
-          ),
-        ).pipe(
-          Layer.provide(ServerConfig.layerTest("/scratch", { prefix: "t3-fence-startup-" })),
-          Layer.provide(NodeServices.layer),
-        ),
-        Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
-        Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
-          pendingThreadCount: Effect.succeed(0),
-          reconcileShells: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
-          importPendingTranscripts: Effect.succeed({
-            importedThreadCount: 0,
-            importedMessageCount: 0,
-          }),
-        }),
-        Layer.mock(ProviderRuntimeRecovery.ProviderRuntimeRecoveryService)({
-          recover: Ref.update(processLossPasses, (count) => count + 1).pipe(Effect.as(summary)),
-          prepareForShutdown: Effect.void,
-          reconcile: () => Effect.succeed(summary),
-        }),
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          recoverDelegatedTasks: Ref.update(orchestrationPasses, (count) => count + 1).pipe(
-            Effect.andThen(Deferred.succeed(recovered, undefined)),
-            Effect.asVoid,
-          ),
-        }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ shutdown: Effect.void }),
-        Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ start: () => Effect.void }),
-        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({ runOnce: () => Effect.never }),
-        Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({
-          publish: (event) =>
-            (event.type === "ready" ? Deferred.succeed(ready, undefined) : Effect.void).pipe(
-              Effect.as({ ...event, sequence: 1 } as ServerLifecycleStreamEvent),
-            ),
-        }),
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          start: Effect.void,
-          getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-        }),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("scratch"),
-            label: "Scratch",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0-test",
-            capabilities: { repositoryIdentity: true },
-          }),
-        }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
-        Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
-          managed: false,
-          protocol: undefined,
-          prepareTrial: () => Effect.undefined,
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          snapshot: Effect.succeed({ projects: [], updatedAt: "2026-12-10T12:00:00Z" }),
-        }),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          countThreads: () => Effect.succeed(0),
-        }),
-        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-        Layer.mock(AnalyticsService.AnalyticsService)({
-          record: () => Effect.succeed(false),
-          recordOwners: () => Effect.void,
-        }),
-        Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({ shouldRunHostWork: Effect.succeed(false) }),
-        Layer.mock(HttpServer.HttpServer)({
-          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-        }),
-      );
       yield* Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         yield* startup.markHttpListening;
@@ -322,9 +350,17 @@ it.effect(
         assert.equal(yield* Ref.get(processLossPasses), 1);
       }).pipe(
         Effect.provide(
-          ServerRuntimeStartup.layerWithOptions({
-            activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
-          }).pipe(Layer.provideMerge(dependencies)),
+          startupLayer(activation, ready, processLossPasses).pipe(
+            Layer.provide(
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                recoverDelegatedTasks: Ref.update(orchestrationPasses, (count) => count + 1).pipe(
+                  Effect.andThen(Deferred.succeed(recovered, undefined)),
+                  Effect.asVoid,
+                ),
+                resumeQueuedRuns: Effect.succeed(0),
+              }),
+            ),
+          ),
         ),
         Effect.provideService(LaunchFence, fence),
         Effect.provideService(ServerActivation, Deferred.await(activation)),
@@ -408,6 +444,76 @@ const createThread = (threadId: ThreadId) =>
       creationSource: "web",
     }),
   );
+
+it.effect.each(["observed", "unobserved"] as const)(
+  "starts a prepared run queued during an %s fence closure through the startup watcher",
+  (closure) =>
+    Effect.gen(function* () {
+      const { hold, activation, fence } = yield* fixture;
+      const ready = yield* Deferred.make<void>();
+      const processLossPasses = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("prepared-behind-fence");
+        yield* createThread(threadId);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("prepare-prompt"),
+          threadId,
+          messageId: MessageId.make("prepare-prompt"),
+          text: "Prepare this run",
+          attachments: [],
+          dispatchMode: {
+            type: "defer_start",
+            workspaceStrategy: {
+              type: "existing_worktree",
+              worktreePath: "/scratch",
+              branch: "feature",
+            },
+          },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const runs = orchestrator
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.map((projection) => projection.runs));
+        const [run] = yield* runs;
+        assert.isDefined(run);
+
+        yield* Effect.gen(function* () {
+          const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+          yield* startup.markHttpListening;
+          yield* Deferred.await(ready);
+          yield* TestClock.adjust("5 seconds");
+
+          yield* Ref.set(hold, closed);
+          yield* orchestrator.dispatch({
+            type: "prepared-run.release",
+            commandId: CommandId.make("preparation-complete"),
+            threadId,
+            runId: run.id,
+          });
+          if (closure === "observed") yield* TestClock.adjust("5 seconds");
+          assert.equal((yield* runs)[0]?.status, "queued");
+          const startId = CommandId.make(`command:system:start-queued:${run.id}`);
+          assert.deepEqual(yield* outbox.listByCommandId(startId), []);
+
+          yield* Ref.set(hold, null);
+          yield* TestClock.adjust("5 seconds");
+          assert.equal((yield* runs)[0]?.status, "starting");
+          assert.deepEqual(
+            (yield* outbox.listByCommandId(startId)).map(({ request }) => request),
+            [{ type: "provider-turn.start", runId: run.id }],
+          );
+        }).pipe(Effect.provide(startupLayer(activation, ready, processLossPasses)));
+      }).pipe(
+        Effect.provide(layerRecovery),
+        Effect.provideService(LaunchFence, fence),
+        Effect.provideService(ServerActivation, Deferred.await(activation)),
+      );
+    }),
+);
 
 it.effect("offers an owed delegated completion only after the fence is released", () =>
   Effect.gen(function* () {

@@ -5,6 +5,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodePath from "node:path";
@@ -430,12 +431,18 @@ it.layer(NodeServices.layer)("LaunchFence", (it) => {
     }),
   );
 
-  it.effect("stops startup on an enforce value that is not a boolean", () =>
+  it.effect("enforces the fence and warns when the enforce setting is malformed", () =>
     Effect.gen(function* () {
-      const exit = yield* locate({ HOME: "/h", T3CODE_LAUNCH_FENCE_ENFORCE: "sometimes" }).pipe(
-        Effect.exit,
+      const warnings: unknown[] = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      });
+      const location = yield* locate({ HOME: "/h", T3CODE_LAUNCH_FENCE_ENFORCE: "sometimes" }).pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
       );
-      assert.equal(exit._tag, "Failure");
+      assert.isTrue(location.enforced);
+      assert.lengthOf(warnings, 1);
+      assert.include(JSON.stringify(warnings[0]), "T3CODE_LAUNCH_FENCE_ENFORCE");
     }),
   );
 
