@@ -46,6 +46,7 @@ import {
 import type { Tips } from "../panel/chrome.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { PreviewComposerInbox } from "../preview/PreviewComposerInbox.ts";
+import { browserCanPlayAudio } from "./audioPlayback.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
 import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
@@ -672,7 +673,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                                       .attr("aria-label", attachment.name)
                                       .class("max-h-full max-w-full"),
                                   )
-                              : kind === "audio"
+                              : kind === "audio" && browserCanPlayAudio(attachment)
                                 ? h.div
                                     .class(
                                       "flex min-h-0 flex-1 items-center justify-center bg-background p-4",
