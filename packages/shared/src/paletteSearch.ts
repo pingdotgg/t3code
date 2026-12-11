@@ -1382,19 +1382,19 @@ function matchReference(
     : null;
 }
 
-// A link without its scheme and anything past the item: ".../pull/12/files?w=1" is ".../pull/12".
+const ITEM_ROUTE = String.raw`\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9]*-\d+)(?=[/?#]|$)`;
+const HAS_ITEM_ROUTE = new RegExp(ITEM_ROUTE);
 // The last item route wins, so an owner or repo named "issues" is not cut.
+const THROUGH_LAST_ITEM_ROUTE = new RegExp(`^.*${ITEM_ROUTE}`);
+
+// A link without its scheme and anything past the item: ".../pull/12/files?w=1" is ".../pull/12".
 const canonicalLink = (link: string) => {
   const bare = link
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/[?#].*$/, "")
     .replace(/\/+$/, "");
-  return (
-    /^.*\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9]*-\d+)(?=\/|$)/.exec(
-      bare,
-    )?.[0] ?? bare
-  );
+  return THROUGH_LAST_ITEM_ROUTE.exec(bare)?.[0] ?? bare;
 };
 
 type LinkedItemQuery =
@@ -1419,7 +1419,8 @@ function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
     ? { ...(number[1] ? { kind: number[1] === "issue" ? "issue" : "pr" } : {}), key: number[2]! }
     : /^[a-z][a-z0-9]*-\d+$/.test(query)
       ? { kind: "issue", key: query }
-      : /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(query)
+      : // "host/owner/repo/issues/7#123" is a link with a fragment, not a scoped reference.
+        /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(query) && !HAS_ITEM_ROUTE.test(query)
         ? { scoped: query }
         : /^(?:https?:\/\/[^\s/]+|[^\s/]+\.[^\s/]+)\/\S+$/.test(query)
           ? { link: canonicalLink(query) }
