@@ -583,6 +583,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("C:\\repo\\file.ts", false),
       row("PS C:\\repo\\dir 1", false, true),
       row("\\test> ", true),
+      row("'Q&A no/f.md'", false),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
@@ -595,6 +596,12 @@ describe("terminalLinkAtPositionWithRange", () => {
     });
     expect(terminalLinkAtPositionWithRange(rows, 5, 2)?.text).toBe("C:\\repo\\dir 1\\test");
     expect(terminalLinkAtPositionWithRange(rows, 5, 5)).toBeNull();
+    expect(terminalLinkAtPositionWithRange(rows, 6, 8)).toEqual({
+      text: "Q&A no/f.md",
+      range: { start: { x: 1, y: 6 }, end: { x: 11, y: 6 } },
+      fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
+    });
+    expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
