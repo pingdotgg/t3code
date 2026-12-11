@@ -72,45 +72,88 @@ describe("layoutThreadListV2RowMenuActions", () => {
   const leafIds = (items: readonly MenuAction[]): string[] =>
     items.flatMap((item) => (item.subactions ? leafIds(item.subactions) : [item.id!]));
 
-  it("keeps every action once while nesting iOS secondary actions under More", () => {
+  it("keeps primary actions and Delete at root while grouping secondary actions inside More", () => {
     const full = {
-      direct: actions("new-thread-on-branch", "copy-thread", "copy-thread-id", "settle", "snooze"),
-      reorder: actions("arrange", "move-up", "move-down"),
-      pin: actions("unpin"),
-      secondary: actions("rename", "regenerate-title", "turn-into-project", "archive", "delete"),
+      direct: actions("settle", "snooze", "unpin", "select", "rename"),
+      secondary: actions("mark-unread", "regenerate-title"),
+      organize: actions(
+        "move-workspace",
+        "new-thread-on-branch",
+        "arrange",
+        "move-up",
+        "move-down",
+      ),
+      handOff: actions("continue-elsewhere", "share-guest"),
+      trailing: actions("copy-thread", "copy-thread-id", "auto-settle", "archive"),
+      destructive: actions("delete"),
     };
-    const flat = layoutThreadListV2RowMenuActions({ ...full, nested: false });
-    const nested = layoutThreadListV2RowMenuActions({ ...full, nested: true });
+    const laidOut = layoutThreadListV2RowMenuActions(full);
 
-    expect(flat.map((action) => action.id)).toEqual(
-      [...full.direct, ...full.reorder, ...full.pin, ...full.secondary].map((action) => action.id),
-    );
-    expect(nested.map((action) => action.id)).toEqual([
-      "new-thread-on-branch",
-      "copy-thread",
-      "copy-thread-id",
+    expect(laidOut.map((action) => action.id)).toEqual([
       "settle",
       "snooze",
       "unpin",
-      "more",
-    ]);
-    expect(nested.at(-1)?.subactions?.map((action) => action.id)).toEqual([
-      "arrange-menu",
+      "select",
       "rename",
-      "regenerate-title",
-      "turn-into-project",
-      "archive",
+      "more",
       "delete",
     ]);
-    expect(leafIds(nested).toSorted()).toEqual(leafIds(flat).toSorted());
+    const more = laidOut.find((action) => action.id === "more");
+    expect(more?.subactions?.map((action) => action.id)).toEqual([
+      "mark-unread",
+      "regenerate-title",
+      "organize-menu",
+      "hand-off-menu",
+      "copy-thread",
+      "copy-thread-id",
+      "auto-settle",
+      "archive",
+    ]);
+    expect(leafIds(laidOut).toSorted()).toEqual(
+      [
+        ...full.direct,
+        ...full.secondary,
+        ...full.organize,
+        ...full.handOff,
+        ...full.trailing,
+        ...full.destructive,
+      ]
+        .map((action) => action.id!)
+        .toSorted(),
+    );
 
-    // Slim rows only offer "Arrange threads…", which needs no submenu of its own.
-    const slim = layoutThreadListV2RowMenuActions({
+    // A group with one entry shows that entry directly instead of a one-item submenu.
+    const singleChild = layoutThreadListV2RowMenuActions({
       ...full,
-      reorder: actions("arrange"),
-      nested: true,
+      organize: actions("arrange"),
+      handOff: actions("continue-elsewhere"),
     });
-    expect(slim.at(-1)?.subactions?.[0]?.id).toBe("arrange");
+    expect(
+      singleChild.find((action) => action.id === "more")?.subactions?.map((a) => a.id),
+    ).toEqual([
+      "mark-unread",
+      "regenerate-title",
+      "arrange",
+      "continue-elsewhere",
+      "copy-thread",
+      "copy-thread-id",
+      "auto-settle",
+      "archive",
+    ]);
+
+    // More itself collapses when only one secondary entry exists, and omits when empty.
+    const singleMore = layoutThreadListV2RowMenuActions({
+      direct: actions("settle"),
+      trailing: actions("copy-thread"),
+      destructive: actions("delete"),
+    });
+    expect(singleMore.map((action) => action.id)).toEqual(["settle", "copy-thread", "delete"]);
+
+    const minimal = layoutThreadListV2RowMenuActions({
+      direct: actions("settle"),
+      destructive: actions("delete"),
+    });
+    expect(minimal.map((action) => action.id)).toEqual(["settle", "delete"]);
   });
 });
 
@@ -1219,18 +1262,18 @@ describe("Working section beta", () => {
     for (const phase of phases) {
       const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
       expect(layout.workingCount).toBe(0);
-      expect(ids(layout)).toEqual(["newer", "origin", "child", "remote", "older"]);
+      expect(ids(layout)).toEqual(["origin", "child", "remote", "newer", "older"]);
     }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],
     });
-    expect(ids(listed)).toEqual(["newer", "origin", "child", "remote", "latest", "older"]);
-    expect(listed.items[1]?.outline?.differences).toMatchObject({ environment: true });
+    expect(ids(listed)).toEqual(["origin", "child", "remote", "latest", "newer", "older"]);
+    expect(listed.items[0]?.outline?.differences).toMatchObject({ environment: true });
     // A settled origin still holds the group's place.
     const settled = build({
       threads: [older, child, newer, remote, { ...origin, settledOverride: "settled" }],
     });
-    expect(ids(settled).slice(0, 4)).toEqual(["newer", "child", "remote", "older"]);
+    expect(ids(settled).slice(0, 4)).toEqual(["child", "remote", "newer", "older"]);
     // A pin keeps the whole group in Pinned.
     const pinnedGroup = build({ threads: [older, child, newer, { ...origin, pinnedAt: NOW }] });
     expect(pinnedGroup.items.map((item) => [item.thread.id, item.pinned])).toEqual([

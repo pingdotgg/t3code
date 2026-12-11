@@ -116,8 +116,8 @@
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
     "apps/docs": {
-      // The blume CLI loads its config by file name.
-      "entry": ["blume.config.ts!"],
+      // The blume CLI loads its config and component overrides by file name.
+      "entry": ["blume.config.ts!", "components.ts!"],
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Tests exercise the Node filesystem and Vite dev server build boundary.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests exercise the Node filesystem and Vite dev server build boundary.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

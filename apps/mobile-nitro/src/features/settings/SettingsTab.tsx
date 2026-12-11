@@ -41,7 +41,12 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
-import { CloudVoiceScreen, VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
+import {
+  CloudVoiceScreen,
+  VoiceAdvancedScreen,
+  VoiceModelsScreen,
+  VoiceScreen,
+} from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
@@ -69,6 +74,7 @@ const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
 const StandardChatScreen = standardSettings(ChatScreen);
 const StandardKeyboardScreen = standardSettings(KeyboardScreen);
 const StandardVoiceScreen = standardSettings(VoiceScreen);
+const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardProvidersScreen = standardSettings(ProvidersScreen);
@@ -168,6 +174,12 @@ export function SettingsTab() {
         component={StandardVoiceScreen}
         getId={() => "Voice"}
         options={{ title: m(msg("Voice")) }}
+      />
+      <SettingsStack.Screen
+        name="VoiceAdvanced"
+        component={StandardVoiceAdvancedScreen}
+        getId={() => "VoiceAdvanced"}
+        options={{ title: m(msg("Advanced")) }}
       />
       <SettingsStack.Screen
         name="VoiceModels"

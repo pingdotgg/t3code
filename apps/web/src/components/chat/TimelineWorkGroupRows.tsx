@@ -128,6 +128,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
 
 const compactWorkEntryHeight = 24;
 const workGroupOverflowAllowance = 2 * compactWorkEntryHeight;
+const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
 // entry opens is built from the same entries rather than from the strip's mounted images.
@@ -193,7 +194,6 @@ function ExpandedWorkGroupEntries({
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
-  const [fitsWithAllowance, setFitsWithAllowance] = useState(true);
   const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
   const [appendState, setAppendState] = useState({ entries, follow: false });
   // Capture the pre-change edge once per incoming array, before new layout
@@ -262,13 +262,21 @@ function ExpandedWorkGroupEntries({
   useLayoutEffect(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
-    const updateLayout = () => {
-      const overflow = element.scrollHeight - element.clientHeight;
-      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
-      // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(
-        (previous) => overflow <= (previous ? 1 : workGroupOverflowAllowance - 1),
+    let hasAllowance = false;
+    const setAllowance = (allowed: boolean) => {
+      hasAllowance = allowed;
+      element.style.setProperty(
+        workGroupOverflowAllowanceVar,
+        `${allowed ? workGroupOverflowAllowance : 0}px`,
       );
+    };
+    const overflow = () => element.scrollHeight - element.clientHeight;
+    const updateLayout = () => {
+      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits.
+      if (!hasAllowance && overflow() <= workGroupOverflowAllowance - 1) setAllowance(true);
+      // Content can measure taller with the allowance than without it, so it is checked once
+      // applied; otherwise each resize it causes would undo it and the list would never settle.
+      if (hasAllowance && overflow() > 1) setAllowance(false);
       updateScrollFades();
     };
     updateLayout();
@@ -328,9 +336,7 @@ function ExpandedWorkGroupEntries({
           aria-label={gt`Tool calls`}
           data-tool-group-scroll
           style={{
-            maxHeight: `calc(min(18rem, 50dvh) + ${
-              expandedContentHeight + (fitsWithAllowance ? workGroupOverflowAllowance : 0)
-            }px)`,
+            maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
           }}
           className={cn(
             "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

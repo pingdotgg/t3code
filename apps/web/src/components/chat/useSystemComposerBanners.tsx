@@ -281,6 +281,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         ) : activeEnvironment ? (
           <ConnectionDiagnosisHeadline environment={activeEnvironment} />
         ) : undefined,
+        // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
+        // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: (
           <>
             {onWakeActiveSandbox && !awaitingApproval ? (
@@ -293,20 +295,19 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 {gt`Wake sandbox`}
               </Button>
             ) : null}
-            {unavailableConnection.phase !== "connecting" ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() =>
-                  void handleReconnectActiveEnvironmentStable(
-                    activeEnvironmentUnavailableState.environmentId,
-                  )
-                }
-              >
-                {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
-              </Button>
-            ) : null}
             {disconnectAction}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={unavailableConnection.phase === "connecting"}
+              onClick={() =>
+                void handleReconnectActiveEnvironmentStable(
+                  activeEnvironmentUnavailableState.environmentId,
+                )
+              }
+            >
+              {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
+            </Button>
           </>
         ),
       });

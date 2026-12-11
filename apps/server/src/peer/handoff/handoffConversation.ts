@@ -328,10 +328,11 @@ export const readHandoffConversation = (
         ),
       ),
       Effect.mapError(
-        () =>
+        (cause) =>
           new ThreadHandoffError({
             reason: "failed",
             message: "The conversation could not be read.",
+            cause,
           }),
       ),
     );

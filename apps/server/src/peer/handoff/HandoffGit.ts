@@ -110,7 +110,7 @@ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBa
   }
 }
 
-/** The branch is checked out in another worktree here, at another commit. */
+/** A carried subagent branch is checked out in another worktree here, at another commit. */
 export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBranchCheckedOutError>()(
   "HandoffBranchCheckedOutError",
   { branch: Schema.String },
@@ -2225,7 +2225,8 @@ const make = Effect.gen(function* () {
             return candidate;
           });
           // A returning subagent branch follows the same fast-forward and rollback rules
-          // as the thread's own branch. A matching branch already checked out stays there.
+          // as the thread's own branch. The thread's branch stays with a checkout that already
+          // has it, whatever its commit there, and the moved work arrives detached.
           let targetBranch = input.branch;
           const branches = [
             ...extras,
@@ -2249,25 +2250,25 @@ const make = Effect.gen(function* () {
               allowNonZeroExit: true,
             });
             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
-            if (previous === commit) {
-              if (name === targetBranch && !(yield* branchAvailable)) {
+            if (!(yield* branchAvailable)) {
+              if (name === targetBranch) {
                 targetBranch =
                   input.branchConflict === "fallback"
                     ? yield* allocateFallbackBranch(name, commit)
                     : null;
+                continue;
               }
-              continue;
+              if (previous === commit) continue;
+              return yield* new HandoffBranchCheckedOutError({ branch: name });
             }
+            if (previous === commit) continue;
             const canAdvance =
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
-            if (!(yield* branchAvailable) || !canAdvance) {
+            if (!canAdvance) {
               if (input.branchConflict === "fallback" && name === targetBranch) {
                 targetBranch = yield* allocateFallbackBranch(name, commit);
                 continue;
-              }
-              if (!(yield* branchAvailable)) {
-                return yield* new HandoffBranchCheckedOutError({ branch: name });
               }
               return yield* new HandoffBranchDivergedError({ branch: name });
             }

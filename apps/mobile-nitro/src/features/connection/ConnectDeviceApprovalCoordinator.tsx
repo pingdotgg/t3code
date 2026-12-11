@@ -17,7 +17,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { m } from "../../i18n/messages.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { loadPreferences, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -99,14 +99,7 @@ const announcedHosts = new Map<
   }
 >();
 
-const loadSeenThrough = async () => {
-  try {
-    await loadPreferences();
-    return readPreferences().connectDevicesSeenThrough;
-  } catch {
-    return null;
-  }
-};
+const readSeenThrough = () => readPreferences().connectDevicesSeenThrough;
 
 const markConnectDevicesSeen = (
   hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
@@ -129,8 +122,9 @@ const markConnectDevicesSeen = (
 // The notices still queued behind it then find nothing unseen and end without an alert.
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
-    const seen = await loadSeenThrough();
-    if (seen === null) return answer("done");
+    // Every host's watcher registers in the same commit; merge after all of them have.
+    await Promise.resolve();
+    const seen = readSeenThrough();
     const notice = mergeUnseenConnectDevices(
       [...announcedHosts].flatMap(([environmentId, host]) =>
         host.announce
@@ -225,9 +219,7 @@ function NewConnectDeviceWatcher(props: {
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
       announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
-      const seen = await loadSeenThrough();
-      if (seen === null || announcedHosts.get(environmentId)?.devices !== devices) return;
-      const seenThrough = seen[environmentId];
+      const seenThrough = readSeenThrough()[environmentId];
       const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
       if (!announce || unseen.length === 0) {
         if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
