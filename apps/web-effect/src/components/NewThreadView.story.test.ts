@@ -581,6 +581,7 @@ describe("NewThreadView", () => {
 
   it.effect("moving to another machine keeps the repository, on that machine's copy", () =>
     Effect.gen(function* () {
+      const extraModels = [{ provider: ProviderInstanceId.make("codex"), model: "gpt-5-mini" }];
       const s = yield* Story.make(NewThreadViewNoDeps, {
         ...props,
         projects: [
@@ -604,7 +605,8 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
-        .loaded("status", plainFolder)
+        .loaded("status", plainFolder);
+      s.given({ ...s.model, extraModels })
         .send(NewThreadMessage.SelectedEnvironment({ environmentId: remoteEnvironmentId }))
         .keepPending("catalog")
         .keepPending("config")
@@ -614,6 +616,8 @@ describe("NewThreadView", () => {
         [s.model.selectedEnvironmentId, s.model.selectedProjectId],
         [remoteEnvironmentId, ProjectId.make("remote-app")],
       );
+      // apps/web: the draft's multiple-model selections go with it.
+      assert.deepStrictEqual(s.model.extraModels, extraModels);
     }),
   );
 

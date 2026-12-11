@@ -1294,13 +1294,14 @@ const offersWorkspaceModes = (
   !isScratchDraft(model, project, environmentFactsOf(queries)) &&
   (isRepoOf(queries) || tracksGitRepositories);
 
-/** The draft moves to a project, on its machine; another machine brings that machine's models. */
+/**
+ * The draft moves to a project, on its machine; another machine brings that machine's model.
+ * The multiple-model selections go along, as apps/web's carryFanoutSelections.
+ */
 const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
   selectedEnvironmentId: project.environmentId,
   selectedProjectId: project.projectId,
-  ...(project.environmentId === model.selectedEnvironmentId
-    ? {}
-    : { pickedModel: null, extraModels: [] }),
+  ...(project.environmentId === model.selectedEnvironmentId ? {} : { pickedModel: null }),
   refs: [],
   refsCwd: null,
   selectedBranch: null,
