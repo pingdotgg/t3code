@@ -71,6 +71,8 @@ export interface IssueScopeTarget {
 export interface IssueTarget extends IssueScopeTarget {
   /** The issue's native id within the scope: `"123"` on GitHub, `"ENG-123"` on Linear. */
   readonly key: string;
+  /** Workspace named by a standalone issue link, when resolving that link. */
+  readonly expectedWorkspace?: string;
 }
 
 /** An issue as the tracker sees it, before the service attaches project context. */
@@ -232,8 +234,6 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
   readonly standalone: StandaloneIssueTrackerDescriptor;
   /** Retains the workspace identity so canonical URLs can disambiguate repeated scope keys. */
   readonly parseIssueUrl: (url: URL) => (IssueLink & { readonly workspace: string }) | null;
-  /** When available, check the connected workspace before sending an issue request. */
-  readonly issueUrlWorkspace?: Effect.Effect<string, IssueTrackerError>;
   /**
    * Who a credential signs in as and which scopes it reaches, asked of the tracker itself. Run on
    * a credential before it is stored, and on the stored one to report connection status.

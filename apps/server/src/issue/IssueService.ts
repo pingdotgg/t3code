@@ -52,10 +52,7 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import {
-  asIssueTrackerAccount,
-  IssueTrackerAccount,
-} from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -966,28 +963,17 @@ const make = Effect.gen(function* () {
       ];
       const ordered = [...preferred(exact), ...preferred(onTracker)];
       const accounts = [...new Set(ordered.map((project) => project.accountId))];
-      const readIssue = Effect.fnUntraced(
-        function* (project: SupportedProject) {
-          const workspace = standalone.api.issueUrlWorkspace;
-          if (workspace !== undefined) {
-            const connected = yield* Effect.provideService(
-              workspace,
-              IssueTrackerAccount,
-              project.accountId,
-            );
-            if (connected !== standalone.link.workspace) return null;
-          }
-          return yield* project.api.getIssue({
+      const readIssue = (project: SupportedProject) =>
+        project.api
+          .getIssue({
             cwd: project.project.workspaceRoot,
             host: project.host,
             scope: link.scope,
             key: link.key,
-          });
-        },
-        Effect.mapError(toIssueError("resolveUrl")),
-      );
-      const matchesWorkspace = (issue: TrackerIssueDetail | null): issue is TrackerIssueDetail => {
-        if (issue === null) return false;
+            expectedWorkspace: standalone.link.workspace,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")));
+      const matchesWorkspace = (issue: TrackerIssueDetail): boolean => {
         const canonicalUrl = parseUrl(issue.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         return canonical?.workspace === standalone.link.workspace;

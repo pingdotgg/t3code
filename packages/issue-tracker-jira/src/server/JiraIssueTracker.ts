@@ -359,7 +359,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       capabilities: CAPABILITIES,
       standalone: DESCRIPTOR,
       parseIssueUrl: parseJiraIssueUrl,
-      issueUrlWorkspace: jira.origin,
 
       probeCredential: (credential) =>
         Effect.all([jira.myself(credential), jira.projects(credential)], {
@@ -428,6 +427,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       getIssue: Effect.fn("JiraIssueTracker.getIssue")(function* (input) {
         const key = yield* requireKey("getIssue", input.key);
         const site = yield* jira.site("getIssue");
+        if (input.expectedWorkspace !== undefined && site.origin !== input.expectedWorkspace) {
+          return yield* JiraApi.fail(
+            "getIssue",
+            "not-found",
+            "This issue URL does not belong to the connected workspace.",
+          );
+        }
         const [issue, page, allowed, me] = yield* Effect.all(
           [
             jira.getIssue(key, site),

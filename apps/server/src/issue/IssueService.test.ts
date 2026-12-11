@@ -36,6 +36,7 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
 const LINEAR = IssueTrackerKind.make("linear");
+const decodeCandidates = Schema.decodeUnknownSync(IssueCandidatesInput);
 
 /** A standalone tracker shaped like Linear: its own host, team keys for scopes, `ENG-1` keys. */
 function fakeStandaloneTracker(
@@ -517,6 +518,8 @@ describe("IssueService with a standalone tracker", () => {
       const dcAccount = IssueTrackerAccountId.make("datacenter");
       const server = "https://jira.test:8443/Support";
       const calls: URL[] = [];
+      let switchConnection = false;
+      let reads = 0;
       const tracker = yield* JiraDriver.make.pipe(
         Effect.provideService(IssueTrackerHost, {
           credentials: {
@@ -524,7 +527,16 @@ describe("IssueService with a standalone tracker", () => {
               Effect.map(IssueTrackerAccount, (account) =>
                 Option.some(
                   account === dcAccount
-                    ? { token: "dc", fields: { mode: "data-center", server } }
+                    ? {
+                        token: "dc",
+                        fields: {
+                          mode: "data-center",
+                          server:
+                            switchConnection && reads++ > 0
+                              ? "https://replacement.test/Jira"
+                              : server,
+                        },
+                      }
                     : { token: "cloud", fields: { site: "acme", email: "user@acme.test" } },
                 ),
               ),
@@ -593,7 +605,7 @@ describe("IssueService with a standalone tracker", () => {
         issue: { title: "acme.atlassian.net" },
       });
 
-      const candidates = Schema.decodeUnknownSync(IssueCandidatesInput)({
+      const candidates = decodeCandidates({
         projectId: dc.id,
         tracker: jira,
         scope: "ENG",
@@ -603,6 +615,15 @@ describe("IssueService with a standalone tracker", () => {
       expect(yield* service.candidates(candidates)).toMatchObject({
         assignees: [{ id: "editor" }],
       });
+
+      calls.length = 0;
+      switchConnection = true;
+      expect(yield* service.resolveUrl(url, dc.id)).toMatchObject({
+        projectId: dc.id,
+        issue: { url },
+      });
+      expect(reads).toBe(1);
+      expect([...new Set(calls.map((call) => call.host))]).toEqual(["jira.test:8443"]);
     }),
   );
 
