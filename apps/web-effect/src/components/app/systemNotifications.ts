@@ -183,6 +183,9 @@ export function makeSystemNotifications() {
 
   /** Called from a gesture so browsers allow later background playback. */
   function unlockNotificationAudio() {
+    // Firefox's dom.webaudio.enabled=false removes AudioContext; the setting change that called
+    // this must still save (apps/web).
+    if (typeof AudioContext === "undefined") return;
     const firstUnlock = audioContext === undefined;
     audioContext ??= new AudioContext();
     void audioContext.resume().catch(() => undefined);
