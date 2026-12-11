@@ -1127,30 +1127,54 @@ export const layer = Layer.effect(
       script: string,
     ) {
       if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
+      // A bound run works in its thread's folder, whatever strategy the task saved.
+      const thread =
+        task.threadId === null
+          ? null
+          : yield* threadManagement
+              .getThreadShell(ThreadId.make(task.threadId))
+              .pipe(Effect.orElseSucceed(() => null));
+      if (task.threadId !== null && thread === null) {
+        return "Could not find the thread for the gate script.";
+      }
       const [project] = yield* sql<{ readonly workspace_root: string }>`
         SELECT workspace_root FROM projection_projects
-        WHERE project_id = ${task.projectId} AND deleted_at IS NULL
+        WHERE project_id = ${thread?.projectId ?? task.projectId} AND deleted_at IS NULL
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.orElseSucceed(() => []),
       );
-      const cwd =
-        task.workspaceStrategy.type === "existing_worktree"
-          ? task.workspaceStrategy.worktreePath
-          : project?.workspace_root;
+      const root = project?.workspace_root;
+      const worktreePath =
+        thread !== null
+          ? thread.worktreePath
+          : task.workspaceStrategy.type === "existing_worktree"
+            ? task.workspaceStrategy.worktreePath
+            : null;
+      const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
-      const result = yield* processRunner.value
-        .run({
-          ...((yield* HostProcess.isWindows)
-            ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
-            : { command: "/bin/sh", args: ["-c", script] }),
-          cwd,
+      const shell = (yield* HostProcess.isWindows)
+        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
+        : { command: "/bin/sh", args: ["-c", script] };
+      const runIn = (folder: string) =>
+        processRunner.value.run({
+          ...shell,
+          cwd: folder,
           timeout: GATE_TIMEOUT,
           timeoutBehavior: "timedOutResult",
           maxOutputBytes: 4096,
           outputMode: "truncate",
-        })
-        .pipe(Effect.result);
+        });
+      const result = yield* runIn(cwd).pipe(
+        // Storage cleanup removes a thread's worktree but keeps its path; only the run recreates it.
+        Effect.catchTags({
+          ProcessSpawnError: (error) =>
+            thread !== null && root !== undefined && root !== cwd
+              ? runIn(root)
+              : Effect.fail(error),
+        }),
+        Effect.result,
+      );
       if (Result.isFailure(result)) return `Gate script could not run: ${result.failure.message}`;
       if (result.success.timedOut) return `Gate script timed out after ${GATE_TIMEOUT}.`;
       return result.success.code === 0 ? "passed" : "skipped";
