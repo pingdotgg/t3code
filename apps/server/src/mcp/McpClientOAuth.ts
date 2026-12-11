@@ -216,7 +216,18 @@ function discoveryFrom(
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
   if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
   const scopes = protectedResource?.scopes_supported;
+  const authScopes = authServer?.scopes_supported;
+  const grantTypes = authServer?.grant_types_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
+  const resourceScopes = Array.isArray(scopes)
+    ? scopes.filter((scope): scope is string => typeof scope === "string")
+    : [];
+  const wantsOfflineAccess =
+    Array.isArray(authScopes) &&
+    authScopes.includes("offline_access") &&
+    !resourceScopes.includes("offline_access") &&
+    (grantTypes === undefined ||
+      (Array.isArray(grantTypes) && grantTypes.includes("refresh_token")));
   return {
     issuer,
     authorizationEndpoint,
@@ -224,9 +235,7 @@ function discoveryFrom(
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
     registrationEndpoint: endpoint(authServer?.registration_endpoint),
-    scopes: Array.isArray(scopes)
-      ? scopes.filter((scope): scope is string => typeof scope === "string")
-      : [],
+    scopes: wantsOfflineAccess ? [...resourceScopes, "offline_access"] : resourceScopes,
     // RFC 8414 §2: without the list, the server takes `client_secret_basic`.
     basicAuthOnly:
       methods === undefined ||

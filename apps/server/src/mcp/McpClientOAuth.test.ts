@@ -29,6 +29,9 @@ const oauthServer = (
     readonly issuer?: string;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
+    readonly resourceScopes?: ReadonlyArray<string>;
+    readonly authServerScopes?: ReadonlyArray<string>;
+    readonly grantTypes?: ReadonlyArray<string>;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), or only in the challenge to an unauthenticated request. */
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
@@ -66,6 +69,9 @@ const oauthServer = (
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
+                ...(options.resourceScopes === undefined
+                  ? {}
+                  : { scopes_supported: options.resourceScopes }),
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
@@ -91,6 +97,12 @@ const oauthServer = (
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.authServerScopes === undefined
+                    ? {}
+                    : { scopes_supported: options.authServerScopes }),
+                  ...(options.grantTypes === undefined
+                    ? {}
+                    : { grant_types_supported: options.grantTypes }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -449,4 +461,59 @@ it.effect("authenticates a confidential client with Basic when the server lists 
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "requests offline_access when authorization-server metadata advertises it with refresh_token",
+  () =>
+    Effect.gen(function* () {
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const scopeFor = (name: string, options: Parameters<typeof oauthServer>[0]) =>
+        Effect.gen(function* () {
+          const mock = yield* oauthServer(options);
+          const { authorizationUrl } = yield* oauth.start({
+            name,
+            transport: { type: "http", url: mock.url, headers: [] },
+          });
+          return new URL(authorizationUrl).searchParams.get("scope");
+        });
+
+      // PRM lists only resource scopes, while AS advertises offline_access and refresh_token.
+      assert.strictEqual(
+        yield* scopeFor("prm-plus-as", {
+          resourceScopes: ["connections", "gateway"],
+          authServerScopes: ["openid", "offline_access", "connections", "gateway"],
+          grantTypes: ["authorization_code", "refresh_token"],
+        }),
+        "connections gateway offline_access",
+      );
+
+      // No PRM scopes, AS advertises offline_access with grant_types_supported omitted.
+      assert.strictEqual(
+        yield* scopeFor("as-only", {
+          authServerScopes: ["openid", "offline_access"],
+        }),
+        "offline_access",
+      );
+
+      // AS does not support refresh_token: offline_access is not appended.
+      assert.strictEqual(
+        yield* scopeFor("no-refresh", {
+          resourceScopes: ["connections"],
+          authServerScopes: ["openid", "offline_access", "connections"],
+          grantTypes: ["authorization_code"],
+        }),
+        "connections",
+      );
+
+      // PRM already includes offline_access: do not duplicate it.
+      assert.strictEqual(
+        yield* scopeFor("already-present", {
+          resourceScopes: ["connections", "offline_access"],
+          authServerScopes: ["offline_access", "connections"],
+          grantTypes: ["authorization_code", "refresh_token"],
+        }),
+        "connections offline_access",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
