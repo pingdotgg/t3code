@@ -23435,5 +23435,7 @@
   "8e94d923411f15f5": "Cita de Markdown",
   "ca6587d19bc24c42": "Elige si al citar texto seleccionado de un mensaje se inserta un chip de cita o un bloque de cita en Markdown. Mantén pulsada Shift al hacer clic para usar el otro formato.",
   "b54d35f290552c32": "Restablecer el estilo de cita de selección al valor predeterminado",
-  "5f66ea28a35bf90e": "citar cita markdown bloque de cita selección respuesta"
+  "5f66ea28a35bf90e": "citar cita markdown bloque de cita selección respuesta",
+  "fe95aca3506949fe": "Shift-clic para citar",
+  "89854eaf46a8ce9d": "Shift-clic para citar como Markdown"
 }

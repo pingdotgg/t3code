@@ -17,6 +17,7 @@ import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { act, fakeTimers, render } from "../../../test/render";
+import { TooltipProvider } from "../ui/tooltip";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 
 const THREAD_REF = scopeThreadRef(EnvironmentId.make("env-test"), ThreadId.make("thread-test"));
@@ -41,38 +42,40 @@ function Harness(props: {
 }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   return (
-    <div ref={setViewport} className="h-[400px] w-[600px] overflow-auto p-6">
-      <div data-user-message-body="true" className="mb-4">
-        <p data-testid="user-paragraph">
-          My prompt with <code>inlineCode()</code> inside.
-        </p>
-      </div>
-      <div
-        data-assistant-citation-source={MESSAGE_ID}
-        data-assistant-citation-environment={THREAD_REF.environmentId}
-        data-assistant-citation-thread={THREAD_REF.threadId}
-      >
-        <p data-testid="assistant-paragraph">
-          {props.assistantText ?? (
-            <>
-              Check <code data-testid="inline-code">**literal**</code> in the response.
-            </>
-          )}
-        </p>
-        <div data-language="py">
-          <pre>
-            <code data-testid="code-block">{"    if ready:\n        run()"}</code>
-          </pre>
+    <TooltipProvider delay={0}>
+      <div ref={setViewport} className="h-[400px] w-[600px] overflow-auto p-6">
+        <div data-user-message-body="true" className="mb-4">
+          <p data-testid="user-paragraph">
+            My prompt with <code>inlineCode()</code> inside.
+          </p>
         </div>
+        <div
+          data-assistant-citation-source={MESSAGE_ID}
+          data-assistant-citation-environment={THREAD_REF.environmentId}
+          data-assistant-citation-thread={THREAD_REF.threadId}
+        >
+          <p data-testid="assistant-paragraph">
+            {props.assistantText ?? (
+              <>
+                Check <code data-testid="inline-code">**literal**</code> in the response.
+              </>
+            )}
+          </p>
+          <div data-language="py">
+            <pre>
+              <code data-testid="code-block">{"    if ready:\n        run()"}</code>
+            </pre>
+          </div>
+        </div>
+        <AssistantSelectionToolbar
+          viewport={viewport}
+          threadRef={THREAD_REF}
+          onCite={props.onCite}
+          onQuoteMarkdown={props.onQuoteMarkdown}
+          onAskInSideChat={props.onAskInSideChat}
+        />
       </div>
-      <AssistantSelectionToolbar
-        viewport={viewport}
-        threadRef={THREAD_REF}
-        onCite={props.onCite}
-        onQuoteMarkdown={props.onQuoteMarkdown}
-        onAskInSideChat={props.onAskInSideChat}
-      />
-    </div>
+    </TooltipProvider>
   );
 }
 
@@ -124,6 +127,9 @@ it("keeps Citation mode on assistant messages only", async () => {
   const citeButton = page.getByRole("button", { name: "Cite selection in composer" });
   await expect.element(citeButton).toBeVisible();
   await expect.element(citeButton).toHaveTextContent("Cite");
+  await userEvent.hover(citeButton);
+  await act(() => vi.advanceTimersByTime(50));
+  await expect.element(page.getByText("Shift-click to quote as Markdown")).toBeVisible();
   await userEvent.click(citeButton);
   expect(onCite).toHaveBeenCalledOnce();
   expect(onQuoteMarkdown).not.toHaveBeenCalled();
@@ -172,6 +178,8 @@ it("quotes both assistant and user selections as Markdown without the citation l
   await selectNodeContents(screen.getByTestId("user-paragraph").element());
   await expect.element(quoteButton).toBeVisible();
   expect(page.getByRole("button", { name: "Ask in side chat" }).query()).toBeNull();
+  await userEvent.hover(quoteButton);
+  expect(page.getByText("Shift-click to cite").query()).toBeNull();
   await userEvent.keyboard("{Shift>}.{/Shift}");
   expect(onQuoteMarkdown).toHaveBeenLastCalledWith("My prompt with `inlineCode()` inside.");
 
@@ -212,6 +220,8 @@ it("preserves inline code wrappers when quoting inside a single code span", asyn
 
   await selectNodeContents(screen.getByTestId("assistant-paragraph").element());
   await expect.element(quoteButton).toBeVisible();
+  await userEvent.hover(quoteButton);
+  await expect.element(page.getByText("Shift-click to cite")).toBeVisible();
   await userEvent.click(quoteButton, { modifiers: ["Shift"] });
   expect(onCite).toHaveBeenCalledOnce();
 });

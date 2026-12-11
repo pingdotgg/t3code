@@ -36,6 +36,7 @@ import { serializeSelectionRangeToMarkdown } from "~/markdown-clipboard";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 type ToolbarPlacement = Pick<
@@ -273,15 +274,23 @@ export function AssistantSelectionToolbar({
     selection.kind === "assistant" &&
     selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const citeDisabled = !quoteAsMarkdown && citationTooLong;
+  const canSwapToCite = selection.kind === "assistant" && !citationTooLong && Boolean(onCite);
+  const canSwapToMarkdown = !citationTooLong && Boolean(onQuoteMarkdown);
+  const swapTooltipLabel = quoteAsMarkdown
+    ? canSwapToCite
+      ? gt`Shift-click to cite`
+      : null
+    : canSwapToMarkdown
+      ? gt`Shift-click to quote as Markdown`
+      : null;
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
   };
   const citeOrQuote = (event: MouseEvent<HTMLButtonElement>) => {
-    const canSwapToCite = selection.kind === "assistant" && !citationTooLong && Boolean(onCite);
     const useMarkdown = quoteAsMarkdown
       ? !(event.shiftKey && canSwapToCite)
-      : event.shiftKey && Boolean(onQuoteMarkdown);
+      : event.shiftKey && canSwapToMarkdown;
     if (useMarkdown) {
       const range = selection.kind === "assistant" ? selection.sourceAnchor.range : selection.range;
       const markdown = serializeSelectionRangeToMarkdown(range) ?? range.toString().trim();
@@ -337,23 +346,31 @@ export function AssistantSelectionToolbar({
       }}
     >
       {showPrimaryAction ? (
-        <Button
-          ref={citeButtonRef}
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={citeDisabled}
-          data-assistant-cite-action={
-            hiddenThread ? undefined : citeDisabled ? "disabled" : "enabled"
+        <SharedTooltipTrigger
+          label={swapTooltipLabel}
+          align="start"
+          sideOffset={8}
+          disabled={citeDisabled || swapTooltipLabel === null}
+          render={
+            <Button
+              ref={citeButtonRef}
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={citeDisabled}
+              data-assistant-cite-action={
+                hiddenThread ? undefined : citeDisabled ? "disabled" : "enabled"
+              }
+              aria-label={
+                quoteAsMarkdown
+                  ? gt`Quote selection in composer`
+                  : citationTooLong
+                    ? gt`Selection is too long to cite`
+                    : gt`Cite selection in composer`
+              }
+              onClick={citeOrQuote}
+            />
           }
-          aria-label={
-            quoteAsMarkdown
-              ? gt`Quote selection in composer`
-              : citationTooLong
-                ? gt`Selection is too long to cite`
-                : gt`Cite selection in composer`
-          }
-          onClick={citeOrQuote}
         >
           <QuoteIcon aria-hidden="true" />
           {quoteAsMarkdown
@@ -363,7 +380,7 @@ export function AssistantSelectionToolbar({
             : citationTooLong
               ? gt`Shorten selection`
               : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-        </Button>
+        </SharedTooltipTrigger>
       ) : null}
       {showAskInSideChat ? (
         <Button
