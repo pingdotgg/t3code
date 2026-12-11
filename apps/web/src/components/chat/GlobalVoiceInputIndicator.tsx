@@ -64,7 +64,8 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           >
             <span className="sr-only">{threadLabel}</span>
             <VoiceLevelLine
-              level={recording ? level : 0}
+              level={level}
+              history={session.getLevelHistory()}
               className="h-4 w-16 shrink-0 text-foreground"
             />
           </SharedTooltipTrigger>

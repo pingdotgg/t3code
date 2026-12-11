@@ -87,6 +87,9 @@ type SessionKey = {
 };
 
 const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, preview: null };
+/** More levels than any meter draws at once, newest last. */
+const VOICE_LEVEL_HISTORY = 512;
+export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
 
 function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const limit = 1_024;
@@ -119,6 +122,8 @@ export class VoiceInputSession {
     recordingStartedAt: null,
   };
   private activity = SILENT_ACTIVITY;
+  // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
+  private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
   private readonly activityListeners = new Set<() => void>();
   private disposed = false;
@@ -174,7 +179,11 @@ export class VoiceInputSession {
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
-      onLevel: (level: number) => this.publishActivity({ ...this.activity, level }),
+      onLevel: (level: number) => {
+        this.levelHistory.copyWithin(0, 1);
+        this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
+        this.publishActivity({ ...this.activity, level });
+      },
       onError: (message: string, code?: VoiceInputErrorCode) => {
         if (!this.disposed) void this.controller.interruptRecording(message, null, code);
       },
@@ -290,6 +299,9 @@ export class VoiceInputSession {
 
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
 
+  /** The recording's levels so far, mutated in place as each one arrives. */
+  readonly getLevelHistory = (): Float32Array => this.levelHistory;
+
   /** Starts recording into `target`, or does nothing while another draft holds the microphone. */
   start(
     target: VoiceInputTarget,
@@ -303,6 +315,7 @@ export class VoiceInputSession {
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
+    this.levelHistory.fill(0);
     this.publishActivity(SILENT_ACTIVITY);
     this.publish({ ...this.snapshot, target });
     return this.controller.start();

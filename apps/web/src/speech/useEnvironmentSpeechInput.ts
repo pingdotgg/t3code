@@ -75,7 +75,7 @@ function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
   return probe;
 }
 
-// A mic press that granted the local destination resumes only this soon after the press.
+// A mic press that granted the local destination is dropped if recording cannot start this soon.
 const GRANT_RESUME_WINDOW_MS = 5_000;
 
 type DraftInput = {
@@ -238,7 +238,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
-  const grantedPressRef = useRef<{ readonly at: number; readonly owner: string } | null>(null);
+  const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
+    null,
+  );
+  // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
+  const dropGrantedPress = (owner?: string) => {
+    const press = grantedPressRef.current;
+    if (!press || (owner !== undefined && press.owner !== owner)) return;
+    grantedPressRef.current = null;
+    press.settle();
+  };
   const latestSetupRef = useRef(setup);
   const latestRef = useRef({ input, clientSettings, cleanupPrepared, projectWords, session });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
@@ -510,11 +519,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }
     if (!grantId) {
       if (destination.localDefaultEnvironmentId) {
-        // This press is the consent: the audio stays on this machine. Recording starts once the grant's session exists.
-        grantedPressRef.current = { at: Date.now(), owner: latestRef.current.input.ownerKey };
-        chooseAudioDestination({
-          kind: "environment",
-          environmentId: destination.localDefaultEnvironmentId,
+        // This press is the consent: the audio stays on this machine. Recording starts once the
+        // grant's session exists, and the returned promise waits for it so a held shortcut's
+        // release still lands after preparation.
+        const environmentId = destination.localDefaultEnvironmentId;
+        dropGrantedPress();
+        await new Promise<void>((settle) => {
+          const press = { owner: latestRef.current.input.ownerKey, settle };
+          grantedPressRef.current = press;
+          window.setTimeout(() => {
+            if (grantedPressRef.current === press) dropGrantedPress();
+          }, GRANT_RESUME_WINDOW_MS);
+          chooseAudioDestination({ kind: "environment", environmentId });
         });
         return;
       }
@@ -583,8 +599,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     // The status probe decides between recording and the model download, so the press waits for it.
     if (!press || !grantId || !session || !prepared || status?.prepared !== prepared) return;
     grantedPressRef.current = null;
-    const stillThisDraft = press.owner === input.ownerKey && !input.disabled;
-    if (stillThisDraft && Date.now() - press.at <= GRANT_RESUME_WINDOW_MS) void start();
+    if (press.owner === input.ownerKey && !input.disabled) void start().finally(press.settle);
+    else press.settle();
   }, [grantId, session, prepared, status, input.ownerKey, input.disabled, start]);
 
   const destinationReady =
@@ -652,7 +668,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       const owner = latestRef.current.input.ownerKey;
       // Read late: a first press that grants this machine gets its session a moment after binding.
       const bound = () => {
-        if (grantedPressRef.current?.owner === owner) grantedPressRef.current = null;
+        dropGrantedPress(owner);
         const current = latestRef.current.session;
         return current?.ownerKey === owner ? current : null;
       };
@@ -662,7 +678,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       };
     }),
     cancel: useStableCallback(() => {
-      grantedPressRef.current = null;
+      dropGrantedPress();
       startRequestRef.current += 1;
       setSetup(INITIAL_SETUP);
       if (owns) session?.cancel();

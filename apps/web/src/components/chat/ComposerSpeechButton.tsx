@@ -11,6 +11,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
+  SILENT_LEVEL_HISTORY,
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
 } from "~/speech/voiceInputSession";
@@ -232,7 +233,8 @@ export function ComposerDictationLevel(props: { ownerKey: string; live: boolean 
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (
     <VoiceLevelLine
-      level={props.live ? level : 0}
+      level={level}
+      history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
       className={cn("h-8 w-full text-muted-foreground", !props.live && "opacity-50")}
     />
   );
