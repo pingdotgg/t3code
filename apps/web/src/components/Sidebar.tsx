@@ -2533,7 +2533,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (item.kind !== "thread" || (item.key !== activeKey && !carried.has(item.key))) continue;
       const thread = threadByKey.get(item.key);
       const listed = sectionByThreadKey.get(item.key);
-      if (thread === undefined || listed === undefined || !reorderableKeys.has(item.key))
+      // A carried thread that starts working mid-drag stays put, as a dragged working thread does.
+      if (
+        thread === undefined ||
+        listed === undefined ||
+        listed === "working" ||
+        !reorderableKeys.has(item.key)
+      )
         return null;
       // An unpinned member of a pinned group lists under Pinned.
       const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
