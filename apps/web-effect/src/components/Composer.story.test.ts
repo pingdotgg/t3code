@@ -2208,6 +2208,35 @@ describe("pasting copied context into a question's answer", () => {
     assert.lengthOf(s.current.model.questionAttachments, 1);
   });
 
+  it("a question image set aside while preparing cancels the held send (#51677)", () => {
+    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion, sendsDirectly: false })
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.given({ ...s.current.model, draft: "Look at this", uploading: 1 });
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    settle(s);
+    assert.isTrue(s.current.model.sendAfterUpload);
+    s.send(ComposerMessage.ArrivedQuestion({ requestId })).loaded(
+      "catalog",
+      MEMORY_COMPOSER_CATALOG,
+    );
+    s.send(ComposerMessage.EditedPrompt({ value: "Like this", cursor: 9, textChanged: true }));
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+      }),
+    );
+    settle(s);
+    assert.isTrue(s.current.model.sendAfterUpload);
+    pick(s);
+    assert.isFalse(s.current.model.sendAfterUpload);
+  });
+
   it("restoring a custom answer brings back an image set aside while preparing (#49643)", () => {
     const s = asked();
     s.send(ComposerMessage.EditedPrompt({ value: "Like this", cursor: 9, textChanged: true }));

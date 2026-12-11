@@ -6261,6 +6261,8 @@ const pickQuestionOption = (
         imageBytes,
         pending,
         uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
+        // apps/web: an image still preparing would join a send held for the draft's own uploads.
+        ...(moved.some((entry) => entry.status !== "ready") && { sendAfterUpload: false }),
         questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
         questionImports: endQuestionImports(questionTargetOf(progress)),
         ...(textDisplaced && {
