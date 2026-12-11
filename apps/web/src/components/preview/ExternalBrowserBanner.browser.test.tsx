@@ -5,6 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { ExternalBrowserApprovalList } from "./ExternalBrowserApprovals";
 import { ExternalBrowserBannerView } from "./ExternalBrowserBanner";
 
 const threadId = ThreadId.make("thread-a");
@@ -41,7 +42,7 @@ const workBrowser: ExternalBrowserHostSummary = {
   ],
 };
 
-describe("ExternalBrowserBannerView", () => {
+describe("external browser thread controls", () => {
   it("lets the user allow a site the agent wants to open before the thread has a browser", async () => {
     const onAnswer = vi.fn().mockResolvedValue(undefined);
     const state = externalBrowserThreadState(
@@ -49,10 +50,9 @@ describe("ExternalBrowserBannerView", () => {
       threadId,
     );
     await using screen = await render(
-      <ExternalBrowserBannerView
-        state={state}
-        canOperate
-        onUseBuiltInPreview={vi.fn()}
+      <ExternalBrowserApprovalList
+        approvals={state.pendingApprovals}
+        canAnswer
         onAnswer={onAnswer}
       />,
     );
@@ -80,7 +80,6 @@ describe("ExternalBrowserBannerView", () => {
         state={state}
         canOperate
         onUseBuiltInPreview={onUseBuiltInPreview}
-        onAnswer={vi.fn()}
       />,
     );
 
