@@ -400,6 +400,17 @@ it.effect("all projects edits the environment's default actions", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("an input method's Escape leaves a cleanup age being switched on, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(MaintenanceSettings), props);
+    yield* play.click(HtmlLocator.role("switch", { name: "Delete old rotated logs" }));
+    const age = HtmlLocator.label("Delete old rotated logs in days");
+    yield* play.keydown(age, "Escape", { composing: true });
+    yield* play.expectIgnored();
+    yield* play.expect(age).toExist();
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
+);
+
 it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnostics", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(MaintenanceSettings), props);

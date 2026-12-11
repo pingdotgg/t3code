@@ -57,14 +57,17 @@ export const DataRetentionControl = <M>(
     .on(
       "keydown",
       (press) =>
-        // An unhandled Escape would close the settings page; a held or edited age reverts instead.
-        press.key === "Escape" && options.draft !== undefined
-          ? options.value === null
-            ? options.onLeave()
-            : options.onEscape()
-          : press.key === "Enter" && enabling && options.draft !== undefined
-            ? options.onCommit(options.draft)
-            : undefined,
+        // A key an input method takes is its own; the dialog leaves a composing Escape alone too.
+        press.composing
+          ? undefined
+          : // An unhandled Escape would close the settings page; a held or edited age reverts instead.
+            press.key === "Escape" && options.draft !== undefined
+            ? options.value === null
+              ? options.onLeave()
+              : options.onEscape()
+            : press.key === "Enter" && enabling && options.draft !== undefined
+              ? options.onCommit(options.draft)
+              : undefined,
       { preventDefault: true },
     )
     .children(
