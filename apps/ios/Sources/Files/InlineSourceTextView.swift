@@ -37,7 +37,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     init() {
         // UITextView's class factory can bypass Swift subclass initialization.
         super.init(frame: .zero, textContainer: nil)
-        backgroundColor = .black
+        backgroundColor = .appBackground
         textColor = .label
         textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
         keyboardDismissMode = .interactive

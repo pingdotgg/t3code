@@ -263,7 +263,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         NotificationCenter.default.addObserver(self, selector: #selector(updateReadAloud), name: ReadAloudPreferences.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility), name: ToolVisibility.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: ReadingSizes.didChange, object: nil)
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         list.backgroundColor = .clear
         list.accessibilityIdentifier = "thread.timeline"
         list.alwaysBounceVertical = true

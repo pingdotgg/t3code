@@ -55,7 +55,7 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
         search.autocorrectionType = .no
         search.sizeToFit()
         tableView.tableHeaderView = search
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         load()

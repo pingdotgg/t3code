@@ -656,7 +656,7 @@ private final class ScheduledTaskViewController: SettingsList {
 
     private func pickDate(once: Bool) {
         let page = UIViewController()
-        page.view.backgroundColor = .black
+        page.view.backgroundColor = .appBackground
         page.title = once ? String(localized: "Run at") : list.zone ?? String(localized: "Server time")
         let picker = UIDatePicker()
         picker.datePickerMode = once ? .dateAndTime : .time

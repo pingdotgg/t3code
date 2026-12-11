@@ -64,7 +64,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "entry")
         tableView.keyboardDismissMode = .interactive
         refreshControl = UIRefreshControl()
@@ -303,7 +303,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "entry", for: indexPath)
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.accessoryType = .disclosureIndicator
         var config = UIListContentConfiguration.subtitleCell()
         config.textProperties.numberOfLines = 1

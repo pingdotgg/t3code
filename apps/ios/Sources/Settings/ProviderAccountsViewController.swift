@@ -144,7 +144,7 @@ final class ProviderAccountViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.largeTitleDisplayMode = .never
         let scroll = UIScrollView()
         scroll.keyboardDismissMode = .interactive

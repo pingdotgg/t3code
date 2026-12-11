@@ -57,7 +57,7 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         let tabsMenu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
             complete(self?.menu() ?? [])
         }])

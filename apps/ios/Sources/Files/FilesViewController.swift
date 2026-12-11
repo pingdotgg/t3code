@@ -168,7 +168,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         tableView.estimatedRowHeight = 46
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "file")
@@ -450,7 +450,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "file", for: indexPath)
         var row = cell.defaultContentConfiguration()
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         if showsEdits(indexPath.section) {
             let path = unsaved[indexPath.row]
             row.text = path

@@ -88,7 +88,7 @@ struct ReadingPreferences: Equatable {
 }
 
 final class ReadingSettingsViewController: SettingsList {
-    private enum Sample: Int { case text, code, terminal }
+    private enum Sample: Int { case text = 1, code, terminal }
 
     private let additionalSections: @MainActor (ReadingSettingsViewController) -> [Section]
     private var preferences = ReadingPreferences()
@@ -106,13 +106,43 @@ final class ReadingSettingsViewController: SettingsList {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.rebuild() }
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
                                                name: ReadingPreferences.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
+                                               name: AppAppearance.didChange, object: nil)
         rebuild()
     }
 
-    func rebuild() {
+    private func theme() -> Section {
+        let appearance = AppAppearance.current
+        let modes = UIMenu(children: AppAppearance.Mode.allCases.map { mode in
+            UIAction(title: mode.title, state: mode == appearance.mode ? .on : .off) { _ in
+                AppAppearance.update { $0.mode = mode }
+            }
+        })
+        func palette(_ title: String, dark: Bool) -> Row {
+            let current = dark ? appearance.dark : appearance.light
+            let choices = AppAppearance.Palette.allCases.map { value in
+                let tint = UIColor(rgb: value.colors(dark: dark).accent)
+                let sample = UIImage(systemName: "circle.fill")?.withTintColor(tint, renderingMode: .alwaysOriginal)
+                return UIAction(title: value.title, image: sample, state: value == current ? .on : .off) { _ in
+                    AppAppearance.update {
+                        if dark { $0.dark = value } else { $0.light = value }
+                    }
+                }
+            }
+            return Row(title, accessory: .menu(current.title, UIMenu(children: choices)))
+        }
+        return Section(nil, [
+            Row(String(localized: "Appearance"), accessory: .menu(appearance.mode.title, modes)),
+            palette(String(localized: "Light theme"), dark: false),
+            palette(String(localized: "Dark theme"), dark: true),
+        ])
+    }
+
+    @objc func rebuild() {
         preferences = ReadingPreferences()
         let follow = String(localized: "Follow text size")
         sections = [
+            theme(),
             Section(String(localized: "Text"), [
                 Row(String(localized: "The changes are ready for review.")),
                 Row(String(localized: "Text size")),

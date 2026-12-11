@@ -385,7 +385,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             view.addInteraction(UIHingeInteraction { [weak self] _, update in
@@ -577,7 +577,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.select(threadID: nil)
         let empty = UIViewController()
         empty.navigationItem.leftBarButtonItem = visitCloseButton()
-        empty.view.backgroundColor = .black
+        empty.view.backgroundColor = .appBackground
         var config = UIContentUnavailableConfiguration.empty()
         config.image = UIImage(named: "T3Mark")
         config.text = String(localized: "Select a thread")

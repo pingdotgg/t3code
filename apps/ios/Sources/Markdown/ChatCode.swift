@@ -15,14 +15,20 @@ enum ChatCode {
         return cache
     }()
 
-    private static let keyword = UIColor(red: 1, green: 0.52, blue: 0.55, alpha: 1)
-    private static let literal = UIColor(red: 0.65, green: 0.84, blue: 1, alpha: 1)
-    private static let label = UIColor(red: 0.43, green: 0.85, blue: 0.76, alpha: 1)
-    private static let number = UIColor(red: 0.47, green: 0.75, blue: 1, alpha: 1)
-    private static let function = UIColor(red: 0.82, green: 0.66, blue: 1, alpha: 1)
-    private static let type = UIColor(red: 1, green: 0.72, blue: 0.44, alpha: 1)
-    private static let tag = UIColor(red: 0.49, green: 0.91, blue: 0.53, alpha: 1)
-    private static let comment = UIColor(red: 0.58, green: 0.63, blue: 0.68, alpha: 1)
+    private static func ink(light: Int, dark: Int) -> UIColor {
+        let day = UIColor(rgb: light), night = UIColor(rgb: dark)
+        return UIColor { $0.userInterfaceStyle == .dark ? night : day }
+    }
+
+    static let inline = ink(light: 0x253a51, dark: 0xcce0f2)
+    private static let keyword = ink(light: 0xa22235, dark: 0xff858c)
+    private static let literal = ink(light: 0x1d4c78, dark: 0xa6d6ff)
+    private static let label = ink(light: 0x076557, dark: 0x6ed9c2)
+    private static let number = ink(light: 0x1556a0, dark: 0x78bfff)
+    private static let function = ink(light: 0x70419a, dark: 0xd1a8ff)
+    private static let type = ink(light: 0x87450e, dark: 0xffb870)
+    private static let tag = ink(light: 0x2c641c, dark: 0x7de887)
+    private static let comment = ink(light: 0x515b66, dark: 0xa4afba)
 
     private static let blockComment = #"/\*(?:[^*]++|\*(?!/))*+(?:\*/|\z)"#
     private static let slashComment = #"//[^\n]*|"# + blockComment

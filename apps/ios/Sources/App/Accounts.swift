@@ -39,7 +39,7 @@ final class AccountsViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         if original != nil {
             title = String(localized: "Settings")
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
@@ -501,7 +501,7 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = machine == nil ? String(localized: "Pair environment") : String(localized: "Add route")
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         method.selectedSegmentIndex = 0
         method.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         method.addTarget(self, action: #selector(changeMethod), for: .valueChanged)

@@ -119,7 +119,7 @@ private final class GitCommitReview: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.largeTitleDisplayMode = .never
         addChild(list)
         view.addSubview(list.view)
@@ -233,7 +233,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
                 self?.confirm()
             })
         navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "file")
         message.accessibilityLabel = String(localized: "Commit message")

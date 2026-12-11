@@ -945,7 +945,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     override func viewDidLoad() {
         super.viewDidLoad()
         editor.textStorage.delegate = self
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         editor.delegate = self
         let referenceTap = ReferenceTap(target: self, action: #selector(tapReference(_:)))
         referenceTap.delegate = self
@@ -990,8 +990,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         send.addAction(UIAction { [weak self] _ in self?.submit() }, for: .touchUpInside)
 
         configureInput()
-        surface.backgroundColor = UIColor(white: 0.10, alpha: 1)
-        surface.layer.borderColor = UIColor(white: 1, alpha: 0.15).cgColor
+        surface.backgroundColor = .appPanel
+        surface.layer.borderColor = UIColor.label.withAlphaComponent(0.15).resolvedColor(with: traitCollection).cgColor
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.surface.layer.borderColor = UIColor.label.withAlphaComponent(0.15).resolvedColor(with: self.traitCollection).cgColor
+        }
         surface.layer.borderWidth = 1
         surface.layer.cornerRadius = 26
         surface.clipsToBounds = true
@@ -1810,7 +1813,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             // A remote edit can turn Save into Send while the user's finger is down.
             if send.isTracking { send.cancelTracking(with: nil) }
             sendSymbol = symbol
-            send.configuration = actionButton(symbol, foreground: .black, background: .white)
+            send.configuration = actionButton(symbol, foreground: .appBackground, background: .label)
         }
         let hideSend = !stop.isHidden && !hasContent && !busy
         if send.isHidden != hideSend { send.isHidden = hideSend }

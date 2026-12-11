@@ -223,7 +223,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         // Keep the draft action visible while reading a long result. Leave the
         // navigation bar enough space for the filename and Export on Duo.
         action.isHidden = true
@@ -276,7 +276,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         ])
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.sectionHeaderTopPadding = 0
         tableView.estimatedRowHeight = 36
@@ -531,7 +531,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         }
         var content = cell.defaultContentConfiguration()
         content.textProperties.numberOfLines = 0
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.selectionStyle = .none
         cell.accessibilityTraits = .staticText
         if case .choice(let choice) = row {

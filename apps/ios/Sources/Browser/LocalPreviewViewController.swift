@@ -48,7 +48,7 @@ final class LocalPreviewViewController: UIViewController, WKNavigationDelegate, 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.largeTitleDisplayMode = .never
         previous.accessibilityLabel = String(localized: "Previous page")
         previous.isEnabled = false

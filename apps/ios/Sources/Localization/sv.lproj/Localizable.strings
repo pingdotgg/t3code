@@ -259,6 +259,12 @@
 "Answers" = "Svar";
 "API token" = "API-token";
 "App switcher" = "Appväxlare";
+"Light theme" = "Ljust tema";
+"Dark theme" = "Mörkt tema";
+"Grove" = "Lund";
+"Ocean" = "Hav";
+"Ember" = "Glöd";
+"Iris" = "Iris";
 "Appearance" = "Utseende";
 "Append" = "Lägg till sist";
 "Append to draft" = "Lägg till sist i utkastet";

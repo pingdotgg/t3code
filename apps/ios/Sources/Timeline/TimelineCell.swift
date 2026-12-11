@@ -67,7 +67,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.clipsToBounds = true
-        bubble.backgroundColor = UIColor(white: 0.11, alpha: 1)
+        bubble.backgroundColor = .appBubble
         bubble.layer.cornerRadius = 20
         bubble.layer.cornerCurve = .continuous
         bubble.isUserInteractionEnabled = false
@@ -92,7 +92,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         body.isEditable = false
         body.isSelectable = true
         body.textContainer.widthTracksTextView = false
-        if body.textStorage.length == 0 { body.linkTextAttributes = [.foregroundColor: UIColor.systemBlue] }
+        if body.textStorage.length == 0 { body.linkTextAttributes = [.foregroundColor: UIColor.appAccent] }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -226,7 +226,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 config.imagePadding = 6
                 config.titleLineBreakMode = header.disclosure != nil || header.title.contains("/") ? .byTruncatingMiddle : .byTruncatingTail
                 config.attributedTitle = AttributedString(header.title, attributes: AttributeContainer().font(metrics.headerFont))
-                config.baseForegroundColor = header.failed ? .systemRed : header.action ? .systemBlue : header.active ? .label : .secondaryLabel
+                config.baseForegroundColor = header.failed ? .systemRed : header.action ? .appAccent : header.active ? .label : .secondaryLabel
                 headerButton.contentHorizontalAlignment = item?.kind == .user ? .trailing : .leading
                 headerButton.configuration = config
                 let labelOnly = !header.enabled && !header.action

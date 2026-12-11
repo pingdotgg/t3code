@@ -13,7 +13,7 @@ final class ReviewBodyCell: UITableViewCell, UITextViewDelegate {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .black
+        backgroundColor = .appBackground
         selectionStyle = .none
         NotificationCenter.default.addObserver(self, selector: #selector(refreshSizes), name: ReadingSizes.didChange, object: nil)
         heading.font = .preferredFont(forTextStyle: .footnote)

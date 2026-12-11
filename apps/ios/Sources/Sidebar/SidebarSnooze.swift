@@ -87,7 +87,7 @@ struct SidebarSnooze {
     private static func custom(from presenter: UIViewController, perform: @escaping (SidebarTriage) -> Void) {
         let page = UIViewController()
         page.title = String(localized: "Snooze")
-        page.view.backgroundColor = .black
+        page.view.backgroundColor = .appBackground
         let picker = UIDatePicker()
         picker.datePickerMode = .dateAndTime
         picker.preferredDatePickerStyle = .wheels

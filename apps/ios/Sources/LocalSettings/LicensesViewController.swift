@@ -6,7 +6,7 @@ final class LicensesViewController: UIViewController {
     private let text = UITextView(usingTextLayoutManager: true)
 
     override func loadView() {
-        text.backgroundColor = .black
+        text.backgroundColor = .appBackground
         text.isEditable = false
         text.isFindInteractionEnabled = true
         text.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 24, right: 16)

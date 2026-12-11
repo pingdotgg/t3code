@@ -141,7 +141,7 @@ private final class FilterEditor: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Request filter")
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             guard let self, let payload = filter.payload else { return }

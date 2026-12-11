@@ -42,7 +42,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
                                                    name: UIApplication.didEnterBackgroundNotification, object: nil)
         }
         defer { navigationItem.setTitle(title ?? prompt.title, machine: machine) }
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction {
             [weak self] _ in self?.dismiss(animated: true)
         })

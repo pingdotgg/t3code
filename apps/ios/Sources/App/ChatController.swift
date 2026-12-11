@@ -213,7 +213,7 @@ final class ChatController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
             if self.pendingTimeline && self.readingOutput { self.displayTimeline() }
@@ -1299,7 +1299,7 @@ private extension UIBarButtonItem {
         guard let button = customView as? UIButton else { return }
         var style = button.configuration
         style?.image = image ?? primaryAction?.image
-        style?.baseForegroundColor = isSelected ? .black : accessibilityValue == nil ? .label : .systemOrange
+        style?.baseForegroundColor = isSelected ? .appBackground : accessibilityValue == nil ? .label : .systemOrange
         style?.background.backgroundColor = isSelected ? .tintColor : .clear
         button.configuration = style
         button.accessibilityLabel = accessibilityLabel ?? primaryAction?.title ?? title

@@ -28,7 +28,7 @@ final class WorkspaceToolbarController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Customize toolbar")
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         setEditing(true, animated: false)
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in

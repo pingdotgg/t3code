@@ -314,7 +314,7 @@ private final class MarkdownRenderer {
             attributes[.font] = face
             if traits.contains(.code) {
                 attributes[.chatInlineCode] = true
-                attributes[.foregroundColor] = UIColor(red: 0.8, green: 0.88, blue: 0.95, alpha: 1)
+                attributes[.foregroundColor] = ChatCode.inline
             }
             if traits.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let image = run.imageURL, value == "\u{fffc}" {
@@ -324,11 +324,11 @@ private final class MarkdownRenderer {
                 ?? (traits.contains(.code) ? Self.inlineFile(value) : nil)
             if let url = link {
                 attributes[.link] = url
-                attributes[.foregroundColor] = UIColor.systemBlue
+                attributes[.foregroundColor] = UIColor.appAccent
             } else if interactive, traits.contains(.code), !traits.contains(.strikethrough),
                       run.link == nil, run.imageURL == nil, TerminalInput.isInlineCommand(value) {
                 attributes[.textItemTag] = value
-                attributes[.foregroundColor] = UIColor.systemBlue
+                attributes[.foregroundColor] = UIColor.appAccent
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
             result.append(NSAttributedString(string: value, attributes: attributes))

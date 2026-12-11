@@ -62,7 +62,7 @@ class SettingsList: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 52
@@ -86,6 +86,7 @@ class SettingsList: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let row = sections[indexPath.section].rows[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        cell.backgroundColor = .appPanel
         var content = cell.defaultContentConfiguration()
         content.text = row.title
         content.textProperties.color = row.color
@@ -174,7 +175,7 @@ class SettingsList: UITableViewController {
         editor.accessibilityLabel = heading
         editor.font = .preferredFont(forTextStyle: .body)
         editor.adjustsFontForContentSizeCategory = true
-        editor.backgroundColor = .black
+        editor.backgroundColor = .appBackground
         editor.textContainerInset = .init(top: 12, left: 16, bottom: 12, right: 16)
         editor.translatesAutoresizingMaskIntoConstraints = false
         page.view.addSubview(editor)

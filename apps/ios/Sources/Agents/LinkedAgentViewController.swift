@@ -92,7 +92,7 @@ final class LinkedAgentViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         addChild(timeline)
         timeline.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(timeline.view)

@@ -119,7 +119,7 @@ final class MachineCompose: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = isCopying ? String(localized: "Choose a project") : String(localized: "New thread")
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "destination")
         search.placeholder = title
@@ -168,7 +168,7 @@ final class MachineCompose: UITableViewController {
         content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
         content.image = UIImage(systemName: row.icon)
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.selectionStyle = row.target == nil ? .none : .default
         cell.accessibilityTraits = row.target == nil ? .staticText : .button
         return cell

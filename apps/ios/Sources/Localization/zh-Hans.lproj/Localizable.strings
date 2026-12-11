@@ -259,6 +259,12 @@
 "Answers" = "回答";
 "API token" = "API 令牌";
 "App switcher" = "App 切换器";
+"Light theme" = "浅色主题";
+"Dark theme" = "深色主题";
+"Grove" = "林间";
+"Ocean" = "海洋";
+"Ember" = "余烬";
+"Iris" = "鸢尾";
 "Appearance" = "外观";
 "Append" = "追加";
 "Append to draft" = "追加到草稿";

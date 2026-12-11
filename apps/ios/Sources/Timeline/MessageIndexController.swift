@@ -14,7 +14,7 @@ final class MessageIndexController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Your messages")
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "message")
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
@@ -52,7 +52,7 @@ final class MessageIndexController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "message", for: path)
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         var content = UIListContentConfiguration.subtitleCell()
         content.directionalLayoutMargins.top = 12
         content.directionalLayoutMargins.bottom = 12

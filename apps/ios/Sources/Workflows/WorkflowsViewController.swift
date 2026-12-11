@@ -451,7 +451,7 @@ private final class WorkflowRunViewController: WorkflowDetailList {
             let page = UIViewController()
             page.title = label ?? String(localized: "Output")
             let body = UITextView()
-            body.backgroundColor = .black
+            body.backgroundColor = .appBackground
             body.isEditable = false
             body.font = .preferredFont(forTextStyle: .body)
             body.adjustsFontForContentSizeCategory = true

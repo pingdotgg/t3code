@@ -88,8 +88,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 let button = UIButton(type: .system)
                 button.accessibilityLabel = (WorkspaceLink(url).path as NSString).lastPathComponent
                 button.setImage(UIImage(systemName: "photo"), for: .normal)
-                button.tintColor = UIColor(white: 0.72, alpha: 1)
-                button.backgroundColor = UIColor(white: 0.105, alpha: 1)
+                button.tintColor = .secondaryLabel
+                button.backgroundColor = .appPanel
                 button.layer.cornerRadius = 10
                 button.clipsToBounds = true
                 button.addAction(UIAction { _ in open?(url) }, for: .touchUpInside)
@@ -236,6 +236,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         let text = prefix.trimmingCharacters(in: .newlines) + (prefix.endIndex == block.source.endIndex ? "" : "…")
         let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
         let excerpt = ChatCode.highlight(text, language: block.language, font: font)
+        let traits = traitCollection
         item.previewProvider = {
             let label = UILabel()
             label.attributedText = excerpt
@@ -245,11 +246,11 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             let size = label.sizeThatFits(limit)
             label.frame = CGRect(x: 12, y: 10, width: min(size.width, limit.width), height: min(size.height, limit.height)).integral
             let view = UIView(frame: label.frame.insetBy(dx: -12, dy: -10))
-            view.overrideUserInterfaceStyle = .dark
-            view.backgroundColor = UIColor(white: 0.105, alpha: 1)
+            view.overrideUserInterfaceStyle = traits.userInterfaceStyle
+            view.backgroundColor = UIColor.appPanel.resolvedColor(with: traits)
             view.layer.cornerRadius = 10
             view.layer.borderWidth = 1
-            view.layer.borderColor = UIColor(white: 0.34, alpha: 1).cgColor
+            view.layer.borderColor = UIColor.separator.resolvedColor(with: traits).cgColor
             view.addSubview(label)
             let parameters = UIDragPreviewParameters()
             parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 10)
@@ -331,7 +332,7 @@ private final class MarkdownLayoutManager: NSLayoutManager {
                 let start = block.location == 0 ? top : top - 4
                 let end = NSMaxRange(block) == storage.length ? bottom : bottom + 4
                 let rect = CGRect(x: origin.x, y: origin.y + start, width: container.size.width, height: end - start)
-                UIColor(white: 0.085, alpha: 1).setFill()
+                UIColor.appPanel.setFill()
                 UIBezierPath(roundedRect: rect, cornerRadius: 12).fill()
             }
         }

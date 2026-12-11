@@ -108,7 +108,7 @@ final class ReviewDetailViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.selfSizingInvalidation = .enabledIncludingConstraints
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         tableView.register(ReviewBodyCell.self, forCellReuseIdentifier: "body")
@@ -571,7 +571,7 @@ final class ReviewDetailViewController: UITableViewController {
         config.image = row.symbol.flatMap { UIImage(systemName: $0) }
         config.textToSecondaryTextVerticalPadding = 4
         cell.contentConfiguration = config
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         switch row.action {
         case .diff, .compose, .chat, .thread, .returnToDraft, .guide, .file, .layer: cell.accessoryType = .disclosureIndicator
         default: cell.accessoryType = .none

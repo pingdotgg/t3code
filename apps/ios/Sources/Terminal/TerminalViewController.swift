@@ -80,7 +80,7 @@ final class TerminalViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
                                                name: ReadingPreferences.didChange, object: nil)
         surface.fontSize = ReadingPreferences().terminalSize

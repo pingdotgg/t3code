@@ -259,6 +259,12 @@
 "Answers" = "Ответы";
 "API token" = "Токен API";
 "App switcher" = "Переключатель приложений";
+"Light theme" = "Светлая тема";
+"Dark theme" = "Тёмная тема";
+"Grove" = "Роща";
+"Ocean" = "Океан";
+"Ember" = "Угольки";
+"Iris" = "Ирис";
 "Appearance" = "Оформление";
 "Append" = "Добавить в конец";
 "Append to draft" = "Дополнить черновик";

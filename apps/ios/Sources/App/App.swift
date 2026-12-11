@@ -40,7 +40,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         self.window = window
-        window.backgroundColor = .black
+        AppAppearance.current.apply(to: window)
+        window.backgroundColor = .appBackground
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             // Observe the window so a presented reader gets the same behavior as chat.

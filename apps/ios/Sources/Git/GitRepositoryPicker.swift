@@ -33,7 +33,7 @@ final class GitRepositoryPicker: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "repository")
         load()
     }
@@ -85,7 +85,7 @@ final class GitRepositoryPicker: UITableViewController {
         config.secondaryTextProperties.numberOfLines = 1
         config.image = UIImage(systemName: "plus")
         cell.contentConfiguration = config
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         return cell
     }
 

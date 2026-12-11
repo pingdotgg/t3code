@@ -269,7 +269,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
     private lazy var outputTop = text.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
 
     override func loadView() {
-        text.backgroundColor = .black
+        text.backgroundColor = .appBackground
         // The text starts below both bars. A scroll edge effect would blur the first rows.
         if #available(iOS 26, *) { text.topEdgeEffect.isHidden = true }
         text.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
@@ -280,7 +280,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
         text.keyboardDismissMode = .interactive
         text.font = outputFont
         view = UIView()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         view.addSubview(text)
         view.addSubview(find)
         text.searchBar = find

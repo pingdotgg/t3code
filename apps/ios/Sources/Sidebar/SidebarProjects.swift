@@ -40,7 +40,7 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .onDrag
         switch mode {
         case .filter: title = String(localized: "Filter by project")
@@ -99,7 +99,7 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
             cell.accessoryType = mode == .filter && selectedID == project.id ? .checkmark : .none
         }
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         return cell
     }
 

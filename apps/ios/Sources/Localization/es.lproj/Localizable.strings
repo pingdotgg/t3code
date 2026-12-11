@@ -259,6 +259,12 @@
 "Answers" = "Respuestas";
 "API token" = "Token de API";
 "App switcher" = "Selector de apps";
+"Light theme" = "Tema claro";
+"Dark theme" = "Tema oscuro";
+"Grove" = "Arboleda";
+"Ocean" = "Océano";
+"Ember" = "Brasa";
+"Iris" = "Iris";
 "Appearance" = "Apariencia";
 "Append" = "Añadir al final";
 "Append to draft" = "Añadir al final del borrador";

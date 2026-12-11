@@ -93,7 +93,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.cancel()
@@ -243,7 +243,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         content.secondaryTextProperties.numberOfLines = 1
         content.image = UIImage(systemName: clone.phase == .running ? "arrow.down.circle" : "arrow.clockwise")
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.accessibilityTraits = .button
         cell.accessibilityHint = clone.phase == .running ? String(localized: "Show clone progress") : String(localized: "Retry clone")
     }
@@ -258,7 +258,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "folder") ?? UITableViewCell(style: .default, reuseIdentifier: "folder")
         var content = cell.defaultContentConfiguration()
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         switch rows[indexPath.row] {
         case let .folder(name, _, parent):
             content.text = name
@@ -575,7 +575,7 @@ final class ProjectFormCell: UITableViewCell {
     init(_ control: UIView) {
         super.init(style: .default, reuseIdentifier: nil)
         selectionStyle = .none
-        backgroundColor = .black
+        backgroundColor = .appBackground
         control.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(control)
         let margins = contentView.layoutMarginsGuide

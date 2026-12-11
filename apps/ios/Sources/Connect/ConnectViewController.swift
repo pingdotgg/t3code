@@ -32,7 +32,7 @@ final class ConnectViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         tableView.estimatedRowHeight = 54
         let refresh = UIRefreshControl()
@@ -337,7 +337,7 @@ final class ConnectViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.accessoryView = nil
         cell.accessoryType = .disclosureIndicator
         cell.accessibilityTraits = .button

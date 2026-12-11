@@ -51,7 +51,7 @@ final class TerminalContextViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.sectionHeaderHeight = UITableView.automaticDimension
         tableView.estimatedSectionHeaderHeight = 48
@@ -114,7 +114,7 @@ final class TerminalContextViewController: UITableViewController {
         config.textProperties.lineBreakMode = .byCharWrapping
         config.textProperties.numberOfLines = 0
         cell.contentConfiguration = config
-        cell.backgroundColor = selected ? view.tintColor.withAlphaComponent(0.18) : .black
+        cell.backgroundColor = selected ? view.tintColor.withAlphaComponent(0.18) : .appBackground
         cell.selectionStyle = .none
         cell.accessibilityTraits = selected ? [.button, .selected] : .button
         return cell

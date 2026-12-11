@@ -8,7 +8,7 @@ class AgentTextController: UIViewController {
         self.title = title
         textView.isEditable = false
         textView.isFindInteractionEnabled = true
-        textView.backgroundColor = .black
+        textView.backgroundColor = .appBackground
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: AgentTextController, _) in self.updateFont() }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)

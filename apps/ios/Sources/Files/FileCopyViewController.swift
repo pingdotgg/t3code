@@ -87,7 +87,7 @@ final class FileCopyViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         tableView.separatorStyle = .none
         versions.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true

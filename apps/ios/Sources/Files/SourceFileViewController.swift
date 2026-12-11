@@ -384,7 +384,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         text.accessibilityLabel = title
         // The nested tool bar can change height during a fold.
         text.contentInsetAdjustmentBehavior = .never

@@ -54,7 +54,7 @@ final class ReviewListPicker: UITableViewController, UISearchBarDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "choice")
         search.searchBarStyle = .minimal
@@ -190,7 +190,7 @@ final class ReviewListPicker: UITableViewController, UISearchBarDelegate {
         config.secondaryText = choice.subtitle
         config.secondaryTextProperties.color = .secondaryLabel
         cell.contentConfiguration = config
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         let checked = selected.contains { key($0) == key(choice.value) }
         cell.accessoryType = checked ? .checkmark : .none
         cell.accessibilityTraits = checked ? [.button, .selected] : [.button]

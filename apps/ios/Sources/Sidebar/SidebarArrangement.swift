@@ -29,7 +29,7 @@ final class SidebarArrangement: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Arrange threads")
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "thread")
         setEditing(true, animated: false)
@@ -81,7 +81,7 @@ final class SidebarArrangement: UITableViewController {
         content.secondaryTextProperties.color = .secondaryLabel
         content.secondaryTextProperties.numberOfLines = 1
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.showsReorderControl = true
         return cell
     }

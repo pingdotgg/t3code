@@ -172,7 +172,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .onDrag
         tableView.tableHeaderView = bar
         sizeFilterBar()
@@ -597,7 +597,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         guard !entries.isEmpty else {
             // Keep filters reachable when a saved view is empty or a local search hides this page.
             let cell = UITableViewCell()
-            cell.backgroundColor = .black
+            cell.backgroundColor = .appBackground
             cell.selectionStyle = .none
             var empty = loading ? UIContentUnavailableConfiguration.loading() : .empty()
             let title = notice == nil ? String(localized: "No results") : String(localized: "Couldn’t load results")
@@ -630,7 +630,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         case "closed": config.imageProperties.tintColor = .secondaryLabel
         default: config.imageProperties.tintColor = item.isDraft ? .secondaryLabel : .systemGreen
         }
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.contentConfiguration = config
         cell.accessoryType = .disclosureIndicator
         return cell

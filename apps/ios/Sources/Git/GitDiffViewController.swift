@@ -117,7 +117,7 @@ final class GitDiffViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
         tableView.sectionHeaderTopPadding = 0
@@ -671,7 +671,7 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
     override init(reuseIdentifier: String?) {
         super.init(reuseIdentifier: reuseIdentifier)
         isAccessibilityElement = false
-        contentView.backgroundColor = .black
+        contentView.backgroundColor = .appBackground
         button.translatesAutoresizingMaskIntoConstraints = false
         button.contentHorizontalAlignment = .leading
         button.addAction(UIAction { [weak self] _ in self?.open?() }, for: .primaryActionTriggered)
@@ -754,7 +754,7 @@ final class GitLineCell: UITableViewCell {
         gutter.font = fonts.gutter
         gutter.text = "\(number) \(sign)"
         gutter.textColor = color
-        backgroundColor = line.kind == .context || line.kind == .note ? .black : color.withAlphaComponent(0.14)
+        backgroundColor = line.kind == .context || line.kind == .note ? .appBackground : color.withAlphaComponent(0.14)
         let textColor: UIColor = line.number == nil ? .secondaryLabel : .label
         code.font = fonts.code
         needsHighlight = line.number != nil && !line.text.isEmpty

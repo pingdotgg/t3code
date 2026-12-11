@@ -40,7 +40,7 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
 
     init() {
         super.init(frame: .zero, collectionViewLayout: grid)
-        backgroundColor = .black
+        backgroundColor = .appBackground
         contentInsetAdjustmentBehavior = .never
         dataSource = self
         delegate = self
@@ -81,7 +81,7 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
         let text = value(index)
         cell.label.font = heading ? content?.heading : content?.font
         cell.label.text = text
-        cell.contentView.backgroundColor = heading ? .secondarySystemBackground : .black
+        cell.contentView.backgroundColor = heading ? .appPanel : .appBackground
         cell.accessibilityLabel = heading ? text : value(IndexPath(item: index.item, section: 0))
         cell.accessibilityValue = heading ? nil : text
         cell.accessibilityTraits = heading ? [.header, .button] : .button

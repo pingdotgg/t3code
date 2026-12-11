@@ -60,7 +60,7 @@ final class DevicePreviewViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         home.accessibilityLabel = String(localized: "Home")
         options.accessibilityLabel = String(localized: "Device options")
         notice.textAlignment = .center

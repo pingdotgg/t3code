@@ -66,7 +66,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
         } else {
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: create)
         }
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         guard isRepo else {
             var config = UIContentUnavailableConfiguration.empty()
             config.text = String(localized: "This folder tracks separate repositories.")
@@ -136,7 +136,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "ref", for: indexPath)
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.accessoryType = .none
         cell.selectionStyle = .default
         var config = UIListContentConfiguration.subtitleCell()
@@ -232,7 +232,7 @@ private final class BranchForm: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.navigationController?.popViewController(animated: true)

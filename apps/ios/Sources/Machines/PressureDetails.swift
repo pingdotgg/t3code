@@ -11,7 +11,7 @@ final class PressureDetails: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Machine warnings")
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
@@ -77,7 +77,7 @@ final class PressureDetails: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let entry = entries[path.section]
         let cell = UITableViewCell()
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.selectionStyle = .none
         var config = UIListContentConfiguration.subtitleCell()
         config.textProperties.numberOfLines = 0

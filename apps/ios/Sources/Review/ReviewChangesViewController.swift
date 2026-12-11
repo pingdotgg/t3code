@@ -76,7 +76,7 @@ final class ReviewChangesViewController: UITableViewController, UISearchResultsU
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "file")
         search.searchResultsUpdater = self
@@ -279,7 +279,7 @@ final class ReviewChangesViewController: UITableViewController, UISearchResultsU
             (file.patch == nil && !canLoadOmitted ? String(localized: "   Open in browser") : "")
         config.secondaryTextProperties.color = .secondaryLabel
         cell.contentConfiguration = config
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.accessoryType = .disclosureIndicator
         cell.accessoryView = markAction(path: file.path).map { action in
             let button = UIButton(type: .system, primaryAction: action)

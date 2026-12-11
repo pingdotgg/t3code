@@ -40,8 +40,8 @@ final class ThreadRowsViewController: UIViewController, UITableViewDataSource, U
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
-        table.backgroundColor = .black
+        view.backgroundColor = .appBackground
+        table.backgroundColor = .appBackground
         table.register(UITableViewCell.self, forCellReuseIdentifier: "item")
         table.allowsSelectionDuringEditing = true
         table.dataSource = self

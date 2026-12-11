@@ -37,7 +37,7 @@ final class QueueEditReviewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
@@ -52,7 +52,7 @@ final class QueueEditReviewController: UIViewController {
         })
 
         let body = UITextView()
-        body.backgroundColor = .black
+        body.backgroundColor = .appBackground
         body.isEditable = false
         body.textContainer.lineFragmentPadding = 0
         body.textContainerInset = .init(top: 16, left: 0, bottom: 16, right: 0)

@@ -93,7 +93,7 @@ final class ReviewGuideViewController: UITableViewController {
         refreshCodeFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.refreshCodeFont() }
         NotificationCenter.default.addObserver(self, selector: #selector(refreshCodeFont), name: ReadingSizes.didChange, object: nil)
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.selfSizingInvalidation = .enabledIncludingConstraints
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         tableView.register(ReviewBodyCell.self, forCellReuseIdentifier: "body")
@@ -302,7 +302,7 @@ final class ReviewGuideViewController: UITableViewController {
         }
         content.image = row.symbol.flatMap { UIImage(systemName: $0) }
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.selectionStyle = row.action == nil ? .none : .default
         if case .file = row.action { cell.accessoryType = .disclosureIndicator } else { cell.accessoryType = .none }
         return cell

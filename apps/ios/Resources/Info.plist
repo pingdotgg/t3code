@@ -24,7 +24,6 @@
             </dict></array>
         </dict>
     </dict>
-    <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>UIBackgroundModes</key><array><string>audio</string></array>
     <key>UILaunchScreen</key><dict/>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>

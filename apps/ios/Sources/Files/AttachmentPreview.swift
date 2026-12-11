@@ -427,7 +427,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         if let entry {
             let label = UILabel()
             label.text = entry.path + " · " + ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)

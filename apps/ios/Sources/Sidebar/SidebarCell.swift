@@ -37,7 +37,7 @@ final class SidebarCell: UITableViewCell {
     private(set) var pressureID: MachineInbox.ID?
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .black
+        backgroundColor = .appBackground
         timestamp.textColor = .secondaryLabel
         timestamp.font = .preferredFont(forTextStyle: .caption1)
         timestamp.adjustsFontForContentSizeCategory = true

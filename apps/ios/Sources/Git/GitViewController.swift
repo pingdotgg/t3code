@@ -101,7 +101,7 @@ final class GitViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
@@ -577,7 +577,7 @@ final class GitViewController: UITableViewController {
         }
         config.secondaryText = row.detail
         config.secondaryTextProperties.color = .secondaryLabel
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.contentConfiguration = config
         cell.selectionStyle = row.action == nil ? .none : .default
         cell.accessoryView = nil

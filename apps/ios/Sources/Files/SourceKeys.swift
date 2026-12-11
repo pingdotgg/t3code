@@ -26,7 +26,7 @@ final class SourceKeys: UIScrollView {
         bottom = editor.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
         super.init(frame: .zero)
         isHidden = true
-        backgroundColor = .black
+        backgroundColor = .appBackground
         showsHorizontalScrollIndicator = false
         delaysContentTouches = false
         contentInsetAdjustmentBehavior = .never

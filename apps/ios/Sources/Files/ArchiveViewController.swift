@@ -31,7 +31,7 @@ final class ArchiveViewController: UITableViewController, UISearchBarDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "entry")
         tableView.keyboardDismissMode = .interactive
         search.searchBarStyle = .minimal

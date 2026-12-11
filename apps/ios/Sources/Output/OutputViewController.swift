@@ -268,7 +268,7 @@ private final class OutputViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in
@@ -325,7 +325,7 @@ private final class OutputViewController: UIViewController {
         target.isActive = true
         text.isEditable = false
         text.isFindInteractionEnabled = true
-        text.backgroundColor = .black
+        text.backgroundColor = .appBackground
         text.textColor = .label
         text.font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory)
         text.adjustsFontForContentSizeCategory = true
@@ -406,7 +406,7 @@ private final class OutputViewController: UIViewController {
 
     private func showLoading(result: String? = nil) {
         var loading = UIContentUnavailableConfiguration.empty()
-        loading.background.backgroundColor = .black
+        loading.background.backgroundColor = .appBackground
         loading.text = String(localized: "Loading output…")
         loading.textProperties.font = .preferredFont(forTextStyle: .subheadline)
         loading.textProperties.color = .secondaryLabel

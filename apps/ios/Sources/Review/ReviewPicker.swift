@@ -52,7 +52,7 @@ final class ReviewPicker: UITableViewController, UISearchResultsUpdating {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "option")
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
@@ -197,7 +197,7 @@ final class ReviewPicker: UITableViewController, UISearchResultsUpdating {
         config.secondaryText = row[field == .labels ? "description" : "name"].string
         config.secondaryTextProperties.color = .secondaryLabel
         cell.contentConfiguration = config
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         let selected = edits[field.key(row)]?.selected ?? field.isSelected(row, detail: detail)
         cell.accessoryType = selected ? .checkmark : .none
         cell.accessibilityTraits = selected ? [.button, .selected] : [.button]

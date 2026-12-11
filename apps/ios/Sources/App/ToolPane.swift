@@ -24,7 +24,7 @@ final class ToolPane: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         switcher.distribution = .fillEqually
         switcher.addInteraction(UILargeContentViewerInteraction())
         switcher.translatesAutoresizingMaskIntoConstraints = false

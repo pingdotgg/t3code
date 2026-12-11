@@ -43,7 +43,7 @@ final class LinkReviewViewController: UITableViewController, UISearchResultsUpda
     override func viewDidLoad() {
         super.viewDidLoad()
         title = link.text == nil ? String(localized: "Open link") : String(localized: "Review prompt")
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
@@ -167,7 +167,7 @@ final class LinkReviewViewController: UITableViewController, UISearchResultsUpda
         content.image = row.icon.flatMap { UIImage(systemName: $0) }
         content.imageProperties.tintColor = row.action == nil ? .systemOrange : .secondaryLabel
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
         cell.accessibilityTraits = row.action == nil ? .staticText : .button
         cell.selectionStyle = row.action == nil ? .none : .default

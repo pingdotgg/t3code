@@ -36,7 +36,7 @@ final class CitationViewController: UIViewController, UITextViewDelegate {
         super.viewDidLoad()
         let body = UITextView()
         body.isEditable = false
-        body.backgroundColor = .black
+        body.backgroundColor = .appBackground
         body.alwaysBounceVertical = true
         body.textContainerInset = .init(top: 18, left: 15, bottom: 18, right: 15)
         let content = NSMutableAttributedString()
@@ -114,7 +114,7 @@ final class CitationViewController: UIViewController, UITextViewDelegate {
     }
 
     private func showEditor(below quote: UITextView) {
-        view.backgroundColor = .black
+        view.backgroundColor = .appBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })

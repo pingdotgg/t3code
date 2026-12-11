@@ -398,7 +398,7 @@ final class CommandPalette: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "result")
         search.placeholder = choosingDraft ? String(localized: "Choose a project or thread") : String(localized: "Commands, threads, projects")
@@ -570,7 +570,7 @@ final class CommandPalette: UITableViewController {
         content.secondaryTextProperties.color = .secondaryLabel
         content.image = UIImage.workspaceIcon(row.symbol)
         cell.contentConfiguration = content
-        cell.backgroundColor = .black
+        cell.backgroundColor = .appBackground
         return cell
     }
 

@@ -197,7 +197,7 @@ final class MachinesViewController: ThreadListViewController {
         updateFilterTitle()
         clearsSelectionOnViewWillAppear = false
         tableView.accessibilityIdentifier = "machines.threads"
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = 60
         tableView.prepareForFloatingToolbar()
