@@ -352,10 +352,18 @@ const make = Effect.gen(function* () {
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
-    const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+    let protectedResource = yield* metadata(
+      `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`,
+    );
+    if (protectedResource === undefined) {
+      const root = yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`);
+      const rootNamed = stringOf(root?.resource);
+      // Root metadata for another resource on the origin yields to the endpoint's own challenge.
+      protectedResource =
+        root !== undefined && (rootNamed === undefined || sameIdentifier(rootNamed, url))
+          ? root
+          : ((yield* challengedMetadata(resource)) ?? root);
+    }
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {

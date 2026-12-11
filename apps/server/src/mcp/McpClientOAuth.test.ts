@@ -6,7 +6,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -31,7 +33,12 @@ const oauthServer = (
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+    readonly discovery?:
+      | "standard"
+      | "oidc-appended"
+      | "challenge"
+      | "challenge-with-root-mismatch"
+      | "slow-challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -44,6 +51,10 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          /** Settles once a slow challenge request has arrived. */
+          readonly challengeArrived: Promise<void>;
+          /** Answers the slow challenge request. */
+          readonly answerChallenge: () => void;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           readonly close: () => void;
@@ -51,6 +62,9 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          let onChallengeArrived = () => {};
+          const challengeArrived = new Promise<void>((done) => (onChallengeArrived = done));
+          const waiting: Array<() => void> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -61,26 +75,43 @@ const oauthServer = (
                 response.end(JSON.stringify(value));
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
-              const issuer =
-                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+              // Under a path, the issuer is found only through the resource document.
+              const tenant = discovery === "oidc-appended" || discovery === "slow-challenge";
+              const issuer = options.issuer ?? (tenant ? `${base}/tenant` : base);
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
-                return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
+                if (discovery === "challenge" || discovery === "slow-challenge") {
+                  return json(404, {});
+                }
+                if (discovery === "challenge-with-root-mismatch") {
+                  return path === "/.well-known/oauth-protected-resource"
+                    ? json(200, { resource: base, authorization_servers: [issuer] })
+                    : json(404, {});
+                }
+                return json(200, resourceDocument);
               }
-              if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
-              if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
-                response.writeHead(401, {
-                  "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
-                });
-                return response.end();
+              const usesChallenge =
+                discovery === "challenge" ||
+                discovery === "challenge-with-root-mismatch" ||
+                discovery === "slow-challenge";
+              if (usesChallenge && path === "/prm") return json(200, resourceDocument);
+              if (usesChallenge && path === "/mcp" && request.method === "GET") {
+                const challenge = () => {
+                  response.writeHead(401, {
+                    "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
+                  });
+                  response.end();
+                };
+                if (discovery !== "slow-challenge") return challenge();
+                waiting.push(challenge);
+                return onChallengeArrived();
               }
-              const metadataPath =
-                discovery === "oidc-appended"
-                  ? "/tenant/.well-known/openid-configuration"
-                  : "/.well-known/oauth-authorization-server";
+              const metadataPath = tenant
+                ? "/tenant/.well-known/openid-configuration"
+                : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
@@ -123,8 +154,15 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            challengeArrived,
+            answerChallenge: () => {
+              for (const answer of waiting.splice(0)) answer();
+            },
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
-            close: () => server.close(),
+            close: () => {
+              for (const answer of waiting.splice(0)) answer();
+              server.close();
+            },
           };
           server.listen(0, "127.0.0.1", () => {
             mock.base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -405,7 +443,11 @@ it.effect("keeps one grant per server address, even when two share a name", () =
 
 it.effect("finds metadata under an issuer's path and in a sign-in challenge", () =>
   Effect.gen(function* () {
-    for (const discovery of ["oidc-appended", "challenge"] as const) {
+    for (const discovery of [
+      "oidc-appended",
+      "challenge",
+      "challenge-with-root-mismatch",
+    ] as const) {
       const mock = yield* oauthServer({ discovery });
       const oauth = yield* McpClientOAuth.McpClientOAuth;
       const server: ResolvedMcpServer = {
@@ -414,6 +456,23 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("waits for a sign-in challenge that answers slowly", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ discovery: "slow-challenge" });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "slow-challenge",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const status = yield* Effect.forkChild(oauth.status(server));
+    yield* Effect.promise(() => mock.challengeArrived);
+    // Within the 10 seconds Settings waits for a status.
+    yield* TestClock.adjust("4 seconds");
+    mock.answerChallenge();
+    assert.strictEqual(yield* Fiber.join(status), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
