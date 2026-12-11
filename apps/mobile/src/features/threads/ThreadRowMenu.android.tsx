@@ -20,6 +20,7 @@ import {
   type ReactElement,
 } from "react";
 import { useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { isAppSymbolName } from "../../components/ui/AppSymbol.android";
 import { MenuIcon, MenuPopupItems } from "../../components/ui/MenuPopup.android";
@@ -60,6 +61,9 @@ export function ThreadRowMenu(props: ThreadRowMenuProps) {
 function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () => void }) {
   const { appearance, themeVariables: colors } = useAppearancePreferences();
   const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  // Rows inset 4dp so their 12dp item padding lands icons on the 16dp edge the header uses.
+  const rowWidth = windowWidth - 8;
   const sheet = useRef<ModalBottomSheetRef>(null);
   const [path, setPath] = useState<readonly MenuAction[]>([]);
   const chosen = useRef(false);
@@ -110,13 +114,18 @@ function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () =>
         <ModalBottomSheet
           ref={sheet}
           skipPartiallyExpanded
+          // Back leaves a submenu before it closes the sheet.
+          interceptBackPress={parent !== null}
+          onBackPress={back}
           onDismissRequest={props.onClose}
           containerColor={colors["--color-card-alt"]}
           contentColor={colors["--color-foreground"]}
           scrimColor={colors["--color-backdrop"]}
+          // A full-height sheet would otherwise run under the status bar.
+          modifiers={[padding(0, insets.top, 0, 0)]}
         >
           <Column modifiers={[fillMaxWidth(), verticalScroll(), padding(0, 0, 0, 16)]}>
-            <Column modifiers={[fillMaxWidth(), padding(24, 0, 24, 16)]}>
+            <Column modifiers={[fillMaxWidth(), padding(16, 0, 16, 16)]}>
               <Text maxLines={2} overflow="ellipsis" style={{ ...title, fontWeight: "600" }}>
                 {props.sheetTitle}
               </Text>
@@ -132,15 +141,17 @@ function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () =>
               ) : null}
             </Column>
             {parent ? (
-              <MenuPopupItems
-                menuWidth={windowWidth}
-                actions={(parent.subactions ?? []).filter(
-                  (action) => !(action.attributes?.hidden ?? false),
-                )}
-                parent={parent}
-                onPress={press}
-                onBack={back}
-              />
+              <Column modifiers={[fillMaxWidth(), padding(4, 0, 4, 0)]}>
+                <MenuPopupItems
+                  menuWidth={rowWidth}
+                  actions={(parent.subactions ?? []).filter(
+                    (action) => !(action.attributes?.hidden ?? false),
+                  )}
+                  parent={parent}
+                  onPress={press}
+                  onBack={back}
+                />
+              </Column>
             ) : (
               <>
                 {quick.length > 0 ? (
@@ -169,7 +180,7 @@ function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () =>
                           <Text
                             maxLines={1}
                             overflow="ellipsis"
-                            color={colors["--color-foreground-secondary"]}
+                            color={colors["--color-foreground"]}
                             style={caption}
                           >
                             {action.title}
@@ -182,13 +193,15 @@ function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () =>
                 {sections.map((section, index) => (
                   <Column key={section[0]?.id ?? section[0]?.title} modifiers={[fillMaxWidth()]}>
                     {index > 0 || quick.length > 0 ? divider : null}
-                    <MenuPopupItems
-                      menuWidth={windowWidth}
-                      actions={section}
-                      parent={null}
-                      onPress={press}
-                      onBack={back}
-                    />
+                    <Column modifiers={[fillMaxWidth(), padding(4, 0, 4, 0)]}>
+                      <MenuPopupItems
+                        menuWidth={rowWidth}
+                        actions={section}
+                        parent={null}
+                        onPress={press}
+                        onBack={back}
+                      />
+                    </Column>
                   </Column>
                 ))}
               </>
