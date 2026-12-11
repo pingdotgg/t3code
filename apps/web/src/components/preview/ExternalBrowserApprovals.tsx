@@ -52,7 +52,7 @@ export function ExternalBrowserApprovalList({
           <code className="font-mono">
             <Var>{approval.origin}</Var>
           </code>{" "}
-          in your browser.
+          in <Var>{approval.browserLabel}</Var>.
         </T>
       </span>
       {canAnswer ? (

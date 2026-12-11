@@ -23418,7 +23418,7 @@
   "9bf24d5402b462ce": "Erlauben",
   "3fb87663d8f8e876": "Ablehnen",
   "5cd45b9450dc3f03": "Der Browser, den dieser Thread verwendet, ist offline.",
-  "be518b3c37d4c226": [
+  "c288db0326a57bfd": [
     "Der Agent möchte",
     " ",
     {
@@ -23430,7 +23430,12 @@
       }
     },
     " ",
-    "in deinem Browser öffnen."
+    "in ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " öffnen."
   ],
   "682120668092bfe6": "Browser-Erweiterung",
   "63c413a1d389645f": "Die Zwischenablage-API ist beim Kopieren des Kopplungslinks nicht verfügbar.",

@@ -23189,7 +23189,7 @@
   "9bf24d5402b462ce": "Tillåt",
   "3fb87663d8f8e876": "Neka",
   "5cd45b9450dc3f03": "Webbläsaren som den här tråden använder är offline.",
-  "be518b3c37d4c226": [
+  "c288db0326a57bfd": [
     "Agenten vill öppna",
     " ",
     {
@@ -23201,7 +23201,12 @@
       }
     },
     " ",
-    "i din webbläsare."
+    "i ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
   ],
   "682120668092bfe6": "Webbläsartillägg",
   "63c413a1d389645f": "Urklipps-API:et är inte tillgängligt när parkopplingslänken kopieras.",
