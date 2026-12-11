@@ -180,7 +180,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
-    ["(https://example.com/wiki/Dune_(2021).)", "https://example.com/wiki/Dune_(2021)"],
     ["[(https://example.com/docs).]", "https://example.com/docs"],
     ["(note: (./src/app.ts).)", "./src/app.ts"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {

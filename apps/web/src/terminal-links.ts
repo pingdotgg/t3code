@@ -123,7 +123,8 @@ function trimClosingDelimiters(rawValue: string, emphasis: string): string {
     ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
   );
   let end = output.length;
-  // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
+  // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in. Peeling
+  // a closer can expose sentence punctuation, as in `(see (https://example.com/docs).)`.
   for (let close = output.charAt(end - 1); ; close = output.charAt(end - 1)) {
     if ((excess.get(close) ?? 0) > 0) excess.set(close, (excess.get(close) ?? 0) - 1);
     else if (!TRAILING_PUNCTUATION_PATTERN.test(close)) break;
