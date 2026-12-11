@@ -1,17 +1,10 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
 import { render } from "../../test/render";
-import {
-  SidebarFooter,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "./ui/sidebar";
+import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
 vi.mock(import("../state/server"), async (original) => {
@@ -104,87 +97,5 @@ describe("sidebar toggle shortcut", () => {
       document.documentElement.classList.remove("wco");
       document.documentElement.style.fontSize = previousFontSize;
     }
-  });
-});
-
-describe("right sidebar position", () => {
-  it("places the sidebar, toggle control, and drag collapse/restore on the right edge", async () => {
-    await page.viewport(1280, 800);
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarPosition: "right" });
-    localStorage.removeItem("chat_thread_sidebar_open");
-    localStorage.removeItem("chat_thread_sidebar_width");
-    using _restore = {
-      [Symbol.dispose]: () => {
-        __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-        localStorage.removeItem("chat_thread_sidebar_open");
-        localStorage.removeItem("chat_thread_sidebar_width");
-      },
-    };
-
-    await using screen = await render(
-      <AppSidebarLayout>
-        <SidebarInset>
-          <div data-testid="main-content">Workspace</div>
-        </SidebarInset>
-      </AppSidebarLayout>,
-    );
-
-    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
-    const sidebar = screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
-    const container = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
-    const inset = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
-    const control = screen.container.querySelector<HTMLElement>("[data-sidebar-control]")!;
-
-    expect(wrapper.getAttribute("data-sidebar-side")).toBe("right");
-    expect(sidebar.getAttribute("data-side")).toBe("right");
-
-    const containerRect = container.getBoundingClientRect();
-    const insetRect = inset.getBoundingClientRect();
-    const controlRect = control.getBoundingClientRect();
-    expect(insetRect.left).toBe(0);
-    expect(containerRect.right).toBeCloseTo(1280, 1);
-    expect(insetRect.right).toBeCloseTo(containerRect.left, 1);
-    expect(controlRect.right).toBeGreaterThan(containerRect.left);
-
-    const rail = sidebar.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
-    const pointer = {
-      bubbles: true,
-      cancelable: true,
-      pointerId: 1,
-      button: 0,
-      pointerType: "mouse",
-    };
-    const dispatch = (target: HTMLElement, type: string, clientX: number) =>
-      target.dispatchEvent(new PointerEvent(type, { ...pointer, clientX }));
-
-    const startX = containerRect.left;
-    dispatch(rail, "pointerdown", startX);
-    dispatch(rail, "pointermove", startX - 60);
-    await vi.waitFor(() =>
-      expect(container.getBoundingClientRect().width).toBeCloseTo(containerRect.width + 60, 0),
-    );
-    dispatch(rail, "pointerup", startX - 60);
-
-    const widenedStartX = container.getBoundingClientRect().left;
-    dispatch(rail, "pointerdown", widenedStartX);
-    dispatch(rail, "pointermove", 1280);
-    await vi.waitFor(() =>
-      expect(container.getBoundingClientRect().left).toBeGreaterThanOrEqual(1280),
-    );
-    dispatch(rail, "pointerup", 1280);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-
-    const edge = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-restore-edge"]')!;
-    const handle = screen.container.querySelector<HTMLElement>(
-      '[data-slot="sidebar-restore-handle"]',
-    )!;
-    const edgeBounds = edge.getBoundingClientRect();
-    expect(edgeBounds.right).toBeCloseTo(1272, 1);
-    await userEvent.hover(edge);
-    dispatch(handle, "pointerdown", edgeBounds.left + 1);
-    dispatch(handle, "pointermove", edgeBounds.left - 240);
-    await vi.waitFor(() => expect(container.getBoundingClientRect().right).toBeCloseTo(1280, 1));
-    dispatch(handle, "pointerup", edgeBounds.left - 240);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
   });
 });

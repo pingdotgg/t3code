@@ -138,6 +138,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
   --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  --workspace-controls-right-safe: calc(
+    var(--workspace-controls-right) - env(safe-area-inset-right)
+  );
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
@@ -173,6 +176,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+  );
+  --workspace-controls-right-safe: calc(
+    var(--workspace-controls-right) - env(safe-area-inset-right)
   );
   --workspace-native-controls-inset: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem

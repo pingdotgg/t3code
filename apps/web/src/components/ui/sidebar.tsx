@@ -285,8 +285,6 @@ function SidebarProvider({
                 "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
               "--workspace-titlebar-content-right":
                 "calc(var(--workspace-controls-right) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
-              "--workspace-controls-right-safe":
-                "calc(var(--workspace-controls-right) - env(safe-area-inset-right))",
               "--workspace-right-panel-controls-inset":
                 "calc(var(--workspace-inset-controls-right) + 6.25rem)",
               ...style,

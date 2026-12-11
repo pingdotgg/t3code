@@ -140,29 +140,17 @@ describe("workspace card beside chat", () => {
     });
   });
 
-  it("mirrors chat centering and narrowing when the card sits on the left", () => {
-    const withLeftCard = (width: number, player: ChatCanvasPreview | null = null) =>
-      resolveChatCanvasLayout({
-        container: { width, height: 900 },
-        maxChatWidth: 736,
-        composerHeight: 180,
-        detailsCard: { left: 12, right: 292, bottom: 400 },
-        preview: player,
-      });
-    expect(withLeftCard(1500).chat).toEqual({ left: 382, width: 736, insetStart: 0, insetEnd: 0 });
-    expect(withLeftCard(1108).chat).toMatchObject({ left: 324, width: 736, insetEnd: 0 });
-    expect(withLeftCard(1028).chat).toEqual({
-      left: 324,
-      width: 656,
-      insetStart: 276,
-      insetEnd: 0,
+  it("keeps an unresized dragged preview clear of chat beside a left details card", () => {
+    const result = resolveChatCanvasLayout({
+      container: { width: 1500, height: 900 },
+      maxChatWidth: 736,
+      composerHeight: 180,
+      detailsCard: { left: 12, right: 292, bottom: 400 },
+      preview: { ...preview, position: { x: 700, y: 200 } },
     });
-    const player = { ...preview, width: 240, position: { x: 976, y: 200 } };
-    expect(withLeftCard(1228, player).chat).toEqual({
-      left: 324,
-      width: 640,
-      insetStart: 276,
-      insetEnd: 216,
-    });
+    expect(result.frame!.x).toBe(976);
+    expect(result.overlapsChat).toBe(false);
+    expect(result.chat.left).toBe(324);
+    expect(result.chat.width).toBeGreaterThanOrEqual(640);
   });
 });

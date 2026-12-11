@@ -967,7 +967,6 @@ export function GeneralSettingsPanel() {
                 ariaLabel={gt`Reset project grouping to default`}
                 onClick={() =>
                   updateSettings({
-                    sidebarPosition: DEFAULT_UNIFIED_SETTINGS.sidebarPosition,
                     sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
                   })
                 }

@@ -74,6 +74,8 @@ export function ChatCanvas({
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
   const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
   const detailsCardMeasurement = useStore(store, (state) => state.detailsCardMeasurement);
+  const sidebarSide = useSidebarSide();
+  const detailsCardSide = sidebarSide === "right" ? "left" : "right";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes canvas, find bar and timeline resizes and writes the measurements to the canvas store
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -150,9 +152,15 @@ export function ChatCanvas({
       disposed = true;
       stopObserving();
     };
-  }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
-  const sidebarSide = useSidebarSide();
-  const detailsCardSide = sidebarSide === "right" ? "left" : "right";
+  }, [
+    store,
+    composerOverlayElement,
+    timelineElement,
+    detailsCardTopInset,
+    rightPanelOpen,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Switching sidebar sides moves the find bar without resizing it, so re-measure its box before paint.
+    detailsCardSide,
+  ]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
