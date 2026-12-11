@@ -103,20 +103,19 @@ describe("native Markdown adapters", () => {
     ).toBe("- Prepare print version\n- Review **document**");
   });
 
-  it("renders citations where chat does: footnote continuations, after script punctuation", () => {
+  it("renders citations where chat does with gfm, and as written in native footnote code", () => {
     const citation = ':codex-file-citation{path="src/app.ts" line_range_start="12"}';
     const link = "[app.ts](<src/app.ts#L12>)";
-    expect(renderCodexInlineDirectivesAsMarkdown(`[^1]: Summary\n\n    Updated ${citation}.`)).toBe(
-      `[^1]: Summary\n\n    Updated ${link}.`,
+    const gfm = (markdown: string) =>
+      renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true });
+    const footnote = `[^1]: Summary\n\n    Updated ${citation}.`;
+    expect(gfm(footnote)).toBe(`[^1]: Summary\n\n    Updated ${link}.`);
+    expect(renderCodexInlineDirectivesAsMarkdown(footnote)).toBe(footnote);
+    expect(gfm(`\uFEFF参考 https://example.com。${citation}`)).toBe(
+      `\uFEFF参考 https://example.com。${link}`,
     );
-    expect(renderCodexInlineDirectivesAsMarkdown(`参考 https://example.com。${citation}`)).toBe(
-      `参考 https://example.com。${link}`,
-    );
-    expect(
-      renderCodexInlineDirectivesAsMarkdown(`\uFEFF参考 https://example.com。${citation}`),
-    ).toBe(`\uFEFF参考 https://example.com。${link}`);
     const code = `[^1]: Summary\n\n        code ${citation}`;
-    expect(renderCodexInlineDirectivesAsMarkdown(code)).toBe(code);
+    expect(gfm(code)).toBe(code);
   });
 
   it("splits artifact cards from surrounding native Markdown", () => {
