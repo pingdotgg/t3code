@@ -198,7 +198,7 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
   });
 });
 
-const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) {
+export const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) {
   const fs = yield* FileSystem.FileSystem;
   const server = yield* ServerConfig.ServerConfig;
   const environmentId = yield* fs

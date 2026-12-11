@@ -74,6 +74,7 @@
   "00659cc1f70ba570": "Det gick inte att lossa tråden",
   "0065f3caf86e60a1": "Kunde inte förbereda rösttranskribering.",
   "006696ad3b4cd3fd": "Ta bort projekt",
+  "0069d8735f5add5d": "Namespace-Macar",
   "0070a15f6b693068": "Använd T3 Code på telefonen",
   "007822d7fd32df98": "Lägg undan igen när komprimeringen är klar.",
   "007d60ba5506e8a4": "tog bort tilldelningen av någon",
@@ -1297,6 +1298,7 @@
   "0e8b39933f68ff59": "Ta bort nyckel",
   "0e8dde6012141c76": "Tema-id:n får bara innehålla gemener, siffror och bindestreck.",
   "0e8e6c1fcc13f183": "Bilden kunde inte ritas.",
+  "0e9436c5553fd38c": "Redigera Namespace-Macar",
   "0e9bcadb0926d4dd": "Det gick inte att öppna Systeminställningar.",
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "0eb6b4d6d8d550e8": ["Reläet kan inte etablera den hanterade slutpunkten (", ["reason"], ")."],
@@ -1610,6 +1612,7 @@
   "1376d0133ea47960": "Granskningsguider",
   "137b4d31184b1af0": "This chat's cloud machine is updating",
   "1381f649a54865d2": "Namn",
+  "1382ad2583f5fe10": "Lämna tomt för att använda nsc från serverns PATH.",
   "138b1600461284c3": "Sammanfattning",
   "139dbbc06b2cbf27": "Stäng enhetspanelen",
   "13a25e6203718ec1": [
@@ -1982,6 +1985,7 @@
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "1751980789931c79": "Visa extraherad text",
   "1751d18a38fa7550": "Kunde inte ansluta till den här enheten",
+  "1751ec51e5481f40": ["Körande Macar med etiketten ", ["labelFilter"]],
   "1764defd1d3b1deb": "Enhet",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
   "1772cf06f647b1bf": "Röstinspelningen avbröts.",
@@ -2972,6 +2976,7 @@
   "23185f14edb9c8ae": "Kasta väntande radkommentarer",
   "2318930b1aa30de3": ["Skaffa ", ["app"]],
   "23196cabaa71f1da": "I en miljö",
+  "231ae246bfa0654a": "Namespace-värden togs inte bort överallt",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "231ebd12f91c2ba1": "Försök igen nu",
   "231ec63090e5651e": [
@@ -4028,6 +4033,7 @@
   "2eb756ce7da7d95d": "Redo",
   "2ec0d5108fd6cebe": "Inga arbetsflöden än. Skapa den första filen här, eller be en agent skriva en i den mappen.",
   "2ec3448d40aa5a90": "Kan inte lägga till projekt",
+  "2ecaa4027c44c809": "Öppnar bara den här instansen. Lämna tomt för alla körande Macar.",
   "2ecc2a03a970aa21": "Kunde inte öppna filen",
   "2ecca76dafee06b1": "Läser anslutna körmiljöer.",
   "2ece3d2e0fae668d": [
@@ -4149,6 +4155,7 @@
   "2f6c81d757321d23": "nu",
   "2f6d3ddf55da6c24": "Kunde inte läsa in bildavkodaren.",
   "2f6d5cdc3188d0ea": "Serverlösenord",
+  "2f70fb57a95ebb9d": "Alla körande Macar som nsc når",
   "2f712bd044f73b7d": "Kontrollerar miljöer…",
   "2f7255bb3a8f19cc": "Mikrofonåtkomst krävs för röstinmatning.",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
@@ -4392,6 +4399,7 @@
   "320bac1830ec4217": "Äldre kommentarer kunde inte läsas",
   "322059d6f238fa35": "Inloggad, men token som sparats nedan används så länge den kan läsas.",
   "322186c1f50fa1c0": ["Restorable until ", ["month"], " ", ["day"]],
+  "322666d72acadd26": "Instans-ID",
   "322ac4ef68a717f0": "Blandat bland valda datorer",
   "3237699bd13dd4bb": "Stoppa subagent",
   "323f1084062c25e2": [
@@ -4464,6 +4472,7 @@
   "32c32aa9d218981f": "Chattbredd",
   "32cf7644d9c2ba41": "Standard",
   "32cfc1bf9dd250a7": "Byt projektmapp",
+  "32cfd6f446d37650": "Namespace-Macar",
   "32d4f2bfe10b233d": "Klistra in URL:en och välj Streamable HTTP och OAuth.",
   "32d867c7d992e6df": "briefen är gammal",
   "32d97c0c50a5adc2": "Miljön den kom från är inte ansluten.",
@@ -8051,6 +8060,7 @@
     ["label"]
   ],
   "5601350626e8cfe9": "Går inte att läsa in",
+  "560846ed8a1d668c": ["Instans ", ["instanceId"]],
   "5608ecc50b01947d": "Undanlagda datorer kan inte ingå i ett svar",
   "5609160185fd6322": [
     "ställd",
@@ -9243,6 +9253,7 @@
     ". De som misslyckades är fortfarande markerade så att du kan försöka igen."
   ],
   "63f75ec36920cae5": "Urklipps-API:t är inte tillgängligt vid kopiering av gästlänken.",
+  "63f81cca42e75177": "Lägg till Namespace-Macar",
   "6402ef271989506f": "Rotera",
   "6406dacecc1569d7": "Kloningsprotokoll",
   "640914bc91985c4c": "Repo",
@@ -10476,6 +10487,7 @@
       }
     ]
   ],
+  "6f4ccbabee5bd350": [["host"], " öppnar iOS-simulatorer på körande Namespace-Macar."],
   "6f51c824d48f2358": "Utseendeläge",
   "6f62a89b8062fabc": [
     "Installera GitLabs kommandoradsverktyg (",
@@ -13024,6 +13036,7 @@
   "8a864eb35972718e": "Lägg till minst en färgroll i temafilen.",
   "8a87fc86137536a5": "Blad",
   "8a93e58d6891b837": "Klar",
+  "8aa3e63837e48e5f": "Namespace-värden sparades inte överallt",
   "8aa55921887920b0": ["Startar vid ", ["triggers"]],
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
   "8aaa4a65ac8ecb40": "Kopiera fel",
@@ -13329,6 +13342,11 @@
   "8e3bdf76bd97ef90": "Inloggade konton",
   "8e4277cf7192b12d": "Något gick fel.",
   "8e4409d2062d8f3d": "Kunde inte hämta en parkopplingskod där",
+  "8e4795b17c7394f4": [
+    "Ingen Mac körs för ",
+    ["host"],
+    ". Starta en i Namespace, till exempel med ios-verify, och uppdatera sedan."
+  ],
   "8e48d67644ad03a3": "Reset continuation message to default",
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "8e52844c1ee827e5": ["Anslutningen till ", ["host"], " misslyckades oväntat."],
@@ -15230,6 +15248,7 @@
   "a35ead4a249eb413": "Kunde inte ta bort sidochatten",
   "a36126c542953a4f": "Intervall för leverantörens hälsokontroll i sekunder",
   "a362363cc4ed0814": "Fr",
+  "a36dce2401c277d9": "Sökväg till nsc",
   "a375aa781a25da80": "Kunde inte avregistrera mobil enhet hos reläet:",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a38602a0ece3f34d": "Miljön avvisade den förnyade sessionsauktoriseringen.",
@@ -15826,6 +15845,7 @@
   "a94e98bb5f6ae323": "Vaknade från snooze",
   "a95055a8bc99c595": "Frågade i en tråd",
   "a9586d74868273b7": "Stoppar",
+  "a95aac16c8951a14": "Etikettfilter",
   "a960069362011d15": [["title"], " kräver en miljö som stöder det. Välj en för att fortsätta."],
   "a9698336bd4db2c3": ["Åtgärd: ", ["fix"]],
   "a96c8598ac960564": "Kasta ändringar",
@@ -18607,6 +18627,7 @@
   "c8725cc6e6144255": [["label"], "-konto för ", ["host"]],
   "c8736e3e59638471": "Provrör",
   "c876a52d35e9bda6": "Lokal miljö",
+  "c87c47cda20a9d2f": "Miljöns server listar de Namespace-Macar som dess nsc-inloggning når, till exempel de som ios-verify startar, och öppnar deras iOS-simulatorer. Den skapar eller förstör aldrig en Mac.",
   "c87fc6747c147890": [
     ["label"],
     ": ",
@@ -21310,6 +21331,7 @@
   "e3c9ceb7fbf1f7e7": "Slutpunkt för mätvärden",
   "e3da1d6d6694b748": "Gruppera efter repo",
   "e3e1f36016e10808": "inaktuell",
+  "e3f2318ae08d6e2e": "Öppnar bara Macar med den här etiketten, som key eller key=value.",
   "e3f32bcf2e8f7f4e": "Logiska byte per åtgärd",
   "e3f82d69d5f4af68": "Om det fortsätter att misslyckas, kopiera diagnostiken och rapportera det.",
   "e3f8e8aa11137a18": "Inaktivera nätverksåtkomst?",

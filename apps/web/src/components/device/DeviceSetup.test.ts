@@ -72,4 +72,59 @@ describe("device setup guidance", () => {
     });
     expect(platformSetupStatus(state, "android").ready).toBe(false);
   });
+
+  it("surfaces a Namespace Mac's missing-simulator diagnostic instead of saying no Mac is running", () => {
+    const namespaceHost = {
+      id: "namespace",
+      kind: "namespace" as const,
+      label: "Namespace Macs",
+      hubInstalled: true,
+      agentDeviceInstalled: false,
+      platforms: [
+        { platform: "ios" as const, available: true },
+        {
+          platform: "android" as const,
+          available: false,
+          reason: "Namespace Macs run iOS Simulators only.",
+        },
+      ],
+    };
+    const localHost = {
+      ...deviceState().hosts[0]!,
+      platforms: [
+        { platform: "ios" as const, available: false, reason: "Xcode was not found." },
+        { platform: "android" as const, available: false, reason: "Android SDK was not found." },
+      ],
+    };
+
+    const emptyMacState = deviceState({
+      hostStatus: "idle",
+      hosts: [localHost, namespaceHost],
+      hostStatuses: {
+        namespace: {
+          status: "ready",
+          detail:
+            "vios-p22-driver (tkbgdh6fp4seo) has no iOS Simulators. Create one there with Xcode or xcrun simctl create.",
+        },
+      },
+      devices: [],
+    });
+    expect(platformSetupStatus(emptyMacState, "ios")).toEqual({
+      ready: false,
+      message:
+        "vios-p22-driver (tkbgdh6fp4seo) has no iOS Simulators. Create one there with Xcode or xcrun simctl create.",
+    });
+
+    const noMacState = deviceState({
+      hostStatus: "idle",
+      hosts: [localHost, namespaceHost],
+      hostStatuses: { namespace: { status: "ready" } },
+      devices: [],
+    });
+    expect(platformSetupStatus(noMacState, "ios")).toEqual({
+      ready: false,
+      message:
+        "No Mac is running for Namespace Macs. Start one in Namespace, such as with ios-verify, then refresh.",
+    });
+  });
 });

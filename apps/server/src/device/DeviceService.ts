@@ -25,6 +25,7 @@ import {
   type DeviceSimlockIdentityInput,
   type DeviceHostConfig,
   type EasDeviceHostConfig,
+  type NamespaceDeviceHostConfig,
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
@@ -80,6 +81,7 @@ import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
+import * as NamespaceDeviceHost from "./NamespaceDeviceHost.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
@@ -133,6 +135,7 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
 const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
+  if (NamespaceDeviceHost.isNscError(error.cause)) return error.cause.message;
   if (error.step === "probe") return sshProbeFailureMessage(error);
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
@@ -377,6 +380,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       supportsToolInspection: true,
       supportsEasHosts: true,
       supportsSimlockHosts: true,
+      supportsNamespaceHosts: true,
       hosts: initialHosts,
       hostStatus: initialSettings.enabled ? "idle" : "disabled",
       hostStatuses: {},
@@ -715,6 +719,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 (session) =>
                   session.hostId !== ready.hostId ||
                   !before.has(sessionKey(session)) ||
+                  incompletePlatforms.includes(session.platform) ||
                   devices.some((device) => device.id === session.deviceId),
               )
             : state.sessions,
@@ -967,7 +972,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* ensurePlatform(host, input.platform);
       const ready = yield* readiness(host.id);
       let state = yield* refresh(ready);
-      let device = findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
+      let device =
+        findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform) ??
+        (() => {
+          if (!ready.devices.resolveDevice) return undefined;
+          const hostDevices = state.devices.filter((candidate) => candidate.hostId === host.id);
+          const resolved = ready.devices.resolveDevice(input.deviceId, hostDevices);
+          return resolved && resolved.platform === input.platform
+            ? { ...resolved, hostId: host.id }
+            : undefined;
+        })();
       if (!device) {
         return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
       }
@@ -1742,6 +1756,8 @@ export const make = Effect.gen(function* () {
     yield* Effect.context<Effect.Services<ReturnType<typeof EasDeviceHost.make>>>();
   const simlockContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof SimlockDeviceHost.make>>>();
+  const namespaceContext =
+    yield* Effect.context<Effect.Services<ReturnType<typeof NamespaceDeviceHost.make>>>();
   const simlockAgentCli = Effect.fn("DeviceService.simlockAgentCli")(
     function* (hostId: string) {
       const nodePath = yield* resolveNodeExecutable("Device automation");
@@ -1825,6 +1841,24 @@ export const make = Effect.gen(function* () {
                 );
             continue;
           }
+          if (host.kind === "namespace") {
+            // Closing this scope ends the host's port forwards; the Macs keep running.
+            const instance = yield* NamespaceDeviceHost.make(host).pipe(
+              Effect.provideService(Scope.Scope, hostScope),
+              Effect.provide(namespaceContext),
+            );
+            hosts.set(host.id, instance);
+            configured.set(host.id, { config: host, scope: hostScope });
+            // Ask nsc now, so a missing or signed-out nsc shows in Settings before anyone opens a Mac.
+            if ((yield* settings.getSettings).enableDeviceSupport)
+              yield* instance
+                .platformAvailability("ios")
+                .pipe(
+                  Effect.andThen(service.withLifecycleLock(service.refreshHosts)),
+                  Effect.forkIn(hostScope),
+                );
+            continue;
+          }
           if (host.kind === "eas") {
             // Closing this scope stops the host's running sessions, so a changed
             // limit or token never leaves a billed session behind.
@@ -1872,11 +1906,13 @@ export const make = Effect.gen(function* () {
     readonly easDeviceHosts: ReadonlyArray<EasDeviceHostConfig>;
     readonly simlockDeviceHosts: ReadonlyArray<SimlockDeviceHostConfig>;
     readonly simlockDeviceHostsEnabled: boolean;
+    readonly namespaceDeviceHosts: ReadonlyArray<NamespaceDeviceHostConfig>;
   }): ReadonlyArray<DeviceHostConfig> => {
     const hosts: Array<DeviceHostConfig> = [...value.deviceHosts];
     for (const host of [
       ...value.easDeviceHosts,
       ...(value.simlockDeviceHostsEnabled ? value.simlockDeviceHosts : []),
+      ...value.namespaceDeviceHosts,
     ]) {
       if (!hosts.some((existing) => existing.id === host.id)) hosts.push(host);
     }

@@ -81,6 +81,7 @@
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
   "0065f3caf86e60a1": "Nie udało się przygotować transkrypcji głosowej.",
   "006696ad3b4cd3fd": "Usuń projekt",
+  "0069d8735f5add5d": "Komputery Mac w Namespace",
   "0070a15f6b693068": "Korzystaj z T3 Code na telefonie",
   "007822d7fd32df98": "Odłóż ponownie, gdy skończy się kompresować.",
   "007d60ba5506e8a4": "usunął przypisanie",
@@ -1371,6 +1372,7 @@
   "0e8b39933f68ff59": "Usuń klucz",
   "0e8dde6012141c76": "Identyfikatory motywów mogą zawierać tylko małe litery, cyfry i łączniki.",
   "0e8e6c1fcc13f183": "Nie udało się narysować tego slajdu.",
+  "0e9436c5553fd38c": "Edytuj komputery Mac w Namespace",
   "0e9bcadb0926d4dd": "Nie można otworzyć ustawień systemowych.",
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "0eb6b4d6d8d550e8": [
@@ -1701,6 +1703,7 @@
   "1376d0133ea47960": "Przewodniki przeglądu",
   "137b4d31184b1af0": "This chat's cloud machine is updating",
   "1381f649a54865d2": "Nazwa",
+  "1382ad2583f5fe10": "Pozostaw puste, aby użyć nsc ze zmiennej PATH serwera.",
   "138b1600461284c3": "Podsumowanie",
   "139dbbc06b2cbf27": "Zamknij panel urządzenia",
   "13a25e6203718ec1": [
@@ -2098,6 +2101,7 @@
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "1751980789931c79": "Pokaż wyodrębniony tekst",
   "1751d18a38fa7550": "Nie udało się połączyć z tym urządzeniem",
+  "1751ec51e5481f40": ["Działające komputery Mac z etykietą ", ["labelFilter"]],
   "1764defd1d3b1deb": "Urządzenie",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
   "1772cf06f647b1bf": "Nagrywanie głosowe zostało przerwane.",
@@ -3143,6 +3147,7 @@
   "23185f14edb9c8ae": "Odrzuć oczekujące komentarze do wierszy",
   "2318930b1aa30de3": ["Pobierz ", ["app"]],
   "23196cabaa71f1da": "Na środowisku",
+  "231ae246bfa0654a": "Host Namespace nie został usunięty wszędzie",
   "231c9f85d96ddef0": ["Zgłoszenie ", ["key"], ": ", ["title"], ", ", ["state"]],
   "231ebd12f91c2ba1": "Ponów teraz",
   "231ec63090e5651e": [
@@ -4237,6 +4242,7 @@
   "2eb756ce7da7d95d": "Gotowe",
   "2ec0d5108fd6cebe": "Nie ma jeszcze workflowów. Utwórz tu pierwszy plik albo poproś agenta, żeby napisał jeden w tym folderze.",
   "2ec3448d40aa5a90": "Nie można dodać projektu",
+  "2ecaa4027c44c809": "Otwiera tylko tę instancję. Pozostaw puste, aby objąć każdy działający komputer Mac.",
   "2ecc2a03a970aa21": "Nie udało się otworzyć pliku",
   "2ecca76dafee06b1": "Odczytywanie połączonych środowisk wykonawczych.",
   "2ece3d2e0fae668d": [
@@ -4362,6 +4368,7 @@
   "2f6c81d757321d23": "teraz",
   "2f6d3ddf55da6c24": "Nie udało się wczytać dekodera obrazów.",
   "2f6d5cdc3188d0ea": "Hasło serwera",
+  "2f70fb57a95ebb9d": "Każdy działający komputer Mac, do którego dociera nsc",
   "2f712bd044f73b7d": "Sprawdzanie środowisk…",
   "2f7255bb3a8f19cc": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego.",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
@@ -4617,6 +4624,7 @@
   "320bac1830ec4217": "Nie udało się odczytać starszych komentarzy",
   "322059d6f238fa35": "Zalogowano, ale poniżej zapisany token jest używany, dopóki można go odczytać.",
   "322186c1f50fa1c0": ["Restorable until ", ["month"], " ", ["day"]],
+  "322666d72acadd26": "ID instancji",
   "322ac4ef68a717f0": "Mieszane na wybranych komputerach",
   "3237699bd13dd4bb": "Zatrzymaj subagenta",
   "323f1084062c25e2": [
@@ -4693,6 +4701,7 @@
   "32c32aa9d218981f": "Szerokość czatu",
   "32cf7644d9c2ba41": "Domyślne",
   "32cfc1bf9dd250a7": "Zmień folder projektu",
+  "32cfd6f446d37650": "Komputery Mac w Namespace",
   "32d4f2bfe10b233d": "Wklej adres URL i wybierz Streamable HTTP oraz OAuth.",
   "32d867c7d992e6df": "brief nieaktualny",
   "32d97c0c50a5adc2": "Środowisko, z którego pochodzi, nie jest połączone.",
@@ -8595,6 +8604,7 @@
   "55faeb9d7bd3c7ba": "Nie udało się zaktualizować obejrzanych plików",
   "55ff2c88b363c8d0": ["Wybierz jasny wariant, opcje: ", ["length"], ", bieżący: ", ["label"]],
   "5601350626e8cfe9": "Nie wczytuje się",
+  "560846ed8a1d668c": ["Instancja ", ["instanceId"]],
   "5608ecc50b01947d": "Odłożonych komputerów nie można użyć w odpowiedzi",
   "5609160185fd6322": [
     "zadane",
@@ -9868,6 +9878,7 @@
     ". Te, które się nie udały, pozostają zaznaczone, więc możesz spróbować ponownie."
   ],
   "63f75ec36920cae5": "Clipboard API jest niedostępne podczas kopiowania linku gościa.",
+  "63f81cca42e75177": "Dodaj komputery Mac w Namespace",
   "6402ef271989506f": "Zmień",
   "6406dacecc1569d7": "Protokół klonowania",
   "640914bc91985c4c": "Repozytorium",
@@ -11204,6 +11215,10 @@
         "other": ["Wylistowano zaplanowane zadania ", ["count"], " razy"]
       }
     ]
+  ],
+  "6f4ccbabee5bd350": [
+    ["host"],
+    " otwiera symulatory iOS na działających komputerach Mac w Namespace."
   ],
   "6f51c824d48f2358": "Tryb wyglądu",
   "6f62a89b8062fabc": [
@@ -13932,6 +13947,7 @@
   "8a864eb35972718e": "Dodaj co najmniej jedną rolę koloru do pliku motywu.",
   "8a87fc86137536a5": "Arkusze",
   "8a93e58d6891b837": "Dokończone",
+  "8aa3e63837e48e5f": "Host Namespace nie został zapisany wszędzie",
   "8aa55921887920b0": ["Uruchamia się przy: ", ["triggers"]],
   "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
   "8aaa4a65ac8ecb40": "Kopiuj błąd",
@@ -14255,6 +14271,11 @@
   "8e3bdf76bd97ef90": "Zalogowane konta",
   "8e4277cf7192b12d": "Coś poszło nie tak.",
   "8e4409d2062d8f3d": "Nie udało się otrzymać tam kodu parowania",
+  "8e4795b17c7394f4": [
+    "Dla hosta ",
+    ["host"],
+    " nie działa żaden komputer Mac. Uruchom go w Namespace, na przykład za pomocą ios-verify, a następnie odśwież."
+  ],
   "8e48d67644ad03a3": "Reset continuation message to default",
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "8e52844c1ee827e5": ["Połączenie z ", ["host"], " nieoczekiwanie się nie powiodło."],
@@ -16288,6 +16309,7 @@
   "a35ead4a249eb413": "Nie udało się usunąć czatu bocznego",
   "a36126c542953a4f": "Interwał sprawdzania kondycji dostawcy w sekundach",
   "a362363cc4ed0814": "Pt",
+  "a36dce2401c277d9": "Ścieżka nsc",
   "a375aa781a25da80": "Nie udało się wyrejestrować urządzenia mobilnego z relay:",
   "a378af4be3c2c500": "Przechowywane poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a38602a0ece3f34d": "Środowisko odrzuciło odnowioną autoryzację sesji.",
@@ -16951,6 +16973,7 @@
   "a94e98bb5f6ae323": "Wybudzono z uśpienia",
   "a95055a8bc99c595": "Zapytano w wątku",
   "a9586d74868273b7": "Zatrzymywanie",
+  "a95aac16c8951a14": "Filtr etykiet",
   "a960069362011d15": [["title"], " wymaga środowiska obsługującego. Wybierz je, aby kontynuować."],
   "a9698336bd4db2c3": ["Poprawka: ", ["fix"]],
   "a96c8598ac960564": "Odrzuć zmiany",
@@ -20025,6 +20048,7 @@
   "c8725cc6e6144255": ["Konto ", ["label"], " dla ", ["host"]],
   "c8736e3e59638471": "Probówka",
   "c876a52d35e9bda6": "Środowisko lokalne",
+  "c87c47cda20a9d2f": "Serwer środowiska wyświetla komputery Mac w Namespace, do których dociera jego logowanie nsc, na przykład te uruchomione przez ios-verify, i otwiera ich symulatory iOS. Nigdy nie tworzy ani nie usuwa komputera Mac.",
   "c87fc6747c147890": [
     ["label"],
     ": zostało ",
@@ -22943,6 +22967,7 @@
   "e3c9ceb7fbf1f7e7": "Punkt końcowy metryk",
   "e3da1d6d6694b748": "Grupuj według repozytorium",
   "e3e1f36016e10808": "nieaktualne",
+  "e3f2318ae08d6e2e": "Otwiera tylko komputery Mac z tą etykietą, w postaci key lub key=value.",
   "e3f32bcf2e8f7f4e": "Bajty logiczne według operacji",
   "e3f82d69d5f4af68": "Jeśli nadal się nie udaje, skopiuj diagnostykę i zgłoś to.",
   "e3f8e8aa11137a18": "Wyłączyć dostęp do sieci?",

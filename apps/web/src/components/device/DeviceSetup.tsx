@@ -127,6 +127,19 @@ export function platformSetupStatus(
       (host.kind === "local" && state.hostStatus === "ready"),
   );
   if (readyHosts.length > 0 && !hasDevices) {
+    const [onlyHost] = readyHosts;
+    if (readyHosts.length === 1 && onlyHost?.kind === "namespace") {
+      const hostDetail = state.hostStatuses[onlyHost.id]?.detail?.trim();
+      if (hostDetail) {
+        return { ready: false, message: hostDetail };
+      }
+      return {
+        ready: false,
+        message: resolve(
+          msg`No Mac is running for ${{ host: onlyHost.label }}. Start one in Namespace, such as with ios-verify, then refresh.`,
+        ),
+      };
+    }
     if (
       readyHosts.some((host) =>
         state.hostStatuses[host.id]?.incompletePlatforms?.includes(platform),
@@ -162,17 +175,19 @@ export function platformSetupStatus(
   return {
     ready: true,
     message:
-      remoteHost?.kind === "eas"
-        ? platform === "ios"
-          ? resolve(msg`${{ host }} starts iOS Simulators in the cloud with Expo Simulators.`)
-          : resolve(msg`${{ host }} starts Android emulators in the cloud with Expo Simulators.`)
-        : platform === "ios"
-          ? host
-            ? resolve(msg`Xcode and iOS Simulator are available on ${{ host }}.`)
-            : resolve(msg("Xcode and iOS Simulator are available."))
-          : host
-            ? resolve(msg`The Android SDK and Emulator are available on ${{ host }}.`)
-            : resolve(msg("The Android SDK is available.")),
+      remoteHost?.kind === "namespace"
+        ? resolve(msg`${{ host }} opens iOS Simulators on running Namespace Macs.`)
+        : remoteHost?.kind === "eas"
+          ? platform === "ios"
+            ? resolve(msg`${{ host }} starts iOS Simulators in the cloud with Expo Simulators.`)
+            : resolve(msg`${{ host }} starts Android emulators in the cloud with Expo Simulators.`)
+          : platform === "ios"
+            ? host
+              ? resolve(msg`Xcode and iOS Simulator are available on ${{ host }}.`)
+              : resolve(msg("Xcode and iOS Simulator are available."))
+            : host
+              ? resolve(msg`The Android SDK and Emulator are available on ${{ host }}.`)
+              : resolve(msg("The Android SDK is available.")),
   };
 }
 

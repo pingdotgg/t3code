@@ -97,7 +97,25 @@ export const SimlockDeviceHostConfig = Schema.Struct({
 });
 export type SimlockDeviceHostConfig = typeof SimlockDeviceHostConfig.Type;
 
-export type DeviceHostConfig = SshDeviceHostConfig | EasDeviceHostConfig | SimlockDeviceHostConfig;
+/** iOS Simulators on the Namespace Macs the server's `nsc` login can reach. */
+export const NamespaceDeviceHostConfig = Schema.Struct({
+  kind: Schema.Literal("namespace"),
+  id: ConfiguredDeviceHostId,
+  label: TrimmedNonEmptyString,
+  /** One Namespace instance; without it, every running macOS instance `nsc list` shows. */
+  instanceId: Schema.optional(TrimmedNonEmptyString),
+  /** Keeps instances with this label: `key` or `key=value`, such as `verify-ios`. */
+  labelFilter: Schema.optional(TrimmedNonEmptyString),
+  /** The `nsc` executable; without it, `nsc` on the server's PATH. */
+  nscBinary: Schema.optional(TrimmedNonEmptyString),
+});
+export type NamespaceDeviceHostConfig = typeof NamespaceDeviceHostConfig.Type;
+
+export type DeviceHostConfig =
+  | SshDeviceHostConfig
+  | EasDeviceHostConfig
+  | SimlockDeviceHostConfig
+  | NamespaceDeviceHostConfig;
 
 const uniqueHostIds = Schema.makeFilter(
   (hosts: ReadonlyArray<{ readonly id: string }>) =>
@@ -116,6 +134,10 @@ export const EasDeviceHostConfigs = Schema.Array(EasDeviceHostConfig).check(uniq
 
 /** Kept apart from the other host lists for the same reason as Expo hosts. */
 export const SimlockDeviceHostConfigs = Schema.Array(SimlockDeviceHostConfig).check(uniqueHostIds);
+
+/** Kept apart from the other host lists for the same reason as Expo hosts. */
+export const NamespaceDeviceHostConfigs =
+  Schema.Array(NamespaceDeviceHostConfig).check(uniqueHostIds);
 
 export const DeviceEasAccountInput = Schema.Struct({
   /** A saved Expo host whose stored token is checked when no new token is given. */
@@ -224,10 +246,15 @@ const SimlockDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literal("simlock"),
 });
+const NamespaceDeviceHostSummary = Schema.Struct({
+  ...deviceHostSummaryFields,
+  kind: Schema.Literal("namespace"),
+});
 export const DeviceHostSummary = Schema.Union([
   MachineDeviceHostSummary,
   EasDeviceHostSummary,
   SimlockDeviceHostSummary,
+  NamespaceDeviceHostSummary,
 ]);
 export type DeviceHostSummary = typeof DeviceHostSummary.Type;
 
@@ -270,6 +297,8 @@ const deviceServiceStateFields = {
   supportsEasHosts: Schema.optional(Schema.Boolean),
   /** Servers from before Simlock hosts ignore `simlockDeviceHosts`. */
   supportsSimlockHosts: Schema.optional(Schema.Boolean),
+  /** Servers from before Namespace hosts ignore `namespaceDeviceHosts`. */
+  supportsNamespaceHosts: Schema.optional(Schema.Boolean),
   hostStatus: DeviceHostStatus,
   hostStatusDetail: Schema.optional(Schema.String),
   hostStatuses: DeviceHostStatuses,
@@ -294,6 +323,7 @@ const DeviceServiceStateWire = Schema.Struct({
   hosts: Schema.Array(MachineDeviceHostSummary),
   easHosts: Schema.optional(Schema.Array(EasDeviceHostSummary)),
   simlockHosts: Schema.optional(Schema.Array(SimlockDeviceHostSummary)),
+  namespaceHosts: Schema.optional(Schema.Array(NamespaceDeviceHostSummary)),
 });
 const DeviceServiceStateDecoded = Schema.Struct({
   ...deviceServiceStateFields,
@@ -307,9 +337,14 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
       typeof DeviceServiceStateDecoded.Type,
       typeof DeviceServiceStateWire.Type
     >({
-      decode: ({ easHosts, simlockHosts, ...state }) => ({
+      decode: ({ easHosts, simlockHosts, namespaceHosts, ...state }) => ({
         ...state,
-        hosts: [...state.hosts, ...(easHosts ?? []), ...(simlockHosts ?? [])],
+        hosts: [
+          ...state.hosts,
+          ...(easHosts ?? []),
+          ...(simlockHosts ?? []),
+          ...(namespaceHosts ?? []),
+        ],
       }),
       encode: (state) => ({
         ...state,
@@ -322,6 +357,9 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
         ),
         simlockHosts: state.hosts.filter(
           (host): host is typeof SimlockDeviceHostSummary.Type => host.kind === "simlock",
+        ),
+        namespaceHosts: state.hosts.filter(
+          (host): host is typeof NamespaceDeviceHostSummary.Type => host.kind === "namespace",
         ),
       }),
     }),

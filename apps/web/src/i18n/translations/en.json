@@ -74,6 +74,7 @@
   "00659cc1f70ba570": "Failed to unpin thread",
   "0065f3caf86e60a1": "Could not prepare voice transcription.",
   "006696ad3b4cd3fd": "Remove project",
+  "0069d8735f5add5d": "Namespace Macs",
   "0070a15f6b693068": "Use T3 Code on your phone",
   "007822d7fd32df98": "Stash again once it finishes compressing.",
   "007d60ba5506e8a4": "unassigned someone",
@@ -1300,6 +1301,7 @@
   "0e8b39933f68ff59": "Remove key",
   "0e8dde6012141c76": "Theme ids may only contain lowercase letters, numbers, and hyphens.",
   "0e8e6c1fcc13f183": "This slide could not be drawn.",
+  "0e9436c5553fd38c": "Edit Namespace Macs",
   "0e9bcadb0926d4dd": "Unable to open System Settings.",
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "0eb6b4d6d8d550e8": ["Relay cannot provision the managed endpoint (", ["reason"], ")."],
@@ -1606,6 +1608,7 @@
   "1376d0133ea47960": "Review guides",
   "137b4d31184b1af0": "This chat's cloud machine is updating",
   "1381f649a54865d2": "Name",
+  "1382ad2583f5fe10": "Leave empty to use nsc on the server's PATH.",
   "138b1600461284c3": "Summary",
   "139dbbc06b2cbf27": "Close device panel",
   "13a25e6203718ec1": [
@@ -1979,6 +1982,7 @@
   "1740c3938dd7faa9": "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
   "1751980789931c79": "Show extracted text",
   "1751d18a38fa7550": "Could not connect to this device",
+  "1751ec51e5481f40": ["Running Macs labeled ", ["labelFilter"]],
   "1764defd1d3b1deb": "Device",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
   "1772cf06f647b1bf": "Voice recording was interrupted.",
@@ -2961,6 +2965,7 @@
   "23185f14edb9c8ae": "Discard pending line comments",
   "2318930b1aa30de3": ["Get ", ["app"]],
   "23196cabaa71f1da": "On an environment",
+  "231ae246bfa0654a": "Namespace host not removed everywhere",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "231ebd12f91c2ba1": "Retry now",
   "231ec63090e5651e": [
@@ -4005,6 +4010,7 @@
   "2eb756ce7da7d95d": "Ready",
   "2ec0d5108fd6cebe": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
   "2ec3448d40aa5a90": "Cannot add project",
+  "2ecaa4027c44c809": "Opens only this instance. Leave empty for every running Mac.",
   "2ecc2a03a970aa21": "Could not open file",
   "2ecca76dafee06b1": "Reading connected execution environments.",
   "2ece3d2e0fae668d": [
@@ -4126,6 +4132,7 @@
   "2f6c81d757321d23": "now",
   "2f6d3ddf55da6c24": "Could not load the image decoder.",
   "2f6d5cdc3188d0ea": "Server password",
+  "2f70fb57a95ebb9d": "Every running Mac nsc can reach",
   "2f712bd044f73b7d": "Checking environments…",
   "2f7255bb3a8f19cc": "Microphone access is required for voice input.",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
@@ -4369,6 +4376,7 @@
   "320bac1830ec4217": "Older comments could not be read",
   "322059d6f238fa35": "Signed in, but the token saved below is used while it can be read.",
   "322186c1f50fa1c0": ["Restorable until ", ["month"], " ", ["day"]],
+  "322666d72acadd26": "Instance ID",
   "322ac4ef68a717f0": "Mixed across selected machines",
   "3237699bd13dd4bb": "Stop subagent",
   "323f1084062c25e2": [
@@ -4441,6 +4449,7 @@
   "32c32aa9d218981f": "Chat width",
   "32cf7644d9c2ba41": "Default",
   "32cfc1bf9dd250a7": "Change project folder",
+  "32cfd6f446d37650": "Namespace Macs",
   "32d4f2bfe10b233d": "Paste the URL, and choose Streamable HTTP and OAuth.",
   "32d867c7d992e6df": "brief aged",
   "32d97c0c50a5adc2": "The environment it came from is not connected.",
@@ -8029,6 +8038,7 @@
   "55faeb9d7bd3c7ba": "Could not update viewed files",
   "55ff2c88b363c8d0": ["Choose light variant, ", ["length"], " options, currently ", ["label"]],
   "5601350626e8cfe9": "Does not load",
+  "560846ed8a1d668c": ["Instance ", ["instanceId"]],
   "5608ecc50b01947d": "Stashed machines can't go in an answer",
   "5609160185fd6322": [
     "asked",
@@ -9201,6 +9211,7 @@
     ". The ones that failed stay selected, so you can try them again."
   ],
   "63f75ec36920cae5": "Clipboard API is unavailable while copying guest link.",
+  "63f81cca42e75177": "Add Namespace Macs",
   "6402ef271989506f": "Rotate",
   "6406dacecc1569d7": "Clone protocol",
   "640914bc91985c4c": "Repository",
@@ -10427,6 +10438,7 @@
       }
     ]
   ],
+  "6f4ccbabee5bd350": [["host"], " opens iOS Simulators on running Namespace Macs."],
   "6f51c824d48f2358": "Appearance mode",
   "6f62a89b8062fabc": [
     "Install the GitLab command-line tool (",
@@ -12956,6 +12968,7 @@
   "8a864eb35972718e": "Add at least one color role to the theme file.",
   "8a87fc86137536a5": "Sheets",
   "8a93e58d6891b837": "Settled",
+  "8aa3e63837e48e5f": "Namespace host not saved everywhere",
   "8aa55921887920b0": ["Starts on ", ["triggers"]],
   "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
   "8aaa4a65ac8ecb40": "Copy error",
@@ -13261,6 +13274,11 @@
   "8e3bdf76bd97ef90": "Signed-in accounts",
   "8e4277cf7192b12d": "Something went wrong.",
   "8e4409d2062d8f3d": "Could not get a pairing code there",
+  "8e4795b17c7394f4": [
+    "No Mac is running for ",
+    ["host"],
+    ". Start one in Namespace, such as with ios-verify, then refresh."
+  ],
   "8e48d67644ad03a3": "Reset continuation message to default",
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "8e52844c1ee827e5": [["host"], " connection failed unexpectedly."],
@@ -15151,6 +15169,7 @@
   "a35ead4a249eb413": "Could not delete the side chat",
   "a36126c542953a4f": "Provider health check interval in seconds",
   "a362363cc4ed0814": "Fr",
+  "a36dce2401c277d9": "nsc path",
   "a375aa781a25da80": "Could not unregister relay mobile device:",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
@@ -15742,6 +15761,7 @@
   "a94e98bb5f6ae323": "Woke from snooze",
   "a95055a8bc99c595": "Asked in a thread",
   "a9586d74868273b7": "Stopping",
+  "a95aac16c8951a14": "Label filter",
   "a960069362011d15": [["title"], " requires a supporting environment. Choose one to continue."],
   "a9698336bd4db2c3": ["Fix: ", ["fix"]],
   "a96c8598ac960564": "Discard changes",
@@ -18502,6 +18522,7 @@
   "c8725cc6e6144255": [["label"], " account for ", ["host"]],
   "c8736e3e59638471": "Test tube",
   "c876a52d35e9bda6": "Local environment",
+  "c87c47cda20a9d2f": "The environment's server lists the Namespace Macs its nsc login can reach, such as the ones ios-verify starts, and opens their iOS Simulators. It never creates or destroys a Mac.",
   "c87fc6747c147890": [
     ["label"],
     ": ",
@@ -21183,6 +21204,7 @@
   "e3c9ceb7fbf1f7e7": "Metrics endpoint",
   "e3da1d6d6694b748": "Group by repository",
   "e3e1f36016e10808": "out of date",
+  "e3f2318ae08d6e2e": "Opens only Macs with this label, as key or key=value.",
   "e3f32bcf2e8f7f4e": "Logical bytes by operation",
   "e3f82d69d5f4af68": "If it keeps failing, copy the diagnostics and report it.",
   "e3f8e8aa11137a18": "Disable network access?",

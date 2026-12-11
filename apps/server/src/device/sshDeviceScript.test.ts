@@ -116,44 +116,45 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
   }),
 );
 
-it.effect("starts the hub requiring a session token and reports the one it printed", () =>
-  Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) === "win32") return;
-    yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
-      const run = (mode: "start" | "stop") =>
-        NodeChildProcess.spawnSync(process.execPath, [], {
-          input: remoteDeviceScript("owner", mode),
-          env: {
-            HOME: home,
-            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
-            ANDROID_HOME: NodePath.join(home, "sdk"),
-          },
-          encoding: "utf8",
-        });
-      try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
-        const install = NodePath.join(
-          home,
-          ".t3/device/tools",
-          `expo-device-hub@${DEVICE_HUB_VERSION}`,
-        );
-        const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
-        await completeSdk(NodePath.join(home, "sdk"));
-        await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
-        // Stands in for the hub: it serves /readyz and prints its startup link.
-        await NodeFSP.writeFile(
-          entry,
-          `import * as http from "node:http";
+/** A home with the hub installed as a stand-in that serves /readyz and prints its startup link. */
+const standInHubHome = async (prefix: string) => {
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix));
+  const run = (mode: "start" | "stop", hubHost?: string) =>
+    NodeChildProcess.spawnSync(process.execPath, [], {
+      input: remoteDeviceScript("owner", mode, hubHost),
+      env: {
+        HOME: home,
+        PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+        ANDROID_HOME: NodePath.join(home, "sdk"),
+      },
+      encoding: "utf8",
+    });
+  const install = NodePath.join(home, ".t3/device/tools", `expo-device-hub@${DEVICE_HUB_VERSION}`);
+  const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
+  await completeSdk(NodePath.join(home, "sdk"));
+  await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
+  await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
+  // Listens on loopback whatever --host asks for, and logs what it was asked.
+  await NodeFSP.writeFile(
+    entry,
+    `import * as http from "node:http";
 const args = process.argv.slice(2);
 const token = args.includes("--require-token") ? "printed-token" : undefined;
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
+  console.log("host=" + args[args.indexOf("--host") + 1]);
 });`,
-        );
+  );
+  return { home, run, state: NodePath.join(home, ".t3/device/hosts/owner") };
+};
 
+it.effect("starts the hub requiring a session token and reports the one it printed", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    yield* Effect.promise(async () => {
+      const { home, run, state } = await standInHubHome("t3-ssh-hub-");
+      try {
         // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
         await NodeFSP.mkdir(state, { recursive: true });
         await NodeFSP.writeFile(
@@ -171,6 +172,38 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
         expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
           `state-dir=${state}\n`,
+        );
+      } finally {
+        run("stop");
+        await NodeFSP.rm(home, { recursive: true, force: true });
+      }
+    });
+  }),
+);
+
+it.effect("replaces a loopback hub when the host must listen where a port forward reaches", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    yield* Effect.promise(async () => {
+      const { home, run, state } = await standInHubHome("t3-ssh-hub-host-");
+      const recorded = async () =>
+        JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8"));
+      try {
+        expect(run("start").stderr).toBe("");
+        const loopback = await recorded();
+        expect(loopback.host).toBe("127.0.0.1");
+
+        // A hub recorded before the host was recorded listened on loopback, so it is kept.
+        const { host: _, ...older } = loopback;
+        await NodeFSP.writeFile(NodePath.join(state, "hub.json"), JSON.stringify(older));
+        expect(JSON.parse(run("start").stdout).hubPort).toBe(loopback.port);
+
+        expect(run("start", "0.0.0.0").stderr).toBe("");
+        const everywhere = await recorded();
+        expect(everywhere).toMatchObject({ host: "0.0.0.0" });
+        expect(everywhere.pid).not.toBe(loopback.pid);
+        expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
+          "host=0.0.0.0\n",
         );
       } finally {
         run("stop");

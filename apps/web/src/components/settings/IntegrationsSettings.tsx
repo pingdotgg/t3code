@@ -883,6 +883,7 @@ function DeviceIntegrationSettings() {
       <DeviceSourcesSettings
         supportsEas={state.supportsEasHosts === true}
         supportsSimlock={state.supportsSimlockHosts === true}
+        supportsNamespace={state.supportsNamespaceHosts === true}
       />
     </>
   );

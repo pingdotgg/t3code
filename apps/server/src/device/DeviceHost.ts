@@ -141,6 +141,14 @@ export interface DeviceOperations {
     deviceId: string,
   ) => Effect.Effect<AgentDeviceBinding, DeviceHostUnavailableError>;
   /**
+   * Resolves an alias id (such as an unopened Namespace Mac id) against the host's current
+   * devices after a refresh, when opening the host replaced the alias with concrete device ids.
+   */
+  readonly resolveDevice?: (
+    deviceId: string,
+    devices: ReadonlyArray<HostDevice>,
+  ) => HostDevice | undefined;
+  /**
    * Set by hosts that end devices on their own (Expo stops sessions at their
    * limits), so a session on a device the host stops listing is dropped.
    */

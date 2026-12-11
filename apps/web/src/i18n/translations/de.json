@@ -74,6 +74,7 @@
   "00659cc1f70ba570": "Thread konnte nicht losgelöst werden",
   "0065f3caf86e60a1": "Die Sprachtranskription konnte nicht vorbereitet werden.",
   "006696ad3b4cd3fd": "Projekt entfernen",
+  "0069d8735f5add5d": "Namespace-Macs",
   "0070a15f6b693068": "T3 Code auf dem Smartphone nutzen",
   "007822d7fd32df98": "Lege erneut ab, sobald die Komprimierung abgeschlossen ist.",
   "007d60ba5506e8a4": "hat eine Zuweisung aufgehoben",
@@ -1305,6 +1306,7 @@
   "0e8b39933f68ff59": "Schlüssel entfernen",
   "0e8dde6012141c76": "Design-IDs dürfen nur Kleinbuchstaben, Ziffern und Bindestriche enthalten.",
   "0e8e6c1fcc13f183": "Diese Folie konnte nicht dargestellt werden.",
+  "0e9436c5553fd38c": "Namespace-Macs bearbeiten",
   "0e9bcadb0926d4dd": "Systemeinstellungen können nicht geöffnet werden.",
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "0eb6b4d6d8d550e8": [
@@ -1624,6 +1626,7 @@
   "1376d0133ea47960": "Review-Leitfäden",
   "137b4d31184b1af0": "This chat's cloud machine is updating",
   "1381f649a54865d2": "Name",
+  "1382ad2583f5fe10": "Leer lassen, um nsc aus dem PATH des Servers zu verwenden.",
   "138b1600461284c3": "Zusammenfassung",
   "139dbbc06b2cbf27": "Gerätepanel schließen",
   "13a25e6203718ec1": [
@@ -2001,6 +2004,7 @@
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "1751980789931c79": "Extrahierten Text anzeigen",
   "1751d18a38fa7550": "Verbindung zu diesem Gerät nicht möglich",
+  "1751ec51e5481f40": ["Laufende Macs mit dem Label ", ["labelFilter"]],
   "1764defd1d3b1deb": "Gerät",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
   "1772cf06f647b1bf": "Die Sprachaufnahme wurde unterbrochen.",
@@ -2992,6 +2996,7 @@
   "23185f14edb9c8ae": "Ausstehende Zeilenkommentare verwerfen",
   "2318930b1aa30de3": [["app"], " holen"],
   "23196cabaa71f1da": "In einer Umgebung",
+  "231ae246bfa0654a": "Namespace-Host nicht überall entfernt",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "231ebd12f91c2ba1": "Jetzt erneut versuchen",
   "231ec63090e5651e": [
@@ -4038,6 +4043,7 @@
   "2eb756ce7da7d95d": "Bereit",
   "2ec0d5108fd6cebe": "Noch keine Workflows. Erstelle hier die erste Datei oder bitte einen Agenten, eine in diesem Ordner zu schreiben.",
   "2ec3448d40aa5a90": "Projekt kann nicht hinzugefügt werden",
+  "2ecaa4027c44c809": "Öffnet nur diese Instanz. Leer lassen für jeden laufenden Mac.",
   "2ecc2a03a970aa21": "Datei konnte nicht geöffnet werden",
   "2ecca76dafee06b1": "Verbundene Ausführungsumgebungen werden gelesen.",
   "2ece3d2e0fae668d": [
@@ -4162,6 +4168,7 @@
   "2f6c81d757321d23": "jetzt",
   "2f6d3ddf55da6c24": "Der Bilddecoder konnte nicht geladen werden.",
   "2f6d5cdc3188d0ea": "Server-Passwort",
+  "2f70fb57a95ebb9d": "Jeder laufende Mac, den nsc erreicht",
   "2f712bd044f73b7d": "Umgebungen werden geprüft…",
   "2f7255bb3a8f19cc": "Für die Spracheingabe ist Mikrofonzugriff erforderlich.",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
@@ -4404,6 +4411,7 @@
   "320bac1830ec4217": "Ältere Kommentare konnten nicht gelesen werden",
   "322059d6f238fa35": "Angemeldet, aber das unten gespeicherte Token wird verwendet, solange es lesbar ist.",
   "322186c1f50fa1c0": ["Restorable until ", ["month"], " ", ["day"]],
+  "322666d72acadd26": "Instanz-ID",
   "322ac4ef68a717f0": "Unterschiedlich auf den ausgewählten Rechnern",
   "3237699bd13dd4bb": "Subagent stoppen",
   "323f1084062c25e2": [
@@ -4476,6 +4484,7 @@
   "32c32aa9d218981f": "Chatbreite",
   "32cf7644d9c2ba41": "Standard",
   "32cfc1bf9dd250a7": "Projektordner ändern",
+  "32cfd6f446d37650": "Namespace-Macs",
   "32d4f2bfe10b233d": "Füge die URL ein und wähle Streamable HTTP und OAuth.",
   "32d867c7d992e6df": "Brief veraltet",
   "32d97c0c50a5adc2": "Die Umgebung, aus der es stammt, ist nicht verbunden.",
@@ -8122,6 +8131,7 @@
   "55faeb9d7bd3c7ba": "Angesehene Dateien konnten nicht aktualisiert werden",
   "55ff2c88b363c8d0": ["Helle Variante wählen, ", ["length"], " Optionen, aktuell ", ["label"]],
   "5601350626e8cfe9": "Lässt sich nicht laden",
+  "560846ed8a1d668c": ["Instanz ", ["instanceId"]],
   "5608ecc50b01947d": "Abgelegte Rechner können nicht in eine Antwort",
   "5609160185fd6322": [
     "gefragt",
@@ -9318,6 +9328,7 @@
     " verknüpft. Die fehlgeschlagenen bleiben ausgewählt, damit du es erneut versuchen kannst."
   ],
   "63f75ec36920cae5": "Die Zwischenablage-API ist beim Kopieren des Gast-Links nicht verfügbar.",
+  "63f81cca42e75177": "Namespace-Macs hinzufügen",
   "6402ef271989506f": "Rotieren",
   "6406dacecc1569d7": "Klon-Protokoll",
   "640914bc91985c4c": "Repository",
@@ -10571,6 +10582,7 @@
       }
     ]
   ],
+  "6f4ccbabee5bd350": [["host"], " öffnet iOS-Simulatoren auf laufenden Namespace-Macs."],
   "6f51c824d48f2358": "Darstellungsmodus",
   "6f62a89b8062fabc": [
     "Installiere das GitLab-Kommandozeilentool (",
@@ -13128,6 +13140,7 @@
   "8a864eb35972718e": "Füge der Design-Datei mindestens eine Farbrolle hinzu.",
   "8a87fc86137536a5": "Tabellenblätter",
   "8a93e58d6891b837": "Erledigt",
+  "8aa3e63837e48e5f": "Namespace-Host nicht überall gespeichert",
   "8aa55921887920b0": ["Startet bei ", ["triggers"]],
   "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
   "8aaa4a65ac8ecb40": "Fehler kopieren",
@@ -13439,6 +13452,11 @@
   "8e3bdf76bd97ef90": "Angemeldete Konten",
   "8e4277cf7192b12d": "Etwas ist schiefgelaufen.",
   "8e4409d2062d8f3d": "Dort konnte kein Kopplungscode erstellt werden",
+  "8e4795b17c7394f4": [
+    "Für ",
+    ["host"],
+    " läuft kein Mac. Starte einen in Namespace, etwa mit ios-verify, und aktualisiere dann."
+  ],
   "8e48d67644ad03a3": "Reset continuation message to default",
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
   "8e52844c1ee827e5": ["Die Verbindung zu ", ["host"], " ist unerwartet fehlgeschlagen."],
@@ -15343,6 +15361,7 @@
   "a35ead4a249eb413": "Der Nebenchat konnte nicht gelöscht werden",
   "a36126c542953a4f": "Intervall der Anbieter-Zustandsprüfung in Sekunden",
   "a362363cc4ed0814": "Fr",
+  "a36dce2401c277d9": "nsc-Pfad",
   "a375aa781a25da80": "Das Mobilgerät konnte nicht vom Relay abgemeldet werden:",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a38602a0ece3f34d": "Die Umgebung hat die erneuerte Sitzungsautorisierung abgelehnt.",
@@ -15955,6 +15974,7 @@
   "a94e98bb5f6ae323": "Aus dem Zurückstellen geweckt",
   "a95055a8bc99c595": "In einem Thread gefragt",
   "a9586d74868273b7": "Wird gestoppt",
+  "a95aac16c8951a14": "Label-Filter",
   "a960069362011d15": [["title"], " braucht eine passende Umgebung. Wähle eine, um fortzufahren."],
   "a9698336bd4db2c3": ["Lösung: ", ["fix"]],
   "a96c8598ac960564": "Änderungen verwerfen",
@@ -18782,6 +18802,7 @@
   "c8725cc6e6144255": [["label"], "-Konto für ", ["host"]],
   "c8736e3e59638471": "Reagenzglas",
   "c876a52d35e9bda6": "Lokale Umgebung",
+  "c87c47cda20a9d2f": "Der Server der Umgebung listet die Namespace-Macs, die sein nsc-Login erreicht, etwa die von ios-verify gestarteten, und öffnet ihre iOS-Simulatoren. Er erstellt oder löscht nie einen Mac.",
   "c87fc6747c147890": [
     ["label"],
     ": ",
@@ -21526,6 +21547,7 @@
   "e3c9ceb7fbf1f7e7": "Metriken-Endpunkt",
   "e3da1d6d6694b748": "Nach Repository gruppieren",
   "e3e1f36016e10808": "veraltet",
+  "e3f2318ae08d6e2e": "Öffnet nur Macs mit diesem Label, als key oder key=value.",
   "e3f32bcf2e8f7f4e": "Logische Bytes nach Vorgang",
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
   "e3f8e8aa11137a18": "Netzwerkzugriff deaktivieren?",

@@ -13,6 +13,7 @@ import {
   type DeviceServiceState,
   type EasDeviceHostConfig,
   type EnvironmentId,
+  type NamespaceDeviceHostConfig,
   type ServerSettingsPatch,
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
@@ -46,6 +47,12 @@ import {
   newEasDeviceHost,
   updateEasDeviceHosts,
 } from "./easDeviceHostsSettings.logic";
+import { NamespaceDeviceHostEditor } from "./NamespaceDeviceHostEditor";
+import {
+  namespaceHostScope,
+  newNamespaceDeviceHost,
+  updateNamespaceDeviceHosts,
+} from "./namespaceDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -117,7 +124,12 @@ type Editing =
       /** Where the editor checks the Expo account: an environment that holds the host. */
       readonly environmentId: EnvironmentId;
     }
-  | { readonly kind: "simlock"; readonly host: SimlockDeviceHostConfig; readonly isNew: boolean };
+  | { readonly kind: "simlock"; readonly host: SimlockDeviceHostConfig; readonly isNew: boolean }
+  | {
+      readonly kind: "namespace";
+      readonly host: NamespaceDeviceHostConfig;
+      readonly isNew: boolean;
+    };
 
 /** What a configured host is doing on one environment, when it is not simply working. */
 function hostStatus(
@@ -163,6 +175,7 @@ const hostPlatforms = (state: DeviceServiceState | undefined, hostId: string) =>
 export function DeviceSourcesSettings(props: {
   readonly supportsEas: boolean;
   readonly supportsSimlock: boolean;
+  readonly supportsNamespace: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -323,6 +336,31 @@ export function DeviceSourcesSettings(props: {
         })),
       gt`Simlock host not removed everywhere`,
     );
+
+  const saveNamespace = async (host: NamespaceDeviceHostConfig, remove: boolean) => {
+    const saved = await write(
+      members
+        .filter(
+          (member) =>
+            !remove ||
+            (member.settings?.namespaceDeviceHosts ?? []).some(
+              (candidate) => candidate.id === host.id,
+            ),
+        )
+        .map((member) => ({
+          environmentId: member.environmentId,
+          patch: {
+            namespaceDeviceHosts: updateNamespaceDeviceHosts(
+              member.settings?.namespaceDeviceHosts ?? [],
+              host,
+              remove,
+            ),
+          },
+        })),
+      remove ? gt`Namespace host not removed everywhere` : gt`Namespace host not saved everywhere`,
+    );
+    if (saved) setEditing(null);
+  };
 
   const [testingHosts, setTestingHosts] = useState<ReadonlySet<string>>(new Set());
   const testSsh = async ({ host, members }: DeviceHostGroup) => {
@@ -567,6 +605,47 @@ export function DeviceSourcesSettings(props: {
     }
   }
 
+  if (props.supportsNamespace) {
+    const namespaceHosts = new Map<string, NamespaceDeviceHostConfig>();
+    for (const member of members)
+      for (const host of member.settings?.namespaceDeviceHosts ?? [])
+        if (!namespaceHosts.has(host.id)) namespaceHosts.set(host.id, host);
+    for (const host of namespaceHosts.values()) {
+      rows.push({
+        key: `namespace:${host.id}`,
+        shared: true,
+        title: host.label,
+        kind: "Namespace",
+        description: namespaceHostScope(host, m),
+        environments: active.map((member) => {
+          const added = (member.settings?.namespaceDeviceHosts ?? []).some(
+            (candidate) => candidate.id === host.id,
+          );
+          if (!added)
+            return { environmentId: member.environmentId, label: member.label, added: false };
+          const status = hostStatus(member.state, host.id, m);
+          return {
+            environmentId: member.environmentId,
+            label: member.label,
+            added: true,
+            platforms: hostPlatforms(member.state, host.id),
+            status:
+              status?.tone === "error" && member.state?.supportsHostRetry
+                ? {
+                    ...status,
+                    action: { label: gt`Retry`, run: () => retry(member.environmentId, host.id) },
+                  }
+                : status,
+          };
+        }),
+        actions: rowActions(
+          () => setEditing({ kind: "namespace", host, isNew: false }),
+          () => void saveNamespace(host, true),
+        ),
+      });
+    }
+  }
+
   const addMenu = (
     <Menu>
       <MenuTrigger
@@ -609,6 +688,19 @@ export function DeviceSourcesSettings(props: {
             }
           >
             <T>Simlock pool (alpha)</T>
+          </MenuItem>
+        ) : null}
+        {props.supportsNamespace ? (
+          <MenuItem
+            onClick={() =>
+              setEditing({
+                kind: "namespace",
+                host: newNamespaceDeviceHost(randomUUID(), m),
+                isNew: true,
+              })
+            }
+          >
+            <T>Namespace Macs</T>
           </MenuItem>
         ) : null}
       </MenuPopup>
@@ -668,6 +760,24 @@ export function DeviceSourcesSettings(props: {
           environments={simlockEnvironments}
           busy={busy}
           onSave={(host, tokens) => void saveSimlock(host, tokens)}
+          onClose={() => setEditing(null)}
+        />
+      ) : editing?.kind === "namespace" ? (
+        <NamespaceDeviceHostEditor
+          key={editing.host.id}
+          host={editing.host}
+          isNew={editing.isNew}
+          removed={
+            !editing.isNew &&
+            members.length > 0 &&
+            !members.some((member) =>
+              (member.settings?.namespaceDeviceHosts ?? []).some(
+                (candidate) => candidate.id === editing.host.id,
+              ),
+            )
+          }
+          busy={busy}
+          onSave={(host) => void saveNamespace(host, false)}
           onClose={() => setEditing(null)}
         />
       ) : null}

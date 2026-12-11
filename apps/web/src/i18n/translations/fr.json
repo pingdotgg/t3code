@@ -74,6 +74,7 @@
   "00659cc1f70ba570": "Échec du désépinglage du fil",
   "0065f3caf86e60a1": "Impossible de préparer la transcription vocale.",
   "006696ad3b4cd3fd": "Retirer le projet",
+  "0069d8735f5add5d": "Macs Namespace",
   "0070a15f6b693068": "Utilisez T3 Code sur votre téléphone",
   "007822d7fd32df98": "Mettez de côté à nouveau une fois la compression terminée.",
   "007d60ba5506e8a4": "a désassigné quelqu’un",
@@ -1321,6 +1322,7 @@
   "0e8b39933f68ff59": "Supprimer la clé",
   "0e8dde6012141c76": "Les ID de thème ne peuvent contenir que des lettres minuscules, des chiffres et des tirets.",
   "0e8e6c1fcc13f183": "Cette diapositive n’a pas pu être affichée.",
+  "0e9436c5553fd38c": "Modifier les Macs Namespace",
   "0e9bcadb0926d4dd": "Impossible d’ouvrir les Réglages Système.",
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "0eb6b4d6d8d550e8": [
@@ -1642,6 +1644,7 @@
   "1376d0133ea47960": "Guides de revue",
   "137b4d31184b1af0": "This chat's cloud machine is updating",
   "1381f649a54865d2": "Nom",
+  "1382ad2583f5fe10": "Laissez vide pour utiliser nsc dans le PATH du serveur.",
   "138b1600461284c3": "Résumé",
   "139dbbc06b2cbf27": "Fermer le panneau de l’appareil",
   "13a25e6203718ec1": [
@@ -2017,6 +2020,7 @@
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "1751980789931c79": "Afficher le texte extrait",
   "1751d18a38fa7550": "Impossible de se connecter à cet appareil",
+  "1751ec51e5481f40": ["Macs en cours d’exécution avec le libellé ", ["labelFilter"]],
   "1764defd1d3b1deb": "Appareil",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
   "1772cf06f647b1bf": "L’enregistrement vocal a été interrompu.",
@@ -3008,6 +3012,7 @@
   "23185f14edb9c8ae": "Abandonner les commentaires de ligne en attente",
   "2318930b1aa30de3": ["Obtenir ", ["app"]],
   "23196cabaa71f1da": "Dans un environnement",
+  "231ae246bfa0654a": "Hôte Namespace non supprimé partout",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "231ebd12f91c2ba1": "Réessayer maintenant",
   "231ec63090e5651e": [
@@ -4064,6 +4069,7 @@
   "2eb756ce7da7d95d": "Prêt",
   "2ec0d5108fd6cebe": "Aucun workflow pour l’instant. Créez le premier fichier ici ou demandez à un agent d’en écrire un dans ce dossier.",
   "2ec3448d40aa5a90": "Impossible d’ajouter le projet",
+  "2ecaa4027c44c809": "N’ouvre que cette instance. Laissez vide pour tous les Macs en cours d’exécution.",
   "2ecc2a03a970aa21": "Impossible d’ouvrir le fichier",
   "2ecca76dafee06b1": "Lecture des environnements d’exécution connectés.",
   "2ece3d2e0fae668d": [
@@ -4184,6 +4190,7 @@
   "2f6c81d757321d23": "maintenant",
   "2f6d3ddf55da6c24": "Impossible de charger le décodeur d’images.",
   "2f6d5cdc3188d0ea": "Mot de passe du serveur",
+  "2f70fb57a95ebb9d": "Tous les Macs en cours d’exécution que nsc peut atteindre",
   "2f712bd044f73b7d": "Vérification des environnements…",
   "2f7255bb3a8f19cc": "L’accès au micro est nécessaire pour la saisie vocale.",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
@@ -4425,6 +4432,7 @@
   "320bac1830ec4217": "Les commentaires plus anciens n’ont pas pu être lus",
   "322059d6f238fa35": "Connecté, mais le jeton enregistré ci-dessous est utilisé tant qu’il peut être lu.",
   "322186c1f50fa1c0": ["Restorable until ", ["month"], " ", ["day"]],
+  "322666d72acadd26": "ID d’instance",
   "322ac4ef68a717f0": "Varie selon les machines sélectionnées",
   "3237699bd13dd4bb": "Arrêter le sous-agent",
   "323f1084062c25e2": [
@@ -4497,6 +4505,7 @@
   "32c32aa9d218981f": "Largeur de la discussion",
   "32cf7644d9c2ba41": "Par défaut",
   "32cfc1bf9dd250a7": "Changer le dossier du projet",
+  "32cfd6f446d37650": "Macs Namespace",
   "32d4f2bfe10b233d": "Collez l’URL, puis choisissez Streamable HTTP et OAuth.",
   "32d867c7d992e6df": "résumé ancien",
   "32d97c0c50a5adc2": "L’environnement d’origine n’est pas connecté.",
@@ -8137,6 +8146,7 @@
     ["label"]
   ],
   "5601350626e8cfe9": "Ne se charge pas",
+  "560846ed8a1d668c": ["Instance ", ["instanceId"]],
   "5608ecc50b01947d": "Les machines mises de côté ne peuvent pas aller dans une réponse",
   "5609160185fd6322": [
     "posée",
@@ -9343,6 +9353,7 @@
     " associées. Celles qui ont échoué restent sélectionnées pour que vous puissiez réessayer."
   ],
   "63f75ec36920cae5": "L’API Presse-papiers n’est pas disponible pour copier le lien invité.",
+  "63f81cca42e75177": "Ajouter des Macs Namespace",
   "6402ef271989506f": "Renouveler",
   "6406dacecc1569d7": "Protocole de clonage",
   "640914bc91985c4c": "Dépôt",
@@ -10598,6 +10609,10 @@
         "other": ["Tâches planifiées listées ", ["count"], " fois"]
       }
     ]
+  ],
+  "6f4ccbabee5bd350": [
+    ["host"],
+    " ouvre des simulateurs iOS sur les Macs Namespace en cours d’exécution."
   ],
   "6f51c824d48f2358": "Mode d’apparence",
   "6f62a89b8062fabc": [
@@ -13175,6 +13190,7 @@
   "8a864eb35972718e": "Ajoutez au moins un rôle de couleur au fichier de thème.",
   "8a87fc86137536a5": "Feuilles",
   "8a93e58d6891b837": "Clos",
+  "8aa3e63837e48e5f": "Hôte Namespace non enregistré partout",
   "8aa55921887920b0": ["Démarre sur ", ["triggers"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
   "8aaa4a65ac8ecb40": "Copier l’erreur",
@@ -13483,6 +13499,11 @@
   "8e3bdf76bd97ef90": "Comptes connectés",
   "8e4277cf7192b12d": "Une erreur s’est produite.",
   "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
+  "8e4795b17c7394f4": [
+    "Aucun Mac n’est en cours d’exécution pour ",
+    ["host"],
+    ". Démarrez-en un dans Namespace, par exemple avec ios-verify, puis actualisez."
+  ],
   "8e48d67644ad03a3": "Reset continuation message to default",
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "8e52844c1ee827e5": ["La connexion à ", ["host"], " a échoué de manière inattendue."],
@@ -15395,6 +15416,7 @@
   "a35ead4a249eb413": "Impossible de supprimer la discussion annexe",
   "a36126c542953a4f": "Intervalle de vérification de l’état des fournisseurs en secondes",
   "a362363cc4ed0814": "Ve",
+  "a36dce2401c277d9": "Chemin de nsc",
   "a375aa781a25da80": "Impossible de désinscrire l’appareil mobile du relais :",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a38602a0ece3f34d": "L’environnement a rejeté l’autorisation de session renouvelée.",
@@ -15997,6 +16019,7 @@
   "a94e98bb5f6ae323": "Sorti du report",
   "a95055a8bc99c595": "Question posée dans un fil",
   "a9586d74868273b7": "Arrêt",
+  "a95aac16c8951a14": "Filtre de libellé",
   "a960069362011d15": [
     ["title"],
     " nécessite un environnement compatible. Choisissez-en un pour continuer."
@@ -18816,6 +18839,7 @@
   "c8725cc6e6144255": ["Compte ", ["label"], " pour ", ["host"]],
   "c8736e3e59638471": "Tube à essai",
   "c876a52d35e9bda6": "Environnement local",
+  "c87c47cda20a9d2f": "Le serveur de l’environnement liste les Macs Namespace que sa connexion nsc peut atteindre, comme ceux que démarre ios-verify, et ouvre leurs simulateurs iOS. Il ne crée ni ne détruit jamais de Mac.",
   "c87fc6747c147890": [
     ["label"],
     " : ",
@@ -21535,6 +21559,7 @@
   "e3c9ceb7fbf1f7e7": "Point de terminaison des métriques",
   "e3da1d6d6694b748": "Regrouper par dépôt",
   "e3e1f36016e10808": "obsolète",
+  "e3f2318ae08d6e2e": "N’ouvre que les Macs avec ce libellé, sous la forme key ou key=value.",
   "e3f32bcf2e8f7f4e": "Octets logiques par opération",
   "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
   "e3f8e8aa11137a18": "Désactiver l’accès réseau ?",
