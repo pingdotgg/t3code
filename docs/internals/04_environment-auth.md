@@ -14,6 +14,11 @@ model.
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
   guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
   T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
+- **`browser-host:serve` is paired, never held.** It lets a browser extension take preview
+  requests on its own socket and grants no RPC. No client grant includes it, so a client cannot
+  pose as the user's browser by default. A session holding `preview:operate` may put it in a
+  pairing link (`authScopeDelegatedBy`), since hosting browser automation is already part of
+  operating previews.
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
