@@ -313,6 +313,7 @@ interface Each<Args, A, E> {
 interface UsageData {
   readonly environment: UsageEnvironment | null;
   readonly timestampFormat: TimestampFormat;
+  readonly showUsed: boolean;
   readonly window: UsageSummaryInput | null;
   readonly answers: Readonly<Record<EnvironmentId, Answer>>;
   readonly limits: Readonly<Record<EnvironmentId, LimitsAnswer>>;
@@ -327,7 +328,7 @@ const usageData = (
   queries: {
     readonly environment: AsyncResult.AsyncResult<UsageEnvironment, UsageError>;
     readonly clientSettings: AsyncResult.AsyncResult<
-      { readonly timestampFormat: TimestampFormat },
+      { readonly timestampFormat: TimestampFormat; readonly usageLimitsShowUsed: boolean },
       never
     >;
     readonly summaries: ReadonlyArray<
@@ -386,6 +387,10 @@ const usageData = (
     timestampFormat: Option.match(AsyncResult.value(queries.clientSettings), {
       onNone: () => "locale" as const,
       onSome: (settings) => settings.timestampFormat,
+    }),
+    showUsed: Option.match(AsyncResult.value(queries.clientSettings), {
+      onNone: () => false,
+      onSome: (settings) => settings.usageLimitsShowUsed,
     }),
     window: (shown.find((answer) => answer.days === days) ?? shown[0])?.window ?? null,
     answers,
@@ -1481,6 +1486,7 @@ const UsageViewBase = Html.component({
                       m,
                       now: data.limitsNow,
                       timestampFormat: data.timestampFormat,
+                      showUsed: data.showUsed,
                       openSegment: model.openSegment,
                       primaryEnvironmentId: data.environment?.environmentId ?? null,
                       redeeming: h.isRunning(RedeemResetCredit),

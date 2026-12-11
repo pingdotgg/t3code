@@ -155,6 +155,8 @@ export const ComposerSettings = Schema.Struct({
   richText: Schema.Boolean,
   /** How the model picker's trigger shows reasoning effort: its level's name, or bars. */
   effortDisplay: Schema.Literals(["label", "bars"]),
+  /** Usage limit bars fill with what is used, not drain what is left. */
+  usageLimitsShowUsed: Schema.Boolean,
 });
 export type ComposerSettings = typeof ComposerSettings.Type;
 
@@ -168,6 +170,7 @@ export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
   voiceShortcutMode: "auto",
   richText: true,
   effortDisplay: "label",
+  usageLimitsShowUsed: false,
 };
 
 /** Small image thumbnails by attachment id, kept so a restored draft shows its pictures. */

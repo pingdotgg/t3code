@@ -56,6 +56,7 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Panel animations"), ["panelAnimationDurationMs"]],
   [msg("Environment identification"), ["environmentIdentificationMode"]],
   [msg("Language"), ["language"]],
+  [msg("Show usage consumed"), ["usageLimitsShowUsed"]],
   [msg("Time format"), ["timestampFormat"]],
   [msg("Thread notifications"), ["notificationMode"]],
   [msg("In-app notifications"), ["inAppNotificationsEnabled"]],

@@ -412,6 +412,20 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model }: CoreFor
       id: "display",
       title: m(msg("Display")),
       children: [
+        confirmationRow(h, m, {
+          id: "usage-limits-show-used",
+          description: m(
+            msg(
+              "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+            ),
+          ),
+          checked: client.usageLimitsShowUsed,
+          isDefault: client.usageLimitsShowUsed === DEFAULTS.usageLimitsShowUsed,
+          defaultValue: DEFAULTS.usageLimitsShowUsed,
+          label: m(msg("Show usage consumed")),
+          resetLabel: m(msg("Reset usage limit bar direction to default")),
+          patch: (usageLimitsShowUsed) => setClient({ usageLimitsShowUsed }),
+        }),
         Settings.Row(h, {
           id: "language",
           title: settingTitle("language", m),

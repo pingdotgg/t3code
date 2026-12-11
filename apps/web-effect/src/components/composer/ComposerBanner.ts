@@ -1009,7 +1009,7 @@ export const composerBannerItems = (
     });
   }
   if (input.usageLimits !== null) {
-    items.push(usageLimitsBannerItem(h, m, input.usageLimits, model.settings.timestampFormat));
+    items.push(usageLimitsBannerItem(h, m, input.usageLimits, model.settings));
   }
   if (model.projectClone !== null) items.push(projectCloneItem(h, model.projectClone, m));
   if (

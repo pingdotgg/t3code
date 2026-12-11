@@ -7,6 +7,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatResetsIn, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import type { Html } from "effect/ui/html";
@@ -101,6 +102,12 @@ const PaceIcon = (h: H, m: M, pace: LimitPace, key: string) =>
         .children(LucideIcon(h, PACE[pace].icon, { size: 14 })),
   });
 
+/** How the client settings show a limit: its reset time's format, and used or left. */
+interface UsageDisplay {
+  readonly timestampFormat: TimestampFormat;
+  readonly usageLimitsShowUsed: boolean;
+}
+
 /** The pace tick sits in a gap cut from the bar, clamped so it stays inside at 0% and 100%. */
 const paceMark = (timeLeft: number | null) => {
   if (timeLeft === null) return null;
@@ -121,20 +128,31 @@ const WindowBar = (
     readonly color: string;
     readonly window: ServerProviderUsageWindow;
     readonly now: number;
-    readonly timestampFormat: TimestampFormat;
+    readonly display: UsageDisplay;
   },
 ) => {
   const { window, now } = options;
+  const showUsed = options.display.usageLimitsShowUsed;
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const mark = paceMark(timeLeft);
+  const mark = paceMark(timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed));
   const resetsIn = formatResetsIn(window, now, m);
   const resetsAt = window.resetsAt
-    ? formatUpcomingTimestamp(window.resetsAt, options.timestampFormat, now, undefined, m)
+    ? formatUpcomingTimestamp(window.resetsAt, options.display.timestampFormat, now, undefined, m)
     : null;
   const label = window.label;
-  const summary =
-    timeLeft === null
+  const summary = showUsed
+    ? timeLeft === null
+      ? resetsIn
+        ? m(msg`${{ label }}: ${{ used: displayed }}% used, ${{ resetsIn }}`)
+        : m(msg`${{ label }}: ${{ used: displayed }}% used`)
+      : resetsIn
+        ? m(
+            msg`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`,
+          )
+        : m(msg`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left`)
+    : timeLeft === null
       ? resetsIn
         ? m(msg`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`)
         : m(msg`${{ label }}: ${{ remaining }}% left`)
@@ -151,9 +169,13 @@ const WindowBar = (
         h.span
           .class("text-foreground")
           .children(
-            timeLeft !== null
-              ? m(msg`${{ remaining }}% left · ${{ timeLeft }}% of the window left`)
-              : m(msg`${{ remaining }}% left`),
+            showUsed
+              ? timeLeft !== null
+                ? m(msg`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`)
+                : m(msg`${{ used: displayed }}% used`)
+              : timeLeft !== null
+                ? m(msg`${{ remaining }}% left · ${{ timeLeft }}% of the window left`)
+                : m(msg`${{ remaining }}% left`),
           ),
         timeLeft !== null &&
           h.span
@@ -183,10 +205,10 @@ const WindowBar = (
             .attr("style", mark?.gap)
             .children(
               h.div.class("absolute inset-x-0 inset-y-1.5 rounded-full bg-muted"),
-              remaining > 0 &&
+              displayed > 0 &&
                 h.div
                   .class("absolute inset-y-1.5 left-0 rounded-full")
-                  .attr("style", `width:${remaining}%;background-color:${options.color}`),
+                  .attr("style", `width:${displayed}%;background-color:${options.color}`),
             ),
           mark &&
             h.span
@@ -198,13 +220,7 @@ const WindowBar = (
 };
 
 /** apps/web's compact LimitWindows: label and percentage, bar, then pace and reset. */
-const LimitWindows = (
-  h: H,
-  m: M,
-  account: Account,
-  now: number,
-  timestampFormat: TimestampFormat,
-) => {
+const LimitWindows = (h: H, m: M, account: Account, now: number, display: UsageDisplay) => {
   const color = normalizeProviderAccentColor(account.accentColor) ?? driverColor(account.driver);
   return h.div
     .class("grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5")
@@ -220,9 +236,15 @@ const LimitWindows = (
               h.span.class("truncate text-muted-foreground").children(window.label),
               h.span
                 .class("ms-auto shrink-0 font-medium text-foreground tabular-nums")
-                .children(m(msg`${{ remaining: remainingPercent(window) }}% left`)),
+                .children(
+                  display.usageLimitsShowUsed
+                    ? m(
+                        msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
+                      )
+                    : m(msg`${{ remaining: remainingPercent(window) }}% left`),
+                ),
             ),
-          WindowBar(h, m, { key, color, window, now, timestampFormat }),
+          WindowBar(h, m, { key, color, window, now, display }),
           h.span
             .key(`reset:${key}`)
             .class(
@@ -303,12 +325,7 @@ const ResetCreditDialog = (h: H, m: M, choice: ResetCreditChoiceView, canRedeem:
       }),
   });
 
-const UsageLimitsBody = (
-  h: H,
-  m: M,
-  banner: UsageLimitsBanner,
-  timestampFormat: TimestampFormat,
-) => {
+const UsageLimitsBody = (h: H, m: M, banner: UsageLimitsBanner, display: UsageDisplay) => {
   const { report } = banner;
   const now = Date.parse(report.createdAt);
   return ScrollArea.Root(h, {
@@ -334,7 +351,7 @@ const UsageLimitsBody = (
                             .children(AccountSummary(h, m, account, banner.revealed)),
                         notice
                           ? h.span.class("text-xs text-muted-foreground").children(notice)
-                          : LimitWindows(h, m, account, now, timestampFormat),
+                          : LimitWindows(h, m, account, now, display),
                         externalUsage &&
                           LinkButton(h, { href: externalUsage.url, variant: "link", size: "sm" })
                             .class("self-start")
@@ -360,7 +377,7 @@ export const usageLimitsBannerItem = (
   h: H,
   m: M,
   banner: UsageLimitsBanner,
-  timestampFormat: TimestampFormat,
+  display: UsageDisplay,
 ): ComposerBannerItem => {
   const { report } = banner;
   const [first] = report.accounts;
@@ -386,6 +403,6 @@ export const usageLimitsBannerItem = (
       label: m(msg("Dismiss usage limits")),
       message: ComposerMessage.DismissedUsageLimits(),
     },
-    body: UsageLimitsBody(h, m, banner, timestampFormat),
+    body: UsageLimitsBody(h, m, banner, display),
   };
 };

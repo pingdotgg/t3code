@@ -14,6 +14,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import * as Clock from "effect/Clock";
@@ -253,30 +254,41 @@ export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
   });
 }
 
+/** The client settings a limit row reads: its reset time's format, and used or left. */
+interface UsageDisplay {
+  readonly timestampFormat: TimestampFormat;
+  readonly showUsed: boolean;
+}
+
 function limitRow(
   m: M,
   window: ServerProviderUsageWindow,
   now: number,
-  format: TimestampFormat,
+  display: UsageDisplay,
   key: string,
   accountLabel?: string,
 ): Row {
+  const format = display.timestampFormat;
+  const showUsed = display.showUsed;
   const left = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(left, showUsed);
   const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   return {
     key,
     label: window.label,
-    fill: left,
+    fill: displayed,
     tone: limitTone(left),
-    tick: timeLeft,
-    value: `${left}%`,
-    ariaValue: m(msg`${{ left }}% left`),
+    tick: timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+    value: `${displayed}%`,
+    ariaValue: showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ left }}% left`),
     muted: false,
     opensUsage: true,
     tooltip: [
-      m(msg`${{ label: window.label }}: ${{ left }}% left`),
+      showUsed
+        ? m(msg`${{ label: window.label }}: ${{ used: displayed }}% used`)
+        : m(msg`${{ label: window.label }}: ${{ left }}% left`),
       ...(accountLabel ? [accountLabel] : []),
       ...(pace && timeLeft !== null
         ? [`${m(PACE_LABEL[pace])} · ${m(msg`${{ timeLeft }}% of the window left`)}`]
@@ -292,8 +304,11 @@ function limitRow(
   };
 }
 
-function poolRow(m: M, window: LimitPoolWindow, now: number, format: TimestampFormat): Row {
+function poolRow(m: M, window: LimitPoolWindow, now: number, display: UsageDisplay): Row {
+  const format = display.timestampFormat;
+  const showUsed = display.showUsed;
   const left = window.remainingPercent;
+  const displayed = usageLimitDisplayPercent(left, showUsed);
   const accounts = window.members.length;
   const from = poolSources(window);
   const sources = [...from.hubs, ...(from.signedIn ? [m(msg("Signed-in accounts"))] : [])];
@@ -309,17 +324,23 @@ function poolRow(m: M, window: LimitPoolWindow, now: number, format: TimestampFo
   return {
     key: window.id,
     label: window.label,
-    fill: left,
+    fill: displayed,
     tone: limitTone(left),
     tick: null,
-    value: `${left}%`,
-    ariaValue: m(msg`${{ left }}% left`),
+    value: `${displayed}%`,
+    ariaValue: showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ left }}% left`),
     muted: false,
     opensUsage: true,
     tooltip: [
-      accounts > 1
-        ? m(msg`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`)
-        : m(msg`${{ label: window.label }}: ${{ left }}% left`),
+      showUsed
+        ? accounts > 1
+          ? m(
+              msg`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`,
+            )
+          : m(msg`${{ label: window.label }}: ${{ used: displayed }}% used`)
+        : accounts > 1
+          ? m(msg`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`)
+          : m(msg`${{ label: window.label }}: ${{ left }}% left`),
       ...(window.pace ? [m(PACE_LABEL[window.pace])] : []),
       ...(next && reset
         ? [
@@ -528,9 +549,12 @@ export const UsageSection = Html.component({
         ...state,
         providers: providersOf(h.queries.config),
         sources: config?.usageLimitSources ?? [],
-        timestampFormat: Option.getOrElse(
-          Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.timestampFormat),
-          (): TimestampFormat => "locale",
+        display: Option.getOrElse(
+          Option.map(AsyncResult.value(h.queries.settings), (settings): UsageDisplay => ({
+            timestampFormat: settings.timestampFormat,
+            showUsed: settings.usageLimitsShowUsed,
+          })),
+          (): UsageDisplay => ({ timestampFormat: "locale", showUsed: false }),
         ),
       };
       const m = messagesFor(h.reads.i18n.locale);
@@ -556,7 +580,7 @@ export const UsageSection = Html.component({
           : null;
       const limitRows: ReadonlyArray<Row> =
         resolved?.kind === "pool"
-          ? resolved.windows.map((window) => poolRow(m, window, now, model.timestampFormat))
+          ? resolved.windows.map((window) => poolRow(m, window, now, model.display))
           : accessPrompt !== null
             ? []
             : resolved !== null && (quotas.length === 0 || limitsNotice(resolved.limits) === null)
@@ -576,13 +600,13 @@ export const UsageSection = Html.component({
                     },
                   ]
                 : resolved.limits.windows.map((window) =>
-                    limitRow(m, window, now, model.timestampFormat, window.id),
+                    limitRow(m, window, now, model.display, window.id),
                   )
               : [];
       const rows = [
         ...limitRows,
         ...quotas.map(({ key, accountLabel, window }) =>
-          limitRow(m, window, now, model.timestampFormat, key, accountLabel),
+          limitRow(m, window, now, model.display, key, accountLabel),
         ),
       ];
       const context =

@@ -12,6 +12,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPace,
   type LimitPool,
@@ -68,6 +69,8 @@ export interface LimitsContext {
   readonly m: M;
   readonly now: number;
   readonly timestampFormat: TimestampFormat;
+  /** The "Show usage consumed" setting: bars fill with what is used, not drain what is left. */
+  readonly showUsed: boolean;
   readonly openSegment: string | null;
   /** The primary environment's id: its accounts are the ones a reset credit can be used on. */
   readonly primaryEnvironmentId: EnvironmentId | null;
@@ -265,7 +268,13 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
     h.div
       .class("flex flex-col gap-1 border-t border-border/60 pt-2.5")
       .children(
-        Row(h, m(msg({ context: "remaining usage" })`Left`), `${remaining}%`),
+        Row(
+          h,
+          context.showUsed
+            ? m(msg({ context: "consumed usage" })`Used`)
+            : m(msg({ context: "remaining usage" })`Left`),
+          `${usageLimitDisplayPercent(remaining, context.showUsed)}%`,
+        ),
         window.resetsAt
           ? Row(
               h,
@@ -274,7 +283,13 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
             )
           : null,
         timeLeft !== null
-          ? Row(h, m(msg("Even pace")), m(msg`${{ timeLeft }}% left by now`))
+          ? Row(
+              h,
+              m(msg("Even pace")),
+              context.showUsed
+                ? m(msg`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`)
+                : m(msg`${{ timeLeft }}% left by now`),
+            )
           : null,
         reset && reset.restoresPercent > 0
           ? Row(
@@ -318,16 +333,25 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
 const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
   const { m, now } = context;
   const { account, window, reset, color, index } = segment;
+  const showUsed = context.showUsed;
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const mark = paceMark(timeLeft);
+  const mark = paceMark(timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed));
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const name =
+    account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
+  // apps/web's refill hatch: in the drained gap when bars show what is left, at the used end
+  // of the fill when they show what is used.
+  const showRefillHatch = remaining < 100 && Boolean(reset) && segment.refillPercent > 0;
+  const hatchWidth = Math.min(100 - remaining, segment.refillPercent);
+  const hatchPattern = `background-image:repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%);background-size:7px 7px`;
   const label = [
-    m(
-      msg`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
-    ),
+    showUsed
+      ? m(msg`${{ name }}: ${{ used: displayed }}% used`)
+      : m(msg`${{ name }}: ${{ remaining }}% left`),
     resetsIn,
     timeLeft === null ? null : m(msg`${{ timeLeft }}% of the window left`),
     credits
@@ -364,14 +388,25 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
                   .attr("style", mark?.gap)
                   .children(
                     h.div
-                      .attr("style", `width:${remaining}%;background-color:${color}`)
-                      .class("absolute inset-y-0 left-0 rounded-md opacity-35"),
-                    remaining < 100 && reset && segment.refillPercent > 0
+                      .attr("style", `width:${displayed}%`)
+                      .class("absolute inset-y-0 left-0 overflow-hidden rounded-md")
+                      .children(
+                        h.div
+                          .attr("style", `background-color:${color}`)
+                          .class("absolute inset-0 opacity-35"),
+                        showUsed && showRefillHatch && displayed > 0
+                          ? h.div
+                              .attr("aria-hidden", "true")
+                              .attr(
+                                "style",
+                                `width:${(hatchWidth / displayed) * 100}%;${hatchPattern}`,
+                              )
+                              .class("absolute inset-y-0 right-0 opacity-20")
+                          : null,
+                      ),
+                    !showUsed && showRefillHatch
                       ? h.div
-                          .attr(
-                            "style",
-                            `width:${Math.min(100 - remaining, segment.refillPercent)}%;background-image:repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%);background-size:7px 7px`,
-                          )
+                          .attr("style", `width:${hatchWidth}%;${hatchPattern}`)
                           .class("absolute inset-y-0 right-0 opacity-20")
                       : null,
                   ),
@@ -400,7 +435,7 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
                 segment.showAccountName
                   ? h.span
                       .class("shrink-0 font-semibold text-foreground tabular-nums")
-                      .children(`${remaining}%`)
+                      .children(`${displayed}%`)
                   : null,
                 resetsIn || credits
                   ? h.span
@@ -462,11 +497,15 @@ const PoolWindowCard = (h: H, context: LimitsContext, pool: LimitPool, window: L
           .children(
             h.span
               .class("text-3xl font-semibold text-foreground tabular-nums")
-              .children(`${window.remainingPercent}%`),
+              .children(`${usageLimitDisplayPercent(window.remainingPercent, context.showUsed)}%`),
             h.span
               .class("inline-flex items-center gap-2 text-sm text-muted-foreground")
               .children(
-                h.span.children(m(msg({ context: "remaining usage percentage" })`left`)),
+                h.span.children(
+                  context.showUsed
+                    ? m(msg({ context: "consumed usage percentage" })`used`)
+                    : m(msg({ context: "remaining usage percentage" })`left`),
+                ),
                 window.pace
                   ? PaceIcon(h, m, window.pace, `${pool.driver}:${window.kind}:${window.id}`)
                   : null,
@@ -647,7 +686,11 @@ export const UsageLimits = (
                     .children(
                       h.span.children(window.label),
                       h.span.children(
-                        m(msg`${{ remaining: remainingPercent(window) }}% left`),
+                        context.showUsed
+                          ? m(
+                              msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
+                            )
+                          : m(msg`${{ remaining: remainingPercent(window) }}% left`),
                         reset ? ` · ${reset}` : "",
                       ),
                     );

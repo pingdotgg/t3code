@@ -4029,6 +4029,7 @@ const settingsViewOf = (settings: ClientSettings) => {
         voiceShortcutMode: settings.voiceShortcutMode,
         richText: settings.composerRichTextEnabled,
         effortDisplay: settings.effortDisplay,
+        usageLimitsShowUsed: settings.usageLimitsShowUsed,
       },
       favorites: settings.favorites.map((fav) => ({ provider: fav.provider, model: fav.model })),
     };

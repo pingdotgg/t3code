@@ -1976,6 +1976,20 @@ it.effect("sending /usage-limits opens the provider's usage limits, which Dismis
   }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
 });
 
+// apps/web's "Show usage consumed": the bars fill with what is used.
+it.effect("usage limits read as used when Show usage consumed is on", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* core.updateClientSettings({ usageLimitsShowUsed: true });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(Locator.text("38% used")).toExist();
+    yield* play.expect(Locator.text("62% left")).toBeAbsent();
+  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
+});
+
 it.effect("picking /usage-limits in the slash menu opens the usage limits", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {
