@@ -2038,7 +2038,13 @@ it("reopening voice setup shows the model download still running, as apps/web (#
   };
   settle();
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  s.send(ComposerMessage.NeededVoiceModel({ modelId: "english", benchmarkTier: "cpu" }));
+  s.send(
+    ComposerMessage.NeededVoiceModel({
+      modelId: "english",
+      benchmarkTier: "cpu",
+      clientHost: false,
+    }),
+  );
   s.send(
     ComposerMessage.LoadedVoiceSetup({
       model: {
@@ -2062,6 +2068,80 @@ it("reopening voice setup shows the model download still running, as apps/web (#
   assert.deepInclude(s.current.model.voiceSetup, { open: true, downloading: true });
   assert.strictEqual(s.current.model.voice, "idle");
   assert.strictEqual(s.current.pending.length, before);
+});
+
+it("on this computer a missing model downloads beside the mic, without the dialog, as apps/web", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(
+    ComposerMessage.NeededVoiceModel({
+      modelId: "english",
+      benchmarkTier: "cpu",
+      clientHost: true,
+    }),
+  );
+  assert.deepInclude(s.current.model.voiceSetup, { open: false, inline: true });
+  settle();
+  s.send(
+    ComposerMessage.LoadedVoiceSetup({
+      model: {
+        id: "english",
+        name: "English",
+        size: 100,
+        downloaded: null,
+        verifying: false,
+        recommended: true,
+      },
+      language: "en",
+      catalogFailed: false,
+    }),
+  );
+  assert.deepInclude(s.current.model.voiceSetup, { open: false, downloading: true });
+  settle();
+  // A press while it downloads leaves the progress beside the mic.
+  s.send(ComposerMessage.PressedVoice());
+  assert.deepInclude(s.current.model.voiceSetup, { open: false, downloading: true });
+  s.send(ComposerMessage.CompletedVoiceModelDownload({ ready: false, error: "Disk full" }));
+  // A failure opens the dialog, which explains it and offers the retry.
+  assert.deepInclude(s.current.model.voiceSetup, {
+    open: true,
+    inline: false,
+    downloading: false,
+    error: "Disk full",
+  });
+});
+
+it("a dictation that heard nothing shows a quiet note that clears itself, as apps/web", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
+    ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
+  );
+  s.send(ComposerMessage.PressedVoice());
+  settle();
+  s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
+  settle();
+  s.send(ComposerMessage.SucceededStopVoice({ text: "  ", cleanUp: false }));
+  assert.strictEqual(s.current.model.voiceError?.code, "no-speech");
+  s.send(ComposerMessage.ElapsedQuietNoSpeech());
+  assert.strictEqual(s.current.model.voice, "idle");
+  assert.strictEqual(s.current.model.voiceError, null);
 });
 
 it("a dictation that heard nothing offers Record again, and a failure after Cancel shows nothing", () => {

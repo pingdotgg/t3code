@@ -12,12 +12,9 @@ import {
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { SpeechStreamText } from "@t3tools/contracts";
-import { Mic } from "lucide";
-
 import { localeOf } from "../../i18n/messages.ts";
-import { Button, LucideIcon, Popover } from "../../ui/index.ts";
-import { VoiceErrorPill, VoicePill } from "./ComposerVoice.ts";
+import { Button, Popover } from "../../ui/index.ts";
+import { SpeechControls } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
 import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection.ts";
 import type { ComposerModel, VoiceError, VoiceState } from "./composerState.ts";
@@ -38,7 +35,6 @@ export interface CommentVoice {
   readonly error: VoiceError | null;
   /** The recording now running fills this comment, not the prompt. */
   readonly dictatingHere: boolean;
-  readonly preview: SpeechStreamText | null;
   readonly finishShortcut: string | null;
   /**
    * No destination is chosen yet. apps/web's text fields hide the mic then (`offerSetup: false`):
@@ -59,7 +55,6 @@ const commentEditor = (
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const failed = speech.dictatingHere && speech.voice === "failed" ? speech.error : null;
   const recording = speech.dictatingHere && speech.voice !== "idle" && failed === null;
-  const voiceLabel = m(msg("Start voice input"));
   // Handled in the editor, so the popover's own Escape, which would drop the comment, stays out.
   const escape = (press: Html.KeyPayload) =>
     press.key !== "Escape" || press.composing
@@ -109,52 +104,24 @@ const commentEditor = (
           ),
         ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
-      recording &&
-        speech.preview !== null &&
-        h.p
-          .attr("role", "status")
-          .class(
-            "order-first max-h-24 w-full overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap",
-          )
-          .children(
-            speech.preview.committed,
-            h.span.class("text-muted-foreground").children(speech.preview.tentative),
-          ),
-      failed !== null &&
-        VoiceErrorPill(h, {
+      // apps/web's compact ComposerSpeechControls, sized to the row's `xs` buttons: the mic
+      // becomes Stop, and another draft's dictation dims it in place.
+      !speech.noDestination &&
+        speech.voice !== "unavailable" &&
+        SpeechControls(h, {
+          voice: speech.dictatingHere ? speech.voice : "idle",
           error: failed,
           m,
-          disabled: false,
+          shortcut: speech.finishShortcut,
+          disabled: speech.busyElsewhere || (!speech.dictatingHere && speech.voice !== "idle"),
           size: "compact",
-          onDismiss: ComposerMessage.CancelledVoice(),
-          onRetry: ComposerMessage.PressedRetryVoice(),
-        }),
-      recording &&
-        VoicePill(h, {
-          voice: speech.voice,
-          m,
-          size: "compact",
-          finishShortcut: speech.finishShortcut,
+          onStart: speech.dictatingHere
+            ? ComposerMessage.PressedRetryVoice()
+            : ComposerMessage.PressedCommentVoice(),
+          onStop: ComposerMessage.PressedFinishVoice(),
           onCancel: ComposerMessage.CancelledVoice(),
-          onFinish: ComposerMessage.PressedFinishVoice(),
           onSkip: ComposerMessage.PressedSkipCleanup(),
         }),
-      // apps/web's compact ComposerSpeechButton, sized to the row's `xs` buttons.
-      speech.voice === "idle" &&
-        !speech.noDestination &&
-        Button(h, {
-          variant: "ghost",
-          size: "icon-xs",
-          disabled: speech.busyElsewhere,
-          onPress: ComposerMessage.PressedCommentVoice(),
-        })
-          .attr("aria-label", voiceLabel)
-          .attr(
-            "title",
-            speech.finishShortcut ? `${voiceLabel} (${speech.finishShortcut})` : voiceLabel,
-          )
-          .on("pointerdown", () => undefined, { preventDefault: "always" })
-          .children(LucideIcon(h, Mic, { size: 16 })),
       confirmingDiscard &&
         h.p
           .attr("role", "status")

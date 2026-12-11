@@ -10,7 +10,6 @@ import {
   ScopedThreadRef,
   SnapShotSource,
   SpeechBenchmarkTier,
-  SpeechStreamText,
   ResponseContextRecord,
   TerminalContextRecord,
   ThreadId,
@@ -414,6 +413,11 @@ export type VoiceSetupModel = typeof VoiceSetupModel.Type;
 export const VoiceSetup = Schema.Struct({
   /** Closed while its model downloads, the setup stays; starting voice shows it again. */
   open: Schema.Boolean,
+  /**
+   * apps/web's inline setup: on this computer the recommended model downloads straight away and
+   * reports beside the mic; a failure opens the dialog.
+   */
+  inline: Schema.Boolean,
   step: Schema.Literals(["model", "microphone"]),
   /** The environment's selected model and benchmark tier, which the offer starts from. */
   modelId: Schema.String,
@@ -652,8 +656,6 @@ export const ComposerModel = Schema.Struct({
   voice: VoiceState,
   /** No voice destination is chosen yet: the prompt's mic opens Settings, text fields hide theirs. */
   voiceNoDestination: Schema.Boolean,
-  /** The live transcript while the environment streams the recording. */
-  voicePreview: Schema.NullOr(SpeechStreamText),
   /** Set while `voice` is "failed". */
   voiceError: Schema.NullOr(VoiceError),
   /** Where the transcript goes: the prompt, or the open citation comment. */
@@ -1158,13 +1160,18 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedFinishVoice: {},
   CancelledVoice: {},
   StartedVoice: {},
-  NeededVoiceModel: { modelId: Schema.String, benchmarkTier: SpeechBenchmarkTier },
+  NeededVoiceModel: {
+    modelId: Schema.String,
+    benchmarkTier: SpeechBenchmarkTier,
+    clientHost: Schema.Boolean,
+  },
   UnavailableVoice: { reason: Schema.String },
   /** No destination is chosen yet, so the mic opened Voice settings instead of recording. */
   NeededVoiceDestination: {},
   /** This device's voice choice changed (in Settings, or another tab): what the mic offers now. */
   ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
   ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
+  ElapsedQuietNoSpeech: {},
   /** Voice input is off on this device, so nothing recorded. */
   FoundVoiceOff: {},
   SucceededStopVoice: { text: Schema.String, cleanUp: Schema.Boolean },
@@ -1174,7 +1181,6 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedVoice: { error: VoiceError },
   /** The error pill's Retry or Record again, or the dictation shortcut while it shows. */
   PressedRetryVoice: {},
-  ReceivedVoicePreview: { preview: Schema.NullOr(SpeechStreamText) },
   /** The dictation chord went down; `at` is the event's time stamp. */
   PressedDictationKey: {
     code: Schema.String,

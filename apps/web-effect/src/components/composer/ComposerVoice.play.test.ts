@@ -10,7 +10,7 @@ import { Html } from "effect/ui/html";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as ComposerApiFixtures from "../../services/ComposerApi.test-fixtures.ts";
 import { ComposerMessage, VoiceSetup } from "./composerState.ts";
-import { VoiceErrorPill, VoicePill, VoiceSetupDialog } from "./ComposerVoice.ts";
+import { SpeechControls, VoiceErrorPill, VoiceSetupDialog } from "./ComposerVoice.ts";
 
 const saved: ReadonlyArray<VoiceMicrophoneEntry> = [
   { kind: "device", deviceId: "usb-mic-1", label: "USB Mic" },
@@ -29,6 +29,7 @@ const Host = Html.component({
     VoiceSetupDialog(h, {
       setup: {
         open: true,
+        inline: false,
         step: "microphone",
         modelId: "model",
         benchmarkTier: "cpu",
@@ -79,13 +80,16 @@ const PillHost = Html.component({
           onDismiss: ComposerMessage.CancelledVoice(),
           onRetry: ComposerMessage.PressedRetryVoice(),
         })
-      : VoicePill(h, {
+      : SpeechControls(h, {
           voice: "recording",
+          error: null,
           m,
-          finishShortcut: null,
+          shortcut: null,
+          disabled: false,
           size: "compact",
+          onStart: ComposerMessage.PressedCommentVoice(),
+          onStop: ComposerMessage.PressedFinishVoice(),
           onCancel: ComposerMessage.CancelledVoice(),
-          onFinish: ComposerMessage.PressedFinishVoice(),
           onSkip: ComposerMessage.PressedSkipCleanup(),
         });
   },
@@ -93,16 +97,18 @@ const PillHost = Html.component({
 
 const pill = Locator.attr("data-slot", "voice-input-pill");
 
-it.effect("a text field's compact recording pill is round, with round xs buttons", () =>
+it.effect("a text field's mic becomes an xs Stop while it records, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(PillHost, { failed: false });
-    yield* play.expect(pill).toHaveAttribute("data-size", "compact");
-    yield* play.expect(Locator.and(pill, Locator.className("rounded-full"))).toExist();
-    for (const name of ["Cancel voice input", "Finish voice input"]) {
-      yield* play
-        .expect(Locator.and(HtmlLocator.role("button", { name }), Locator.className("size-6")))
-        .toExist();
-    }
+    yield* play.expect(pill).toBeAbsent();
+    yield* play
+      .expect(
+        Locator.and(
+          HtmlLocator.role("button", { name: "Stop voice input" }),
+          Locator.className("size-7"),
+        ),
+      )
+      .toExist();
   }).pipe(Effect.provide(Layer.merge(TestHost.layer(), ComposerApiFixtures.layerMemory))),
 );
 

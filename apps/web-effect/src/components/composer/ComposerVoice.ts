@@ -3,15 +3,22 @@ import type { Html } from "effect/ui/html";
 import type { VoiceMicrophoneEntry } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { Check, CircleAlert, Mic, RefreshCw, X } from "lucide";
+import { CircleAlert, Mic, RefreshCw, X } from "lucide";
 
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import type { VoiceActivity } from "../../services/ComposerApi.ts";
-import { Button, Dialog, LucideIcon, NativeSelect, Spinner, Tooltip } from "../../ui/index.ts";
+import {
+  Button,
+  buttonClass,
+  Dialog,
+  LucideIcon,
+  NativeSelect,
+  Spinner,
+  Tooltip,
+} from "../../ui/index.ts";
 import {
   ComposerMessage,
   type VoiceError,
@@ -23,77 +30,6 @@ import { preferredMicrophone } from "../../domain/composer/microphones.ts";
 import { VoiceOwners } from "./voiceOwners.ts";
 
 type H = Html.H<ComposerMessage>;
-
-const WAVEFORM_BARS = 24;
-
-const formatElapsed = (seconds: number) =>
-  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-
-/**
- * apps/web's RecordingStatus: the dot, elapsed time and waveform. The mount draws them itself,
- * so microphone levels never pass through the composer's Model; it exists only while recording.
- */
-const MountVoiceMeter = Mount.makeStream(
-  "t3/ComposerVoiceMeter",
-  { args: { starting: Schema.Boolean } },
-  (node: HTMLElement, { starting }) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const api = yield* ComposerApi.ComposerApi;
-        if (typeof document === "undefined") return Stream.empty;
-        const reduced =
-          typeof matchMedia === "function" &&
-          matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const dot = document.createElement("span");
-        dot.setAttribute("aria-hidden", "true");
-        dot.className = `size-2 shrink-0 rounded-full ${starting ? "bg-muted-foreground/40" : "bg-destructive"}`;
-        const time = document.createElement("span");
-        time.className = "shrink-0 text-xs text-muted-foreground tabular-nums";
-        time.textContent = formatElapsed(0);
-        const wave = document.createElement("div");
-        wave.setAttribute("aria-hidden", "true");
-        wave.className =
-          "me-1.5 flex h-4 w-16 min-w-0 shrink grow items-center justify-end gap-0.5 overflow-hidden";
-        const bars = Array.from({ length: WAVEFORM_BARS }, () => {
-          const bar = document.createElement("span");
-          bar.className =
-            "h-full w-0.5 shrink-0 origin-center rounded-full bg-foreground opacity-35 transition-[transform,opacity] duration-100 ease-out motion-reduce:transition-none";
-          bar.style.transform = `scaleY(${reduced ? 0.4 : 0.2})`;
-          return bar;
-        });
-        wave.replaceChildren(...bars);
-        node.replaceChildren(dot, time, wave);
-        if (starting) return Stream.empty;
-        const levels = Array.from({ length: WAVEFORM_BARS }, () => 0);
-        const startedAt = performance.now();
-        const draw = (level: number) => {
-          levels.copyWithin(0, 1);
-          levels[WAVEFORM_BARS - 1] = level;
-          bars.forEach((bar, index) => {
-            const value = levels[index] ?? 0;
-            bar.style.opacity = String(0.3 + value * 0.55);
-            bar.style.transform = `scaleY(${reduced ? 0.4 : Math.max(0.2, value)})`;
-          });
-        };
-        return Stream.merge(
-          api.voice.activity.pipe(
-            Stream.map((activity) => activity.level),
-            Stream.changes,
-            Stream.tap((level) => Effect.sync(() => draw(level))),
-          ),
-          Stream.tick("250 millis").pipe(
-            Stream.tap(() =>
-              Effect.sync(() => {
-                time.textContent = formatElapsed(
-                  Math.floor((performance.now() - startedAt) / 1_000),
-                );
-              }),
-            ),
-          ),
-        ).pipe(Stream.drain);
-      }),
-    ),
-);
 
 const LEVEL_HISTORY = 512;
 const BAR_WIDTH = 2;
@@ -203,15 +139,40 @@ export const VoiceLevelRow = <Msg>(h: Html.H<Msg>, live: boolean) =>
     .children(h.div.class("h-8 w-full").onMount(MountVoiceLevel({})));
 
 /** apps/web's StopGlyph: the recording-stop square, the composer's Interrupt shape. */
-export const stopGlyph = <Msg>(h: Html.H<Msg>) =>
-  h.span.attr("aria-hidden", "true").class("block size-2 rounded-[2px] bg-destructive");
+export const stopGlyph = <Msg>(h: Html.H<Msg>, tone: "destructive" | "current" = "destructive") =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class("block size-2 rounded-[2px]", tone === "current" ? "bg-current" : "bg-destructive");
+
+/** A first-use model download's progress, while it runs beside the mic. */
+interface VoiceDownload {
+  readonly downloaded: number | null;
+  readonly total: number;
+}
+
+/** apps/web's preparing status: the download's percent, or Starting… before it reports. */
+const downloadStatus = (download: VoiceDownload, m: M) =>
+  download.downloaded === null
+    ? m(msg("Starting…"))
+    : m(
+        msg`Downloading model ${{
+          percent: speechModelDownloadPercent(download.downloaded, Math.max(1, download.total)),
+        }}%`,
+      );
+
+/**
+ * apps/web's filled-pill slot: inside the capsule shared with Send, the mic has no fill of its
+ * own, only the pill's text color and a hover wash.
+ */
+export const FILLED_PILL_SLOT =
+  "flex size-9 shrink-0 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:size-8 [&_svg]:pointer-events-none";
 
 /**
  * apps/web's ComposerSpeechButton: the one dictation control. A mic that becomes Stop while it
  * records, and a spinner while dictation starts or the transcript is on its way; it never moves.
  */
-export const DictationControl = (
-  h: H,
+export const DictationControl = <Msg = ComposerMessage>(
+  h: Html.H<Msg>,
   options: {
     readonly voice: VoiceState;
     readonly error: VoiceError | null;
@@ -219,12 +180,19 @@ export const DictationControl = (
     readonly shortcut: string | null;
     readonly disabled: boolean;
     readonly buttonClass: string;
+    readonly onStart: Msg;
+    readonly onStop: Msg;
+    /** A first-use model download beside the mic, which waits as a spinner until it ends. */
+    readonly download?: VoiceDownload | null | undefined;
+    /** Inside the filled pill shared with Send, whose color the Stop square takes. */
+    readonly filled?: boolean | undefined;
   },
 ) => {
   const { voice, m } = options;
+  const download = options.download ?? null;
   const recording = voice === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
-  const idle = voice === "idle" || voice === "failed";
+  const idle = (voice === "idle" || voice === "failed") && download === null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
   const retries = voice === "failed" && options.error?.code === "transcription-failed";
   const label = idle
@@ -233,7 +201,9 @@ export const DictationControl = (
       : m(msg("Start voice input"))
     : recording
       ? m(msg("Stop voice input"))
-      : (voiceStatus(voice, m) ?? "");
+      : download !== null
+        ? downloadStatus(download, m)
+        : (voiceStatus(voice, m) ?? "");
   const busy = !idle && !recording;
   const button = h.button
     .attr("type", "button")
@@ -247,7 +217,7 @@ export const DictationControl = (
       idle
         ? LucideIcon(h, Mic, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0")
         : recording
-          ? stopGlyph(h)
+          ? stopGlyph(h, options.filled === true ? "current" : "destructive")
           : Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
     );
   return Tooltip.Trigger(h, {
@@ -259,14 +229,7 @@ export const DictationControl = (
       recording && h.div.children(m(msg("Esc discards the recording"))),
     ),
     render: (trigger) =>
-      trigger(
-        busy
-          ? button
-          : button.on(
-              "click",
-              recording ? ComposerMessage.PressedFinishVoice() : ComposerMessage.PressedVoice(),
-            ),
-      ),
+      trigger(busy ? button : button.on("click", recording ? options.onStop : options.onStart)),
   });
 };
 
@@ -281,41 +244,47 @@ export const DictationNotice = (
     readonly error: VoiceError | null;
     readonly m: M;
     readonly disabled: boolean;
+    readonly download?: VoiceDownload | null | undefined;
   },
 ) => {
   const { m } = options;
+  const download = options.download ?? null;
   const content =
-    options.error !== null
-      ? VoiceErrorPill(h, {
-          error: options.error,
-          m,
-          disabled: options.disabled,
-          onDismiss: ComposerMessage.CancelledVoice(),
-          onRetry: ComposerMessage.PressedRetryVoice(),
-        })
-      : options.voice === "cleaning"
-        ? pillShell(h, "default", "default")
-            .key("voice-cleaning")
-            .children(
-              h.div
-                .attr("role", "status")
-                .class("flex min-w-0 items-center gap-2 ps-3")
+    download !== null && (options.voice === "idle" || options.voice === "failed")
+      ? DownloadPill(h, download, m)
+      : options.error?.code === "no-speech"
+        ? QuietNoSpeech(h, m)
+        : options.error !== null
+          ? VoiceErrorPill(h, {
+              error: options.error,
+              m,
+              disabled: options.disabled,
+              onDismiss: ComposerMessage.CancelledVoice(),
+              onRetry: ComposerMessage.PressedRetryVoice(),
+            })
+          : options.voice === "cleaning"
+            ? pillShell(h, "default", "default")
+                .key("voice-cleaning")
                 .children(
-                  Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
-                  h.span
-                    .class("min-w-0 truncate text-sm text-muted-foreground")
-                    .children(voiceStatus("cleaning", m)),
-                ),
-              Button(h, {
-                variant: "ghost",
-                size: "sm-pill",
-                onPress: ComposerMessage.PressedSkipCleanup(),
-              })
-                .class("shrink-0")
-                .on("pointerdown", () => undefined, { preventDefault: "always" })
-                .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`)),
-            )
-        : null;
+                  h.div
+                    .attr("role", "status")
+                    .class("flex min-w-0 items-center gap-2 ps-3")
+                    .children(
+                      Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
+                      h.span
+                        .class("min-w-0 truncate text-sm text-muted-foreground")
+                        .children(voiceStatus("cleaning", m)),
+                    ),
+                  Button(h, {
+                    variant: "ghost",
+                    size: "sm-pill",
+                    onPress: ComposerMessage.PressedSkipCleanup(),
+                  })
+                    .class("shrink-0")
+                    .on("pointerdown", () => undefined, { preventDefault: "always" })
+                    .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`)),
+                )
+            : null;
   return content === null
     ? null
     : h.span
@@ -323,6 +292,114 @@ export const DictationNotice = (
         .class("absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]")
         // The capsules are translucent; this backs them so text under the notice does not show.
         .children(h.div.class("rounded-full bg-popover shadow-lg").children(content));
+};
+
+/**
+ * apps/web's ComposerSpeechControls beside a text field: a failure's pill in place of the mic,
+ * otherwise Skip while the transcript is cleaned up and the mic that becomes Stop.
+ */
+export const SpeechControls = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly voice: VoiceState;
+    readonly error: VoiceError | null;
+    readonly m: M;
+    readonly shortcut: string | null;
+    readonly disabled: boolean;
+    readonly size: "default" | "compact";
+    readonly onStart: Msg;
+    readonly onStop: Msg;
+    readonly onCancel: Msg;
+    readonly onSkip: Msg;
+  },
+) => {
+  const { m } = options;
+  const compact = options.size === "compact";
+  if (options.voice === "failed" && options.error !== null) {
+    return VoiceErrorPill(h, {
+      error: options.error,
+      m,
+      disabled: options.disabled,
+      size: options.size,
+      onDismiss: options.onCancel,
+      onRetry: options.onStart,
+    });
+  }
+  return h.span
+    .key("speech-controls")
+    .class("flex shrink-0 items-center gap-1")
+    .children(
+      options.voice === "cleaning" &&
+        Button(h, {
+          variant: "ghost",
+          size: compact ? "xs-pill" : "sm-pill",
+          onPress: options.onSkip,
+        })
+          .class("shrink-0")
+          .on("pointerdown", () => undefined, { preventDefault: "always" })
+          .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`)),
+      DictationControl(h, {
+        voice: options.voice,
+        error: options.error,
+        m,
+        shortcut: options.shortcut,
+        disabled: options.disabled,
+        buttonClass: buttonClass({ variant: "ghost", size: compact ? "icon-xs" : "icon-sm" }),
+        onStart: options.onStart,
+        onStop: options.onStop,
+      }),
+    );
+};
+
+/**
+ * apps/web's useQuietNoSpeech note: silence is not a failure, so it reads quietly and clears
+ * itself after a moment.
+ */
+export const QuietNoSpeech = <Msg>(h: Html.H<Msg>, m: M) =>
+  pillShell(h, "default", "default")
+    .key("voice-no-speech")
+    .children(
+      h.span
+        .attr("role", "status")
+        .class("px-3 text-sm text-muted-foreground")
+        .children(m(msg("No speech heard"))),
+    );
+
+/** How long apps/web's "No speech heard" note stays. */
+export const QUIET_NO_SPEECH_MS = 2_500;
+
+/** apps/web's ComposerSpeechDownload: a first-use model download, with its cancel. */
+const DownloadPill = (h: H, download: VoiceDownload, m: M) => {
+  const cancelLabel = m(msg("Cancel download"));
+  return pillShell(h, "default", "default")
+    .key("voice-download")
+    .children(
+      Tooltip.Trigger(h, {
+        key: "tooltip-voice-download-cancel",
+        label: cancelLabel,
+        render: (trigger) =>
+          trigger(
+            Button(h, {
+              variant: "ghost",
+              size: "icon-sm-pill",
+              onPress: ComposerMessage.PressedCancelVoiceModelDownload(),
+            })
+              .attr("aria-label", cancelLabel)
+              .class("shrink-0")
+              .on("pointerdown", () => undefined, { preventDefault: "always" })
+              .children(LucideIcon(h, X, { size: 16 })),
+          ),
+      }),
+      h.div
+        .attr("role", "status")
+        .class("flex min-w-0 items-center gap-2 pe-2.5")
+        .children(
+          Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
+          h.span
+            .class("min-w-0 truncate text-sm text-muted-foreground")
+            .children(downloadStatus(download, m)),
+        ),
+    );
 };
 
 /** apps/web's resolveSpeechPresentation: one short status line per phase. */
@@ -359,104 +436,6 @@ const pillShell = <Msg>(h: Html.H<Msg>, size: "default" | "compact", tone: "defa
         ? "bg-destructive/6 text-destructive ring-destructive/24"
         : "bg-muted/48 ring-border",
     );
-
-/**
- * apps/web's ComposerSpeechRecordingPill, in place of the mic while dictation runs. The composer
- * and the Voice settings' model test each pass their own messages.
- */
-export const VoicePill = <Msg = ComposerMessage>(
-  h: Html.H<Msg>,
-  options: {
-    readonly voice: VoiceState;
-    readonly m: M;
-    readonly finishShortcut: string | null;
-    readonly size?: "default" | "compact" | undefined;
-    readonly onCancel: Msg;
-    readonly onFinish: Msg;
-    readonly onSkip: Msg;
-  },
-) => {
-  const compact = options.size === "compact";
-  const withTooltip = (id: string, label: string, element: Tooltip.TriggerTarget<Msg>) =>
-    Tooltip.Trigger(h, {
-      key: `tooltip-${id}`,
-      label,
-      render: (trigger) => trigger(element),
-    });
-  const { voice, m } = options;
-  const status = voiceStatus(voice, m);
-  const starting = voice === "starting";
-  const recordingLayout = starting || voice === "recording";
-  const cancelLabel = m(msg("Cancel voice input"));
-  const finishLabel = m(msg("Finish voice input"));
-  return pillShell(h, compact ? "compact" : "default", "default")
-    .key("voice-pill")
-    .children(
-      withTooltip(
-        "voice-cancel",
-        `${cancelLabel} (Esc)`,
-        Button(h, {
-          variant: "ghost",
-          size: compact ? "icon-xs-pill" : "icon-sm-pill",
-          onPress: options.onCancel,
-        })
-          .attr("aria-label", cancelLabel)
-          .class("shrink-0")
-          .children(LucideIcon(h, X, { size: 16 })),
-      ),
-      h.div
-        .attr("role", "status")
-        .attr("aria-live", voice === "recording" ? "off" : "polite")
-        .attr("aria-label", status ?? undefined)
-        .class(
-          "flex min-w-0 flex-1 items-center gap-2 overflow-hidden",
-          recordingLayout || voice === "cleaning" ? "" : "pe-2.5",
-        )
-        .children(
-          recordingLayout
-            ? [
-                starting && h.span.key("sr").class("sr-only").children(status),
-                h.div
-                  .key(`meter:${voice}`)
-                  .class("flex min-w-0 flex-1 items-center gap-2")
-                  .onMount(MountVoiceMeter({ starting })),
-              ]
-            : [
-                Spinner(h, { size: 14, resolve: m }).key("spinner").attr("aria-hidden", "true"),
-                h.span
-                  .key("status")
-                  .class("min-w-0 truncate text-sm text-muted-foreground")
-                  .children(status),
-              ],
-        ),
-      voice === "cleaning"
-        ? Button(h, {
-            variant: "ghost",
-            size: compact ? "xs-pill" : "sm-pill",
-            onPress: options.onSkip,
-          })
-            .class("shrink-0")
-            .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`))
-        : recordingLayout
-          ? withTooltip(
-              "voice-finish",
-              options.finishShortcut ? `${finishLabel} (${options.finishShortcut})` : finishLabel,
-              Button(h, {
-                size: compact ? "icon-xs-pill" : "icon-sm-pill",
-                disabled: starting,
-                onPress: options.onFinish,
-              })
-                .attr("aria-label", finishLabel)
-                .class("shrink-0")
-                .children(
-                  starting
-                    ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
-                    : LucideIcon(h, Check, { size: 16 }),
-                ),
-            )
-          : null,
-    );
-};
 
 /** apps/web's VOICE_ERROR_LABELS: the pill's short label for each failure. */
 const voiceErrorLabel = (code: VoiceErrorCode | null, m: M) => {

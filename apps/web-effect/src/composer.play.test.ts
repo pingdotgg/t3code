@@ -400,6 +400,21 @@ const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (
 
 const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
 
+it.effect("the mic shares one capsule with Send, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const joined = Locator.attr("data-composer-joined-actions", "true");
+    yield* play
+      .expect(Locator.inside(joined, HtmlLocator.role("button", { name: "Start voice input" })))
+      .toExist();
+    // Send, the composer's primary button, carries the capsule's end.
+    yield* play
+      .expect(Locator.inside(joined, Locator.attr("data-slot", "button")))
+      .toHaveAttribute("type", "button");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect(
   "the mic becomes Stop and a level row covers the draft; Skip inserts without cleanup",
   () =>

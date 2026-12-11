@@ -188,6 +188,8 @@ export type DictationStart =
       readonly _tag: "NeedsModel";
       readonly modelId: string;
       readonly benchmarkTier: SpeechBenchmarkTier;
+      /** The environment runs on this computer, so its model downloads beside the mic. */
+      readonly clientHost: boolean;
     }
   | { readonly _tag: "Unavailable"; readonly reason: string };
 
@@ -273,10 +275,19 @@ export const startDictation = Effect.fn("dictation.start")(function* (
     return { _tag: "Unavailable", reason: status.reason };
   }
   if (status?.state === "missing-model") {
+    const environments = Option.getOrElse(
+      Option.flatten(
+        yield* core.voiceEnvironments.pipe(Stream.runHead, Effect.timeoutOption("2 seconds")),
+      ),
+      () => [],
+    );
     return {
       _tag: "NeedsModel",
       modelId: status.modelId,
       benchmarkTier: status.benchmarkTier,
+      clientHost: environments.some(
+        (entry) => entry.environmentId === environmentId && entry.localDefault,
+      ),
     };
   }
   const live =

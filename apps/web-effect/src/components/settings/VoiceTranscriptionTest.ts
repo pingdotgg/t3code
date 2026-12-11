@@ -13,7 +13,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
-import { VoicePill } from "../composer/ComposerVoice.ts";
+import { SpeechControls } from "../composer/ComposerVoice.ts";
 import {
   dictationAvailable,
   finishDictation,
@@ -244,12 +244,17 @@ export const TranscriptionTest = Html.component({
         .children(
           model.phase === "idle"
             ? null
-            : VoicePill(h, {
+            : // apps/web's ComposerSpeechControls: the mic that becomes Stop, as the composer's.
+              SpeechControls(h, {
                 voice: model.phase,
+                error: null,
                 m,
-                finishShortcut: null,
+                shortcut: null,
+                disabled: false,
+                size: "default",
+                onStart: TranscriptionTestMessage.PressedTest(),
+                onStop: TranscriptionTestMessage.PressedFinish(),
                 onCancel: TranscriptionTestMessage.PressedCancel(),
-                onFinish: TranscriptionTestMessage.PressedFinish(),
                 onSkip: TranscriptionTestMessage.PressedFinish(),
               }),
           model.available === true

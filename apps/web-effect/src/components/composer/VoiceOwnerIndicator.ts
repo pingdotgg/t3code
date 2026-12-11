@@ -140,36 +140,42 @@ export const VoiceOwnerIndicator = Html.component({
                         ),
                     ),
                 }),
-            owner.voice === "failed" && owner.error !== null
-              ? VoiceErrorPill(h, {
-                  error: owner.error,
-                  m,
-                  disabled: false,
-                  onDismiss: VoiceOwnerIndicatorMessage.PressedDismiss(),
-                  onRetry: VoiceOwnerIndicatorMessage.PressedRetry(),
-                })
-              : recording
-                ? Tooltip.Trigger(h, {
-                    key: "tooltip-stop",
-                    label: stopLabel,
-                    render: (trigger) =>
-                      trigger(
-                        Button(h, {
-                          variant: "ghost",
-                          size: "icon-sm-pill",
-                          onPress: VoiceOwnerIndicatorMessage.PressedStop(),
-                        })
-                          .attr("aria-label", stopLabel)
-                          .class("shrink-0")
-                          .children(stopGlyph(h)),
-                      ),
+            owner.error?.code === "no-speech"
+              ? h.span
+                  .key("no-speech")
+                  .attr("role", "status")
+                  .class("px-3 text-sm text-muted-foreground")
+                  .children(m(msg("No speech heard")))
+              : owner.voice === "failed" && owner.error !== null
+                ? VoiceErrorPill(h, {
+                    error: owner.error,
+                    m,
+                    disabled: false,
+                    onDismiss: VoiceOwnerIndicatorMessage.PressedDismiss(),
+                    onRetry: VoiceOwnerIndicatorMessage.PressedRetry(),
                   })
-                : h.span
-                    .key("status")
-                    .attr("role", "status")
-                    .attr("aria-label", voiceStatus(owner.voice, m) ?? undefined)
-                    .class("flex size-8 shrink-0 items-center justify-center sm:size-7")
-                    .children(Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")),
+                : recording
+                  ? Tooltip.Trigger(h, {
+                      key: "tooltip-stop",
+                      label: stopLabel,
+                      render: (trigger) =>
+                        trigger(
+                          Button(h, {
+                            variant: "ghost",
+                            size: "icon-sm-pill",
+                            onPress: VoiceOwnerIndicatorMessage.PressedStop(),
+                          })
+                            .attr("aria-label", stopLabel)
+                            .class("shrink-0")
+                            .children(stopGlyph(h)),
+                        ),
+                    })
+                  : h.span
+                      .key("status")
+                      .attr("role", "status")
+                      .attr("aria-label", voiceStatus(owner.voice, m) ?? undefined)
+                      .class("flex size-8 shrink-0 items-center justify-center sm:size-7")
+                      .children(Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")),
             owner.voice === "cleaning" &&
               Button(h, {
                 variant: "ghost",

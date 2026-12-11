@@ -168,6 +168,7 @@ import {
 import {
   Alert,
   Button,
+  buttonClass,
   Dialog,
   fileTypeIconStyle,
   Kbd,
@@ -308,6 +309,8 @@ import {
 import {
   DictationControl,
   DictationNotice,
+  FILLED_PILL_SLOT,
+  QUIET_NO_SPEECH_MS,
   VoiceLevelRow,
   VoiceSetupDialog,
 } from "./composer/ComposerVoice.ts";
@@ -2580,6 +2583,7 @@ const FOOTER_FIELDS = [
   "voiceTarget",
   "voiceError",
   "voiceBusyElsewhere",
+  "voiceSetup",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -2993,6 +2997,74 @@ function ComposerFooter(
         ? dispatchTitle
         : sendLabel);
   const stopButton = StopButton(h, m, model.stopPhase === "pending");
+  // apps/web: a first-use model download on this computer reports beside the mic.
+  const setup = model.voiceSetup;
+  const voiceDownload =
+    setup !== null && setup.inline && setup.downloading && setup.model !== null
+      ? { downloaded: setup.model.downloaded, total: setup.model.size }
+      : null;
+  const micShown = model.voice !== "unavailable" || voiceDownload !== null;
+  const micVoice = model.voiceTarget === "prompt" ? model.voice : "idle";
+  const voiceNotice = DictationNotice(h, {
+    voice: micVoice,
+    error: model.voiceTarget === "prompt" ? model.voiceError : null,
+    m,
+    disabled: voiceBlocked,
+    download: voiceDownload,
+  });
+  const mic = (className: string, filled: boolean) =>
+    DictationControl(h, {
+      voice: micVoice,
+      error: model.voiceError,
+      m,
+      shortcut: dictationShortcut,
+      // Another draft's recording dims this mic in place, so the footer keeps its width.
+      disabled: voiceBlocked || model.voiceTarget !== "prompt" || model.voiceBusyElsewhere,
+      buttonClass: className,
+      onStart: ComposerMessage.PressedVoice(),
+      onStop: ComposerMessage.PressedFinishVoice(),
+      download: voiceDownload,
+      filled,
+    });
+  // apps/web's ComposerJoinedActions: the mic shares one capsule with Send, its status floating
+  // above, so no dictation state moves the footer. Beside Stop it keeps its own button.
+  const joined = (action: View.Content<ComposerMessage, never>, filled: boolean) =>
+    !micShown
+      ? action
+      : filled
+        ? h.span
+            .key("joined-actions")
+            .attr("data-composer-joined-actions", "true")
+            .class("relative flex shrink-0")
+            .children(
+              voiceNotice,
+              h.span
+                .class(
+                  "relative isolate flex items-center overflow-hidden rounded-full shadow-xs",
+                  stage !== null
+                    ? "text-white shadow-black/24"
+                    : "bg-message-action text-message-action-foreground shadow-message-action/24",
+                )
+                .children(
+                  stage !== null &&
+                    h.span
+                      .attr("aria-hidden", "true")
+                      .class("pointer-events-none absolute inset-0 -z-10")
+                      .children(StageBackdrop(h, stage)),
+                  mic(FILLED_PILL_SLOT, true),
+                  action,
+                ),
+            )
+        : h.span
+            .key("joined-actions")
+            .attr("data-composer-joined-actions", "true")
+            // The gaps make this as wide as the filled pill, so a turn starting moves nothing.
+            .class("relative flex shrink-0 items-center gap-2 sm:gap-1")
+            .children(
+              voiceNotice,
+              mic(buttonClass({ variant: "ghost", size: "icon-sm-pill" }), false),
+              action,
+            );
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const runtimeModeReasons = runtimeModeReasonsOf(props, runtimeModes, runtimeModeLimits, m);
   const providers = model.catalog?.providers ?? [];
@@ -3204,31 +3276,13 @@ function ComposerFooter(
                           h.span.class("text-muted-foreground").children(compactTokens),
                         ),
                     }),
-                  // apps/web: one dictation control that never moves; its status floats above it.
-                  model.voice !== "unavailable" &&
+                  // apps/web: a pending question's Submit stays apart from the mic.
+                  asking &&
+                    micShown &&
                     h.span
                       .key("voice-control")
                       .class("relative flex shrink-0")
-                      .children(
-                        model.voiceTarget === "prompt" &&
-                          DictationNotice(h, {
-                            voice: model.voice,
-                            error: model.voiceError,
-                            m,
-                            disabled: voiceBlocked,
-                          }),
-                        DictationControl(h, {
-                          voice: model.voiceTarget === "prompt" ? model.voice : "idle",
-                          error: model.voiceError,
-                          m,
-                          shortcut: dictationShortcut,
-                          disabled:
-                            voiceBlocked ||
-                            model.voiceTarget !== "prompt" ||
-                            model.voiceBusyElsewhere,
-                          buttonClass: COMPOSER_ICON_BUTTON,
-                        }),
-                      ),
+                      .children(voiceNotice, mic(COMPOSER_ICON_BUTTON, false)),
                   asking
                     ? [
                         questionIndex > 0 &&
@@ -3261,47 +3315,58 @@ function ComposerFooter(
                         (props.isRunning || stopWaiting) && stopButton,
                       ]
                     : stopReplacesSend
-                      ? stopButton
-                      : WithTooltip(h, {
-                          id: "send",
-                          label: sendTitle,
-                          element: h.button
-                            .attr("type", "button")
-                            .attr("data-slot", "button")
-                            .attr("aria-label", sendStatus ?? sendLabel)
-                            .attr("disabled", canSend ? undefined : "")
-                            .attr("aria-busy", sendBusy ? "true" : undefined)
-                            .class(
-                              "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-                              stage !== null
-                                ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-                                : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-                            )
-                            .on("click", ({ meta, ctrl }) =>
-                              ComposerMessage.PressedSend({ alternate: meta || ctrl }),
-                            )
-                            .children(
-                              stage !== null &&
-                                h.span
-                                  .attr("aria-hidden", "true")
-                                  .class("pointer-events-none absolute inset-0 -z-10")
-                                  .children(StageBackdrop(h, stage)),
-                              sendBusy
-                                ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
-                                : showResume
-                                  ? LucideIcon(h, Play, { size: 16 }).attr(
-                                      "class",
-                                      "size-4 fill-current",
-                                    )
-                                  : editingQueued
-                                    ? LucideIcon(h, Check, { size: 16 })
-                                    : queuing
-                                      ? LucideIcon(h, ListPlus, { size: 16 })
-                                      : props.isRunning
-                                        ? LucideIcon(h, CornerUpRight, { size: 16 })
-                                        : SendArrow(h),
-                            ),
-                        }),
+                      ? joined(stopButton, false)
+                      : joined(
+                          WithTooltip(h, {
+                            id: "send",
+                            label: sendTitle,
+                            element: h.button
+                              .attr("type", "button")
+                              .attr("data-slot", "button")
+                              .attr("aria-label", sendStatus ?? sendLabel)
+                              .attr("disabled", canSend ? undefined : "")
+                              .attr("aria-busy", sendBusy ? "true" : undefined)
+                              .class(
+                                ...(micShown
+                                  ? // Inside the shared pill, which carries the fill.
+                                    [
+                                      "relative flex h-9 w-9 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                                    ]
+                                  : [
+                                      "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                                      stage !== null
+                                        ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                                        : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+                                    ]),
+                              )
+                              .on("click", ({ meta, ctrl }) =>
+                                ComposerMessage.PressedSend({ alternate: meta || ctrl }),
+                              )
+                              .children(
+                                !micShown &&
+                                  stage !== null &&
+                                  h.span
+                                    .attr("aria-hidden", "true")
+                                    .class("pointer-events-none absolute inset-0 -z-10")
+                                    .children(StageBackdrop(h, stage)),
+                                sendBusy
+                                  ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
+                                  : showResume
+                                    ? LucideIcon(h, Play, { size: 16 }).attr(
+                                        "class",
+                                        "size-4 fill-current",
+                                      )
+                                    : editingQueued
+                                      ? LucideIcon(h, Check, { size: 16 })
+                                      : queuing
+                                        ? LucideIcon(h, ListPlus, { size: 16 })
+                                        : props.isRunning
+                                          ? LucideIcon(h, CornerUpRight, { size: 16 })
+                                          : SendArrow(h),
+                              ),
+                          }),
+                          true,
+                        ),
                   // Keeps the clicked target at the right edge if typing changes the action.
                   !asking && !stopReplacesSend && stopWaiting && stopButton,
                 ),
@@ -3923,16 +3988,6 @@ const voiceDestinationChanges = Stream.unwrap(
           noDestination: readiness.destination === "unset",
         }),
       ),
-    ),
-  ),
-);
-
-const voicePreviewMessages = Stream.unwrap(
-  Effect.map(ComposerApi.ComposerApi, (api) =>
-    api.voice.activity.pipe(
-      Stream.map((activity) => activity.preview),
-      Stream.changesWith((a, b) => a === b),
-      Stream.map((preview) => ComposerMessage.ReceivedVoicePreview({ preview })),
     ),
   ),
 );
@@ -7227,16 +7282,18 @@ const draftContextOf = (
       };
 
 const startVoice = ($: ComposerStep) => {
-  // apps/web: a model still downloading reopens its setup instead of starting over.
+  // apps/web: a model still downloading reopens its setup instead of starting over; one
+  // downloading beside the mic already reports there.
   const setup = $.model.voiceSetup;
-  if (setup?.downloading === true) return $.evolve({ voiceSetup: { ...setup, open: true } });
+  if (setup?.downloading === true) {
+    return $.evolve({ voiceSetup: setup.inline ? setup : { ...setup, open: true } });
+  }
   // A Record again after a failure keeps the field the failed dictation was for.
   const question = $.model.voice === "failed" ? null : openQuestion($.model, $.props);
   return $.evolve({
     voice: "starting",
     voiceError: null,
     uploadError: null,
-    voicePreview: null,
     voiceTranscript: null,
     voiceStopQueued: false,
     ...($.model.voice === "failed"
@@ -7303,7 +7360,6 @@ const retryVoice = ($: ComposerStep) => {
     : $.evolve({
         voice: "transcribing",
         voiceError: null,
-        voicePreview: null,
         voiceTranscript: null,
         voicePress: null,
         voiceStopQueued: false,
@@ -7375,7 +7431,6 @@ const VOICE_IDLE = {
   voiceError: null,
   voiceTarget: "prompt",
   voiceQuestion: null,
-  voicePreview: null,
   voiceTranscript: null,
   voicePress: null,
   voiceStopQueued: false,
@@ -7447,6 +7502,7 @@ const HOLD_THRESHOLD_MS = 300;
 
 const NEW_VOICE_SETUP = {
   open: true,
+  inline: false,
   step: "model",
   model: null,
   language: null,
@@ -7623,7 +7679,6 @@ export const ComposerNoDeps = ComposerDef.make({
       voice: "unavailable",
       voiceNoDestination: false,
       voiceError: null,
-      voicePreview: null,
       voiceTranscript: null,
       voiceStopQueued: false,
       voicePress: null,
@@ -9275,10 +9330,16 @@ export const ComposerNoDeps = ComposerDef.make({
         : $.model.voiceStopQueued
           ? finishVoice($)
           : $.evolve({ voice: "recording", voiceNoDestination: false }),
-    NeededVoiceModel: ($, { modelId, benchmarkTier }) =>
+    NeededVoiceModel: ($, { modelId, benchmarkTier, clientHost }) =>
       $.evolve({
         ...VOICE_IDLE,
-        voiceSetup: { ...NEW_VOICE_SETUP, modelId, benchmarkTier },
+        voiceSetup: {
+          ...NEW_VOICE_SETUP,
+          open: !clientHost,
+          inline: clientHost,
+          modelId,
+          benchmarkTier,
+        },
       }).run(LoadVoiceSetup.make({ modelId, benchmarkTier })),
     NeededVoiceDestination: ($) =>
       $.model.voice === "starting"
@@ -9287,6 +9348,11 @@ export const ComposerNoDeps = ComposerDef.make({
           )
         : $.model,
     FoundVoiceOff: ($) => $.evolve(VOICE_IDLE),
+    // Silence kept no recording, so nothing needs cancelling.
+    ElapsedQuietNoSpeech: ($) =>
+      $.model.voice === "failed" && $.model.voiceError?.code === "no-speech"
+        ? $.evolve(VOICE_IDLE)
+        : $.model,
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
     ChangedVoiceDestination: ($, { available, noDestination }) =>
@@ -9357,8 +9423,6 @@ export const ComposerNoDeps = ComposerDef.make({
           })
         : $.model,
     PressedRetryVoice: ($) => retryVoice($),
-    ReceivedVoicePreview: ($, { preview }) =>
-      preview === $.model.voicePreview ? $.model : $.evolve({ voicePreview: preview }),
     PressedDictationKey: ($, { code, modifiers, at }) => {
       if ($.model.voice === "recording") return finishVoice($);
       if ($.model.voice === "failed") return retryVoice($);
@@ -9384,24 +9448,39 @@ export const ComposerNoDeps = ComposerDef.make({
     LoadedVoiceSetup: ($, { model, language, catalogFailed }) =>
       $.model.voiceSetup === null
         ? $.model
-        : $.evolve({
-            voiceSetup: {
-              ...$.model.voiceSetup,
-              model,
-              language,
-              catalogFailed,
-              error:
-                model !== null
-                  ? null
-                  : catalogFailed
-                    ? msg(
-                        "Could not load transcription models. Check the connection and try again.",
-                      )
-                    : msg(
-                        "No model matches your language. Choose a model or change the language in Voice settings.",
-                      ),
-            },
-          }),
+        : // apps/web: on this computer the offered model downloads straight away, beside the mic;
+          // with nothing to offer there is a choice to make, which needs the dialog.
+          $.model.voiceSetup.inline && model !== null
+          ? $.evolve({
+              voiceSetup: {
+                ...$.model.voiceSetup,
+                model,
+                language,
+                catalogFailed,
+                downloading: true,
+                error: null,
+              },
+            }).run(DownloadVoiceModel.make({ modelId: model.id }))
+          : $.evolve({
+              voiceSetup: {
+                ...$.model.voiceSetup,
+                open: true,
+                inline: false,
+                model,
+                language,
+                catalogFailed,
+                error:
+                  model !== null
+                    ? null
+                    : catalogFailed
+                      ? msg(
+                          "Could not load transcription models. Check the connection and try again.",
+                        )
+                      : msg(
+                          "No model matches your language. Choose a model or change the language in Voice settings.",
+                        ),
+              },
+            }),
     PressedRetryVoiceModels: ($) => {
       const setup = $.model.voiceSetup;
       return setup === null
@@ -9427,6 +9506,23 @@ export const ComposerNoDeps = ComposerDef.make({
     CompletedVoiceModelDownload: ($, { ready, error }) => {
       const setup = $.model.voiceSetup;
       if (setup === null || !setup.downloading) return $.model;
+      if (setup.inline) {
+        const m = messagesFor($.reads.i18n.locale);
+        // A failed inline download opens the dialog, which explains it and offers the retry.
+        return ready
+          ? $.evolve({ voiceSetup: null }).send(
+              Toast.Owner,
+              Toast.add({
+                id: "composer-voice-ready",
+                variant: "success",
+                title: m(msg("Voice input is ready")),
+                description: m(msg("Press the microphone to start dictating.")),
+              }),
+            )
+          : $.evolve({
+              voiceSetup: { ...setup, open: true, inline: false, downloading: false, error },
+            });
+      }
       // Closed, the next start finds the model ready, or asks for it again.
       if (!setup.open) return $.evolve({ voiceSetup: null });
       return ready
@@ -10202,12 +10298,18 @@ export const ComposerNoDeps = ComposerDef.make({
         HtmlSubscription.onWindow("blur", (blur) =>
           ComposerMessage.BlurredWindow({ at: blur.timeStamp }),
         ),
-      onScreen &&
-        (model.voice === "recording" || model.voice === "transcribing") &&
-        Subscription.make("voice-preview", voicePreviewMessages),
       // apps/web: a dictation keeps recording into its draft when the thread is switched away
       // from; the only hidden composer with work here is the one that owns it.
       voiceShown(model) && voiceOwnerSubscription(model, props),
+      // apps/web's useQuietNoSpeech: silence is not a failure, so its note clears itself.
+      model.voice === "failed" &&
+        model.voiceError?.code === "no-speech" &&
+        Subscription.make(
+          "quiet-no-speech",
+          Stream.fromEffect(
+            Effect.as(Effect.sleep(QUIET_NO_SPEECH_MS), ComposerMessage.ElapsedQuietNoSpeech()),
+          ),
+        ),
       onScreen &&
         model.voice !== "unavailable" &&
         storageKeyOf(props) !== null &&
@@ -10748,7 +10850,6 @@ export const ComposerNoDeps = ComposerDef.make({
                               dictatingHere: model.voiceTarget === "comment",
                               noDestination: model.voiceNoDestination,
                               busyElsewhere: model.voiceBusyElsewhere,
-                              preview: model.voiceTarget === "comment" ? model.voicePreview : null,
                               finishShortcut: DICTATION_SHORTCUT,
                             },
                           ),
