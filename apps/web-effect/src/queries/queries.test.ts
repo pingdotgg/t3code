@@ -1,3 +1,4 @@
+import { RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import {
   EnvironmentId,
   GitRefName,
@@ -15,6 +16,7 @@ import * as Stream from "effect/Stream";
 import { Query } from "effect/ui";
 
 import type { ShellState } from "../model.ts";
+import * as Environments from "../services/Environments.ts";
 import * as LayersFixtures from "../services/layers.test-fixtures.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { inEnvironment } from "../services/EnvironmentServices.ts";
@@ -28,6 +30,7 @@ import { ListDirectory } from "./ListDirectory.ts";
 import { LiveClientSettings } from "./LiveClientSettings.ts";
 import { CachedPullRequestSummary, PullRequestFinals } from "./LivePullRequestSummary.ts";
 import { LiveDevicePreferences } from "./LiveDevicePreferences.ts";
+import { LiveEnvironmentOrigin } from "./LiveEnvironmentOrigin.ts";
 import { LivePreviewServers } from "./LivePreviewServers.ts";
 import { LiveServerConfig } from "./LiveServerConfig.ts";
 import { LiveShells } from "./LiveShells.ts";
@@ -329,4 +332,43 @@ it.effect("GetEntryDetail answers null for an item the server no longer has", ()
     });
     assert.isNull(item);
   }).pipe(Effect.provide(withQueries(GetEntryDetail.layer))),
+);
+
+it.effect(
+  "LiveEnvironmentOrigin answers the live connection's origin, not the saved address",
+  () => {
+    const relay = new RelayConnectionTarget({ environmentId: remote, label: "Build box" });
+    const relayEnvironments = Layer.effect(
+      Environments.Environments,
+      Effect.map(Effect.service(Environments.Environments), (base) => ({
+        ...base,
+        prepared: (environmentId: EnvironmentId) =>
+          Effect.succeed(
+            environmentId === remote
+              ? Option.some({
+                  environmentId: remote,
+                  label: relay.label,
+                  httpBaseUrl: "https://relay.example/environments/build-box/",
+                  socketUrl: "wss://relay.example/environments/build-box/ws",
+                  httpAuthorization: null,
+                  target: relay,
+                })
+              : Option.none(),
+          ),
+      })),
+    ).pipe(Layer.provide(environments));
+    return Effect.gen(function* () {
+      assert.strictEqual(
+        yield* LiveEnvironmentOrigin.get({ environmentId: remote }),
+        "https://relay.example",
+      );
+      assert.isNull(yield* LiveEnvironmentOrigin.get({ environmentId: primary }));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(LiveEnvironmentOrigin.layer, Query.layer()).pipe(
+          Layer.provideMerge(relayEnvironments),
+        ),
+      ),
+    );
+  },
 );
