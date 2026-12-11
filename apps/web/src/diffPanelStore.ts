@@ -103,7 +103,7 @@ function withScope(
       [threadKey]:
         scope === "branch"
           ? { kind: "branch", baseRef: branchBaseRef(state, threadKey) }
-          : DEFAULT_SELECTIONS[scope],
+          : { ...DEFAULT_SELECTIONS[scope] },
     },
     branchBaseRefByThreadKey:
       previous?.kind === "branch" || previous?.kind === "commit"
