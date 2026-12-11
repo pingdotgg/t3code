@@ -899,7 +899,7 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-device-thread");
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const setDeviceAccess = (device: boolean) =>
+      const setToolAccess = (device: boolean, stagehandBrowser = false) =>
         mcpSessions.set({
           environmentId: EnvironmentId.make("cursor-device-environment"),
           threadId,
@@ -907,8 +907,9 @@ describe("CursorAdapterV2", () => {
           providerInstanceId: instanceId,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device", "preview"] : []),
+          browserToolsAvailable: device,
+          stagehandBrowser,
+          capabilities: new Set(device ? ["preview", "device"] : []),
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1093,25 +1094,36 @@ describe("CursorAdapterV2", () => {
           runtime: sent.includes("<runtime_info>"),
         };
       });
-      const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
+      const told = (
+        orchestration: boolean,
+        devices: boolean,
+        runtime: boolean,
+        browser = devices,
+      ) => ({
         orchestration,
         devices,
-        browser: devices,
+        browser,
         runtime,
       });
 
-      yield* setDeviceAccess(true);
+      yield* setToolAccess(true, true);
       assert.deepEqual(yield* send(), told(false, true, true));
+      assert.include(sentMessages.at(-1)!, "Start with `browser_run`");
       assert.deepEqual(yield* send(), told(false, false, false));
+      assert.notInclude(sentMessages.at(-1)!, "## T3 Code browser");
+
+      yield* setToolAccess(true);
+      assert.deepEqual(yield* send(), told(false, false, false, true));
+      assert.include(sentMessages.at(-1)!, "`preview_status` first");
       yield* send(true);
       assert.deepEqual(
         yield* send(),
         told(true, true, true),
         "compaction drops what the conversation was told",
       );
-      yield* setDeviceAccess(false);
+      yield* setToolAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
-      yield* setDeviceAccess(true);
+      yield* setToolAccess(true);
       assert.deepEqual(yield* send(), told(false, true, false), "device access turned on later");
       assert.deepEqual(yield* send(), told(false, false, false));
 

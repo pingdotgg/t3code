@@ -43,6 +43,13 @@ const PREVIEW_AUTOMATION_OPERATIONS = [
   "setColorScheme",
 ] as const;
 
+export const PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS = [
+  "stagehandRun",
+  "stagehandSnapshot",
+  "stagehandScreenshot",
+  "stagehandDiagnostics",
+] as const;
+
 export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   ...PREVIEW_AUTOMATION_OPERATIONS,
   "dialog",
@@ -52,7 +59,40 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "select",
   "drag",
 ] as const;
-export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
+export const PreviewAutomationOperation = Schema.Literals([
+  ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  ...PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS,
+]);
+const actionId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100));
+export const StagehandBrowserAction = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("click"), id: actionId }),
+  Schema.Struct({ op: Schema.Literal("hover"), id: actionId }),
+  Schema.Struct({ op: Schema.Literal("fill"), id: actionId, value: Schema.String }),
+  Schema.Struct({
+    op: Schema.Literal("type"),
+    id: actionId,
+    text: Schema.String,
+    delay: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("press"),
+    id: actionId,
+    key: Schema.String.check(Schema.isNonEmpty()),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("select"),
+    id: actionId,
+    values: Schema.Union([Schema.String, Schema.Array(Schema.String).check(Schema.isMinLength(1))]),
+  }),
+]);
+
+export type StagehandBrowserAction = typeof StagehandBrowserAction.Type;
+const isStagehandOperation = (operation: PreviewAutomationOperation) =>
+  PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS.some((candidate) => candidate === operation);
+
+export type StagehandBrowserRunInput =
+  | { readonly code: string; readonly actions?: never }
+  | { readonly actions: readonly StagehandBrowserAction[]; readonly code?: never };
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
 
 const PreviewAutomationTabTargetFields = {
@@ -752,6 +792,8 @@ export class PreviewAutomationNoAvailableHostError extends Schema.TaggedError<Pr
   },
 ) {
   override get message(): string {
+    if (isStagehandOperation(this.operation))
+      return "The T3 Browser host is unavailable. Retry browser_run with control.kind status.";
     return `No preview automation host is available for ${this.operation} in environment ${this.environmentId}. The server-owned browser may be starting or reconnecting. Retry preview_status, then call preview_open if no tab is available. If it remains unavailable, report the browser connection failure.`;
   }
 }
@@ -776,6 +818,10 @@ export class PreviewAutomationTabNotFoundError extends Schema.TaggedError<Previe
   },
 ) {
   override get message(): string {
+    if (isStagehandOperation(this.operation))
+      return this.tabId
+        ? `Browser tab ${this.tabId} is unavailable. Use browser_run with control.kind list to find a tab.`
+        : "No active browser tab. Use browser_run to open one.";
     return this.tabId
       ? `Preview tab ${this.tabId} was not found for ${this.operation}. Omit tabId to use the current tab, or call preview_open.`
       : `No active preview tab was found for ${this.operation}. Call preview_open first.`;
@@ -841,6 +887,16 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
       return "This tab has no agent owner. Ask the user to close it in the browser panel.";
     if (this.reason === "humanControl")
       return "A human controls this browser tab. Wait until they release control.";
+    if (isStagehandOperation(this.operation)) {
+      if (this.reason === "tabRequired")
+        return "Multiple browser tabs belong to this session. List them with browser_run and pass tabId.";
+      if (this.reason === "dialogPending")
+        return "A browser dialog is pending. Use browser_run with control.kind status to read it or control.kind dialog to answer.";
+      if (this.reason === "closed")
+        return "This browser tab is closed. Use browser_run to open one.";
+      if (this.reason === "tabLimit")
+        return "Too many browser tabs are open. Close an agent-owned tab with browser_run and control.kind close.";
+    }
     if (this.reason === "tabRequired")
       return "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
     if (this.reason === "dialogPending")

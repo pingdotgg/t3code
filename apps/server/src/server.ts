@@ -1056,6 +1056,8 @@ const layerMakeServer = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    // MCP registration, provider instructions and the browser host must agree until restart.
+    const settings = yield* ServerSettings.readServerSettingsFromDisk;
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -1417,9 +1419,16 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
+      Layer.provide(
+        ServerConfig.layer({
+          ...config,
+          stagehandBrowser: settings.enableStagehandBrowser,
+          stagehandBrowserExecutablePath: settings.stagehandBrowserExecutablePath,
+        }),
+      ),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer));
+).pipe(Layer.provide(ManagedPolicy.layer), Layer.provide(ProcessRunner.layer));
 
 export const runServer = Layer.launch(
   // For the layers above whose spawner requirement is not met by one of them.

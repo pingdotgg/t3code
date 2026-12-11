@@ -15,6 +15,8 @@ import {
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS,
+  type StagehandBrowserRunInput,
   PreviewViewportSetting as PreviewViewportSettingSchema,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationActionEvent,
@@ -96,10 +98,14 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { StagehandBrowserPage } from "./StagehandBrowserPage.ts";
+import { makeStagehandChrome } from "./StagehandChrome.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
 const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
+const browserErrorMessage = (cause: unknown) =>
+  (cause instanceof Error ? cause.message : String(cause)).split("\n")[0];
 // Each client's report is capped, but the saved catalog is their union, so it has no cap.
 const SavedProfilesJson = Schema.fromJsonString(
   Schema.Struct({ profiles: Schema.Array(BrowserProfile), defaultProfileId: BrowserProfileId }),
@@ -507,6 +513,7 @@ interface ServerTab {
   readonly onFileChooser: (chooser: FileChooser) => void;
 
   readonly isolatedContext: boolean;
+  readonly stagehandTab: boolean;
 
   readonly desktop: { readonly close: () => Promise<void> } | null;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
@@ -584,6 +591,9 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+  "stagehandSnapshot",
+  "stagehandScreenshot",
+  "stagehandDiagnostics",
 ]);
 
 const AGENT_TAB_LIMIT = 8;
@@ -779,19 +789,47 @@ const make = Effect.gen(function* () {
   const closedPendingTabs = new Set<string>();
   const adoptedPages = new Map<
     string,
-    { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
+    {
+      readonly page: Page;
+      readonly openerTabId: string;
+      readonly desktopMissed: boolean;
+      readonly stagehandTab: boolean;
+    }
   >();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
-  const contexts = new ServerBrowserContexts({
+  const stagehand = config.stagehandBrowser
+    ? new StagehandBrowserPage(config.browserArtifactsDir)
+    : undefined;
+  const customStagehandChrome = config.stagehandBrowserExecutablePath ?? undefined;
+  const stagehandChrome = yield* makeStagehandChrome();
+  const stagehandBrowserName =
+    customStagehandChrome === undefined ? "installed Google Chrome" : "the custom browser";
+  const stagehandExecutable = async () => {
+    if (customStagehandChrome !== undefined) {
+      if (!NodePath.isAbsolute(customStagehandChrome))
+        throw new Error("Use an absolute path to the custom browser executable on the T3 server.");
+      if (!(await runPromise(stagehandChrome.isExecutable(customStagehandChrome))))
+        throw new Error(
+          "The configured path does not point to an executable browser on the T3 server. Fix the path or clear it to use installed Google Chrome.",
+        );
+      return customStagehandChrome;
+    }
+    const installed = await runPromise(stagehandChrome.installed);
+    if (!installed)
+      throw new Error(
+        "Stagehand could not find installed Google Chrome on the T3 server. Install Chrome on the host or choose a compatible browser executable in Settings → Browser.",
+      );
+    return installed;
+  };
+  const contextOptions = {
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
-    executable: () => runPromise(previewBrowser.executable),
     chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
-    launcher: async (executable) => {
+    launcher: async (executable: string) => {
       const launch = await runPromise(
         agentScope.wrap({ command: executable, args: [], name: "preview-browser" }),
       );
@@ -802,7 +840,7 @@ const make = Effect.gen(function* () {
       return { path: launcher, release: () => NodeFSP.rm(launcher, { force: true }) };
     },
     // Playwright's launch error drops Chrome's own output; its sandbox note survives.
-    diagnose: (executable, cause) =>
+    diagnose: (executable: string, cause: unknown) =>
       Effect.runPromiseWith(launchServices)(
         PreviewBrowserHost.diagnoseLaunchFailure({
           executable,
@@ -812,12 +850,36 @@ const make = Effect.gen(function* () {
             : "",
         }),
       ),
-    onContextClose: (context) => {
+    onContextClose: (context: BrowserContext) => {
       for (const tab of tabs.values()) {
         if (tab.page.context() === context) dropTab(tab, true);
       }
     },
+  };
+  const contexts = new ServerBrowserContexts({
+    ...contextOptions,
+    executable: () => runPromise(previewBrowser.executable),
   });
+  const stagehandContexts = stagehand
+    ? new ServerBrowserContexts({
+        ...contextOptions,
+        executable: stagehandExecutable,
+        fullChrome: true,
+        chrome: { platform: host.platform },
+        // Do not run the executable outside its disposable profile to diagnose a failed launch.
+        diagnose: (_executable, cause) =>
+          Promise.resolve(
+            new Error(
+              `Stagehand could not launch ${stagehandBrowserName} in an isolated profile. ${browserErrorMessage(cause)}`,
+              { cause },
+            ),
+          ),
+      })
+    : undefined;
+  const isStagehandAutomation = (snapshot: PreviewSessionSnapshot) =>
+    stagehandContexts !== undefined &&
+    snapshot.automationOwner !== undefined &&
+    snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID;
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
   const reopenCrashedTab = async (tab: ServerTab) => {
@@ -1288,6 +1350,7 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     tab.closing = true;
+    void stagehand?.revoke(tab.page);
     tab.viewerAttached?.resolve();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
@@ -1322,7 +1385,7 @@ const make = Effect.gen(function* () {
   };
 
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available && !snapshot.headless
+    desktopChannel.available && !snapshot.headless && !isStagehandAutomation(snapshot)
       ? runPromise(
           Effect.gen(function* () {
             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
@@ -1401,10 +1464,12 @@ const make = Effect.gen(function* () {
       desktop === null &&
       ((snapshot.automationOwner !== undefined && snapshot.profileId === undefined) ||
         snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID);
+    const stagehandPool =
+      isolatedContext && isStagehandAutomation(snapshot) ? stagehandContexts : undefined;
     const context =
       adopted?.page.context() ??
       desktop?.page.context() ??
-      (await contexts.contextFor(
+      (await (stagehandPool ?? contexts).contextFor(
         snapshot.profileId ?? "default",
         isolatedContext ? tabKey(snapshot.threadId, snapshot.tabId) : undefined,
       ));
@@ -1416,9 +1481,10 @@ const make = Effect.gen(function* () {
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
-    );
+    const control = new SessionControl(snapshot.automationOwner ?? null, () => {
+      ServerBrowserPage.invalidateRefs(page);
+      void stagehand?.revoke(page);
+    });
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
       threadId: ThreadId.make(snapshot.threadId),
@@ -1444,8 +1510,11 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       },
       isolatedContext,
+      stagehandTab: adopted?.stagehandTab ?? stagehandPool !== undefined,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      desktopMissed:
+        adopted?.desktopMissed ??
+        (stagehandPool === undefined && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -2057,6 +2126,7 @@ const make = Effect.gen(function* () {
             page: popup,
             openerTabId: opener.tabId,
             desktopMissed: opener.desktopMissed,
+            stagehandTab: opener.stagehandTab,
           }),
       }),
     ).then(
@@ -2514,19 +2584,36 @@ const make = Effect.gen(function* () {
   };
 
   /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
-  const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
-    tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
+  const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) => {
+    const generation = tab.control.generation;
+    return ServerBrowserPage.stopUnresponsiveScript(
+      cdp,
+      () => !tab.dialog && generation === tab.control.generation,
+      budgetMs,
+    );
+  };
 
   const navigate = async (
     tab: ServerTab,
     url: string,
     readiness: "load" | "domContentLoaded" | "none",
     timeout: number,
+    dialog?: AbortSignal,
   ) => {
     tab.pendingInitialRequestUrl = null;
-    const startedAt = performance.now();
-    const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
+    const deadline = performance.now() + timeout;
+    const remaining = () => Math.max(1, deadline - performance.now());
+    const generation = tab.control.generation;
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
+    if (dialog) {
+      const checkControl = () => {
+        if (dialog.aborted || generation !== tab.control.generation)
+          throw new BrowserControlInterrupted();
+      };
+      checkControl();
+      await prepareStagehandTab(tab, deadline);
+      checkControl();
+    }
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
     );
@@ -2601,7 +2688,8 @@ const make = Effect.gen(function* () {
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
       if (tab.recording) return tab.recording;
-      const encoder = await contexts.scratchPage();
+      const encoderContexts = tab.stagehandTab && stagehandContexts ? stagehandContexts : contexts;
+      const encoder = await encoderContexts.scratchPage();
       let session: CDPSession | null = null;
       try {
         await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
@@ -3021,7 +3109,17 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = existing
+          ? undefined
+          : stagehand && open.profileId === undefined
+            ? INCOGNITO_BROWSER_PROFILE_ID
+            : resolveOpenProfile(open.profileId);
+        if (stagehand && !existing && profileId !== INCOGNITO_BROWSER_PROFILE_ID) {
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: "Stagehand uses isolated incognito tabs. Omit profileId or use incognito.",
+          });
+        }
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3029,7 +3127,7 @@ const make = Effect.gen(function* () {
             openTab(
               {
                 threadId: request.threadId,
-                ...(url ? { url } : {}),
+                ...(url && !stagehand ? { url } : {}),
                 ...(profileId === undefined ? {} : { profileId }),
                 runtime: "server",
                 reveal: false,
@@ -3038,6 +3136,15 @@ const make = Effect.gen(function* () {
               { reclaimIdleSlot: true },
             ),
           ));
+        const reveal = open.open ?? open.show;
+        const requestReveal = () =>
+          runPromise(
+            manager.requestReveal({
+              threadId: tab.threadId,
+              tabId: tab.tabId,
+              force: reveal === true,
+            }),
+          );
         if (existing?.dialog)
           throw new BrowserControlInterrupted({
             message:
@@ -3054,7 +3161,37 @@ const make = Effect.gen(function* () {
                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",
                 reason: "dialogPending",
               });
-            if (existing) {
+            if (stagehand) {
+              const generation = tab.control.generation;
+              try {
+                assertStagehandTab(tab);
+                const navigationDeadline = Math.min(
+                  deadlineMs,
+                  performance.now() + navigationTimeout,
+                );
+                if (url) {
+                  await settleOnBrowserDialog(tab, (dialog) =>
+                    navigate(
+                      tab,
+                      url,
+                      "load",
+                      Math.max(1, navigationDeadline - performance.now()),
+                      dialog,
+                    ),
+                  );
+                } else await prepareStagehandTab(tab, navigationDeadline);
+              } catch (cause) {
+                if (generation !== tab.control.generation) throw new BrowserControlInterrupted();
+                const pendingDownload = tab.abortedNavigation !== null || tab.downloads.length > 0;
+                if (!existing && tab.dialog && reveal !== false) {
+                  await requestReveal().catch(constVoid);
+                } else if (!existing && !pendingDownload && !tab.dialog) {
+                  await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
+                  dropTab(tab, false);
+                }
+                throw cause;
+              }
+            } else if (existing) {
               if (url) await navigate(tab, url, "load", navigationTimeout);
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
@@ -3077,16 +3214,9 @@ const make = Effect.gen(function* () {
                   throw cause;
                 });
             }
-            const reveal = open.open ?? open.show;
             let shown: Promise<void> | undefined;
             if (reveal !== false) {
-              await runPromise(
-                manager.requestReveal({
-                  threadId: tab.threadId,
-                  tabId: tab.tabId,
-                  force: reveal === true,
-                }),
-              );
+              await requestReveal();
               // Only an explicit show is sure to reach a client; desktop tabs are visible without a viewer.
               const remainingMs = deadlineMs - performance.now();
               if (reveal === true && tab.viewers.size === 0 && tab.desktop === null)
@@ -3137,12 +3267,14 @@ const make = Effect.gen(function* () {
             message: "No recording is active for this thread.",
           });
         }
+        if (stagehand) assertStagehandTab(tab);
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
     const tab = await requireTab(request);
+    if (stagehand) assertStagehandTab(tab);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
@@ -3202,6 +3334,9 @@ const make = Effect.gen(function* () {
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs);
+        } catch (cause) {
+          if (generation !== tab.control.generation) throw new BrowserControlInterrupted();
+          throw cause;
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3210,6 +3345,51 @@ const make = Effect.gen(function* () {
       },
       deadlineMs,
     );
+  };
+
+  const assertStagehandTab = (tab: ServerTab) => {
+    if (!tab.stagehandTab) {
+      throw new Error(
+        "Stagehand requires an isolated streamed Chrome tab. Open one with browser_run.",
+      );
+    }
+  };
+
+  const prepareStagehandTab = async (tab: ServerTab, deadline: number) => {
+    if (!stagehand) throw new Error("Stagehand browser is disabled.");
+    try {
+      await stagehand.prepare(tab.page, tab.cdp, deadline);
+    } catch (cause) {
+      throw new Error(
+        `Stagehand could not start its extension in ${stagehandBrowserName}. Update Chrome or choose a compatible browser executable in Settings → Browser. ${browserErrorMessage(cause)}`,
+        { cause },
+      );
+    }
+  };
+
+  const settleOnBrowserDialog = async <A>(
+    tab: ServerTab,
+    run: (dialog: AbortSignal) => Promise<A>,
+  ) => {
+    const pending = Symbol();
+    const dialog = Promise.withResolvers<typeof pending>();
+    const suspended = new AbortController();
+    const onDialog = () => {
+      dialog.resolve(pending);
+      suspended.abort();
+    };
+    tab.page.once("dialog", onDialog);
+    try {
+      const running = run(suspended.signal);
+      const value = await Promise.race([running, dialog.promise]);
+      if (value === pending) {
+        tab.control.track(running);
+        throw new BrowserControlInterrupted({ reason: "dialogPending" });
+      }
+      return value;
+    } finally {
+      tab.page.off("dialog", onDialog);
+    }
   };
 
   const executeTabOperation = async (
@@ -3221,13 +3401,21 @@ const make = Effect.gen(function* () {
     switch (request.operation) {
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
+        const url = resolveNavigationUrl(navigateInput);
+        const readiness = navigateInput.readiness ?? "load";
+        const timeout = navigateInput.timeoutMs ?? request.timeoutMs;
         await recordAction(tab, "navigate", () =>
-          navigate(
-            tab,
-            resolveNavigationUrl(navigateInput),
-            navigateInput.readiness ?? "load",
-            navigateInput.timeoutMs ?? request.timeoutMs,
-          ),
+          stagehand
+            ? settleOnBrowserDialog(tab, (dialog) =>
+                navigate(
+                  tab,
+                  url,
+                  readiness,
+                  Math.min(timeout, Math.max(1, deadlineMs - performance.now())),
+                  dialog,
+                ),
+              )
+            : navigate(tab, url, readiness, timeout),
         );
         return statusWithTitle(tab, request.agentSessionId);
       }
@@ -3308,6 +3496,60 @@ const make = Effect.gen(function* () {
         );
         await applyRendering(tab, snapshot);
         return { tabId: tab.tabId, colorScheme };
+      }
+      case "stagehandRun": {
+        if (!stagehand) throw new Error("Stagehand browser is disabled.");
+        const value = await settleOnBrowserDialog(tab, (dialog) =>
+          recordAction(tab, "run", () =>
+            stagehand.runNative(
+              tab.page,
+              tab.cdp,
+              input as StagehandBrowserRunInput,
+              deadlineMs,
+              dialog,
+            ),
+          ),
+        );
+        return { tabId: tab.tabId, value };
+      }
+      case "stagehandSnapshot": {
+        if (!stagehand) throw new Error("Stagehand browser is disabled.");
+        const observing = !tab.control.agentCanActNow(request.agentSessionId ?? "");
+        const { includeIframes = true } = input as { includeIframes?: boolean };
+        const tree = await stagehand.snapshot(
+          tab.page,
+          tab.cdp,
+          includeIframes,
+          deadlineMs,
+          observing,
+        );
+        return {
+          tabId: tab.tabId,
+          url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+          tree,
+        };
+      }
+      case "stagehandDiagnostics": {
+        const { limit = 15 } = input as { limit?: number };
+        return {
+          tabId: tab.tabId,
+          console: tab.consoleEntries.slice(-limit),
+          network: tab.networkEntries.slice(-limit),
+          actions: tab.actionTimeline.slice(-limit),
+        };
+      }
+      case "stagehandScreenshot": {
+        if (!stagehand) throw new Error("Stagehand browser is disabled.");
+        const observing = !tab.control.agentCanActNow(request.agentSessionId ?? "");
+        const { fullPage = false } = input as { fullPage?: boolean };
+        const screenshot = await withScreencastsPaused(tab, () =>
+          stagehand.screenshot(tab.page, tab.cdp, fullPage, deadlineMs, observing),
+        );
+        return {
+          tabId: tab.tabId,
+          url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+          screenshot,
+        };
       }
       case "snapshot": {
         const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
@@ -4228,7 +4470,10 @@ const make = Effect.gen(function* () {
       {
         clientId: SERVER_HOST_CLIENT_ID,
         environmentId,
-        supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS],
+        supportedOperations: [
+          ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+          ...(stagehand ? PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS : []),
+        ],
       },
       { preferred: true },
     )
@@ -4257,7 +4502,7 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
-      await contexts.close();
+      await Promise.all([contexts.close(), stagehandContexts?.close()]);
     }),
   );
 

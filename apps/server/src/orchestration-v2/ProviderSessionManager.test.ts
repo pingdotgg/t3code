@@ -47,6 +47,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   CodexProviderCapabilitiesV2,
@@ -1685,6 +1686,37 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect.each([true, false])(
+  "ProviderSessionManagerV2 carries Stagehand mode independently of project browser access %s",
+  (projectOverride) =>
+    Effect.gen(function* () {
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride,
+      }).pipe(
+        Effect.provide(
+          Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.map(ServerConfig.ServerConfig, (config) => ({
+              ...config,
+              stagehandBrowser: true,
+            })),
+          ).pipe(
+            Layer.provide(
+              ServerConfig.ServerConfig.layerTest("/workspace", {
+                prefix: "t3-stagehand-provider-",
+              }),
+            ),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      );
+      assert.isDefined(captured);
+      assert.isTrue(captured?.stagehandBrowser);
+      assert.equal(captured?.browserToolsAvailable, projectOverride);
     }),
 );
 

@@ -15232,5 +15232,50 @@
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wykonano czynności w przeglądarce",
+        "declined": "Odrzucono wykonanie czynności w przeglądarce",
+        "failed": "Nie udało się wykonać czynności w przeglądarce",
+        "inProgress": "Wykonywanie czynności w przeglądarce",
+        "other": "Wykonywanie czynności w przeglądarce",
+        "stopped": "Zatrzymano wykonywanie czynności w przeglądarce"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono stronę w przeglądarce",
+        "declined": "Odrzucono sprawdzenie strony w przeglądarce",
+        "failed": "Nie udało się sprawdzić strony w przeglądarce",
+        "inProgress": "Sprawdzanie strony w przeglądarce",
+        "other": "Sprawdzanie strony w przeglądarce",
+        "stopped": "Zatrzymano sprawdzanie strony w przeglądarce"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wykonano zrzut ekranu przeglądarki",
+        "declined": "Odrzucono wykonanie zrzutu ekranu przeglądarki",
+        "failed": "Nie udało się wykonać zrzutu ekranu przeglądarki",
+        "inProgress": "Wykonywanie zrzutu ekranu przeglądarki",
+        "other": "Wykonywanie zrzutu ekranu przeglądarki",
+        "stopped": "Zatrzymano wykonywanie zrzutu ekranu przeglądarki"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Wykonaj czynności w przeglądarce",
+  "657b60ec85ac4c98": "Sprawdź stronę w przeglądarce",
+  "8d498e6ce073dda8": "Wykonaj zrzut ekranu przeglądarki"
 }

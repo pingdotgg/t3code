@@ -328,6 +328,25 @@ describe("server browser element refs", () => {
     expect(tree).toContain('/url: "\\"data:text/plain,relative"');
   });
 
+  it("only revokes Stagehand refs for a detached frame when the snapshot included frames", async () => {
+    for (const includeIframes of [false, true]) {
+      await page.setContent("<input><iframe></iframe>");
+      const tree = await ServerBrowserPage.stagehandTree(
+        page,
+        cdp,
+        includeIframes,
+        async () => "[1-3] textbox",
+      );
+      const ref = tree.slice(1, tree.indexOf("]"));
+      const detached = page.waitForEvent("framedetached");
+      await page.locator("iframe").evaluate((frame) => frame.remove());
+      await detached;
+      const resolve = () => ServerBrowserPage.resolveSnapshotRef(page, ref);
+      if (includeIframes) expect(resolve).toThrow(/stale/);
+      else expect(resolve()).toBe("1-3");
+    }
+  });
+
   it("revokes refs after navigation even when labels are identical", async () => {
     await page.goto("data:text/html,<button>continue</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "continue");

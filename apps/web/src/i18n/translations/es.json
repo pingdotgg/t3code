@@ -23358,5 +23358,59 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "5cf08c9abb5121c2": "Esta conexión no tiene permiso para administrar el backend del navegador.",
+  "5266fe02c5ac82d0": "Las pestañas de los agentes se abren en un perfil de navegador aislado. Reinicia el host de T3 para aplicar los cambios.",
+  "31bb3bb8a1196c26": "Usar Stagehand para automatizar el navegador",
+  "b694ff672feb79d1": "Ejecutable del navegador",
+  "508b2b76612df903": "Deja este campo vacío para usar el Google Chrome instalado en este host. Si Chrome no está instalado, instálalo o introduce la ruta absoluta al ejecutable de un navegador Chromium compatible.",
+  "c9250a6e7445b595": "Google Chrome instalado",
+  "f9b7b236c57e5733": "Elige un entorno para configurar la automatización del navegador.",
+  "b43620d5c6fc232e": "instalado Google Chrome Chromium Dia navegador ejecutable ruta personalizada vista previa automatización",
+  "cb548bad2164d201": "Introduce la ruta absoluta al ejecutable del navegador en el host de T3.",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se ejecutaron acciones en el navegador",
+        "declined": "Se rechazó ejecutar acciones en el navegador",
+        "failed": "No se pudieron ejecutar acciones en el navegador",
+        "inProgress": "Ejecutando acciones en el navegador",
+        "other": "Ejecutando acciones en el navegador",
+        "stopped": "Se detuvo la ejecución de acciones en el navegador"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se inspeccionó la página del navegador",
+        "declined": "Se rechazó inspeccionar la página del navegador",
+        "failed": "No se pudo inspeccionar la página del navegador",
+        "inProgress": "Inspeccionando la página del navegador",
+        "other": "Inspeccionando la página del navegador",
+        "stopped": "Se detuvo la inspección de la página del navegador"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se hizo una captura de pantalla del navegador",
+        "declined": "Se rechazó hacer una captura de pantalla del navegador",
+        "failed": "No se pudo hacer una captura de pantalla del navegador",
+        "inProgress": "Haciendo una captura de pantalla del navegador",
+        "other": "Haciendo una captura de pantalla del navegador",
+        "stopped": "Se detuvo la captura de pantalla del navegador"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Ejecutar acciones en el navegador",
+  "657b60ec85ac4c98": "Inspeccionar la página del navegador",
+  "8d498e6ce073dda8": "Hacer una captura de pantalla del navegador"
 }

@@ -14148,5 +14148,50 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se ejecutaron acciones en el navegador",
+        "declined": "Se rechazó ejecutar acciones en el navegador",
+        "failed": "No se pudieron ejecutar acciones en el navegador",
+        "inProgress": "Ejecutando acciones en el navegador",
+        "other": "Ejecutando acciones en el navegador",
+        "stopped": "Se detuvo la ejecución de acciones en el navegador"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se inspeccionó la página del navegador",
+        "declined": "Se rechazó inspeccionar la página del navegador",
+        "failed": "No se pudo inspeccionar la página del navegador",
+        "inProgress": "Inspeccionando la página del navegador",
+        "other": "Inspeccionando la página del navegador",
+        "stopped": "Se detuvo la inspección de la página del navegador"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se hizo una captura de pantalla del navegador",
+        "declined": "Se rechazó hacer una captura de pantalla del navegador",
+        "failed": "No se pudo hacer una captura de pantalla del navegador",
+        "inProgress": "Haciendo una captura de pantalla del navegador",
+        "other": "Haciendo una captura de pantalla del navegador",
+        "stopped": "Se detuvo la captura de pantalla del navegador"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Ejecutar acciones en el navegador",
+  "657b60ec85ac4c98": "Inspeccionar la página del navegador",
+  "8d498e6ce073dda8": "Hacer una captura de pantalla del navegador"
 }

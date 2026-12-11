@@ -146,6 +146,16 @@ describe("ServerBrowserContexts", () => {
     for (const context of browser.created) expect(context.close).toHaveBeenCalled();
   });
 
+  it("gives each Stagehand session a temporary Chrome profile even for a named profile", async () => {
+    launches.persistent.mockImplementation(async () => makeContext() as unknown as BrowserContext);
+    const pool = new ServerBrowserContexts({ ...options(), fullChrome: true });
+    const a = await pool.contextFor("work", "agent-a");
+    expect(await pool.contextFor("work", "agent-a")).toBe(a);
+    expect(await pool.contextFor("work", "agent-b")).not.toBe(a);
+    expect(launches.persistent.mock.calls.map(([directory]) => directory)).toEqual(["", ""]);
+    await pool.close();
+  });
+
   it("keeps human profiles persistent without sharing their storage with agents", async () => {
     const human = makeContext();
     const browser = makeBrowser();

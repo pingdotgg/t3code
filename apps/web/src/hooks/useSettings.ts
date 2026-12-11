@@ -10,6 +10,7 @@ import {
   type ProviderInstanceMutation,
   type ProviderInstanceId,
   ServerSettings,
+  ServerSettingsError,
   type ServerSettingsPatch,
   sessionGrantsScope,
 } from "@t3tools/contracts";
@@ -45,6 +46,7 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
+import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -67,6 +69,7 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
+const isServerSettingsError = Schema.is(ServerSettingsError);
 
 type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
@@ -629,16 +632,15 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         environments.find((environment) => environment.environmentId === request.environmentId)
           ?.label ?? request.environmentId;
       const error = squashAtomCommandFailure(result);
+      const detail =
+        isServerSettingsError(error) && error.operation === "invalid-stagehand-browser-path"
+          ? m(msg("Enter an absolute browser executable path on the T3 host."))
+          : (thrownErrorMessage(error, m) ??
+            m(msg("The save failed. Try reconnecting and saving again.")));
       toastManager.add({
         type: "error",
         title: m(msg("Setting not saved")),
-        description: m(
-          msg`Could not save on ${{ label }}: ${{
-            error:
-              (error instanceof Error ? thrownErrorMessage(error, m) : null) ??
-              m(msg("The save failed. Try reconnecting and saving again.")),
-          }}`,
-        ),
+        description: m(msg`Could not save on ${{ label }}: ${{ error: detail }}`),
       });
     }
     return result;

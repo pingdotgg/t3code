@@ -290,19 +290,22 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
-/** The thread-owned file `preview_recording_stop` stored for the agent. */
+/** The thread-owned recording the Browser panel stored for the agent. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
+  const name = resolveT3McpToolId(item.toolName);
+  if (name !== "preview_recording_stop" && name !== "browser_run") return undefined;
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
   const result = readResult(item.output, budget);
-  return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
+  return result.failed || budget.exceeded
+    ? undefined
+    : boundedId(name === "browser_run" ? result.data?.recordingId : result.data?.id);
 }
 
 /**
@@ -316,10 +319,12 @@ export function compactT3McpToolOutput(
   const resolved = resolveT3McpToolId(toolName);
   if (resolved === null) return undefined;
   const compact = compactDynamicToolOutput(value, resolved);
-  if (resolved === "preview_recording_stop" && !compact?.isError) {
+  if ((resolved === "preview_recording_stop" || resolved === "browser_run") && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
     if (recordingId !== undefined) {
-      return { ...compact, id: recordingId };
+      return resolved === "browser_run"
+        ? { ...compact, recordingId }
+        : { ...compact, id: recordingId };
     }
   }
   return compact === undefined ? undefined : { ...compact };

@@ -507,6 +507,14 @@ describe("settings mutation authorization", () => {
             patch: { requireConnectDeviceApproval: false },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+        for (const patch of [
+          { enableStagehandBrowser: true },
+          { stagehandBrowserExecutablePath: "/opt/chromium/chrome" },
+        ]) {
+          expect(
+            yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
+          ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        }
         // A reference names any secret the store holds, and the host entry names where it goes.
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({

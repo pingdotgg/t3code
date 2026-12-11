@@ -15,6 +15,8 @@
         ".github/scripts/pr-limits.cjs",
         ".github/scripts/test-delta.cjs",
       ],
+      // Share Vitest's optional telemetry peer across the workspace's test projects.
+      "ignoreDependencies": ["@opentelemetry/api"],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
@@ -74,9 +76,12 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
+        // Loaded by filename inside the Stagehand browser worker.
+        "@jitl/quickjs-wasmfile-release-sync",
         "@t3tools/web",
         "ffi-rs",
         "koffi",
+        "quickjs-emscripten-core",
         "speech-rule-engine",
         "transcribe-cpp",
       ],

@@ -24,8 +24,9 @@ Configure defaults in **Settings → Browser**:
 
 ## Agent browser access
 
-Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using T3 Code's `preview_*` tools.
+Agents can open tabs in T3 Code's built-in browser, navigate, click, type, inspect accessibility snapshots, and take screenshots using the `preview_*` tools. With Stagehand-powered automation enabled, agents use `browser_run` to batch actions, `browser_snapshot` to read the page, and `browser_screenshot` to capture it.
 
 - Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts).
+- To try the experimental automation backend, select the environment in **Settings → Browser** and turn on **Use Stagehand for browser automation**. Leave **Browser executable** blank to use Google Chrome installed on the T3 host, or enter an absolute path to a compatible Chromium executable on that host. Restart the T3 host after changing either setting. Agent tabs open in a fresh, isolated browser profile.
 - **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
 - **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.

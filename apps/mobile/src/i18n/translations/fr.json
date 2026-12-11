@@ -14185,5 +14185,50 @@
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Actions exécutées dans le navigateur",
+        "declined": "Refus d’exécuter des actions dans le navigateur",
+        "failed": "Impossible d’exécuter des actions dans le navigateur",
+        "inProgress": "Exécution d’actions dans le navigateur",
+        "other": "Exécution d’actions dans le navigateur",
+        "stopped": "Arrêt de l’exécution des actions dans le navigateur"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Page du navigateur inspectée",
+        "declined": "Refus d’inspecter la page du navigateur",
+        "failed": "Impossible d’inspecter la page du navigateur",
+        "inProgress": "Inspection de la page du navigateur",
+        "other": "Inspection de la page du navigateur",
+        "stopped": "Arrêt de l’inspection de la page du navigateur"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Capture d’écran du navigateur prise",
+        "declined": "Refus de prendre une capture d’écran du navigateur",
+        "failed": "Impossible de prendre une capture d’écran du navigateur",
+        "inProgress": "Capture d’écran du navigateur en cours",
+        "other": "Capture d’écran du navigateur en cours",
+        "stopped": "Arrêt de la capture d’écran du navigateur"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Exécuter des actions dans le navigateur",
+  "657b60ec85ac4c98": "Inspecter la page du navigateur",
+  "8d498e6ce073dda8": "Prendre une capture d’écran du navigateur"
 }
