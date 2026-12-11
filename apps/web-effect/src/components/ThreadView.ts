@@ -188,6 +188,8 @@ import {
   OpenCitationSource,
 } from "../lib/markdown/citations.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
+import { MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
+import { LiveEnvironmentOrigin } from "../queries/LiveEnvironmentOrigin.ts";
 import {
   kitItems,
   RunThreadMenuOp,
@@ -2051,6 +2053,12 @@ const ThreadViewBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
+    serverOrigin: {
+      query: LiveEnvironmentOrigin,
       args: ({ props }) =>
         props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
@@ -4707,16 +4715,21 @@ const ThreadViewBase = Html.component({
       );
       // apps/web's markdown outside the timeline (questions, plans, files, pull requests) chips
       // the environment's models; the timeline's own catalog adds the provider's skills.
-      return MarkdownMentionCatalog(h, {
-        key: "markdown-models",
-        props: {
-          mentions: markdownMentionsOf(
-            Option.getOrNull(AsyncResult.value(h.queries.config)),
-            undefined,
-            "",
-          ),
-        },
-        view: () => content,
+      return MarkdownServerOrigin(h, {
+        key: "markdown-server-origin",
+        props: { origin: Option.getOrNull(AsyncResult.value(h.queries.serverOrigin)) },
+        view: () =>
+          MarkdownMentionCatalog(h, {
+            key: "markdown-models",
+            props: {
+              mentions: markdownMentionsOf(
+                Option.getOrNull(AsyncResult.value(h.queries.config)),
+                undefined,
+                "",
+              ),
+            },
+            view: () => content,
+          }),
       });
     },
   })
@@ -4773,6 +4786,7 @@ export const ThreadViewInEnv = ThreadViewBase.pipe(
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,
+    LiveEnvironmentOrigin.layer,
     LiveClientSettings.layer,
     LiveWorktreeSetup.layer,
     LiveChildThreadInputs.layer,
@@ -4794,6 +4808,7 @@ export const ThreadView = Component.provide(ThreadViewBase, {
     Layer.mergeAll(
       LiveThreadSnapshot.layer,
       LiveServerConfig.layer,
+      LiveEnvironmentOrigin.layer,
       LiveClientSettings.layer,
       LiveWorktreeSetup.layer,
       LiveChildThreadInputs.layer,

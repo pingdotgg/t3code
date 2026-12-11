@@ -115,6 +115,7 @@ import {
 import { LinkUrlTooltip } from "./markdown/linkUrlTooltip.ts";
 import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "../components/thread/lazyThreadChipCard.ts";
+import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -416,14 +417,15 @@ const INLINE_PARENTS = new Set([
   "VAR",
 ]);
 
-// apps/web's parseChatThreadLinkHref: a thread route on this page's origin or the configured
-// hosted app is a thread link too.
+// apps/web's parseChatThreadLinkHref: a thread route on this page's origin, the configured
+// hosted app, or the message's own server is a thread link too.
 const CONFIGURED_HOSTED_APP_URL =
   import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
-const parseChatThreadLinkHref = (href: string) =>
+const parseChatThreadLinkHref = (href: string, serverOrigin?: string | undefined) =>
   parseThreadLinkHref(href, [
     typeof window === "undefined" ? "" : window.location.origin,
     CONFIGURED_HOSTED_APP_URL,
+    ...(serverOrigin === undefined ? [] : [serverOrigin]),
   ]);
 
 function renderedText(node: Node): string {
@@ -1208,6 +1210,8 @@ const MarkdownArgs = {
   /** The thread's checkout: workspace-relative file paths resolve against it. */
   cwd: Schema.optional(Schema.String),
   environmentLabels: Schema.optional(EnvironmentLabels),
+  /** The message's server: a thread link on its origin is a thread link. */
+  serverOrigin: Schema.optional(Schema.String),
   /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
   userMessage: Schema.optional(Schema.Boolean),
   /** apps/web's `lineBreaks`: single newlines break, as a sent message's do. */
@@ -1229,6 +1233,7 @@ interface MarkdownInput {
   readonly changeRequest?: { readonly provider: string; readonly url: string } | null | undefined;
   readonly cwd?: string | undefined;
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
+  readonly serverOrigin?: string | undefined;
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
   readonly userMessage?: boolean | undefined;
@@ -1264,12 +1269,15 @@ function decorateThreadLink(
   href: string,
   resolve: M,
   labels: Readonly<Record<string, string>> | undefined,
+  serverOrigin: string | undefined,
 ) {
   const machine = link.environmentId === null ? undefined : labels?.[link.environmentId];
   const written = (anchor.textContent ?? "").trim();
   // An autolink's text is its own URL, which is no label.
   const ownText =
-    written.length > 0 && written !== href && parseChatThreadLinkHref(written) === null;
+    written.length > 0 &&
+    written !== href &&
+    parseChatThreadLinkHref(written, serverOrigin) === null;
   const title = ownText
     ? written
     : machine !== undefined
@@ -1299,10 +1307,17 @@ function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: M) {
   for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     if (anchor.dataset.fileChip !== undefined) continue;
     const href = anchor.getAttribute("href") ?? "";
-    const threadLink = parseChatThreadLinkHref(href);
+    const threadLink = parseChatThreadLinkHref(href, input.serverOrigin);
     if (threadLink !== null) {
       const threadPath = threadLinkPath(threadLink);
-      decorateThreadLink(anchor, threadLink, href, resolve, input.environmentLabels);
+      decorateThreadLink(
+        anchor,
+        threadLink,
+        href,
+        resolve,
+        input.environmentLabels,
+        input.serverOrigin,
+      );
       anchor.setAttribute("href", threadPath);
       anchor.addEventListener("click", (event) => openThreadLink(event, threadPath));
       continue;
@@ -1566,6 +1581,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.cwd === b.cwd &&
   a.editableTasks === b.editableTasks &&
   sameLabels(a.environmentLabels, b.environmentLabels) &&
+  a.serverOrigin === b.serverOrigin &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
@@ -1700,7 +1716,11 @@ export const WordsMarkdown = Html.component({
   }),
   model: Schema.Null,
   message: Schema.Never,
-  reads: { i18n: I18n, mentions: { owner: MarkdownMentionCatalog, optional: true } },
+  reads: {
+    i18n: I18n,
+    mentions: { owner: MarkdownMentionCatalog, optional: true },
+    serverOrigin: { owner: MarkdownServerOrigin, optional: true },
+  },
   restore: false,
 }).make({
   init: () => null,
@@ -1722,6 +1742,7 @@ export const WordsMarkdown = Html.component({
           ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
           ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
           ...(mentions ? { mentions } : {}),
+          ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),
         }),
       )
       .children(props.markdown);
@@ -2559,6 +2580,7 @@ export const ChatMarkdown = Html.component({
     i18n: I18n,
     workspace: { owner: WorkspaceRevision, optional: true },
     mentions: { owner: MarkdownMentionCatalog, optional: true },
+    serverOrigin: { owner: MarkdownServerOrigin, optional: true },
   },
 })
   .make({
@@ -2844,6 +2866,7 @@ export const ChatMarkdown = Html.component({
             ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
             ...(props.cwd ? { cwd: props.cwd } : {}),
             ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
+            ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),
             ...(props.userMessage === true ? { userMessage: true } : {}),
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),

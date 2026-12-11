@@ -8,11 +8,12 @@ import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
+import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import { markdownPlainText, WordsMarkdown } from "./wordsMarkdown.ts";
 
 const Host = Html.component({
   name: "WordsMarkdownHost",
-  props: Schema.Struct({ markdown: Schema.String }),
+  props: Schema.Struct({ markdown: Schema.String, serverOrigin: Schema.optional(Schema.String) }),
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -23,19 +24,29 @@ const Host = Html.component({
       I18n(h, {
         props: {},
         view: () =>
-          WordsMarkdown(h, {
-            props: { markdown: h.props.markdown, theme: "light", className: "" },
+          MarkdownServerOrigin(h, {
+            props: { origin: h.props.serverOrigin ?? null },
+            view: () =>
+              WordsMarkdown(h, {
+                props: { markdown: h.props.markdown, theme: "light", className: "" },
+              }),
           }),
       }),
   })
   .pipe(Component.provide(ImageLightbox.layer));
 
-const mount = Effect.fnUntraced(function* (markdown: string) {
+const mount = Effect.fnUntraced(function* (markdown: string, serverOrigin?: string) {
   const container = yield* Effect.acquireRelease(
     Effect.sync(() => document.body.appendChild(document.createElement("div"))),
     (container) => Effect.sync(() => container.remove()),
   );
-  yield* Layer.build(BrowserHost.mount(Host, { markdown }, container));
+  yield* Layer.build(
+    BrowserHost.mount(
+      Host,
+      serverOrigin === undefined ? { markdown } : { markdown, serverOrigin },
+      container,
+    ),
+  );
   return container;
 });
 
@@ -122,6 +133,27 @@ it.live(
           anchor.getAttribute("href"),
         ),
       ).toEqual(Array.from({ length: 3 }, () => "/linked/here/env-1/thread-1"));
+    }),
+);
+
+it.live(
+  "treats a thread link on the message server's own origin as a thread, as apps/web (#53431)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        [
+          "- [On the server](https://box.example:3773/threads/env-1/thread-1)",
+          "- [Elsewhere](https://other.example:3773/threads/env-1/thread-1)",
+        ].join("\n"),
+        "https://box.example:3773",
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll("li a").length).toBe(2),
+      );
+      expect(
+        Array.from(container.querySelectorAll("a[target=_blank]"), (anchor) => anchor.textContent),
+      ).toEqual(["Elsewhere"]);
+      expect(container.querySelector(".t3-chat-thread-link")?.textContent).toBe("On the server");
     }),
 );
 
