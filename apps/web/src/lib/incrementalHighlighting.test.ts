@@ -87,3 +87,23 @@ describe.each(["shiki-wasm", "highlights"] as const)(
     });
   },
 );
+
+it("keeps a Markdown link URL with balanced parentheses in one token", async () => {
+  disposeHighlighter();
+  const highlighter = await getSharedHighlighter({
+    ...highlighterOptions,
+    preferredHighlighter: "highlights",
+  });
+  const [line] = highlighter.codeToTokens("[Example](https://example.com/foo(test)bar)", {
+    lang: "markdown",
+    theme: "pierre-dark",
+  }).tokens;
+  expect(line?.map((token) => token.content)).toEqual([
+    "[",
+    "Example",
+    "](",
+    "https://example.com/foo(test)bar",
+    ")",
+  ]);
+  disposeHighlighter();
+});
