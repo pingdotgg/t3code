@@ -275,6 +275,32 @@ export declare namespace T3Issues {
   export type Result = typeof T3Issues.result.Type
 }
 
+/** `query T3TeamsSearch` */
+export const T3TeamsSearch = GraphQL.query("T3TeamsSearch", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "filter", body: "TeamFilter!" }
+    ],
+    selections: [
+      { name: "teams", body: ["(first:$", "first", " filter:$", "filter", "){nodes{id key name}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    first: Shared.Int,
+    filter: Shared.TeamFilter
+  },
+  result: Schema.Struct({
+    /** All teams whose issues the user can access. This includes public teams and private teams the user is a member of. This may differ from `administrableTeams`, which returns teams whose settings the user can change but whose issues they don't necessarily have access to. */
+    teams: T3ViewerTeamsTeamConnection
+  })
+})
+export declare namespace T3TeamsSearch {
+  export type Variables = typeof T3TeamsSearch.variables.Type
+  export type Result = typeof T3TeamsSearch.result.Type
+}
+
 export const TeamStatesWorkflowStateConnection = Schema.Struct({
   nodes: Schema.Array(LinearWorkflowState)
 })
@@ -818,4 +844,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3TeamsSearch, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { T, useGT } from "gt-react";
 
 import {
@@ -27,20 +26,27 @@ export function TrackerScopePicker({
   options,
   value,
   onValueChange,
+  onQueryChange,
+  query,
   disabled,
+  searching,
   scopeNoun,
   ariaLabel,
 }: {
   readonly options: ReadonlyArray<TrackerScopeOption>;
   readonly value: ReadonlyArray<string>;
   readonly onValueChange: (next: ReadonlyArray<string>) => void;
+  /** Free text the parent feeds to the tracker's server-side search. */
+  readonly query: string;
+  readonly onQueryChange: (next: string) => void;
   readonly disabled: boolean;
+  /** The server-side search for the current query has not answered yet. */
+  readonly searching?: boolean | undefined;
   /** What the tracker calls one entry, such as "project" on Jira or "team" on Linear. */
   readonly scopeNoun: string;
   readonly ariaLabel: string;
 }) {
   const gt = useGT();
-  const [query, setQuery] = useState("");
   const allKeys = options.map((scope) => scope.key);
   const query_ = query.trim().toLowerCase();
   const visible =
@@ -78,12 +84,12 @@ export function TrackerScopePicker({
           aria-label={gt`Search ${{ scope: scopeNoun }}s`}
           placeholder={gt`Search ${{ scope: scopeNoun }}s…`}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => onQueryChange(event.target.value)}
         />
         <ComboboxList scrollAreaClassName="max-h-72">
           {visible.length === 0 ? (
             <ComboboxEmpty>
-              <T>No matches.</T>
+              {searching === true ? <T>Searching…</T> : <T>No matches.</T>}
             </ComboboxEmpty>
           ) : (
             visible.map((scope) => {

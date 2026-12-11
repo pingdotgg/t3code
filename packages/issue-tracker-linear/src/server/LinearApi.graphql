@@ -118,6 +118,16 @@ query T3Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
   }
 }
 
+query T3TeamsSearch($first: Int!, $filter: TeamFilter!) {
+  teams(first: $first, filter: $filter) {
+    nodes {
+      id
+      key
+      name
+    }
+  }
+}
+
 query T3Issue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue

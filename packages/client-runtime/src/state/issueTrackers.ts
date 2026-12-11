@@ -36,6 +36,10 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
     label: "environment-data:issue-trackers:connections",
     tag: WS_METHODS.issueTrackersList,
   });
+  const searchScopes = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issue-trackers:search-scopes",
+    tag: WS_METHODS.issueTrackersSearchScopes,
+  });
   const refresh = (environmentId: Parameters<typeof connections>[0]["environmentId"]) =>
     connections({ environmentId, input: {} });
   // Connect, disconnect and bind all edit one environment's tracker state; serialized so a
@@ -46,6 +50,8 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
   };
   return {
     connections,
+    /** Queries a tracker's scopes across the whole account by free text; nothing here mutates. */
+    searchScopes,
     /** Saves a credential the tracker accepted, or removes the stored one with a null token. */
     connect: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:connect",
@@ -197,12 +203,13 @@ export function issueTrackerBindInput(
 export function issueTrackerScopeOptions(
   tracker: IssueTrackerConnection,
   bound: ReadonlyArray<string>,
+  offered: ReadonlyArray<{ readonly key: string; readonly name: string }> = tracker.scopes,
 ): ReadonlyArray<{ readonly key: string; readonly name: string; readonly addable: boolean }> {
-  const offered = new Set(tracker.scopes.map((scope) => scope.key));
+  const keys = new Set(offered.map((scope) => scope.key));
   const full = bound.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES;
   return [
-    ...tracker.scopes,
-    ...bound.filter((key) => !offered.has(key)).map((key) => ({ key, name: key })),
+    ...offered,
+    ...bound.filter((key) => !keys.has(key)).map((key) => ({ key, name: key })),
   ].map((scope) => ({ ...scope, addable: !full || bound.includes(scope.key) }));
 }
 

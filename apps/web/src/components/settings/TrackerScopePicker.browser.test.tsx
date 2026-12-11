@@ -1,5 +1,6 @@
 import "~/index.css";
 
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -20,17 +21,35 @@ const fixtureScopes = (): ReadonlyArray<TrackerScopeOption> => {
   return scopes;
 };
 
-it("searches scopes past the first page of the list", async () => {
-  const onValueChange = vi.fn();
-  await using screen = await render(
+/** The picker is controlled; the harness owns the query like the binding row does. */
+function Picker({
+  options,
+  value,
+  onValueChange,
+}: {
+  readonly options: ReadonlyArray<TrackerScopeOption>;
+  readonly value: ReadonlyArray<string>;
+  readonly onValueChange: (next: ReadonlyArray<string>) => void;
+}) {
+  const [query, setQuery] = useState("");
+  return (
     <TrackerScopePicker
-      options={fixtureScopes()}
-      value={[]}
+      options={options}
+      value={value}
       onValueChange={onValueChange}
+      query={query}
+      onQueryChange={setQuery}
       disabled={false}
       scopeNoun="project"
       ariaLabel="Jira project for demo"
-    />,
+    />
+  );
+}
+
+it("searches scopes past the first page of the list", async () => {
+  const onValueChange = vi.fn();
+  await using screen = await render(
+    <Picker options={fixtureScopes()} value={[]} onValueChange={onValueChange} />,
   );
 
   await screen.getByRole("combobox", { name: "Jira project for demo" }).click();

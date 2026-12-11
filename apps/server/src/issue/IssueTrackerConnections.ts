@@ -15,14 +15,18 @@ import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
   IssueTrackerKind,
+  MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
+  type IssueTrackerScope,
+  type IssueTrackerScopeSearchInput,
 } from "@t3tools/contracts";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerCredential,
+  type IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -54,6 +58,13 @@ export class IssueTrackerConnections extends Context.Service<
     readonly bindProject: (
       input: IssueTrackerBindProjectInput,
     ) => Effect.Effect<void, IssueTrackerConnectionError>;
+    /**
+     * The scopes the account reaches that match the query, across the whole set rather than a
+     * page a listing already fetched. At most `MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS`.
+     */
+    readonly searchScopes: (
+      input: IssueTrackerScopeSearchInput,
+    ) => Effect.Effect<ReadonlyArray<IssueTrackerScope>, IssueTrackerConnectionError>;
   }
 >()("t3/issue/IssueTrackerConnections") {}
 
@@ -359,7 +370,47 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
   }, accountLock.withPermits(1));
 
-  return IssueTrackerConnections.of({ list, connect, bindProject });
+  /** What a refusal or a failure out of the tracker itself reads as to the caller. */
+  const scopeSearchFailure = (api: StandaloneIssueTrackerApi) => (error: IssueTrackerError) =>
+    new IssueTrackerConnectionError({
+      tracker: api.kind,
+      reason: error.reason === "unauthenticated" ? "rejected" : "failed",
+      detail: IssueService.trackerDetail(error),
+      ...(error.cause === undefined ? {} : { cause: error.cause }),
+    });
+
+  const searchScopes: IssueTrackerConnections["Service"]["searchScopes"] = Effect.fn(
+    "IssueTrackerConnections.searchScopes",
+  )(function* (input) {
+    const api = yield* requireTracker(input.tracker);
+    const accountId = yield* requireAccount(api.kind, input.accountId);
+    const stored = yield* secrets
+      .get(issueTrackerSecretName(api.kind, accountId))
+      .pipe(Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")));
+    if (Option.isNone(stored)) {
+      return yield* new IssueTrackerConnectionError({
+        tracker: api.kind,
+        reason: "failed",
+        detail: "No credential is stored on this account of the tracker.",
+      });
+    }
+    const credential = decodeIssueTrackerCredential(stored.value);
+    const query = input.query.trim();
+    const rejection = scopeSearchFailure(api);
+    if (api.searchScopes === undefined) {
+      const probe = yield* api.probeCredential(credential).pipe(Effect.mapError(rejection));
+      const wanted = query.toLowerCase();
+      return probe.scopes
+        .filter(
+          (scope) =>
+            scope.name.toLowerCase().includes(wanted) || scope.key.toLowerCase().includes(wanted),
+        )
+        .slice(0, MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS);
+    }
+    return yield* api.searchScopes(credential, query).pipe(Effect.mapError(rejection));
+  });
+
+  return IssueTrackerConnections.of({ list, connect, bindProject, searchScopes });
 });
 
 export const layer = Layer.effect(IssueTrackerConnections, make);
