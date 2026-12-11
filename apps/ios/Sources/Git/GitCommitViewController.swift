@@ -79,6 +79,7 @@ struct GitCommitDraft {
     var newBranch: Bool
     var stagedOnly = false
     var replaceStaged = false
+    var pushVersion: String?
 
     var filePaths: JSON {
         if !stagedOnly && files.allSatisfy({ $0.version == nil }) { return .array(files.map { .string($0.path) }) }
@@ -90,7 +91,58 @@ struct GitCommitDraft {
     }
 }
 
-private final class GitCommitReview: UIViewController {
+struct GitPushPreview {
+    let version: String
+    let branch: String
+    let target: String
+    let count: Int?
+    let commits: [(sha: String, subject: String)]
+
+    init(rpc: RPCClient, cwd: String, socket: Int, canRead: Bool, draft: GitCommitDraft? = nil) async throws {
+        var input: JSON = ["cwd": .string(cwd), "includeSubjects": .bool(canRead)]
+        if let draft, draft.newBranch {
+            input["featureBranch"] = true
+            if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
+        }
+        try self.init(await rpc.call("git.previewPush", input, on: socket))
+    }
+
+    init(_ result: JSON) throws {
+        let badTarget = RPCError(String(localized: "Couldn’t verify the push destination. Review Changes and try again."))
+        guard let version = result["version"].string, version.utf8.count == 64,
+              let branch = result["branch"].string, !branch.isEmpty,
+              let remote = result["remoteName"].string, !remote.isEmpty,
+              let name = result["branchName"].string, !name.isEmpty,
+              let list = result["commits"].array else { throw badTarget }
+        self.version = version
+        self.branch = branch
+        target = visibleApprovalText(remote + "/" + name)
+        count = result["outgoingCount"].int
+        commits = try list.map {
+            guard let sha = $0["sha"].string, [40, 64].contains(sha.utf8.count), sha.allSatisfy(\.isHexDigit),
+                  let subject = $0["subject"].string else { throw badTarget }
+            return (sha, visibleApprovalText(subject))
+        }
+    }
+
+    @MainActor func section(open: @escaping (String, String) -> Void) -> SettingsList.Section {
+        let note: String
+        if let count {
+            note = String(localized: "Existing commits since the last fetch") + " · " + count.formatted()
+        } else {
+            note = String(localized: "No saved remote tip. This can publish the full branch history.")
+        }
+        var rows = [SettingsList.Row(target, detail: note, symbol: "arrow.up", color: count == nil ? .warningInk : .label)]
+        for (sha, subject) in commits {
+            rows.append(.init(subject, detail: String(sha.prefix(8)), accessory: .disclosure) { open(sha, subject) })
+        }
+        let footer = !commits.isEmpty && commits.count < (count ?? 0)
+            ? String(localized: "Showing the latest \(commits.count) commits.") : nil
+        return .init(nil, rows, footer: footer)
+    }
+}
+
+final class GitCommitReview: UIViewController {
     final class List: SettingsList {
         var approved = false
 
@@ -113,6 +165,7 @@ private final class GitCommitReview: UIViewController {
         }
     }
 
+    static let olderHost = String(localized: "This host can push later commits or hook changes. Update the host to verify the destination and contents.")
     let list = List(style: .plain)
     let button = UIButton(configuration: .filled())
     private var performAction: (() -> Void)?
@@ -128,6 +181,8 @@ private final class GitCommitReview: UIViewController {
         list.didMove(toParent: self)
         // The floating toolbar can cover the replacement switch when Duo unfolds.
         button.configuration?.buttonSize = .large
+        button.configuration?.baseBackgroundColor = .appAccent
+        button.configuration?.baseForegroundColor = .ink(light: 0xffffff, dark: 0x000000)
         button.configuration?.titleLineBreakMode = .byWordWrapping
         button.accessibilityIdentifier = "git.review.action"
         button.addAction(UIAction { [weak self] _ in self?.performAction?() }, for: .primaryActionTriggered)
@@ -169,6 +224,10 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
     var preview: ((GitCommitFile, GitCommitFile.Patch) -> GitDiffViewController)?
     var onStale: ((GitCommitDraft) -> Void)?
     var reloadFiles: ((String?) async throws -> [GitCommitFile])?
+    var loadPush: ((GitCommitDraft) async throws -> GitPushPreview)?
+    var showCommit: ((String, String) -> UIViewController)?
+    private var pushPreview: GitPushPreview?
+    private var pushChanged = false
     private let action: GitCommitAction
     private let canCreateBranch: Bool
     private var isDefault: Bool
@@ -228,11 +287,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
             })
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            primaryAction: UIAction(title: String(localized: "Next")) { [weak self] _ in
-                self?.confirm()
-            })
-        navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
+        updateNextButton()
         tableView.backgroundColor = .appBackground
         tableView.keyboardDismissMode = .interactive
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "file")
@@ -368,10 +423,46 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         createBranch.isEnabled = true
     }
 
+    private func updateNextButton() {
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            primaryAction: UIAction(title: String(localized: "Next")) { [weak self] _ in self?.confirm() })
+        navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
+    }
+
     private func confirm() {
         message.resignFirstResponder()
         let draft = self.draft
         guard !busy, !draft.files.isEmpty, let nav = navigationController, nav.topViewController === self else { return }
+        guard let loadPush else {
+            presentReview(in: nav)
+            return
+        }
+        busy = true
+        tableView.isUserInteractionEnabled = false
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: UIActivityIndicatorView(style: .medium))
+        (navigationItem.rightBarButtonItem?.customView as? UIActivityIndicatorView)?.startAnimating()
+        Task { [weak self, weak nav] in
+            let result: Result<GitPushPreview, Error>
+            do { result = .success(try await loadPush(draft)) }
+            catch { result = .failure(error) }
+            guard let self, let nav, nav.topViewController === self, !nav.isBeingDismissed else { return }
+            busy = false
+            tableView.isUserInteractionEnabled = true
+            updateNextButton()
+            switch result {
+            case .success(let preview):
+                pushPreview = preview
+                presentReview(in: nav)
+            case .failure(let error): reportFailure(error)
+            }
+        }
+    }
+
+    private func presentReview(in nav: UINavigationController) {
+        if let pushPreview, !draft.newBranch, branch?.utf8.elementsEqual(pushPreview.branch.utf8) != true {
+            reportFailure(RPCError(String(localized: "The checkout changed. Reopen Changes to check the branch.")))
+            return
+        }
         let page = GitCommitReview()
         review = page
         page.title = String(localized: "Review changes")
@@ -409,7 +500,8 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             page.setAction(retry, enabled: !busy) { [weak self] in self?.reloadSelection() }
             page.list.sections = [
                 .init(nil, [
-                    .init(String(localized: "Selected files changed"), detail: String(localized: "Nothing was committed. Your message and selection are saved."),
+                    .init(pushChanged ? String(localized: "Push destination or history changed") : String(localized: "Selected files changed"),
+                          detail: String(localized: "Nothing was committed. Your message and selection are saved."),
                           symbol: "exclamationmark.triangle", color: .warningInk),
                 ]),
                 details,
@@ -434,10 +526,16 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             warning = String(localized: "Unstaged edits stay on disk.")
         } else { warning = nil }
         let rows = draft.files.map { fileRow($0, .proposed) }
-        var sections: [SettingsList.Section] = [
-            details,
-            .init(action.fileHeading + " (\(rows.count))", rows, footer: warning),
-        ]
+        var sections = [details]
+        if let pushPreview {
+            sections.append(pushPreview.section { [weak self, weak nav] sha, subject in
+                guard let page = self?.showCommit?(sha, subject) else { return }
+                nav?.pushViewController(page, animated: true)
+            })
+        } else if action.operation != .commit {
+            sections.append(.init(nil, [.init(GitCommitReview.olderHost, symbol: "exclamationmark.triangle", color: .warningInk)]))
+        }
+        sections.append(.init(action.fileHeading + " (\(rows.count))", rows, footer: warning))
         let separate = draft.files.filter { $0.replacesStaged == true }
         if !separate.isEmpty {
             var staged = separate.map { fileRow($0, .staged) }
@@ -455,6 +553,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
                   nav.topViewController === page, !nav.isBeingDismissed, separate.isEmpty || page.list.approved else { return }
             var confirmed = draft
             confirmed.replaceStaged = page.list.approved
+            confirmed.pushVersion = pushPreview?.version
             setBusy(true, on: page)
             page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Hide"), primaryAction: UIAction {
                 [weak nav] _ in nav?.dismiss(animated: true)
@@ -478,7 +577,8 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         page.list.tableView.isUserInteractionEnabled = !value
     }
 
-    func selectionChanged() {
+    func selectionChanged(pushChanged: Bool = false) {
+        self.pushChanged = pushChanged
         if !busy { onStale?(draft) }
         needsReview = true
         guard let nav = navigationController, let review else { return }
@@ -499,14 +599,19 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         setBusy(true, on: review)
         showReview(review, in: nav)
         Task { [weak self, weak nav, weak review, branch] in
-            let response: Result<[GitCommitFile], Error>
-            do { response = .success(try await reloadFiles(branch)) }
+            let response: Result<([GitCommitFile], GitPushPreview?), Error>
+            do {
+                let files = try await reloadFiles(branch)
+                let push = try await self?.loadPush?(previous)
+                response = .success((files, push))
+            }
             catch { response = .failure(error) }
             guard let self, let nav, let review else { return }
             setBusy(false, on: review)
             guard nav.topViewController === review else { return }
             switch response {
-            case .success(let files):
+            case .success(let (files, push)):
+                pushPreview = push
                 self.files = files
                 restoreSelection(previous)
                 needsReview = false
