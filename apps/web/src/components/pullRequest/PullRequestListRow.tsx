@@ -67,6 +67,7 @@ export function PullRequestRowLines({
   signals,
   meta,
   metaClassName,
+  metaStatus,
   updatedAt,
   layout = "panel",
 }: {
@@ -76,6 +77,8 @@ export function PullRequestRowLines({
   signals?: ReactNode;
   meta?: ReactNode;
   metaClassName?: string;
+  /** Right of the second line, before the time: what the pull request is waiting on. */
+  metaStatus?: ReactNode;
   updatedAt?: string | null | undefined;
   /** Page rows read title first with the number after it; narrow panels lead with the number. */
   layout?: "panel" | "page";
@@ -112,11 +115,21 @@ export function PullRequestRowLines({
       <span
         className={cn(
           "flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground",
+          metaStatus && "@max-md/pr-list:flex-wrap @max-md/pr-list:gap-y-1",
           metaClassName,
         )}
       >
         {meta}
-        {updatedAt ? (
+        {metaStatus ? (
+          <span className="ml-auto flex min-w-0 max-w-3/5 shrink-0 items-center gap-2 pl-2 @max-md/pr-list:ml-0 @max-md/pr-list:max-w-none @max-md/pr-list:basis-full @max-md/pr-list:justify-between @max-md/pr-list:pl-0">
+            {metaStatus}
+            {updatedAt ? (
+              <span className="shrink-0 whitespace-nowrap tabular-nums">
+                <RelativeTime timestamp={updatedAt} />
+              </span>
+            ) : null}
+          </span>
+        ) : updatedAt ? (
           <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
             <RelativeTime timestamp={updatedAt} />
           </span>
