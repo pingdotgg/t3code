@@ -233,16 +233,7 @@ export function layoutThreadListV2RowMenuActions(
       input.copy ?? [],
     ),
     ...(input.trailing ?? []),
-    ...(archive.length > 0
-      ? [
-          {
-            id: "archive-section",
-            title: "",
-            displayInline: true,
-            subactions: [...archive],
-          },
-        ]
-      : []),
+    ...archive,
   ];
   const destructive = input.destructive ?? [];
   return [
@@ -257,16 +248,7 @@ export function layoutThreadListV2RowMenuActions(
           },
         ]
       : []),
-    ...(destructive.length > 0
-      ? [
-          {
-            id: "destructive-section",
-            title: "",
-            displayInline: true,
-            subactions: [...destructive],
-          },
-        ]
-      : []),
+    ...destructive,
   ];
 }
 

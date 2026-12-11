@@ -98,7 +98,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "select",
       "rename",
       "more",
-      "destructive-section",
+      "delete",
     ]);
     const more = laidOut.find((action) => action.id === "more");
     expect(more?.subactions?.map((action) => action.id)).toEqual([
@@ -108,10 +108,8 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "hand-off-menu",
       "copy-menu",
       "auto-settle",
-      "archive-section",
+      "archive",
     ]);
-    expect(laidOut.at(-1)?.displayInline).toBe(true);
-    expect(laidOut.at(-1)?.subactions?.map((action) => action.id)).toEqual(["delete"]);
     expect(leafIds(laidOut).toSorted()).toEqual(
       [
         ...full.direct,
@@ -143,7 +141,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "continue-elsewhere",
       "copy-thread",
       "auto-settle",
-      "archive-section",
+      "archive",
     ]);
 
     // Empty secondary groups omit the More submenu.
@@ -152,7 +150,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
       secondary: [],
       destructive: actions("delete"),
     });
-    expect(minimal.map((action) => action.id)).toEqual(["settle", "destructive-section"]);
+    expect(minimal.map((action) => action.id)).toEqual(["settle", "delete"]);
   });
 });
 
