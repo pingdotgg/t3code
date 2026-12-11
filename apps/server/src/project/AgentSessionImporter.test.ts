@@ -282,6 +282,7 @@ const makeImporter = Effect.fn(function* (
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   return {
     run: importer.importRecentAgentThreads({ projectId }),
+    runIn: (id: typeof projectId) => importer.importRecentAgentThreads({ projectId: id }),
     importNativeHistory: importer.importNativeHistory,
     published,
   };
@@ -473,6 +474,17 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       Option.getOrThrow(yield* runtimes.getByThreadId({ threadId: importId(recovered) })),
     ).toMatchObject({
       runtimePayload: { importedTranscripts: [recovered.source, duplicate] },
+    });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("does not count a thread that another project already shows as skipped", () =>
+  Effect.gen(function* () {
+    const importer = yield* makeImporter([candidate(CODEX_MODEL_SELECTION, "shared")]);
+    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* importer.runIn(ProjectId.make("project-worktree"))).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
     });
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );

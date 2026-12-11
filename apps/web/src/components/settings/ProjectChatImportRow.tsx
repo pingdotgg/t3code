@@ -25,7 +25,7 @@ export function ProjectChatImportRow({
   const importChats = async () => {
     setIsImporting(true);
     let imported = 0;
-    let skipped = 0;
+    // A flag, not a count: checkouts can share a chat, so their skip counts would double up.
     let failed = false;
     for (const environmentId of new Set(members.map((member) => member.environmentId))) {
       // The server imports from its last scan, which can predate the newest chats.
@@ -34,18 +34,17 @@ export function ProjectChatImportRow({
         if (!isAtomCommandInterrupted(scan)) failed = true;
         continue;
       }
-      // The scan lists a linked worktree's chats under its main checkout, but either project
-      // can import them. Listed checkouts go first; the others then only skip repeats.
+      // The scan lists a linked worktree's chats under its main checkout. Importing listed
+      // checkouts first puts those chats there, and brings a deleted one back there.
       const listed = new Set(scan.value.candidates.map((candidate) => candidate.projectId));
       const checkouts = members
         .filter((member) => member.environmentId === environmentId)
         .toSorted((a, b) => Number(listed.has(b.id)) - Number(listed.has(a.id)));
-      const hasListed = checkouts.some((member) => listed.has(member.id));
       for (const { id: projectId } of checkouts) {
         const result = await importThreads({ environmentId, input: { projectId } });
         if (result._tag === "Success") {
           imported += result.value.importedCount;
-          if (!hasListed || listed.has(projectId)) skipped += result.value.skippedCount;
+          if (result.value.skippedCount > 0) failed = true;
         } else if (!isAtomCommandInterrupted(result)) {
           failed = true;
         }
@@ -53,33 +52,28 @@ export function ProjectChatImportRow({
     }
     setIsImporting(false);
 
-    if (failed) {
-      toastManager.add({ type: "warning", title: gt`Could not import thread history.` });
-    }
-    if (skipped > 0) {
-      toastManager.add({
-        type: "warning",
-        title: gt`${plural(
-          { count: skipped },
-          {
-            one: part`${{ count: skipped }} thread could not be imported.`,
-            other: part`${{ count: skipped }} threads could not be imported.`,
-          },
-        )}`,
-      });
-    }
     if (imported > 0) {
       toastManager.add({
-        type: "success",
-        title: gt`${plural(
-          { count: imported },
-          {
-            one: part`Imported ${{ count: imported }} thread`,
-            other: part`Imported ${{ count: imported }} threads`,
-          },
-        )}`,
+        type: failed ? "warning" : "success",
+        title: failed
+          ? gt`${plural(
+              { count: imported },
+              {
+                one: part`Imported ${{ count: imported }} thread. Some thread history could not be imported.`,
+                other: part`Imported ${{ count: imported }} threads. Some thread history could not be imported.`,
+              },
+            )}`
+          : gt`${plural(
+              { count: imported },
+              {
+                one: part`Imported ${{ count: imported }} thread`,
+                other: part`Imported ${{ count: imported }} threads`,
+              },
+            )}`,
       });
-    } else if (!failed && skipped === 0) {
+    } else if (failed) {
+      toastManager.add({ type: "warning", title: gt`Could not import thread history.` });
+    } else {
       toastManager.add({ type: "success", title: gt`No new chats to import` });
     }
   };
