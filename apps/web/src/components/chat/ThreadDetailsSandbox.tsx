@@ -24,10 +24,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
+  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
@@ -101,6 +101,7 @@ export function ThreadDetailsSandbox(props: {
   readonly sleepState: SandboxSleepState | null;
   readonly onWake: (() => void) | undefined;
   readonly busy: boolean;
+  readonly showIdentity?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -117,6 +118,7 @@ export function ThreadDetailsSandbox(props: {
     (candidate) => candidate.name === props.sandboxName,
   );
   const profile = sandbox?.profile;
+  const showIdentity = props.showIdentity ?? false;
 
   const state = sleeping ? "sleeping" : props.busy ? "waking" : (props.sleepState ?? "awake");
   const urls = state === "deleted" ? [] : normalizeSandboxPublishedUrls(sandbox?.urls);
@@ -141,7 +143,7 @@ export function ThreadDetailsSandbox(props: {
 
   const statusLabel =
     state === "asleep"
-      ? gt`Asleep · Wakes when you send a message`
+      ? gt`Asleep`
       : state === "waking"
         ? gt`Waking…`
         : state === "sleeping"
@@ -149,6 +151,12 @@ export function ThreadDetailsSandbox(props: {
           : state === "deleted"
             ? gt`Deleted · This chat is read-only`
             : gt`Awake`;
+  const statusTooltip =
+    state === "asleep"
+      ? gt`Asleep · Wakes when you send a message`
+      : state === "deleted"
+        ? gt`Deleted · This chat is read-only`
+        : null;
 
   const action =
     state === "asleep" && props.onWake ? (
@@ -175,68 +183,76 @@ export function ThreadDetailsSandbox(props: {
       </ThreadDetailsControl>
     ) : null;
 
+  const statusTextClass = cn(
+    "min-w-0 flex-1 truncate text-2xs leading-4",
+    state === "asleep"
+      ? "text-warning-foreground"
+      : state === "deleted"
+        ? "text-error-foreground"
+        : "text-muted-foreground",
+  );
+
   return (
-    <ThreadDetailsSection
-      headingId="thread-details-sandbox-heading"
-      title={gt`Sandbox`}
-      actions={
-        <ThreadDetailsControl
-          size="xs"
-          variant="ghost"
-          part="meta"
-          onClick={() => void navigate({ to: "/sandboxes" })}
-        >
-          <T>Manage</T>
-        </ThreadDetailsControl>
-      }
-    >
-      <div className="flex min-h-10 items-center gap-2.5 px-2.5" data-sandbox-status={state}>
-        {state === "waking" || state === "sleeping" ? (
-          <span className="flex shrink-0 text-primary">
-            <Spinner aria-hidden size="md" />
-          </span>
-        ) : state === "asleep" ? (
-          <MoonIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
-        ) : (
-          <BoxIcon
-            aria-hidden
-            className={cn(
-              THREAD_DETAILS_PANEL_ICON_CLASS,
-              state === "deleted" && "text-error-foreground",
-            )}
-          />
-        )}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-medium leading-4 text-foreground/85">
+    <div className="flex flex-col" data-sandbox-status={state}>
+      {showIdentity ? (
+        <div className={cn("flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS)}>
+          {state === "waking" || state === "sleeping" ? (
+            <span className="flex shrink-0 text-primary">
+              <Spinner aria-hidden size="md" />
+            </span>
+          ) : state === "asleep" ? (
+            <MoonIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
+          ) : (
+            <BoxIcon
+              aria-hidden
+              className={cn(
+                THREAD_DETAILS_PANEL_ICON_CLASS,
+                state === "deleted" ? "text-error-foreground" : "text-primary",
+              )}
+            />
+          )}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className={cn("min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
               {props.sandboxName}
             </span>
             {state === "awake" ? (
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
+              <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />
             ) : null}
           </span>
-          <span
-            className={cn(
-              "truncate text-2xs leading-4",
-              state === "asleep"
-                ? "text-warning-foreground"
-                : state === "deleted"
-                  ? "text-error-foreground"
-                  : "text-muted-foreground",
-            )}
-          >
-            {statusLabel}
+        </div>
+      ) : null}
+      <div className="mb-0.5 flex min-h-6 items-center gap-1.5 ps-9 pe-1">
+        {!showIdentity && (state === "waking" || state === "sleeping") ? (
+          <span className="flex shrink-0 text-primary">
+            <Spinner aria-hidden size="xs" />
           </span>
-        </span>
-        {action}
+        ) : null}
+        {statusTooltip !== null ? (
+          <SharedTooltipTrigger label={statusTooltip} render={<span className={statusTextClass} />}>
+            {statusLabel}
+          </SharedTooltipTrigger>
+        ) : (
+          <span className={statusTextClass}>{statusLabel}</span>
+        )}
+        <div className="flex shrink-0 items-center gap-0.5">
+          {action}
+          <ThreadDetailsControl
+            size="xs"
+            variant="ghost"
+            part="meta"
+            onClick={() => void navigate({ to: "/sandboxes" })}
+          >
+            <T>Manage</T>
+          </ThreadDetailsControl>
+        </div>
       </div>
       {urls.length > 0 ? (
-        <div className="mt-1 flex flex-col">
+        <div className="flex flex-col">
           {urls.map((entry) => (
             <SandboxUrlRow key={entry.url} entry={entry} showName={urls.length > 1} />
           ))}
         </div>
       ) : null}
-    </ThreadDetailsSection>
+    </div>
   );
 }

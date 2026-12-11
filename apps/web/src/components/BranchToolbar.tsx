@@ -58,7 +58,7 @@ import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import { useEnvironmentQueryData } from "../state/query";
 import { sandboxEnvironment } from "../state/sandbox";
-import type { SandboxSleepState } from "../state/sandbox.logic";
+import { formatSandboxDisplayLabel, type SandboxSleepState } from "../state/sandbox.logic";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
@@ -330,7 +330,11 @@ const RunContextSelector = memo(function RunContextSelector({
           : effectiveSleepState === "awake"
             ? gt`Awake`
             : null;
-  const environmentTooltipBase = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
+  const activeEnvironmentLabel =
+    isSandbox && activeEnvironment?.label
+      ? (formatSandboxDisplayLabel(activeEnvironment.label) ?? activeEnvironment.label)
+      : activeEnvironment?.label;
+  const environmentTooltipBase = autoEnvironmentLabel ?? activeEnvironmentLabel ?? gt`Run on`;
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -348,7 +352,10 @@ const RunContextSelector = memo(function RunContextSelector({
       ) : isSandbox ? (
         isPanel ? (
           <BoxIcon
-            className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-primary")}
+            className={cn(
+              THREAD_DETAILS_PANEL_ICON_CLASS,
+              effectiveSleepState === "deleted" ? "text-error-foreground" : "text-primary",
+            )}
             aria-hidden="true"
           />
         ) : effectiveSleepState === "asleep" ? (
@@ -418,7 +425,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const icon = showEnvironmentIndicator ? environmentIcon : workspaceIcon;
   const environmentDisplayLabel =
     autoEnvironmentLabel ??
-    (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel);
+    (showEnvironmentIndicator ? (activeEnvironmentLabel ?? gt`Run on`) : workspaceLabel);
   const triggerContent = (
     <>
       {icon}
@@ -454,7 +461,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const panelAriaLabel = isPanel
     ? gt`Run context: ${{
         context: [
-          autoEnvironmentLabel ?? activeEnvironment?.label,
+          autoEnvironmentLabel ?? activeEnvironmentLabel,
           environmentTooltipSuffix,
           workspaceLabel,
         ]
