@@ -19,6 +19,11 @@ import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
 import { applyT3ThemeColors } from "./lib/theme.ts";
 import { AppRoute } from "./routes.ts";
 import { readResolvedTheme, savedLanguage } from "./services/SettingsCoreApi.ts";
+import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
+
+// As apps/web's startup: the terminal reads keys through the current keyboard layout.
+const stopTrackingKeyboardLayout = trackKeyboardLayout();
+import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 // apps/web's unsent drafts come over before any page reads its own draft storage.
 importAppsWebComposerDrafts();
