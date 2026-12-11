@@ -4,7 +4,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveX, CheckCheckIcon, Trash2Icon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -19,10 +19,10 @@ import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ProjectFavicon } from "../ProjectFavicon";
 
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -318,24 +318,35 @@ export function ArchivedThreadsPanel() {
     );
   };
 
+  const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
-    <SettingsPageContainer>
-      {archivedGroups.length === 0 && !isLoadingArchive && !archiveError ? (
+    <SettingsPageContainer className={empty ? "min-h-full" : undefined}>
+      {empty ? (
         <SettingsSection
           id={searchableSetting("archive").id}
           title={searchableSetting("archive").title}
           hideTitle
           variant="plain"
+          className="flex flex-1 flex-col justify-center pt-20"
         >
-          <Empty size="compact">
-            <EmptyMedia variant="icon">
-              <ArchiveIcon />
-            </EmptyMedia>
-            <EmptyHeader>
-              <EmptyTitle>{gt`No archived threads`}</EmptyTitle>
-              <EmptyDescription>{gt`Archived threads will appear here.`}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <PageEmptyState
+            icon={<ArchiveIcon />}
+            title={gt`No archived threads`}
+            description={gt`Threads you archive stay searchable here and can be restored at any time.`}
+          >
+            <PageEmptyTiles>
+              <PageEmptyTile
+                icon={<ArchiveIcon />}
+                title={gt`Archive a thread`}
+                description={gt`From its menu in the sidebar.`}
+              />
+              <PageEmptyTile
+                icon={<CheckCheckIcon />}
+                title={gt`Settled threads`}
+                description={gt`Cleared from Settled.`}
+              />
+            </PageEmptyTiles>
+          </PageEmptyState>
         </SettingsSection>
       ) : archivedGroups.length === 0 ? (
         <SettingsSection

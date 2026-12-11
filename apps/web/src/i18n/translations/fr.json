@@ -15875,7 +15875,11 @@
   "27c561953cf60eb0": "Impossible de charger les fils archivés",
   "e15dec65e9af7991": "Aucun fil archivé",
   "d0091af66f464127": "Vérification des environnements connectés.",
-  "733f2678bd120c7e": "Les fils archivés apparaîtront ici.",
+  "8236217d6803a116": "Les fils que vous archivez restent consultables ici et peuvent être restaurés à tout moment.",
+  "478049513e5dde48": "Archiver un fil",
+  "f0e943bdf993c7da": "Depuis son menu dans la barre latérale.",
+  "96e36e0333af5535": "Fils clos",
+  "ce399c8daf2eb57c": "Retiré de Clos.",
   "5792186af998d39a": [
     "Archivé ",
     {
