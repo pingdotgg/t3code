@@ -3029,6 +3029,106 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect("asks Command Code's ask_user_question as a question with its options", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open.map((entry) =>
+            entry.frame.method === "initialize" && entry.type === "emit_inbound"
+              ? {
+                  ...entry,
+                  frame: {
+                    ...entry.frame,
+                    result: {
+                      protocolVersion: 1,
+                      agentCapabilities: {},
+                      authMethods: [],
+                      agentInfo: { name: "Command Code", version: "1.96.1" },
+                    },
+                  },
+                }
+              : entry,
+          ),
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call",
+            toolCallId: "toolu_question",
+            title: "ask_user_question",
+            kind: "think",
+            status: "pending",
+            rawInput: {
+              questions: [
+                {
+                  question: "Which option do you pick?",
+                  header: "Pick one",
+                  options: [
+                    { label: "A", description: "Option A" },
+                    { label: "B", description: "Option B" },
+                  ],
+                },
+              ],
+            },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "request",
+              method: "session/request_permission",
+              // Command Code 1.96.1 sends each question as a permission request whose
+              // allow_once options are the answers.
+              params: {
+                sessionId: CLAUDE_ROOT_SESSION,
+                toolCall: {
+                  toolCallId: "toolu_question",
+                  title: "Pick one: Which option do you pick?",
+                  kind: "other",
+                  status: "pending",
+                  rawInput: { question: "Which option do you pick?", options: ["A", "B"] },
+                },
+                options: [
+                  { optionId: "option_0", name: "A: Option A", kind: "allow_once" },
+                  { optionId: "option_1", name: "B: Option B", kind: "allow_once" },
+                ],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: {
+              kind: "response",
+              method: "session/request_permission",
+              result: "<any>",
+            },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          claudeFrames.closeRequest,
+          claudeFrames.closed,
+        ],
+        undefined,
+        false,
+        { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+      const seen = yield* session.until(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      const request = seen.at(-1)!;
+      if (request.type !== "runtime_request.updated") throw new Error("Missing request");
+      assert.equal(request.runtimeRequest.kind, "user_input");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect.each(["error", "end_turn"])(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
