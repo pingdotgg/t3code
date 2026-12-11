@@ -18,7 +18,10 @@ model.
   requests on its own socket and grants no RPC. No client grant includes it, so a client cannot
   pose as the user's browser by default. A session holding `preview:operate` may put it in a
   pairing link (`authScopeDelegatedBy`), since hosting browser automation is already part of
-  operating previews.
+  operating previews. Its socket takes only a session with a proof key, through a ticket bound
+  to that key, so a copied token or cookie cannot serve as the user's browser. The id a host is
+  known by is derived from its session, not taken from the browser: thread bindings name that
+  id, so no other session can take a host's place or the threads bound to it.
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
@@ -31,8 +34,8 @@ model.
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
+  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC and browser-host
+  tickets stay proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
@@ -138,7 +141,8 @@ model.
   does not imply it. A preview call reaches one only from a turn a person started in a thread of
   this environment: never from an outside MCP client, a thread a linked environment started
   (unless adopted), a workflow, a scheduled run, or a turn another agent's message started, and
-  never when that cannot be read. The check runs on every call in
+  never when that cannot be read. Such a turn in a thread bound to the user's browser is refused
+  rather than moved to the built-in preview without saying so. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
   to an external browser only when a call names it.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on

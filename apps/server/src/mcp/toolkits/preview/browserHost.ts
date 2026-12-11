@@ -109,8 +109,8 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
 /**
  * Picks the host for one preview call. `browserHostId` is the agent's explicit choice, an
  * external `tabId` or no `tabId` follows the thread's binding, and `prefer` lets an unbound
- * thread start in the user's browser when exactly one can show the page. A browser that was
- * chosen and cannot serve fails the call: it never falls back to another host on its own.
+ * thread start in the user's browser when exactly one can show the page. A chosen browser that
+ * cannot or may not serve this turn fails the call: it never falls back to another host.
  */
 export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")(function* (
   scope: McpInvocationContext.McpThreadInvocationScope,
@@ -138,12 +138,12 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
   if (chosen === null && hosts.length === 0) return BUILTIN;
   const access = yield* externalBrowserAccess(scope);
   if (access === undefined) {
-    // A binding the user made for their own turns does not carry over to this one.
-    if (input.browserHostId === undefined) return BUILTIN;
+    // Only the default may quietly become the built-in preview. A browser the agent named or
+    // the thread is bound to is the user's choice, and this turn does not get a different one.
+    if (chosen === null) return BUILTIN;
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message:
-        "The user's own browser serves only a turn the user started in a thread of this environment. Linked, workflow, scheduled and agent-started turns use T3's built-in preview: call preview_open without browserHostId.",
+      message: `The user's own browser serves only a turn the user started in a thread of this environment. In a linked, workflow, scheduled or agent-started turn, ${useBuiltin}.`,
     });
   }
 
