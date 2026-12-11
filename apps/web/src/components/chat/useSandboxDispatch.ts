@@ -432,6 +432,35 @@ async function ensureAndPrepareSandbox(input: {
     },
   });
 
+  if (
+    sandboxTarget.mode === "new" &&
+    sandboxTarget.profile &&
+    sourceProject?.environmentId === environmentId &&
+    hostServerConfig?.environment.capabilities.projectSettingsOverrides === true &&
+    resolvedProjectSettings?.sandboxProfile?.trim() !== sandboxTarget.profile &&
+    appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId))
+  ) {
+    // The project's default profile follows the one most recently used to create a sandbox for it.
+    void runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateSettings,
+      {
+        environmentId,
+        input: {
+          patch: {
+            projectSettingsOverrides: {
+              [sourceProject.id]: {
+                ...hostServerConfig.settings.projectSettingsOverrides[sourceProject.id],
+                sandboxProfile: sandboxTarget.profile,
+              },
+            },
+          },
+        },
+      },
+      { label: serverEnvironment.updateSettings.label, reportFailure: false },
+    );
+  }
+
   const sandboxName = ensureEvent.sandboxName ?? sandboxTarget.sandboxName ?? m(msg("sandbox"));
   const connection = ensureEvent.connection!;
 
