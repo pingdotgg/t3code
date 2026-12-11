@@ -186,7 +186,7 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
       />
     );
   }
-  // apps/mobile's ListActionRow: a tinted icon and label with a description under it.
+  // apps/mobile's ListActionRow: an icon and label with a description under it.
   return (
     <Pressable
       onPress={() => setAdding(true)}
@@ -201,12 +201,12 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
         paddingBottom: 10,
       }}
     >
-      <Icon name="plus" size={22} color={theme.primary} />
+      <Icon name="plus" size={22} color={theme.icon} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={theme.primary} numberOfLines={0}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
           {m(msg`Add ${{ provider: "Claude" }} account`)}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(
             msg`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`,
           )}

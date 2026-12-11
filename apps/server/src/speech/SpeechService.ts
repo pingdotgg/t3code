@@ -42,10 +42,7 @@ import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
-const SAMPLE_RATE = 16_000;
-const MAX_SPEECH_DURATION_SECONDS = 5 * 60;
-export const MAX_SPEECH_BYTES =
-  SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * MAX_SPEECH_DURATION_SECONDS;
+const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
 
 export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAudioError>()(
   "SpeechInvalidAudioError",
@@ -53,14 +50,10 @@ export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAud
 ) {}
 
 export function decodeSpeechPcm(pcmBytes: Uint8Array): Float32Array {
-  if (
-    pcmBytes.byteLength === 0 ||
-    pcmBytes.byteLength > MAX_SPEECH_BYTES ||
-    pcmBytes.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0
-  ) {
+  if (pcmBytes.byteLength === 0 || pcmBytes.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0) {
     throw new SpeechInvalidAudioError({
       byteLength: pcmBytes.byteLength,
-      message: "audio must contain at most five minutes of 16 kHz mono Float32 PCM",
+      message: "audio must be 16 kHz mono Float32 PCM",
     });
   }
   // WebSocket frames can be pooled Node Buffers whose backing storage is larger
@@ -429,9 +422,7 @@ const make = Effect.gen(function* () {
           Effect.ensuring(
             Effect.sync(() => {
               if (activeOperation === gate.promise) activeOperation = undefined;
-              scheduleUnload(
-                operation === "model preparation" ? MAX_SPEECH_DURATION_SECONDS * 1000 : 0,
-              );
+              scheduleUnload(operation === "model preparation" ? PREPARED_MODEL_IDLE_MS : 0);
               gate.resolve();
             }),
           ),
@@ -833,7 +824,6 @@ const make = Effect.gen(function* () {
         await recoverOnCpu(cause);
       }
     });
-    let byteLength = 0;
     let busy = false;
     // Client revisions stay monotonic across a native restart, whose own counter resets.
     let revisionBase = 0;
@@ -852,16 +842,12 @@ const make = Effect.gen(function* () {
     return {
       feed: (bytes: Uint8Array) =>
         run(async () => {
-          if (
-            bytes.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES ||
-            byteLength + bytes.byteLength > MAX_SPEECH_BYTES
-          )
+          if (bytes.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
             throw new SpeechInvalidAudioError({
               byteLength: bytes.byteLength,
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes);
-          byteLength += bytes.byteLength;
           received.push(pcm);
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {

@@ -422,20 +422,28 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
       const normalized = normalizeHistoryUrl(url);
       const trimmed = title.trim().slice(0, BROWSER_HISTORY_MAX_TITLE_LENGTH);
       if (!normalized || trimmed.length === 0) return;
-      const key = titleLookupKey(normalized, options?.environmentHostname);
+      const exactKey = visitLookupKey(normalized, options?.environmentHostname);
+      const fallbackKey = titleLookupKey(normalized, options?.environmentHostname);
       updateHistory((state) => {
         const entries = state.byProjectKey[projectKey];
+        if (!entries) return state;
+        const literalIndex = entries.findIndex((candidate) => candidate.url === normalized);
+        const exactIndex =
+          literalIndex !== -1
+            ? literalIndex
+            : entries.findIndex(
+                (candidate) =>
+                  visitLookupKey(candidate.url, options?.environmentHostname) === exactKey,
+              );
         const index =
-          entries?.findIndex(
-            (candidate) => titleLookupKey(candidate.url, options?.environmentHostname) === key,
-          ) ?? -1;
-        const entry = entries?.[index];
-        if (
-          !entries ||
-          !entry ||
-          entry.title === trimmed ||
-          (entry.title && options?.onlyIfUntitled)
-        )
+          exactIndex !== -1
+            ? exactIndex
+            : entries.findIndex(
+                (candidate) =>
+                  titleLookupKey(candidate.url, options?.environmentHostname) === fallbackKey,
+              );
+        const entry = entries[index];
+        if (!entry || entry.title === trimmed || (entry.title && options?.onlyIfUntitled))
           return state;
         return {
           ...state,

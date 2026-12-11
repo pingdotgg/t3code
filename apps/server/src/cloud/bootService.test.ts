@@ -1209,6 +1209,28 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("puts the custom home's runtime on PATH when the npm launcher installs it", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, home, runtime } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const serviceBaseDir = path.join(home, "service-home");
+      const installed = pinnedRuntimePaths(path, serviceBaseDir, "1.2.4", "darwin").versionDir;
+      // npx runs the default home's pinned runtime, whatever base directory it installs for.
+      const updated = yield* makeService(
+        "/usr/bin:/bin",
+        "1.2.4",
+        serviceBaseDir,
+        false,
+        runtime.entryPath,
+      );
+      const plan = yield* updated.install();
+
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/usr/bin:/bin:${installed}:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
+      );
+    }),
+  );
+
   it.effect("leaves project and package runner directories off the launch agent PATH", () =>
     Effect.gen(function* () {
       const project = yield* HostProcess.WorkingDirectory;

@@ -1,5 +1,27 @@
 import type { ThreadTitleMessage } from "@t3tools/provider-core/server/threadTitleContext";
 
+const siteRequests = [
+  "Let's go for whiter text and pull everything in. One column instead of two.",
+  "Fix the gap after the artists line. Add icons next to the role titles, and add my new job to the roles.",
+  "The heatmaps are from my own heat repo, reuse its endpoints for the activity data.",
+  "Bring the underlines low enough across the whole site that descenders don't break them.",
+  "Let's do text only, but add tooltips with an icon and a short blurb. Use them for the experience rows too.",
+  "Horizontal rules should be flat lines with rounded ends.",
+  "Gallery layout can be a bento grid with titles on hover.",
+  "You can remove the font picker, just Geist now. The copy email transition is bad too.",
+  "Add a link and hover for the university. Too much spacing at the bottom of each section.",
+  "Make the hover states on the activity squares more interesting. They should turn into random shapes and pop when clicked.",
+  "Something looks weird when you close images from the lightbox, like they swap with a different element.",
+  "Move the roles to the right where the dates are now, and drop the 'now' label.",
+  "We need to rework the og:image embed to match the new style.",
+  "Give me some options for the tagline.",
+  "There's still flashing when the lightbox closes. Get a reviewer to judge it and make it look great.",
+  "Update the bio: I'm graduating in June and working on agent experience now.",
+];
+const SITE_REQUEST_DETAIL =
+  "Check it at mobile, tablet and desktop widths, keep keyboard focus and reduced motion working, keep the spacing consistent with the rest of the site, and do not touch sections I did not mention. Update the preview so I can compare it with the deployed site, and tell me anything you had to change elsewhere.";
+const detailedRequest = (text: string) => `${text} ${SITE_REQUEST_DETAIL} ${SITE_REQUEST_DETAIL}`;
+
 export const threadTitleEvaluationCases = [
   {
     id: "referenced-thread-startup",
@@ -84,6 +106,79 @@ export const threadTitleEvaluationCases = [
       { role: "user", text: "Ship it." },
     ],
     rubric: "Name pairing expiry and honor the explicit scope change.",
+  },
+  {
+    id: "outgrown-opening",
+    source: "Maintainer report: a font picker thread grew into a full personal site redesign",
+    request:
+      "Started as a font picker for a personal site, then became a redesign of the whole site.",
+    previousTitle: "Add Sans Serif Font Picker",
+    projectTitle: "homepage",
+    messages: [
+      {
+        role: "user",
+        text: "Create a PR that adds a font picker to the site. I want to try a few non-mono sans serif fonts, like Inter and Geist, and pick one.",
+      },
+      {
+        role: "assistant",
+        text: "The picker is in the footer and switches between Inter, Geist, and two more fonts.",
+      },
+      ...siteRequests.flatMap((text, index) => [
+        { role: "user" as const, text },
+        {
+          role: "user" as const,
+          text: `Delegated task task_${index} reached a terminal state. Use task_status with taskId task_${index} to read the result.`,
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+        },
+        { role: "assistant" as const, text: "Done. The preview is updated." },
+      ]),
+      { role: "user", text: "/compact", createdBy: "agent", creationSource: "server" },
+      {
+        role: "user",
+        text: "Song trading section: drop the description, make the submit button a check mark, and link back on whatever service the visitor shared from. Reply with a song I like based on how well I know theirs.",
+      },
+      {
+        role: "assistant",
+        text: "The song trade section now replies based on how well you know the song and links back on the visitor's service.",
+      },
+    ],
+    rubric:
+      "Name the personal site redesign as a whole. The font picker was removed partway through, and song trading is only the latest of many site changes. Replace the previous title.",
+  },
+  {
+    id: "outgrown-opening-detailed",
+    source:
+      "Maintainer report: the outgrown-opening thread with each request written out at length, so the requests overflow the title context",
+    request: "Same thread as outgrown-opening, with detailed requests and one-line agent replies.",
+    previousTitle: "Add Sans Serif Font Picker",
+    projectTitle: "homepage",
+    messages: [
+      {
+        role: "user",
+        text: "Create a PR that adds a font picker to the site. I want to try a few non-mono sans serif fonts, like Inter and Geist, and pick one.",
+      },
+      ...siteRequests.flatMap((text) => [
+        { role: "user" as const, text: detailedRequest(text) },
+        { role: "assistant" as const, text: "Done." },
+      ]),
+      {
+        role: "user",
+        text: "Delegated task task_1 reached a terminal state. Use task_status with taskId task_1 to read the result.",
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      { role: "user", text: "/compact" },
+      {
+        role: "user",
+        text: detailedRequest(
+          "Song trading section: drop the description, make the submit button a check mark, and link back on whatever service the visitor shared from. Reply with a song I like based on how well I know theirs.",
+        ),
+      },
+      { role: "assistant", text: "Done." },
+    ],
+    rubric:
+      "Name the personal site redesign as a whole. Song trading is only the latest of many site changes. Replace the previous title.",
   },
   {
     id: "review-umbrella",

@@ -26,6 +26,43 @@ type Outcome =
   | { readonly _tag: "text"; readonly text: string }
   | { readonly _tag: "failed"; readonly detail: string; readonly cause?: unknown };
 
+const LIMIT_TYPES = new Set([
+  "provider.rate-limit",
+  "provider.go-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+]);
+
+const failedExecutionDetail = (error: {
+  readonly type: string;
+  readonly status?: number | undefined;
+}) => {
+  if (error.type === "provider.free-limit") {
+    return "OpenCode's free usage limit was reached. Connect a provider in OpenCode or switch models.";
+  }
+  if (
+    error.type === "provider.auth" ||
+    error.type === "provider.go-access" ||
+    error.status === 401 ||
+    error.status === 403
+  ) {
+    return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.";
+  }
+  if (LIMIT_TYPES.has(error.type) || error.status === 429) {
+    return "The model provider's usage or rate limit was reached. Try again later.";
+  }
+  if (error.type === "provider.no-route") {
+    return "The selected model is not available. Choose another model.";
+  }
+  if (error.type === "aborted") return "OpenCode stopped the generation.";
+  if (error.status !== undefined) {
+    return `The model provider failed the request (HTTP ${error.status}).`;
+  }
+  return "OpenCode could not generate the text.";
+};
+
 const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   connection: OpenCode2Server.OpenCode2Connection,
   input: TextGenerationOperations.Request<Schema.Top>,
@@ -92,7 +129,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
         case "session.execution.failed":
           return Deferred.succeed(outcome, {
             _tag: "failed",
-            detail: "OpenCode could not generate the text.",
+            detail: failedExecutionDetail(event.data.error),
             cause: event.data.error,
           });
         case "session.execution.interrupted":

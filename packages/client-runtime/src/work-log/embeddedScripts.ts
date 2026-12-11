@@ -327,6 +327,7 @@ const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   command: new Set(),
   builtin: new Set(),
   timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
+  arch: new Set(["-arch", "-d", "-e"]),
 };
 PROGRAM_WRAPPERS.gtimeout = PROGRAM_WRAPPERS.timeout!;
 

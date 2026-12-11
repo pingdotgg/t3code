@@ -1993,7 +1993,10 @@ function createTerminalSpawnEnv(
   if (!fishFeatures?.includes("query-term")) {
     spawnEnv[fishFeaturesKey] = fishFeatures ? `${fishFeatures},no-query-term` : "no-query-term";
   }
-  return stripAppImageRuntimeEnv(spawnEnv);
+  // node-pty writes every key it gets, so the keys the AppImage cleanup blanks are left out.
+  return Object.fromEntries(
+    Object.entries(stripAppImageRuntimeEnv(spawnEnv)).filter(([, value]) => value !== undefined),
+  );
 }
 
 interface LaunchEnvironmentUnset {
@@ -3633,7 +3636,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ) {
     const key = toSessionKey(threadId, terminalId);
     const session = yield* getSession(threadId, terminalId);
-    const closedEventSequence = Option.isSome(session) ? session.value.eventSequence + 1 : 0;
 
     if (Option.isSome(session)) {
       yield* stopProcess(session.value);
@@ -3643,7 +3645,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     yield* flushPersist(threadId, terminalId);
 
-    const removed = yield* modifyManagerState((state) => {
+    // Stamped at removal: output drained while the process stopped has taken earlier sequences.
+    const closedEventSequence = yield* modifyManagerState((state) => {
       closedSessionKeys.add(key);
       const current = state.sessions.get(key);
       if (current !== undefined) {
@@ -3653,20 +3656,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         closedHistories.add(session.value.history);
       }
       if (current === undefined) {
-        return [false, state] as const;
+        return [Option.none<number>(), state] as const;
       }
+      const eventStamp = advanceEventSequence(current);
       const sessions = new Map(state.sessions);
       sessions.delete(key);
       enqueueMetadataChange({ type: "removed", threadId, terminalId });
-      return [true, { ...state, sessions }] as const;
+      return [Option.some(eventStamp.sequence), { ...state, sessions }] as const;
     });
 
-    if (removed) {
+    if (Option.isSome(closedEventSequence)) {
       yield* publishEvent({
         type: "closed",
         threadId,
         terminalId,
-        sequence: closedEventSequence,
+        sequence: closedEventSequence.value,
       });
     }
 

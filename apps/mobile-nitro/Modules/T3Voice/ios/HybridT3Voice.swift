@@ -83,9 +83,9 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     }
   }
 
-  func startRecording(maxSeconds: Double) throws {
+  func startRecording() throws {
     guard let recorder else { throw RuntimeError("No recording is prepared") }
-    guard recorder.record(forDuration: maxSeconds) else { throw RuntimeError("Could not start recording") }
+    guard recorder.record() else { throw RuntimeError("Could not start recording") }
   }
 
   func stopRecording() throws -> any Promise<Void> {
@@ -142,9 +142,6 @@ final class HybridT3Voice: HybridT3VoiceSpec {
           try checkOSStatus(ExtAudioFileRead(file, &frames, &buffers))
           if frames == 0 { break }
           let count = Int(frames) * 2
-          guard pcm.count + count <= 16_000 * 2 * 301 else {
-            throw RuntimeError("Recording exceeds five minutes")
-          }
           pcm.append(contentsOf: bytes.prefix(count))
         }
       }

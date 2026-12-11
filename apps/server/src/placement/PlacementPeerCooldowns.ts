@@ -151,7 +151,6 @@ export const layer = Layer.effectDiscard(
           return;
         }
         const settings = yield* settingsService.getSettings;
-        if (!settings.linkedEnvironmentsEnabled) return;
         // Neither needs nor has anything to share, and the peers already heard it cleared.
         if (
           Object.keys(settings.placementProfiles).length === 0 &&

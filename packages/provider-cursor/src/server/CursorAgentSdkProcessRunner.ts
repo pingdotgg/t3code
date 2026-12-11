@@ -210,6 +210,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.mapError((cause) => toRunnerError("worker.spawn", cause)),
         );
 
+        if (wrapped.unit !== undefined) yield* agentScope.hold(wrapped.unit, handle.pid);
         if (launch.registerProcess !== undefined) {
           const unregister = yield* Effect.try({
             try: () => launch.registerProcess!(handle.pid),

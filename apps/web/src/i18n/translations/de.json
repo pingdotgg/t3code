@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Nebenchat",
+  "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "921d084f1108785b": "Rechner",
@@ -3040,11 +3041,6 @@
     ["reason"],
     ")."
   ],
-  "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
-  "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
-  "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
-  "c68e969fff89a16e": "Diese Rechneranfrage wurde bereits bearbeitet.",
-  "6fc38d4f0413a5d5": "Für diese Adresse warten zu viele Rechner.",
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
@@ -3065,9 +3061,6 @@
   "aac81e62cf8cd19b": "Zeitüberschreitung bei der Suche nach der T3-Chat-Verknüpfung über das Relay.",
   "fd16edb8e14be650": "Zeitüberschreitung bei der T3-Chat-Verknüpfungsanfrage über das Relay.",
   "3757a7e7e6614061": "Zeitüberschreitung beim Trennen von T3 Chat über das Relay.",
-  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
-  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
-  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
   "3972e190f347696f": "Die Relay-URL muss ein sicherer, absoluter HTTPS-Origin sein.",
   "ea5ada135b0ccf17": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden.",
   "737d3906ffff5cc6": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden:",
@@ -3099,12 +3092,6 @@
   "2a84feba2a5a0f50": "Die Verknüpfung mit T3 Chat konnte nicht gestartet werden:",
   "2574c185a04794cc": "Das T3-Chat-Konto konnte nicht getrennt werden.",
   "9aede2e3f482a399": "Das T3-Chat-Konto konnte nicht getrennt werden:",
-  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
-  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
-  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
-  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
-  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
-  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
   "732a89aba392f0e2": "Das Relay hat unerwartete Berechtigungen für das DPoP-Zugriffstoken gewährt.",
   "5f452876d6f22e93": "Der DPoP-Nachweis für das Relay-Token konnte nicht erstellt werden.",
   "5ccb5d6ac62fb4c4": "Der DPoP-Nachweis für die Relay-Anfrage konnte nicht erstellt werden.",
@@ -3114,7 +3101,6 @@
   "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
   "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
   "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
-  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
   "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
@@ -3943,7 +3929,6 @@
   "8596c2ed86e11334": "Ungültige Antwort des Sprachstreams.",
   "f821e2d5a7b9f13b": "Die Sprachverbindung wurde getrennt. Bitte nimm erneut auf.",
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
-  "83d4b58f3b272668": "Sprachaufnahmen sind auf fünf Minuten begrenzt.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
@@ -5788,6 +5773,7 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
   "ade9e61c4ba82bd0": "Projekt",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID oder Link",
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
@@ -6415,8 +6401,14 @@
   "835eef455a42162d": "Hier getrennt, aber T3 Connect führt sie noch. Entferne sie unter Konto.",
   "05b23bfec4b2894d": "Melde dich bei T3 Connect an, bevor du dies aktivierst.",
   "36d30c17a8318d98": "Diese Verbindung benötigt die Berechtigung zur Relay-Konfiguration, um T3 Connect einzurichten.",
+  "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
+  "26ae99e654c28a70": "Dieser Rechner",
+  "3d7a303d3e2151e2": "Wird gestartet…",
   "10da7d087cc8511f": "Schließen",
   "68c3fc91482c027e": "Schließen (Esc)",
+  "cfbdf75fdb0c8102": "Eigenes Frontend",
+  "3fe91fa543770231": "Konfigurieren…",
+  "a348c948219c6dbf": "Mitgeliefertes Frontend wiederherstellen",
   "9cf217639b7829ef": "Hauptseitenleiste umschalten",
   "5a5871ff4f304d82": ["Hauptseitenleiste umschalten (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
@@ -6452,7 +6444,6 @@
   "a1ebe663f55465b5": "Ausführen auf",
   "3ee53199085cd423": ["Ausführungskontext: ", ["context"]],
   "e7fa4b36cd271dda": "Automatisch verteilen",
-  "897bd183292fee75": "Hier klonen",
   "0835c108d19201de": "Ausführen auf",
   "b969a1b480d68ad4": "Arbeitsbereich",
   "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln.",
@@ -6685,7 +6676,6 @@
   "0a11016604287688": "Auf der Seite im Browser suchen",
   "1e4799a24780496c": "Prompt-Link kopieren",
   "e7c030ee935e6eff": "Prompt-Link mit Repo und Modell kopieren",
-  "39314babd17a059d": "PR-Link kopieren",
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
@@ -7738,6 +7728,7 @@
   "b45794e76c7f37f1": ["Arbeitsbereichspanel: ", ["title"]],
   "d9175a848697d7aa": "Arbeitsbereichspanel",
   "e11629372e332e53": "Ansicht zum Panel hinzufügen",
+  "b7d923328bbaa631": ["Ansicht zum Panel hinzufügen (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Panel-Tabs scrollen",
   "0a4d897ac2f3206b": "Tabs nach links scrollen",
   "325de97987514769": "Tabs nach rechts scrollen",
@@ -8710,12 +8701,10 @@
   ],
   "48a27989d7021873": ["Ziele konnten nicht aufgelistet werden: ", ["cause"]],
   "973e4a358c53313f": ["Deaktivierte Ziele konnten nicht aufgelistet werden: ", ["cause"]],
-  "90dc1a10c5f91071": ["Angeheftete Ziele konnten nicht aufgelistet werden: ", ["cause"]],
   "85597037a07d509b": ["Verbindung konnte nicht registriert werden: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Verbindungsrouten konnten nicht festgelegt werden: ", ["cause"]],
   "a16c00b0b70123d2": ["Verbindung konnte nicht entfernt werden: ", ["cause"]],
   "0aec0587f838a979": ["Verbindung konnte nicht aktiviert werden: ", ["cause"]],
-  "a76c815f75905b7c": ["Anheftstatus der Verbindung konnte nicht festgelegt werden: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Shell konnte nicht geladen werden: ", ["cause"]],
   "63ad088bf0d29f54": ["Shell konnte nicht gespeichert werden: ", ["cause"]],
   "dca14d90e7fef651": ["Thread konnte nicht geladen werden: ", ["cause"]],
@@ -8863,10 +8852,6 @@
   "609cb65aa4b24ee9": "Der Text konnte nicht in die Zwischenablage kopiert werden.",
   "a2e88c6000ce259f": "Die Zwischenablage-API ist beim Lesen des Textes nicht verfügbar.",
   "29e03bbf849d87e3": "Der Text konnte nicht aus der Zwischenablage gelesen werden.",
-  "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
-  "97f8c83ea826b655": "Umgebung konnte nicht losgelöst werden",
-  "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
-  "4836930a469c8a9c": "Die Umgebung konnte nicht losgelöst werden.",
   "d0615e8d78797816": ["Das ", ["label"], "-Repository konnte nicht erstellt werden"],
   "5c159f439485e134": [
     ["error"],
@@ -8953,7 +8938,6 @@
   "73ea724d46b688d0": "Seitenleiste eingeblendet",
   "1ed74c01ee24f8c4": "Seitenleiste ausgeblendet",
   "6df8a4887307f8cb": "Zu groß zum Kopieren.",
-  "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "749d60dc1975f103": [
     [
       "count",
@@ -8984,50 +8968,6 @@
   "e64864f32abc0e2c": "Hochgeladener Anhang konnte nicht überprüft werden. Versuche es erneut, wenn der Server wieder verbunden ist.",
   "b22224bfce87b5d0": "Anhang wird noch hochgeladen",
   "7ab0d7609f0957f2": "Anhänge werden noch hochgeladen",
-  "ed7e6315f7070b00": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread wird auf einen anderen Rechner verschoben."],
-        "other": [["count"], " Threads werden auf andere Rechner verschoben."]
-      }
-    ]
-  ],
-  "d62771c7490d2619": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread wird verschoben, sobald sein Turn endet."],
-        "other": [["count"], " Threads werden verschoben, sobald ihre Turns enden."]
-      }
-    ]
-  ],
-  "9f34d283af6ef987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread bleibt: Kein anderer Rechner für Auto kann ihn übernehmen."],
-        "other": [["count"], " Threads bleiben: Kein anderer Rechner für Auto kann sie übernehmen."]
-      }
-    ]
-  ],
-  "60525156d7915f01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread konnte nicht verschoben werden."],
-        "other": [["count"], " Threads konnten nicht verschoben werden."]
-      }
-    ]
-  ],
-  "a1a771c26098257d": ["Verschiebe Auto-Threads von ", ["machine"]],
-  "d78f8a5899b5fa86": ["Verschiebe ", ["thread"], " nach ", ["target"]],
-  "b7fd613d4c8484e4": [["thread"], " bleibt auf ", ["machine"]],
-  "867c76cfbe1c4f99": "Kein anderer Rechner für Auto kann ihn übernehmen.",
   "28d98f7503ffc06c": ["Z. ", ["start"], " (vorher)"],
   "f5891060a52467c2": ["Z. ", ["start"], " bis Z. ", ["end"], " (vorher)"],
   "f6297a96d28466a3": ["Z. ", ["start"], " bis Z. ", ["end"]],
@@ -9536,7 +9476,6 @@
   "dda50387fe076103": "Wähle oben ein Projekt, um einen Thread zu starten",
   "94722bcbd8fb621e": "Aktiviere einen Anbieter in den Einstellungen, um eine Nachricht zu senden",
   "aa043d5d3cbc027c": "Vorgeschlagenen Prompt verwenden",
-  "1729510a38d64340": "Live-Transkription",
   "f8f53a7be3e36bb7": [
     "Wechseln zu",
     " ",
@@ -9756,14 +9695,15 @@
   "5f99025eb98f010d": "Komprimieren",
   "10365074973908d6": "Spracheingabe fehlgeschlagen",
   "0c9a4cf1a81a384e": ["Modell wird heruntergeladen ", ["percent"], " %"],
-  "3d7a303d3e2151e2": "Wird gestartet…",
   "b40f317a248dc666": "Aufnahme",
   "50fbd8d1734a2f2a": "Wird transkribiert…",
   "bcf43ae7b6c16ae5": "Wird bereinigt…",
   "21755d6e9eaa5f1c": "Spracheingabe starten",
-  "3a81dfd73de98e14": "Spracheingabe abbrechen",
   "6d1165b931746846": "Überspringen",
-  "7a69052b947a709b": "Spracheingabe beenden",
+  "af3f008d527296eb": "Spracheingabe stoppen",
+  "6756ae8537340415": "Esc verwirft die Aufnahme",
+  "44efb3045fac788d": "Download abbrechen",
+  "f0b5887a12663c84": "Drücke das Mikrofon, um das Diktat zu starten.",
   "f2b995a78c426a3c": ["Abgelegte Prompts: ", ["count"], ". Ablage öffnen."],
   "fdef2f64c0315320": "Ablage",
   "d016468aeddc1f00": "(leer)",
@@ -9842,7 +9782,6 @@
   ],
   "053874d81eaeaa89": "Nutzungslimits",
   "3cf5edff32d8b019": "Nutzungslimits ausblenden",
-  "cf3de2fac97e66b9": [["model"], " auf ", ["provider"], " wird verwendet"],
   "895bec2dd692227a": [
     ["provider"],
     " hat kein Kontingent mehr · wird ",
@@ -10126,6 +10065,11 @@
   "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
   "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
   "7833bb766b06f6d4": "Nicht mehr fragen",
+  "6a8ce5846e51d3bd": [["server"], " für Agenten in T3 Code deaktivieren"],
+  "34866ffe6c166212": "Deaktivieren",
+  "f43fa890850a3e27": "Deaktiviert",
+  "2354a8fa6832f30f": [["server"], " für Agenten in T3 Code wieder aktivieren"],
+  "6e033e6754f40bdd": "Aktivieren",
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
@@ -10841,7 +10785,6 @@
   "f98692d4248cd7c5": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
-  "64e89360436e3b17": "Nachrichten, die du in die Warteschlange stellst, ziehen mit um und laufen dort.",
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
@@ -10961,20 +10904,12 @@
   "261dc1d79b08bab9": ["Port ", ["port"], " konnte nicht weitergeleitet werden"],
   "b59db11faa0ed7ac": "Vorschau kann nicht geöffnet werden",
   "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
-  "ea7757dea8751393": "Öffentlicher Link kopiert",
-  "ffe2a1b67e10a9ea": "Der öffentliche Link konnte nicht kopiert werden",
-  "dad4aa1a4acf21c0": ["localhost:", ["port"], " konnte nicht geteilt werden"],
-  "850ba6fd38377f70": "Teilen konnte nicht beendet werden",
   "09592a930d28bb13": "Server",
-  "0a06bc4362679bf2": ["Öffentlich unter ", ["host"]],
   "df16ec348abc57fe": ["Weitergeleitet an :", ["port"]],
   "7e061a21f32d4640": "Agent",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Weiterleitung von localhost:", ["port"], " beenden"],
   "91c91cc1064bd723": ["localhost:", ["port"], " an diesen Rechner weiterleiten"],
-  "dae6f31022758d0d": ["Öffentlichen Link von localhost:", ["port"], " kopieren"],
-  "37081c858d970959": ["Teilen von localhost:", ["port"], " beenden"],
-  "b9ece7cadf9f0349": ["localhost:", ["port"], " öffentlich teilen"],
   "09756246b4f00416": ["localhost:", ["port"], " stoppen"],
   "e6724ed783ed298b": [
     "Im Browser-Panel öffnen. ",
@@ -10993,16 +10928,6 @@
     " auf diesem Rechner weitergeleitet. Klicke zum Beenden."
   ],
   "92347683e33e9f02": "An diesen Rechner weiterleiten, für jede App hier",
-  "56165ac6a361e78b": "Öffentlichen Link kopieren",
-  "7bb29b555038c859": "Über NetBird öffentlich teilen, bis der Server stoppt",
-  "08f17fda8df39e08": [
-    "Öffentlich unter ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Klicke, um das Teilen zu beenden."
-  ],
   "3c7763243445b28d": "Server stoppen",
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
@@ -11523,13 +11448,12 @@
   "d20f79d41609a48e": "Codeblock im Chat",
   "31b60d3150b19482": "Diese Frage kann keine Anhänge annehmen.",
   "ae7c801438d57a3c": ["„", ["name"], "“ konnte nicht als Bild gelesen werden."],
+  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
   ],
-  "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
-  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
   "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
   "e21de5544877528d": [
@@ -11538,6 +11462,7 @@
     ["shortcut"],
     " bleibt großer eingefügter Text im Text."
   ],
+  "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
   "0fcedfe017ea763a": [
     ["names"],
     " konnte nicht wiederhergestellt werden: Das Eingabefeld hat sein Limit von ",
@@ -11761,9 +11686,6 @@
   "e83195b8efce45d6": "Der Nebenchat ist nicht mehr verfügbar.",
   "9f2c6d51d49ab51c": "Der Berechtigungsmodus des Nebenchats konnte nicht festgelegt werden.",
   "ca4a81232e0343af": "Die Nachricht des Nebenchats konnte nicht gesendet werden.",
-  "90b17f20363bfb5f": "Der Thread konnte nicht an „Automatisch verteilen“ zurückgegeben werden",
-  "baef6ea15dbe8221": "Der Thread konnte nicht an diesen Rechner angeheftet werden",
-  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "31cc4741c77c0b87": "Umgebung konnte nicht neu verbunden werden",
   "652f4d960cad23e0": "Neu verbinden fehlgeschlagen.",
   "491887c4084c9d9a": "Server konnte nicht getrennt werden",
@@ -11992,46 +11914,6 @@
   "caaf2ca5395728f5": "Nicht mehr anzeigen",
   "fb4516dffeebe159": "Fertig",
   "a4461ecfdea68985": "In deinem Konto sind noch keine anderen Umgebungen veröffentlicht. Veröffentliche eine von einem anderen Gerät, dann erscheint sie hier.",
-  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
-  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
-  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
-  "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "d0f0ffdbc8828415": [
-    "Gemeldet: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Gesehen aus ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Angefragt ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Ablehnen",
-  "826346d0d6895dd7": "Rechner hinzufügen",
-  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
-  "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
-  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
   "1a8f76b3aee18b3c": "Aktuelle Installation wird geprüft",
   "eff1b91c43c2b398": "Warte auf das Installationsprogramm",
   "5e9af86ca862bfd6": "Relay-Client wird heruntergeladen",
@@ -12392,7 +12274,6 @@
   "5795a0816a769bb2": "HTML-Quelltext anzeigen",
   "e72b61666a3eb635": "Gerenderte Seite anzeigen",
   "66251caf5c62b282": "Diese Datei konnte nicht geladen werden.",
-  "13d102953829974d": "Datei konnte nicht kopiert werden",
   "17152036324b3d69": "Die Datei konnte nicht geladen werden. Versuche es erneut.",
   "844e7289a3f27db4": "Datei konnte nicht gespeichert werden",
   "6c987c36a20ce867": "Bitte versuche es erneut.",
@@ -12403,6 +12284,7 @@
   "cd5b9b44450869c0": "Zeilenumbruch aktivieren",
   "ee361b7450085f83": "Vorschau kopieren",
   "537ec701af9e7cd6": "Inhalt kopieren",
+  "13d102953829974d": "Datei konnte nicht kopiert werden",
   "54367c72c33f08aa": "Warte, bis die Datei geladen ist, bevor du kopierst.",
   "194297f5a3784c22": "Datei wird vorbereitet…",
   "875b2caa1031dd9a": "Datei speichern",
@@ -15971,6 +15853,10 @@
   "dd89d1ad1667ec1e": ["Seit ", ["duration"], " verbunden"],
   "4c036a30f07c7caf": ["Zuletzt verbunden um ", ["time"]],
   "3590f38baae16865": "Noch nicht verbunden.",
+  "6926af8ef81aa40a": "Desktop",
+  "e29138233134f2b1": "Mobilgerät",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
   "3d9febf0b185622d": "Client-Berechtigungen",
   "c01765f188188dcf": "Kopplungs-URL konnte nicht erstellt werden.",
   "78664316c3e044ca": "Kopplungs-URL konnte nicht erstellt werden",
@@ -15988,7 +15874,7 @@
   "c70997735272aa6c": "Kopiere das Token und kopple von einem anderen Client über den erreichbaren Host dieses Backends.",
   "13488d9b83ff07dc": "Teilen",
   "5adbfd44f824ee4e": "Diesen Rechner erreichen über",
-  "8da0cf9e4d783da6": "Nur Code kopieren",
+  "a04b8b310b86dada": "Nur Code kopieren",
   "ee9a4237b04b3cf5": "Kein QR-Code für diesen Endpunkt. Ein anderes Gerät, das einen Loopback-Link scannt, würde sich selbst anwählen; kopiere stattdessen die URL zur Verwendung auf diesem Rechner.",
   "415be9664d98e332": "Dieses Gerät",
   "ee9249732796c1e0": "In einer anderen App verwenden (MCP)",
@@ -16618,11 +16504,8 @@
   "95fdc73f6ac30759": "Der Remote-Zugriff ist bereits konfiguriert. Ändere die Netzwerkfreigabe dort, wo der Server gestartet wird.",
   "a85d67300d52c648": "Nur dieser Rechner kann sich verbinden. Starte mit einem Nicht-Loopback-Host neu, um Remote-Kopplung zu ermöglichen.",
   "4014c9f0505a6337": "Informationen zur Netzwerkfreigabe sind nicht verfügbar.",
-  "26ae99e654c28a70": "Dieser Rechner",
   "49811d498a77ce28": "Primäre Umgebung",
   "7174ec78d27b54d4": "Weitere Aktionen für diesen Rechner",
-  "70cf445fcddd0a13": "Loslösen",
-  "a0264063c718257f": "Anheften",
   "32f50e2de26da758": "Version",
   "7bc4713b617218c1": "Server",
   "a6fb12d3c1a0859c": "Update wiederholen",
@@ -16684,8 +16567,6 @@
   "2a0148ea9068a814": "HTTPS-Port",
   "7f4f2ba57d3d1c76": "Gib einen Port von 1 bis 65535 ein.",
   "82af9c66caf2f40c": "HTTPS-Endpunkt",
-  "3f48a92617b7e6ce": "Angeheftet",
-  "f505b62311ba6476": "Andere Umgebungen",
   "7925ae502ce5cf55": "Wert",
   "ed9c8f4da4edf8e3": "Auswahlwert",
   "05464c1206795a4e": "Auswahlbezeichnung",
@@ -16782,6 +16663,7 @@
   "6f07262f55e55748": "Verbunden",
   "d0ff3301635f91ab": "Fehler anzeigen",
   "2a2a42b92a143046": "Dieser Geräte-Host existiert nicht mehr.",
+  "ab997b43212e2afa": "Dieser Geräte-Host existiert nicht mehr.",
   "22ae7f418a124cfb": "Host speichern",
   "95ba87d3f22e9cdd": "Geräteliste ist möglicherweise unvollständig",
   "265a9156386708bf": "iOS-Liste ist möglicherweise unvollständig",
@@ -17466,7 +17348,6 @@
   "b5bff551bd7a6858": "Eingabefeld: Diktat starten oder beenden",
   "2f33fd4ba878579a": "Warteschlange: Erste eingereihte Nachricht senden",
   "f86dc7ceaa1160a9": "Warteschlange: Letzte eingereihte Nachricht bearbeiten",
-  "e0d3d1518b158237": "Pull Request: Link oder Thread kopieren",
   "7becdc6f3255bcdb": "Seitenleiste: Umschalten",
   "1f7a97cb2d7aeefd": "Navigation: Zurück",
   "c772c85d5f2f8eea": "Navigation: Vorwärts",
@@ -17624,16 +17505,6 @@
     },
     ". Beim Ausschalten werden alle Gastlinks beendet."
   ],
-  "bff0033ea41eb38e": [
-    "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Verbindungen"
-    },
-    ". Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet."
-  ],
   "ce6a3933a976ac7e": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
     " ",
@@ -17779,15 +17650,13 @@
   "9920fdb274a59504": "Bevorzugen",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Seltener",
+  "830cff6cd71685a3": "Nur manuell",
   "96fd7b15a8863857": [["environment"], " bevorzugen"],
   "bf2c60bedab84daa": [["environment"], " seltener"],
   "5013d99244264f02": [["environment"], " nur manuell"],
-  "830cff6cd71685a3": "Nur manuell",
   "cba32673d613be50": "Aus",
   "7cbf6648fc51999c": "Last automatisch verteilen",
   "0437f14dc850d81d": ["Lastpräferenz für ", ["environment"]],
-  "434efb7f70521f75": [["environment"], " für die automatische Rechnerauswahl verwenden"],
-  "a0c7af8a419328b4": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners. Schaltest du einen Rechner aus, ist er nur noch manuell wählbar, und die Threads, die Auto dort gestartet hat, ziehen auf einen anderen Rechner um; Threads, die du selbst dort gestartet hast, bleiben.",
   "eee9cceb562f819c": "Diese Einstellung konnte nicht geändert werden.",
   "d05c902c7595fac6": "Agenten auf diesem Computer ausführen. Ausschalten, um T3 Code nur mit Remote-Umgebungen zu nutzen.",
   "6dae9abc78e31699": "Ausgeschaltet. Agenten laufen nur in Remote-Umgebungen.",
@@ -17927,22 +17796,6 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
-  "b34bb790e2673ed6": "Profil",
-  "9da6536d88c81f79": "Profil hinzufügen",
-  "f22bb8631f47ffde": "Die ausgewählten Umgebungen haben unterschiedliche Profile. Beim Speichern werden alle durch die hier gezeigten Profile ersetzt.",
-  "0bc83b390a8f41f5": "Threads in einem Profil laufen auf dessen erstem Konto mit verbleibendem Kontingent und wechseln zum nächsten, wenn es aufgebraucht ist. Jede Umgebung plant ihre eigenen Threads.",
-  "39937882067f12f9": ["Profil ", ["profile"], " löschen"],
-  "970b485c0df86bbd": "Profilname",
-  "6e183ae25789105c": "Wähle ein Profil in der Modellauswahl oder gib es einer delegierten Aufgabe mit.",
-  "7e467df0d3bba2de": "Von oben nach unten versucht. Ein Profil in der Liste steht an dieser Stelle für seine eigenen Provider. Profile können sich nicht gegenseitig in einer Schleife auflisten.",
-  "88ce0bd78f578838": ["Profil ", ["profile"], " öffnen"],
-  "a68895c86816f620": ["Konto ", ["position"]],
-  "7eeff150da8f7623": ["Konto ", ["position"], " nach oben verschieben"],
-  "9b8f90bcd32e99fd": ["Konto ", ["position"], " nach unten verschieben"],
-  "50b71ec6e1ff3c06": ["Konto ", ["position"], " entfernen"],
-  "d3e45c2eafa4337b": ["Konto ", ["position"], " verwenden"],
-  "1e765590279b89b4": "Provider hinzufügen",
-  "02e2a7c04488e413": "Noch keine Profile",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -18684,8 +18537,6 @@
   ],
   "356a351409aa54b5": ["Server ", ["label"]],
   "7c16da895b8f6c2a": "Aktualisieren",
-  "36fe056f9e13d36f": [["label"], " loslösen"],
-  "b71568956ab7ff02": [["label"], " anheften"],
   "b0c86b3130480d20": [["label"], " ausschalten"],
   "84cc62623bcaa084": [["label"], " einschalten"],
   "9e36adf4dc5897ed": "Ausschalten",
@@ -19960,6 +19811,13 @@
   "2cc1ee6977e4b43a": "Genehmige die App auf GitHub, um die Anmeldung abzuschließen.",
   "7979a498bb621ce5": "Ein deutlich höheres GitHub-API-Ratenlimit als ein persönliches Token oder gh login.",
   "f3884f4e29e50718": "Mit GitHub anmelden",
+  "edf393ff951b533a": "Willkommen bei T3 Code",
+  "f932a5c20cca3fa7": "Melde dich unten an, um T3 Code optimal zu nutzen",
+  "4ce0ed431793c08c": "Mit Google anmelden",
+  "ac1c9d60f51adb0b": "Mit E-Mail anmelden",
+  "02b46c0369b573ca": "Mit einem Passkey anmelden",
+  "0bf62ec4a057e34d": "Anmeldung fehlgeschlagen",
+  "32597d36fc24d5f2": "Versuche es erneut oder überspringe es vorerst.",
   "c97e21dd6897fa79": [
     "Angemeldet als",
     {
@@ -20957,7 +20815,14 @@
   "170505c0489f4421": "Modelltest schließen",
   "a836a4f621b15434": "Apple Speech (nicht verfügbar)",
   "f08f50f15e5fb4d4": "Schlüssel verwalten",
-  "84f46bbfb6d142e3": "Eingabe",
+  "a00f790f49e96b07": "Nicht heruntergeladen",
+  "5d91deb6e6c5cb88": "Bereit",
+  "d659486fcc3a2f0b": [
+    "Dein erstes Diktat nutzt ",
+    ["label"],
+    ", sodass das Audio auf diesem Computer bleibt."
+  ],
+  "d72471303c3d1414": "Erkennung",
   "c24ee4d1a8a1787a": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste.",
   "6b881c141776e1a9": "Tastenkürzel zum Diktieren",
   "e8cf331376ab432d": "Modus des Tastenkürzels zum Diktieren",
@@ -21173,7 +21038,6 @@
   "009cca2f3dd7fb4d": "Chat",
   "057b5e3a90013be0": "Diffs & Pull Requests",
   "6cc80e231e32f6d3": "Tastenkürzel",
-  "c1686e1830394685": "Profile",
   "c1d65ff684515b18": "Geplante Aufgaben",
   "6d094f19f872ffda": "Tools",
   "d539069ef50b4453": "Versionskontrolle & Issues",
@@ -21203,8 +21067,6 @@
   "6a8eb002d70c2a5f": "Standardmodell",
   "467875da50db85b7": "neuer thread projekt anbieter reasoning aufwand",
   "7faaa0f1c83fec5b": "ausweich agent anbieter nutzung aufgebraucht neue threads",
-  "95b9b6a1920371ac": "Platzierungsprofile",
-  "2e6eb08ec0f16c16": "konten reihenfolge nutzung limit wechseln verschieben kontingent planer rotieren placement",
   "6d8e3d01a4c7a48f": "neuer thread standard laufzeitmodus beaufsichtigt genehmigungen änderungen automatisch annehmen vollzugriff",
   "07b88f0e514ec75b": "Farbschema",
   "814fc53dfb629524": "darstellung hell dunkel system modus",
@@ -21240,10 +21102,10 @@
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
   "6a6e92b79568d715": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe fenstertitel tab-titel alt tab taskleiste thread status reihenfolge arbeitet genehmigung",
   "88a0f175a2ee5030": "beta teilen gast einladen link teammitglied zuschauen t3 connect tunnel",
-  "5100b41c18d510a4": "beta anderen rechner verknüpfen vps peer agenten dort arbeiten delegieren",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
-  "7e4e0b984dd8e00d": "beta tab autovervollständigung nächste nachricht vorhersagen claude codex ghost text",
+  "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
+  "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
   "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
@@ -23002,6 +22864,73 @@
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
+  "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
+  "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
+  "c68e969fff89a16e": "Diese Rechneranfrage wurde bereits bearbeitet.",
+  "6fc38d4f0413a5d5": "Für diese Adresse warten zu viele Rechner.",
+  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
+  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
+  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
+  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
+  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
+  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
+  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
+  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
+  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
+  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
+  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
+  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
+  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
+  "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
+  "d0f0ffdbc8828415": [
+    "Gemeldet: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Gesehen aus ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Angefragt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Ablehnen",
+  "826346d0d6895dd7": "Rechner hinzufügen",
+  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
+  "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
+  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
+  "90dc1a10c5f91071": ["Angeheftete Ziele konnten nicht aufgelistet werden: ", ["cause"]],
+  "a76c815f75905b7c": ["Anheftstatus der Verbindung konnte nicht festgelegt werden: ", ["cause"]],
+  "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
+  "97f8c83ea826b655": "Umgebung konnte nicht losgelöst werden",
+  "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
+  "4836930a469c8a9c": "Die Umgebung konnte nicht losgelöst werden.",
+  "70cf445fcddd0a13": "Loslösen",
+  "a0264063c718257f": "Anheften",
+  "3f48a92617b7e6ce": "Angeheftet",
+  "f505b62311ba6476": "Andere Umgebungen",
+  "36fe056f9e13d36f": [["label"], " loslösen"],
+  "b71568956ab7ff02": [["label"], " anheften"],
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
   "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
@@ -23317,5 +23246,161 @@
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
   "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "ade31d8f3cd4a6ba": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change-Request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    "-Link kopieren"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change-Request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    "-Link kopiert"
+  ],
+  "11e0375b8134ab22": "Dateipfad kopiert",
+  "b8cf40695721fb68": "Dateipfad konnte nicht kopiert werden",
+  "2eb72a7acdbc040b": "Die Zwischenablage-API ist beim Kopieren der Browser-URL nicht verfügbar.",
+  "1ea98fb1513b6a6b": "Browser-URL konnte nicht in die Zwischenablage kopiert werden.",
+  "59cd571af059f811": "Browser-URL kopieren",
+  "c0f31b9d40b4aa85": "Browser-URL kopiert",
+  "d5b4e63a37c269b0": "Browser-URL konnte nicht kopiert werden",
+  "b05ae817465ddd3d": "Die Zwischenablage-API ist beim Kopieren des Issue-Links nicht verfügbar.",
+  "8b6b2e00da0850df": "Issue-Link konnte nicht in die Zwischenablage kopiert werden.",
+  "00db45070352eb0e": "Issue-Link kopieren",
+  "c1239f4991e5cfc4": "Issue-Link kopiert",
+  "6e4585dde54a2de5": "Issue-Link konnte nicht kopiert werden",
+  "05194d9cc16021dc": "Die Zwischenablage-API ist beim Kopieren des Ordnerpfads nicht verfügbar.",
+  "d5e3da8fe4351191": "Ordnerpfad konnte nicht in die Zwischenablage kopiert werden.",
+  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
+  "0a764ad416af5d9f": "Ordnerpfad kopiert",
+  "8b7fe7c0b46f87af": "Ordnerpfad konnte nicht kopiert werden",
+  "105692901fd804b5": "Die Zwischenablage-API ist beim Kopieren des Commit-SHA nicht verfügbar.",
+  "6073fdce618424d0": "Commit-SHA konnte nicht in die Zwischenablage kopiert werden.",
+  "2c3e0ec0fbb00819": "Commit-SHA kopieren",
+  "a045b52b2f442f74": "Commit-SHA kopiert",
+  "04e228d8ab05eeb2": "Commit-SHA konnte nicht kopiert werden",
+  "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
+  "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
+  "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
+  "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
+  "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
+  "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
+  "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
+  "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "fa895ba7c209a3e5": [
+    "Deine Sitzung auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann keine Kopplungscodes erstellen."
+  ],
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "fd57ce952a2aa416": "optional",
+  "22061727f95c9104": "Gate-Skript",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "897bd183292fee75": "Hier klonen",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wird auf einen anderen Rechner verschoben."],
+        "other": [["count"], " Threads werden auf andere Rechner verschoben."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wird verschoben, sobald sein Turn endet."],
+        "other": [["count"], " Threads werden verschoben, sobald ihre Turns enden."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread bleibt: Kein anderer Rechner für Auto kann ihn übernehmen."],
+        "other": [["count"], " Threads bleiben: Kein anderer Rechner für Auto kann sie übernehmen."]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht verschoben werden."],
+        "other": [["count"], " Threads konnten nicht verschoben werden."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Verschiebe Auto-Threads von ", ["machine"]],
+  "d78f8a5899b5fa86": ["Verschiebe ", ["thread"], " nach ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " bleibt auf ", ["machine"]],
+  "867c76cfbe1c4f99": "Kein anderer Rechner für Auto kann ihn übernehmen.",
+  "cf3de2fac97e66b9": [["model"], " auf ", ["provider"], " wird verwendet"],
+  "64e89360436e3b17": "Nachrichten, die du in die Warteschlange stellst, ziehen mit um und laufen dort.",
+  "ea7757dea8751393": "Öffentlicher Link kopiert",
+  "ffe2a1b67e10a9ea": "Der öffentliche Link konnte nicht kopiert werden",
+  "dad4aa1a4acf21c0": ["localhost:", ["port"], " konnte nicht geteilt werden"],
+  "850ba6fd38377f70": "Teilen konnte nicht beendet werden",
+  "0a06bc4362679bf2": ["Öffentlich unter ", ["host"]],
+  "dae6f31022758d0d": ["Öffentlichen Link von localhost:", ["port"], " kopieren"],
+  "37081c858d970959": ["Teilen von localhost:", ["port"], " beenden"],
+  "b9ece7cadf9f0349": ["localhost:", ["port"], " öffentlich teilen"],
+  "56165ac6a361e78b": "Öffentlichen Link kopieren",
+  "7bb29b555038c859": "Über NetBird öffentlich teilen, bis der Server stoppt",
+  "08f17fda8df39e08": [
+    "Öffentlich unter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Klicke, um das Teilen zu beenden."
+  ],
+  "90b17f20363bfb5f": "Der Thread konnte nicht an „Automatisch verteilen“ zurückgegeben werden",
+  "baef6ea15dbe8221": "Der Thread konnte nicht an diesen Rechner angeheftet werden",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": [["environment"], " für die automatische Rechnerauswahl verwenden"],
+  "a0c7af8a419328b4": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners. Schaltest du einen Rechner aus, ist er nur noch manuell wählbar, und die Threads, die Auto dort gestartet hat, ziehen auf einen anderen Rechner um; Threads, die du selbst dort gestartet hast, bleiben.",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Profil hinzufügen",
+  "f22bb8631f47ffde": "Die ausgewählten Umgebungen haben unterschiedliche Profile. Beim Speichern werden alle durch die hier gezeigten Profile ersetzt.",
+  "0bc83b390a8f41f5": "Threads in einem Profil laufen auf dessen erstem Konto mit verbleibendem Kontingent und wechseln zum nächsten, wenn es aufgebraucht ist. Jede Umgebung plant ihre eigenen Threads.",
+  "39937882067f12f9": ["Profil ", ["profile"], " löschen"],
+  "970b485c0df86bbd": "Profilname",
+  "6e183ae25789105c": "Wähle ein Profil in der Modellauswahl oder gib es einer delegierten Aufgabe mit.",
+  "7e467df0d3bba2de": "Von oben nach unten versucht. Ein Profil in der Liste steht an dieser Stelle für seine eigenen Provider. Profile können sich nicht gegenseitig in einer Schleife auflisten.",
+  "88ce0bd78f578838": ["Profil ", ["profile"], " öffnen"],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "7eeff150da8f7623": ["Konto ", ["position"], " nach oben verschieben"],
+  "9b8f90bcd32e99fd": ["Konto ", ["position"], " nach unten verschieben"],
+  "50b71ec6e1ff3c06": ["Konto ", ["position"], " entfernen"],
+  "d3e45c2eafa4337b": ["Konto ", ["position"], " verwenden"],
+  "1e765590279b89b4": "Provider hinzufügen",
+  "02e2a7c04488e413": "Noch keine Profile",
+  "c1686e1830394685": "Profile",
+  "95b9b6a1920371ac": "Platzierungsprofile",
+  "2e6eb08ec0f16c16": "konten reihenfolge nutzung limit wechseln verschieben kontingent planer rotieren placement",
   "d77588ea7765c64b": ["Klonen auf ", ["machine"], " fehlgeschlagen; wird hier gesendet"]
 }

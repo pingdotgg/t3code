@@ -716,6 +716,8 @@ export function WorkflowInbox({
       if (
         event.key === "Enter" &&
         (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
         event.target === reasonInput.current &&
         selected !== null &&
         ask !== null &&

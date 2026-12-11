@@ -51,11 +51,12 @@ const id = EnvironmentId.make("voice-host");
 async function withVoicePanel(
   route: (url: URL, request: RequestInfo | URL, init?: RequestInit) => Promise<Response> | null,
   body: (screen: Awaited<ReturnType<typeof render>>) => Promise<void>,
+  httpBaseUrl = window.location.origin,
 ) {
   const target = new PrimaryConnectionTarget({
     environmentId: id,
     label: "Laptop",
-    httpBaseUrl: window.location.origin,
+    httpBaseUrl,
     wsBaseUrl: "ws://localhost",
   });
   const prepared = Option.some({
@@ -175,6 +176,44 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
       await page.getByRole("option", { name: "Off", exact: true }).click();
       await expect.element(destination).toHaveTextContent("Off");
     },
+  );
+});
+
+it("finishes an OpenRouter sign-in with a pasted code", async () => {
+  chooseAudioDestination({ kind: "environment", environmentId: id });
+  const codes: unknown[] = [];
+  using _tab = vi
+    .spyOn(window, "open")
+    .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
+  await withVoicePanel(
+    (url, request, init) => {
+      if (url.pathname === "/api/voice/cloud/keys")
+        return Promise.resolve(Response.json({ openai: false, xai: false, openrouter: false }));
+      if (url.pathname === "/api/voice/cloud/openrouter/sign-in")
+        return Promise.resolve(
+          Response.json({ authorizationUrl: "https://openrouter.ai/auth", state: "test-state" }),
+        );
+      if (url.pathname !== "/api/voice/cloud/openrouter/sign-in/code")
+        return Promise.resolve(new Response(null, { status: 404 }));
+      return new Request(request, init).json().then((body) => {
+        codes.push(body);
+        return new Response(null, { status: 204 });
+      });
+    },
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+      await dialog.getByLabelText("Code from OpenRouter").fill("test-code");
+      await dialog.getByRole("button", { name: "Finish" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(codes).toEqual([{ state: "test-state", code: "test-code" }]);
+      await expect.element(destination).toHaveTextContent("OpenRouter via Laptop");
+    },
+    // OpenRouter asks for a pasted code only when it can't return to an https or localhost server.
+    "http://192.0.2.1",
   );
 });
 

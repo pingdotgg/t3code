@@ -14,6 +14,7 @@ import { act, fakeTimers, render } from "../../test/render";
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
   setPaused: vi.fn<(paused: boolean) => void>(),
+  setFrameCap: vi.fn<(maxWidth: number, maxHeight: number) => boolean>(),
   stopClient: vi.fn<() => void>(),
   sent: [] as PreviewStreamInput[],
   access: { url: "ws://preview.test", token: "test" },
@@ -40,10 +41,12 @@ function setup() {
   mocks.sent.length = 0;
   mocks.painted = null;
   mocks.setPaused.mockReset();
+  mocks.setFrameCap.mockReset().mockReturnValue(true);
   mocks.stopClient.mockReset();
   mocks.createClient.mockReset().mockImplementation(() => ({
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
     setPaused: mocks.setPaused,
+    setFrameCap: mocks.setFrameCap,
     stop: mocks.stopClient,
   }));
 }
@@ -486,5 +489,56 @@ describe("ServerBrowserSurface frames", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("other");
+  });
+});
+
+async function growPanel(screen: Awaited<ReturnType<typeof renderSurface>>["screen"]) {
+  // Created after the surface's observer, so it is told of the new size after the surface.
+  let observed = 0;
+  const observer = new ResizeObserver(() => observed++);
+  observer.observe(screen.container.querySelector("canvas")!.parentElement!);
+  await vi.waitFor(() => expect(observed).toBe(1));
+  screen.container.style.width = "800px";
+  screen.container.style.height = "600px";
+  await vi.waitFor(() => expect(observed).toBe(2));
+  observer.disconnect();
+  await act(() => vi.advanceTimersByTime(1_000));
+}
+
+describe("ServerBrowserSurface frame cap", () => {
+  it("keeps its stream connection, and the control it holds, when the panel grows", async () => {
+    setup();
+    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+
+    await growPanel(screen);
+
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+    expect(mocks.setFrameCap).toHaveBeenCalledOnce();
+  });
+
+  it("reconnects with the larger cap when the server cannot change it in place", async () => {
+    setup();
+    mocks.setFrameCap.mockReturnValue(false);
+    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+
+    await growPanel(screen);
+
+    expect(mocks.stopClient).toHaveBeenCalledOnce();
+    expect(mocks.createClient).toHaveBeenCalledTimes(2);
+    const [[first], [second]] = mocks.createClient.mock.calls as unknown as [
+      [{ maxWidth: number; maxHeight: number }],
+      [{ maxWidth: number; maxHeight: number }],
+    ];
+    expect(second.maxWidth).toBeGreaterThan(first.maxWidth);
+    expect(second.maxHeight).toBeGreaterThan(first.maxHeight);
   });
 });

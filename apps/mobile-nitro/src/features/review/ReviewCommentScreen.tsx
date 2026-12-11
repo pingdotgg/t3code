@@ -167,6 +167,7 @@ export function ReviewCommentScreen() {
         </View>
         <PrimaryButton
           key="submit"
+          tone="primary"
           label={m(msg({ context: "verb, submit button" })`Comment`)}
           enabled={canSubmit}
           onPress={submit}

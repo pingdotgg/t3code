@@ -7,13 +7,17 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.InputFilter
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.method.Touch
@@ -279,6 +283,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   fun setPlaceholder(placeholder: String) {
     editor.placeholder = placeholder
+    emitContentSizeIfNeeded()
+  }
+
+  fun setPlaceholderHint(placeholderHint: String) {
+    editor.placeholderHint = placeholderHint
+    emitContentSizeIfNeeded()
   }
 
   fun setClipboardFragment(fragment: String) {
@@ -463,7 +473,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     // JS can tell whether it fits a narrower row than the one it is laid out in; past
     // one line only the height matters. Trailing whitespace hangs past a line without
     // wrapping it, so getLineMax leaves it out.
-    val layout = editor.layout
+    val layout = editor.wrappedHintLayout() ?: editor.layout
     val contentHeight = layout?.height ?: editor.measuredHeight
     val contentWidth = singleLineContentWidth(layout)
     if (contentHeight == lastContentHeight && contentWidth == lastContentWidth) return
@@ -656,7 +666,8 @@ internal class SelectionAwareEditText(
 
   /**
    * Editable TextView hints do not ellipsize, so long placeholders wrap and grow the composer.
-   * Truncate the hint to the measured width instead.
+   * Truncate the hint to the measured width instead, unless it carries a `placeholderHint`: that
+   * placeholder is an offer the user can take, so it wraps to show whole.
    */
   var placeholder = ""
     set(value) {
@@ -664,14 +675,40 @@ internal class SelectionAwareEditText(
       applyPlaceholder()
     }
 
+  var placeholderHint = ""
+    set(value) {
+      field = value
+      applyPlaceholder()
+    }
+
   fun applyPlaceholder(availableWidth: Int = width - compoundPaddingLeft - compoundPaddingRight) {
-    val next =
-      if (availableWidth > 0) {
+    val next: CharSequence =
+      if (placeholderHint.isNotEmpty()) {
+        SpannableStringBuilder(placeholder).append("\u2002").append(
+          placeholderHint,
+          HintPillSpan,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      } else if (availableWidth > 0) {
         TextUtils.ellipsize(placeholder, paint, availableWidth.toFloat(), TextUtils.TruncateAt.END)
       } else {
         placeholder
       }
     if (hint?.toString() != next.toString()) hint = next
+  }
+
+  /** The wrapped placeholder's layout while it shows; TextView keeps its own hint layout private. */
+  fun wrappedHintLayout(): Layout? {
+    val hint = hint?.takeIf { placeholderHint.isNotEmpty() && text.isNullOrEmpty() }
+    val availableWidth = width - compoundPaddingLeft - compoundPaddingRight
+    return if (hint == null || availableWidth <= 0) {
+      null
+    } else {
+      StaticLayout.Builder.obtain(hint, 0, hint.length, paint, availableWidth)
+        .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+        .setIncludePad(includeFontPadding)
+        .build()
+    }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -1005,5 +1042,55 @@ internal class SelectionAwareEditText(
       return onTextContextMenuItem(android.R.id.pasteAsPlainText)
     }
     return super.onKeyShortcut(keyCode, event)
+  }
+}
+
+/** An outlined pill around the hint, like web's keyboard hint; one unbreakable span. */
+private object HintPillSpan : ReplacementSpan() {
+  private fun textPaint(paint: Paint) = TextPaint(paint).apply { textSize = paint.textSize * 0.8f }
+
+  private fun padding(paint: Paint) = paint.textSize * 0.4f
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?
+  ): Int = ceil(textPaint(paint).measureText(text, start, end) + 2 * padding(paint)).toInt()
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint
+  ) {
+    val label = textPaint(paint)
+    val metrics = label.fontMetrics
+    val stroke = paint.textSize / 16f
+    val height = metrics.descent - metrics.ascent + paint.textSize * 0.12f
+    val center = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+    val width = label.measureText(text, start, end) + 2 * padding(paint)
+    val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = stroke
+      color = paint.color
+      alpha = paint.alpha * 2 / 5
+    }
+    canvas.drawRoundRect(
+      RectF(x + stroke / 2, center - height / 2, x + width - stroke / 2, center + height / 2),
+      height / 2,
+      height / 2,
+      outline,
+    )
+    if (text != null) {
+      val baseline = center - (metrics.ascent + metrics.descent) / 2
+      canvas.drawText(text, start, end, x + padding(paint), baseline, label)
+    }
   }
 }

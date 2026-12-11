@@ -304,7 +304,7 @@ it("folds a stopped run once a newer run has finished after it", () => {
 
   expect(rows.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
     type: "run-fold",
-    label: "You stopped after 1s",
+    label: "You stopped after 3s",
   });
   expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
     label: "Worked for 3s",

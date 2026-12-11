@@ -826,6 +826,19 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(sparseBytes).toBeLessThan(legacyBytes * 0.1);
   });
 
+  it("keeps prompt suggestions off for full settings from servers that predate them", () => {
+    const { promptSuggestionsEnabled: _, ...oldServerWire } = encodeServerSettingsJson(
+      DEFAULT_SERVER_SETTINGS,
+    ) as Record<string, unknown>;
+    expect(decodeServerSettingsUpdateResult(oldServerWire).promptSuggestionsEnabled).toBe(false);
+    expect(
+      decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
+        .promptSuggestionsEnabled,
+    ).toBe(true);
+    expect(decodeSparseServerSettings({}).promptSuggestionsEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled).toBe(true);
+  });
+
   it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {
     const compact = expandCompactServerConfig({
       environment: {

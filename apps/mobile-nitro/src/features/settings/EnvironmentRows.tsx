@@ -161,7 +161,7 @@ export function ConnectionDiagnosisDetails(props: {
           <Text
             key={hop.hop}
             fontSize={14}
-            color={hop.result === "failed" ? theme.danger : theme.secondary}
+            color={hop.result === "failed" ? theme.danger : theme.muted}
           >
             {hop.result === "failed"
               ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Failed`)
@@ -176,18 +176,18 @@ export function ConnectionDiagnosisDetails(props: {
           {m(msg("What to try"))}
         </Text>
         {diagnosis.steps.map((step, index) => (
-          <Text key={step} fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text key={step} fontSize={14} color={theme.muted} numberOfLines={0}>
             {`${index + 1}. ${step}`}
           </Text>
         ))}
       </View>
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0}>
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
       <PillButton
         icon="doc.on.doc"
         title={m(msg("Copy diagnostics"))}
-        tone="primary"
+        tone="secondary"
         onPress={() => copyText(connectionDiagnosisText(props.hostLabel, diagnosis))}
       />
       {diagnosis.moreInfoUrl ? (
@@ -210,7 +210,7 @@ function PillButton(props: {
 }) {
   const theme = useTheme();
   const primary = props.tone === "primary";
-  const color = primary ? theme.primaryForeground : theme.foreground;
+  const color = primary ? theme.primaryForeground : theme.secondaryButtonForeground;
   return (
     <Pressable
       onPress={props.onPress}
@@ -223,7 +223,7 @@ function PillButton(props: {
         paddingLeft: 14,
         paddingRight: 14,
       }}
-      style={{ background: primary ? theme.primary : theme.subtle, cornerRadius: 14 }}
+      style={{ background: primary ? theme.primary : theme.secondaryButton, cornerRadius: 14 }}
     >
       {props.icon === undefined ? null : <Icon name={props.icon} size={14} color={color} />}
       <Text fontSize={15} fontWeight="semibold" color={color}>

@@ -1,5 +1,6 @@
 // @effect-diagnostics globalTimers:off - The retry backoff runs outside an Effect runtime.
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -34,10 +35,15 @@ import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
+import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
-import { environmentThreadShells, threadEnvironment } from "./threads.ts";
+import {
+  environmentThreadShells,
+  threadEnvironment,
+  undeliveredThreadKeysAtom,
+} from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
 
 /**
@@ -198,8 +204,18 @@ export function withLaunchingThreads(
 
 let writes: Promise<void> = Promise.resolve();
 
-function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
+/** A chat's thread key; passing the chat itself would key by its project. */
+const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) =>
+  scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId });
+
+function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
+  // Keys first: setting the outbox can drain and deliver synchronously, publishing a newer list.
+  appAtomRegistry.set(undeliveredThreadKeysAtom, new Set(chats.map(chatThreadKey)));
   appAtomRegistry.set(threadOutboxAtom, chats);
+}
+
+function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
+  publishOutbox(chats);
   writes = writes
     .catch(() => undefined)
     .then(() => t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
@@ -217,22 +233,71 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
   return setOutbox(chats);
 }
 
-type Outcome =
-  | { readonly _tag: "Delivered" }
-  | { readonly _tag: "Failed"; readonly message: string };
-const waiters = new Map<MessageId, (outcome: Outcome | { readonly _tag: "Queued" }) => void>();
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
-function settle(messageId: MessageId, outcome: Outcome | { readonly _tag: "Queued" }) {
-  waiters.get(messageId)?.(outcome);
-  waiters.delete(messageId);
+/**
+ * A delivered chat's first message, shown on its thread until the server's projection lists it,
+ * as apps/mobile keeps acknowledged messages: worktree setup runs before the message lands.
+ */
+type DeliveredChat = Pick<
+  QueuedNewChat,
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
+> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
+const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:thread-outbox:delivered"),
+);
+
+export type PendingThreadMessage = DeliveredChat;
+
+/**
+ * The first message of a new thread whose thread shows nothing yet: still in the outbox, or
+ * delivered while the server prepares its worktree before listing the message.
+ */
+export const threadPendingMessageAtom = Atom.family((key: string) =>
+  Atom.make((get): PendingThreadMessage | null => {
+    const matches = (chat: DeliveredChat) => chatThreadKey(chat) === key;
+    const queued = get(threadOutboxAtom).find(matches);
+    if (queued !== undefined) return queued;
+    return get(deliveredChatsAtom).find(matches) ?? null;
+  }),
+);
+
+let stopPruningDelivered: (() => void) | null = null;
+
+/** Retires delivered stand-ins once their thread lists anything, so a rollback can't revive one. */
+function pruneDelivered() {
+  const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  const listed = new Set(
+    shells.flatMap((shell) =>
+      shell.visibleItemCount > 0
+        ? [scopedThreadKey({ environmentId: shell.environmentId, threadId: shell.id })]
+        : [],
+    ),
+  );
+  const delivered = appAtomRegistry.get(deliveredChatsAtom);
+  const pending = delivered.filter((chat) => !listed.has(chatThreadKey(chat)));
+  if (pending.length !== delivered.length) appAtomRegistry.set(deliveredChatsAtom, pending);
+  if (pending.length === 0) {
+    stopPruningDelivered?.();
+    stopPruningDelivered = null;
+  }
 }
 
 function finish(chat: QueuedNewChat) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
-  settle(chat.messageId, { _tag: "Delivered" });
+  const { environmentId, threadId, messageId, text, createdAt, attachments } = chat;
+  appAtomRegistry.set(deliveredChatsAtom, [
+    ...appAtomRegistry.get(deliveredChatsAtom),
+    { environmentId, threadId, messageId, text, createdAt, attachments },
+  ]);
+  stopPruningDelivered ??= appAtomRegistry.subscribe(
+    environmentThreadShells.threadShellsAtom,
+    pruneDelivered,
+  );
+  pruneDelivered();
   return replaceChat(chat.messageId, () => null);
 }
 
@@ -240,17 +305,13 @@ function scheduleRetry(chat: QueuedNewChat) {
   const attempt = (attempts.get(chat.messageId) ?? 0) + 1;
   attempts.set(chat.messageId, attempt);
   toggle(retryingAtom, chat.messageId, true);
-  settle(chat.messageId, { _tag: "Queued" });
   setTimeout(() => toggle(retryingAtom, chat.messageId, false), threadOutboxRetryDelayMs(attempt));
 }
 
+/** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
 function fail(chat: QueuedNewChat, message: string) {
   attempts.delete(chat.messageId);
-  // A send the composer is waiting on goes back to it instead of staying listed.
-  if (waiters.has(chat.messageId)) {
-    settle(chat.messageId, { _tag: "Failed", message });
-    return replaceChat(chat.messageId, () => null);
-  }
+  alert(mNow(msg("Could not start thread")), message);
   return replaceChat(chat.messageId, (current) => ({ ...current, failure: message }));
 }
 
@@ -419,7 +480,7 @@ export function startThreadOutbox(): Promise<void> {
         const outbox = readOutbox();
         const ids = new Set(outbox.map((chat) => chat.messageId));
         const restored = chats.filter((chat) => !ids.has(chat.messageId));
-        if (restored.length > 0) appAtomRegistry.set(threadOutboxAtom, [...outbox, ...restored]);
+        if (restored.length > 0) publishOutbox([...outbox, ...restored]);
       }
       appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
     });
@@ -427,23 +488,15 @@ export function startThreadOutbox(): Promise<void> {
 }
 
 /**
- * Saves the chat, then resolves once the server has it, or refused it while the caller waited
- * (the chat is then dropped so the caller can restore its draft), or `Queued` when it will go
- * later and stays listed.
+ * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
+ * it from there, so the caller never waits on the server. `queued` when its environment is not
+ * ready, so it lists as Unsent rather than starting now.
  */
-export async function enqueueNewChat(
-  chat: QueuedNewChat,
-): Promise<Outcome | { readonly _tag: "Queued" }> {
+export async function enqueueNewChat(chat: QueuedNewChat): Promise<{ readonly queued: boolean }> {
   await startThreadOutbox();
-  if (!readEnvironmentReady(chat.environmentId)) {
-    await setOutbox([...readOutbox(), chat]);
-    return { _tag: "Queued" };
-  }
-  const outcome = new Promise<Outcome | { readonly _tag: "Queued" }>((resolve) =>
-    waiters.set(chat.messageId, resolve),
-  );
+  const queued = !readEnvironmentReady(chat.environmentId);
   await setOutbox([...readOutbox(), chat]);
-  return outcome;
+  return { queued };
 }
 
 /** Sends a refused chat again. */

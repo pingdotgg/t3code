@@ -642,14 +642,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
     const nowMs = options?.nowMs ? options.nowMs() : DateTime.toEpochMillis(yield* DateTime.now);
     const settings = yield* settingsService.getSettings;
-    // Without profiles, cooldowns only matter to linked environments; skip the shell scan.
-    if (
-      Object.keys(settings.placementProfiles).length === 0 &&
-      !settings.linkedEnvironmentsEnabled
-    ) {
-      queuedMoves.clear();
-      return;
-    }
     const shell = yield* projections.getShellSnapshot({ location: "active" });
     // Share provider rejections across all profile paths.
     for (const thread of shell.threads) {

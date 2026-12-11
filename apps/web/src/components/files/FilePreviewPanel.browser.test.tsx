@@ -831,6 +831,34 @@ describe("rendered Markdown select all", () => {
   });
 });
 
+describe("rendered Markdown fragment links", () => {
+  it("scrolls to a heading in a piece the list has not mounted yet", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const sections = Array.from(
+      { length: 40 },
+      (_, index) => `## Part ${index}\n\n${"Words. ".repeat(80)}`,
+    );
+    const contents = `[Jump](#bottom-section)\n\n## Setup\n\n${sections.join("\n\n")}\n\n## Bottom Section\n\n<a id="setup">Explicit</a> [Back](#setup-1)\n`;
+    await using screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "long.md")}
+      </div>,
+    );
+    const link = screen.getByRole("link", { name: "Jump" });
+    await expect.element(link).toBeVisible();
+    expect(document.getElementById("user-content-bottom-section")).toBeNull();
+    await userEvent.click(link);
+    await expect.element(screen.getByRole("heading", { name: "Bottom Section" })).toBeInViewport();
+    // The later explicit id="setup" takes the slug, so the earlier heading is setup-1.
+    await userEvent.click(screen.getByRole("link", { name: "Back" }));
+    await expect.element(screen.getByRole("heading", { name: "Setup" })).toBeInViewport();
+  });
+});
+
 describe("rendered Markdown relative images", () => {
   it.each([["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"]])(
     "resolves relative images in %s against its folder",

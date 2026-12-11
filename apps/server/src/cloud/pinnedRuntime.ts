@@ -850,16 +850,23 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const launchers: Array<string> = [];
+    const realPath = (file: string) =>
+      fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
+    const realVersionsDir = yield* realPath(input.versionsDir);
     const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
     if (Option.isSome(linkTarget)) {
       const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-      if (!isVersionExecutable(path, input.versionsDir, resolved)) return launchers;
+      // The link and the T3 home may name the same directory through different symlinks.
+      const realDir = yield* realPath(path.dirname(resolved));
+      const intoVersionsDir =
+        isVersionExecutable(path, input.versionsDir, resolved) ||
+        (realDir !== undefined &&
+          realVersionsDir !== undefined &&
+          isVersionExecutable(path, realVersionsDir, path.join(realDir, path.basename(resolved))));
+      if (!intoVersionsDir) return launchers;
       launchers.push(input.launchedAs);
     }
-    const realPath = (file: string) =>
-      fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
     const executable = yield* realPath(input.launchedAs);
-    const realVersionsDir = yield* realPath(input.versionsDir);
     if (
       executable === undefined ||
       realVersionsDir === undefined ||

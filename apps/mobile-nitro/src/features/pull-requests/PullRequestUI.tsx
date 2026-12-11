@@ -7,16 +7,22 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
-/** A full-width capsule button, like apps/mobile's contrast Button. */
+/** A full-width capsule button, like apps/mobile's Button; `tone` defaults to its contrast tone. */
 export function PrimaryButton(props: {
   readonly label: string;
   readonly enabled: boolean;
-  readonly color?: ColorValue;
+  readonly tone?: "contrast" | "primary" | "secondary";
   readonly icon?: string;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const foreground = props.enabled ? theme.primaryForeground : theme.tertiary;
+  const [background, enabledForeground] =
+    props.tone === "primary"
+      ? [theme.primary, theme.primaryForeground]
+      : props.tone === "secondary"
+        ? [theme.secondaryButton, theme.secondaryButtonForeground]
+        : [theme.foreground, theme.screen];
+  const foreground = props.enabled ? enabledForeground : theme.tertiary;
   return (
     <Pressable
       onPress={() => {
@@ -30,7 +36,7 @@ export function PrimaryButton(props: {
         alignItems: "center",
       }}
       style={{
-        background: props.enabled ? (props.color ?? theme.primary) : theme.groupedCard,
+        background: props.enabled ? background : theme.groupedCard,
         cornerRadius: 25,
       }}
     >
@@ -205,7 +211,7 @@ export const DiffStats = memo(function DiffStats(props: {
   const theme = useTheme();
   return (
     <View layout={DIFF_STATS_LAYOUT}>
-      <Text fontSize={12} fontWeight="medium" color={theme.done}>
+      <Text fontSize={12} fontWeight="medium" color={theme.online}>
         {`+${formatCount(props.additions)}`}
       </Text>
       <Text fontSize={12} fontWeight="medium" color={theme.danger}>

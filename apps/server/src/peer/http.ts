@@ -13,9 +13,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { PlacementBookRef } from "../placement/PlacementBook.ts";
 import { answerPeerCooldowns } from "../placement/PlacementPeerCooldowns.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
-import * as PeerLinks from "./PeerLinks.ts";
 
 // The response is a credential.
 const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
@@ -34,7 +32,6 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const issuer = yield* PeerClientPairing.PeerClientPairingIssuer;
-    const settings = yield* ServerSettings.ServerSettingsService;
     const book = yield* PlacementBookRef;
     const authenticateLink = Effect.fnUntraced(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -87,14 +84,8 @@ export const layer = HttpApiBuilder.group(
         "placementCooldowns",
         Effect.fn("environment.peerLink.placementCooldowns")(function* (args) {
           const caller = yield* authenticateLink();
-          const enabled = yield* settings.getSettings.pipe(
-            Effect.map((current) => current.linkedEnvironmentsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
-          if (!caller.peerLink || !enabled) {
-            return yield* new EnvironmentHttpForbiddenError({
-              message: caller.peerLink ? PeerLinks.LINKED_ENVIRONMENTS_OFF : "Only a link may ask.",
-            });
+          if (!caller.peerLink) {
+            return yield* new EnvironmentHttpForbiddenError({ message: "Only a link may ask." });
           }
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           return answerPeerCooldowns({ book, caller, exchange: args.payload, now });

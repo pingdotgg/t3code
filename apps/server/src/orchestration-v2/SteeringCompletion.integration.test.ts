@@ -4050,6 +4050,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       } as const;
       const accepted = yield* threadManagement.sendToThread(input);
       assert.equal(accepted.delivery, mode === "queue" ? "queued" : "steered");
+      assert.equal(accepted.read, mode === "queue" ? undefined : false);
       const active = started[0]!;
       if (mode === "queue") {
         yield* orchestrator.dispatch({
@@ -4061,6 +4062,33 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
         });
       }
       yield* worker.drain();
+
+      if (mode === "steer") {
+        const read = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "user_message" &&
+              event.payload.messageId === input.messageId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("1 second");
+        for (const status of ["pending", "completed"] as const) {
+          yield* Queue.offer(events, {
+            type: "steer.updated",
+            driver,
+            threadId,
+            runId: active.runId,
+            messageId: input.messageId,
+            status,
+          });
+        }
+        yield* Fiber.join(read);
+      }
 
       const waiting = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
@@ -4110,6 +4138,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       const replayed = yield* threadManagement.sendToThread(input);
       assert.equal(replayed.dispatch.replayed, true);
       assert.equal(replayed.delivery, accepted.delivery);
+      assert.equal(replayed.read, true);
       assert.equal(replayed.message.id, accepted.message.id);
       assert.equal(replayed.run.id, accepted.run.id);
       assert.equal(replayed.run.status, "completed");

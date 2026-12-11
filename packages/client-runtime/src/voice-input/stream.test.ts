@@ -97,3 +97,11 @@ it("fails on disconnect and times out stalled inference", async () => {
     vi.useRealTimers();
   }
 });
+
+it("keeps a backlog longer than five minutes instead of failing the recording", () => {
+  const { socket, stream, onError } = connect(new Float32Array(16_000 * 6 * 60));
+  stream.feed(new Float32Array([0.1]));
+  expect(onError).not.toHaveBeenCalled();
+  expect(socket.closed).toBe(false);
+  expect(socket.sent).toHaveLength(2);
+});

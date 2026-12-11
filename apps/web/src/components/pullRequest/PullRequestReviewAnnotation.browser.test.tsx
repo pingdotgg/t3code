@@ -4,7 +4,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
-import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
 
 const thread: PullRequestReviewThread = {
   id: "thread",
@@ -86,4 +86,20 @@ it("leaves IME keys in a review reply to the composition", async () => {
   await reply().fill("Draft");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   expect(onReply).toHaveBeenCalledExactlyOnceWith("Draft");
+});
+
+it("lays a pending right-to-left comment out right to left, as its editor did", async () => {
+  await using screen = await render(
+    <PendingReviewCommentCard
+      comment={{
+        id: "pending",
+        body: "يرجى إعادة تسمية `fetchUser` هنا.",
+        path: "a.ts",
+        position: { kind: "added", newLine: 3 },
+      }}
+      onRemove={() => {}}
+    />,
+  );
+  const body = screen.getByText("يرجى إعادة تسمية `fetchUser` هنا.");
+  await expect.element(body).toHaveAttribute("dir", "rtl");
 });

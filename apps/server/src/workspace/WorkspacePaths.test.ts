@@ -38,5 +38,17 @@ it.layer(layerTest)("WorkspacePathsLive", (it) => {
         expect(stat.type).toBe("Directory");
       }),
     );
+
+    it.effect("keeps trailing whitespace in a folder name", () =>
+      Effect.gen(function* () {
+        const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spaced = path.join(yield* makeTempDir(), "docs ");
+        yield* fileSystem.makeDirectory(spaced);
+
+        expect(yield* workspacePaths.normalizeWorkspaceRoot(spaced)).toBe(spaced);
+      }),
+    );
   });
 });

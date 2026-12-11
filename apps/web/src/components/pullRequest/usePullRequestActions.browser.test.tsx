@@ -225,10 +225,12 @@ function CheckOutButton({
   number = 1,
   label = "Check out",
   prompt,
+  onResult,
 }: {
   number?: number;
   label?: string;
   prompt?: string;
+  onResult?: (result: "failed" | undefined) => void;
 }) {
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: EnvironmentId.make("environment"),
@@ -242,7 +244,9 @@ function CheckOutButton({
     <button
       type="button"
       disabled={handoff !== null}
-      onClick={() => void startHandoff("checkout", prompt === undefined ? null : { prompt })}
+      onClick={() =>
+        void startHandoff("checkout", prompt === undefined ? null : { prompt }).then(onResult)
+      }
     >
       {label}
     </button>
@@ -308,4 +312,18 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     worktreePath: "/repo-worktrees/pr-1",
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
+});
+
+it("reports a failed checkout so the prompt link can offer it again", async () => {
+  setup();
+  state.newThread.mockRejectedValueOnce(new Error("no thread"));
+  const onResult = vi.fn();
+  await using screen = await render(
+    <ToastProvider>
+      <CheckOutButton onResult={onResult} />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+  await expect.poll(() => onResult.mock.calls).toEqual([["failed"]]);
 });

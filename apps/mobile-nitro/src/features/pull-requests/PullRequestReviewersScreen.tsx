@@ -218,10 +218,10 @@ export function PullRequestReviewersScreen() {
                     trailing={
                       requested ? (
                         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <Text fontSize={12} color={theme.secondary}>
+                          <Text fontSize={12} color={theme.muted}>
                             {m(msg({ context: "reviewer state" })`Requested`)}
                           </Text>
-                          <Icon name="checkmark" size={14} color={theme.foreground} />
+                          <Icon name="checkmark" size={14} color={theme.icon} />
                         </View>
                       ) : (
                         <Icon name="plus" size={16} color={theme.iconMuted} />
@@ -333,13 +333,14 @@ function ReviewerById(props: {
       <PrimaryButton
         key="request"
         label={m(msg("Request review"))}
+        tone="secondary"
         enabled={enabled}
         onPress={() => update(true)}
       />
       <TextButton
         key="remove"
         label={m(msg("Remove review request"))}
-        {...(enabled ? {} : { color: theme.tertiary })}
+        color={enabled ? theme.primaryText : theme.tertiary}
         onPress={() => update(false)}
       />
       <ErrorText key="error" message={error} />

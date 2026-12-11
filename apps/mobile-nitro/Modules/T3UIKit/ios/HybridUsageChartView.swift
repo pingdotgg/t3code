@@ -125,7 +125,7 @@ final class UsageChartHostView: UIView {
               day: bucket.day,
               provider: segment.provider,
               value: segment.value,
-              color: Self.color(from: segment.color) ?? .accentColor
+              color: Self.color(from: segment.color) ?? .secondary
             ))
         }
       }

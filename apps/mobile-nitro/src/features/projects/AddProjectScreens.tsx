@@ -152,7 +152,7 @@ function EnvironmentChoices(props: {
           disabled={props.disabled === true || environment.status !== null}
           accessory={
             environment.environmentId === props.selected ? (
-              <Icon name="checkmark" size={17} color={theme.primary} />
+              <Icon name="checkmark" size={17} color={theme.icon} />
             ) : undefined
           }
           onPress={() => props.onSelect(environment.environmentId)}
@@ -1059,7 +1059,7 @@ export function AddProjectNewScreen() {
                       disabled={submitting}
                       accessory={
                         target.definition.kind === publishTarget.definition.kind ? (
-                          <Icon name="checkmark" size={17} color={theme.primary} />
+                          <Icon name="checkmark" size={17} color={theme.icon} />
                         ) : undefined
                       }
                       onPress={() => setPublishKind(target.definition.kind)}

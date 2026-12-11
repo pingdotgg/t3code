@@ -76,12 +76,16 @@ export interface WordsHastOptions {
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
 const RAW_HEADING = /<h[12][\s/>]/i;
+const HEADING = /^h[1-6]$/;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
+// Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
+// As in an HTML parser, an attribute can follow a quoted value directly, and a `/` after a space
+// or quote that does not end the tag (`<img src="a" / >`) separates attributes like a space.
 const TAG =
-  /<(\/?)([a-zA-Z][\w:-]*)((?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*)[\t\n\f\r ]*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
+  /<(\/?)([a-zA-Z][\w:-]*)((?:(?:(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))+|(?<=["']))[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<>`]+))?)*)(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
 const ATTRIBUTE =
-  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/g;
+  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<>`]+)))?/g;
 
 // Start tags an HTML parser closes an open `<p>` for, and the elements that scope that search.
 const CLOSES_PARAGRAPH = new Set(
@@ -100,12 +104,21 @@ const PARAGRAPH_SCOPE = new Set([
   "template",
   "button",
 ]);
-// HTML special elements stop implicit </li> closing, except address, div, and p.
+// HTML special elements stop implicit list item closing, except address, div, and p.
 const LIST_ITEM_SCOPE = new Set(
   "applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd details dir dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input li link listing main marquee menu meta nav noembed noframes noscript object ol param plaintext pre script search section select source style summary table tbody td template textarea tfoot th thead title tr track ul wbr xmp".split(
     " ",
   ),
 );
+
+// What a new ruby base or annotation container, or else a new reading or bracket, closes.
+const RUBY_PARTS = new Set(["rb", "rp", "rt", "rtc"]);
+const RUBY_READINGS = new Set(["rb", "rp", "rt"]);
+const isRuby = (node: Root | Element) => node.type === "element" && node.tagName === "ruby";
+
+// Where implicit cell and row closing stops, so a table inside a cell keeps its own.
+const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
+const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -212,7 +225,13 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         });
         continue;
       }
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
+      // Any heading end tag closes the open heading, as `<h2>Title</h3>` does in an HTML parser.
+      const heading = HEADING.test(tagName);
+      const at = stack.findLastIndex(
+        (node) =>
+          node.type === "element" &&
+          (node.tagName === tagName || (heading && HEADING.test(node.tagName))),
+      );
       if (at > 0) {
         for (let index = at; index < stack.length; index++) {
           if ((stack[index] as Element).tagName === "svg") svgDepth--;
@@ -233,19 +252,48 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
-    if (!inSvg && tagName === "li") {
+    if (!inSvg && (tagName === "li" || tagName === "dd" || tagName === "dt")) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
-        if (openTag === "li") {
+        if (tagName === "li" ? openTag === "li" : openTag === "dd" || openTag === "dt") {
           stack.length = index;
           break;
         }
         if (LIST_ITEM_SCOPE.has(openTag)) break;
       }
     }
+    // A new cell closes the open cell and a new row the open row, as an HTML parser does.
+    if (!inSvg && (tagName === "td" || tagName === "th" || tagName === "tr")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "tr" ? openTag === "tr" : openTag === "td" || openTag === "th") {
+          stack.length = index;
+          break;
+        }
+        if (TABLE_SCOPE.has(openTag)) break;
+      }
+    }
+    // A new table section closes the open one with its row and cell, inside the same table.
+    if (!inSvg && TABLE_SECTIONS.has(tagName)) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (TABLE_SECTIONS.has(openTag)) stack.length = index;
+        if (TABLE_SECTIONS.has(openTag) || openTag === "table") break;
+      }
+    }
+    // A ruby base, reading or bracket ends the open one inside its ruby, as an HTML parser does.
+    if (!inSvg && RUBY_PARTS.has(tagName) && stack.some(isRuby)) {
+      const parts = tagName === "rb" || tagName === "rtc" ? RUBY_PARTS : RUBY_READINGS;
+      while (parts.has((stack.at(-1) as Element).tagName)) stack.pop();
+    }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
       const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
+    }
+    // A heading start tag closes the heading it opens in, as `<h1>Title<h2>` does in an HTML parser.
+    const current = stack.at(-1)!;
+    if (!inSvg && HEADING.test(tagName) && current.type === "element") {
+      if (HEADING.test(current.tagName)) stack.length--;
     }
     const attributed = Boolean(match[3]?.trim());
     const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
@@ -259,7 +307,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const element: Element = {
       type: "element",
-      tagName: inSvg ? match[2]! : tagName,
+      // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
+      tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
       properties: properties(match[3], inSvg),
       children: [],
     };

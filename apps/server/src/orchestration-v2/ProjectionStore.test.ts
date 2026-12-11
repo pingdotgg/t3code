@@ -2597,6 +2597,86 @@ it.effect("SQL projection keeps background thread updates out of updatedAt", () 
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
 );
 
+it.effect("stopping a settled thread's idle provider session keeps its updatedAt", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const createdAt = DateTime.makeUnsafe("2026-10-11T00:00:00.000Z");
+    const settledAt = DateTime.add(createdAt, { minutes: 30 });
+    const restartedAt = DateTime.add(createdAt, { days: 60 });
+    const threadId = ThreadId.make("thread:settled-session-stop");
+    const thread = {
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      id: threadId,
+      projectId: ProjectId.make("project:settled-session-stop"),
+      title: "Settled",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt,
+      updatedAt: createdAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:created"),
+      type: "thread.created",
+      threadId,
+      occurredAt: createdAt,
+      payload: thread,
+    });
+    const session = {
+      id: ProviderSessionId.make("session:settled-session-stop"),
+      driver,
+      providerInstanceId,
+      status: "ready" as const,
+      cwd: "/workspace",
+      model: modelSelection.model,
+      capabilities: CodexProviderCapabilitiesV2,
+      createdAt,
+      updatedAt: createdAt,
+      lastError: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:attached"),
+      type: "provider-session.attached",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: createdAt,
+      payload: session,
+    });
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:settled"),
+      type: "thread.settled",
+      threadId,
+      occurredAt: settledAt,
+      payload: { ...thread, updatedAt: settledAt, settledAt },
+    });
+    // Runtime recovery on server restart stops every session left open.
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:stopped"),
+      type: "provider-session.updated",
+      threadId,
+      occurredAt: restartedAt,
+      payload: { ...session, status: "stopped", updatedAt: restartedAt },
+    });
+    const projection = yield* store.getThreadProjection(threadId);
+    const listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
+    assert.deepEqual(projection.thread.updatedAt, settledAt);
+    assert.deepEqual(listed?.updatedAt, settledAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const runlessNativeSubagentNeedsRecovery = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = yield* addRolledBackRecoveryCandidate("runless-native-recovery");

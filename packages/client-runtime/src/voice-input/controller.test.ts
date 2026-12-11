@@ -4,7 +4,6 @@ import {
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
   VoiceInputController,
-  VOICE_RECORDING_LIMIT_SECONDS,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
@@ -272,12 +271,10 @@ describe("VoiceInputController", () => {
     expect(denied.recorder.record).not.toHaveBeenCalled();
   });
 
-  it("uses the native five-minute cap and commits one final transcript", async () => {
+  it("records without a duration limit and commits one final transcript", async () => {
     const harness = createHarness();
     await harness.controller.start();
-    expect(harness.recorder.record).toHaveBeenCalledWith({
-      forDuration: VOICE_RECORDING_LIMIT_SECONDS,
-    });
+    expect(harness.recorder.record).toHaveBeenCalledWith();
     await harness.controller.handleRecorderStatus({
       isFinished: true,
       hasError: false,

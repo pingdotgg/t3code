@@ -28,7 +28,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Switch } from "../ui/switch";
-import { WorkLogRow } from "./WorkLog";
+import { WorkLogButton } from "./WorkLog";
 
 const TITLE = msg("Feedback for the T3 team");
 
@@ -51,7 +51,7 @@ export function FeedbackRequestCard(props: {
       <Collapsible data-v2-item-type={item.type}>
         <CollapsibleTrigger
           render={
-            <WorkLogRow
+            <WorkLogButton
               icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
               label={
                 <>

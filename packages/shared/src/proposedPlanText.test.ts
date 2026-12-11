@@ -22,3 +22,10 @@ it("strips the displayed plan title and summary after leading blank lines", () =
   expect(proposedPlanTitle(markdown)).toBe("My Plan");
   expect(stripDisplayedPlanMarkdown(markdown)).toBe("Body text");
 });
+
+it("decodes Markdown escapes and character references in the title", () => {
+  expect(proposedPlanTitle("# Fix \\*.ts &amp; `a\\*b` in **R&amp;D**")).toBe(
+    "Fix *.ts & `a\\*b` in **R&D**",
+  );
+  expect(proposedPlanTitle("# &#32;")).toBeNull();
+});

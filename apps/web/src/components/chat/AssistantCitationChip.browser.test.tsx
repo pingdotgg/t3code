@@ -283,13 +283,13 @@ describe("citation comment voice persistence across thread switches", () => {
     expect(start).not.toBeNull();
     await act(async () => start!.click());
     await vi.waitFor(() =>
-      expect(document.querySelector('button[aria-label="Finish voice input"]')).not.toBeNull(),
+      expect(document.querySelector('button[aria-label="Stop voice input"]')).not.toBeNull(),
     );
   }
 
   async function stopDictation() {
     const finish = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Finish voice input"]',
+      'button[aria-label="Stop voice input"]',
     );
     expect(finish).not.toBeNull();
     await act(async () => finish!.click());

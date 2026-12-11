@@ -890,14 +890,48 @@ function makeWordEndCheck(text: string) {
   };
 }
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const HEADING = /^ {0,3}#{1,6}(?:\s|$)/;
+
+// Where the Markdown headings outside fenced code end: a heading renders as its own
+// block, so a phrase cannot run from it into the next line.
+function headingLineEnds(text: string): Set<number> {
+  const ends = new Set<number>();
+  // The open fence's marker, empty outside fenced code.
+  let fence = "";
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const opener = FENCE.exec(line)?.[1];
+    if (fence !== "") {
+      if (opener !== undefined && opener[0] === fence[0] && opener.length >= fence.length) {
+        fence = "";
+      }
+    } else if (opener !== undefined) {
+      fence = opener;
+    } else if (HEADING.test(line)) {
+      ends.add(start + line.length);
+    }
+    start += line.length + 1;
+  }
+  return ends;
+}
+
 // Where a phrase sits in `text` at or after `from` as whole words, by the rule single
 // words follow: "JSON" is a word in "JSONSchema". `searched` is `text` folded in place.
 function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): SearchRange | null {
   pattern.lastIndex = from;
   const endsWordAt = makeWordEndCheck(text);
+  let headingEnds: Set<number> | undefined;
+  const crossesHeading = (start: number, end: number) => {
+    for (let index = text.indexOf("\n", start); index !== -1 && index < end;) {
+      if ((headingEnds ??= headingLineEnds(text)).has(index)) return true;
+      index = text.indexOf("\n", index + 1);
+    }
+    return false;
+  };
   for (let match = pattern.exec(searched); match !== null; match = pattern.exec(searched)) {
     const end = match.index + match[0].length;
-    if (startsWordAt(text, match.index) && endsWordAt(end)) {
+    if (startsWordAt(text, match.index) && endsWordAt(end) && !crossesHeading(match.index, end)) {
       return { start: match.index, end };
     }
     // A whole character on: from an emoji's second half the pattern finds this match again.
@@ -1273,6 +1307,13 @@ export interface ThreadSearchSubject {
     /** Values such as URLs, matched only by the whole query. */
     readonly references?: ReadonlyArray<string>;
   }>;
+  /** Linked issues, matched only by a query naming one: its key ("#12", "ENG-12") or its link. */
+  readonly issues?: ReadonlyArray<{
+    readonly displayKey: string;
+    readonly title: string;
+    readonly scope: string;
+    readonly url: string;
+  }>;
   /** Latest user activity, in epoch ms. */
   readonly activityAt: number | null;
   readonly opens?: ThreadOpenStats | null;
@@ -1341,6 +1382,95 @@ function matchReference(
     : null;
 }
 
+const ITEM_ROUTE = String.raw`\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9_]*-\d+)(?=[/?#]|$)`;
+const HAS_ITEM_ROUTE = new RegExp(ITEM_ROUTE);
+const LINK = /^(?:https?:\/\/[^\s/]+|[^\s/]+\.[^\s/]+)\/\S+$/;
+// The last item route wins, so an owner or repo named "issues" is not cut.
+const THROUGH_LAST_ITEM_ROUTE = new RegExp(`^.*${ITEM_ROUTE}`);
+
+// A link without its scheme and anything past the item: ".../pull/12/files?w=1" is ".../pull/12".
+const canonicalLink = (link: string) => {
+  const bare = link
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
+  return THROUGH_LAST_ITEM_ROUTE.exec(bare)?.[0] ?? bare;
+};
+
+type LinkedItemQuery =
+  | { readonly kind?: "pr" | "issue"; readonly key: string }
+  | { readonly scoped: string }
+  | { readonly link: string };
+
+let lastLinkedItemQuery:
+  | { readonly query: string; readonly parsed: LinkedItemQuery | null }
+  | undefined;
+
+/**
+ * What a query names when it is a pull request or issue as a whole: a number with or without
+ * "#", "pr", or "issue"; a key ("ENG-12"); "owner/repo#12" or "group/sub/repo#12"; or a link.
+ * Anything else is null.
+ */
+function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
+  if (lastLinkedItemQuery?.query === normalizedQuery) return lastLinkedItemQuery.parsed;
+  const query = (exactPhrase(normalizedQuery) ?? normalizedQuery).trim();
+  const number = /^(?:(pr|pull request|pull|issue)\s*)?#?\s*(\d+)$/.exec(query);
+  const parsed: LinkedItemQuery | null = number
+    ? { ...(number[1] ? { kind: number[1] === "issue" ? "issue" : "pr" } : {}), key: number[2]! }
+    : /^[a-z][a-z0-9_]*-\d+$/.test(query)
+      ? { kind: "issue", key: query }
+      : // "host/owner/repo/issues/7#123" is a link with a fragment, not a scoped reference.
+        /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(query) &&
+          !(LINK.test(query) && HAS_ITEM_ROUTE.test(query))
+        ? { scoped: query }
+        : LINK.test(query)
+          ? { link: canonicalLink(query) }
+          : null;
+  lastLinkedItemQuery = { query: normalizedQuery, parsed };
+  return parsed;
+}
+
+/** The linked pull request or issue the whole query names, as a hint for the result row. */
+function linkedItemHint(
+  normalizedQuery: string,
+  thread: ThreadSearchSubject,
+): SearchMatchHint | undefined {
+  if (!thread.pullRequests?.length && !thread.issues?.length) return undefined;
+  const query = parseLinkedItemQuery(normalizedQuery);
+  if (query === null) return undefined;
+  const names = (key: string, kind: "pr" | "issue", references: ReadonlyArray<string>) =>
+    "key" in query
+      ? query.key === key && (query.kind ?? kind) === kind
+      : "scoped" in query
+        ? references.some((reference) => reference.toLowerCase() === query.scoped)
+        : references.some((reference) => canonicalLink(reference) === query.link);
+  const hint = (
+    field: "pull-request" | "issue",
+    label: string,
+    name: string,
+    title?: string | null,
+  ) => ({
+    field,
+    label,
+    text: title ? `${name} ${title}` : name,
+    ranges: [{ start: 0, end: name.length }],
+  });
+  for (const pullRequest of thread.pullRequests ?? []) {
+    if (names(String(pullRequest.number), "pr", pullRequest.references ?? [])) {
+      return hint("pull-request", "PR", `#${pullRequest.number}`, pullRequest.title);
+    }
+  }
+  for (const issue of thread.issues ?? []) {
+    const key = issue.displayKey.toLowerCase().replace(/^#/, "");
+    const scoped = issue.displayKey.startsWith("#") ? [issue.scope + issue.displayKey] : [];
+    if (names(key, "issue", [issue.url, ...scoped])) {
+      return hint("issue", "Issue", issue.displayKey, issue.title);
+    }
+  }
+  return undefined;
+}
+
 // Picks expire from the pick time; opening a thread another way must not extend their priority.
 // They reorder word matches within a group, never the groups themselves.
 const PICK_WINDOW_MS = 21 * DAY_MS;
@@ -1390,12 +1520,15 @@ export interface ThreadSearchMatch {
   readonly pickedExactly?: boolean;
   /** Below the whole-name class; see `scoreThreadSearch`. */
   readonly groupQuality: number;
+  /** Linked to the pull request or issue the query names; see `rankSearchGroups`. */
+  readonly linked?: boolean;
   /** Use past the cap; breaks ties between equal scores. */
   readonly use: number;
 }
 
 export type SearchMatchHintField =
   | "pull-request"
+  | "issue"
   | "branch"
   | "project"
   | "environment"
@@ -1544,10 +1677,21 @@ export function scoreThreadSearch(
   const fields = threadSearchFields(thread);
   const fieldQuery = threadFieldQuery(normalizedQuery);
   const fieldMatch = matchSearchFields(fieldQuery, fields, options);
-  const referenceMatch = fieldMatch
-    ? null
-    : matchReference(exactPhrase(normalizedQuery) ?? normalizedQuery, thread);
-  const match = fieldMatch ?? referenceMatch;
+  const linkedHint = linkedItemHint(normalizedQuery, thread);
+  const referenceMatch =
+    fieldMatch || linkedHint
+      ? null
+      : matchReference(exactPhrase(normalizedQuery) ?? normalizedQuery, thread);
+  // A thread linked to the pull request or issue the query names ranks above every
+  // thread that only mentions it; see `rankSearchGroups`.
+  const match = linkedHint
+    ? {
+        quality: WHOLE_NAME,
+        wholeWords: true,
+        strong: true,
+        primaryRanges: fieldMatch?.primaryRanges ?? [],
+      }
+    : (fieldMatch ?? referenceMatch);
   if (match === null) return null;
   // A row whose title shows no match must say why. With several words, one
   // that cannot (its words spread over unrelated fields) is a coincidence and
@@ -1555,15 +1699,17 @@ export function scoreThreadSearch(
   // its hint waits until the row is shown.
   const typos = options?.typos ?? false;
   const titleShowsMatch = match.primaryRanges.length > 0;
-  const checkHint = !titleShowsMatch && referenceMatch === null && fieldQuery.includes(" ");
+  const checkHint =
+    !titleShowsMatch && referenceMatch === null && !linkedHint && fieldQuery.includes(" ");
   const checkedHint = checkHint ? matchHint(fieldQuery, thread, typos) : undefined;
   if (checkHint && checkedHint === undefined) return null;
   const explain = titleShowsMatch
     ? undefined
     : (): SearchMatchHint | undefined =>
-        referenceMatch
+        linkedHint ??
+        (referenceMatch
           ? { field: "reference", label: "ID or link", text: normalizedQuery, ranges: [] }
-          : (checkedHint ?? matchHint(fieldQuery, thread, typos));
+          : (checkedHint ?? matchHint(fieldQuery, thread, typos)));
   const pick = options?.picks === false ? undefined : activePick(thread, normalizedQuery, now);
   const use = threadUse(thread, now);
   return {
@@ -1579,6 +1725,7 @@ export function scoreThreadSearch(
     ...(explain ? { explain } : {}),
     ...(pick ? { pickedAt: pick.at } : {}),
     ...(pick?.query === pickedQuery(normalizedQuery) ? { pickedExactly: true } : {}),
+    ...(linkedHint ? { linked: true } : {}),
   };
 }
 
@@ -1684,6 +1831,7 @@ export function rankSearchGroups<
     readonly groupQuality?: number;
     readonly wholeWords?: boolean;
     readonly use?: number;
+    readonly linked?: boolean;
   },
 >(
   groups: ReadonlyArray<{ readonly group: G; readonly items: ReadonlyArray<T> }>,
@@ -1713,8 +1861,10 @@ export function rankSearchGroups<
       const exactPickAt = (match: M) => (match.pickedExactly ? (match.pickedAt ?? 0) : 0);
       // Use reorders whole words or prefixes among themselves, never a prefix above a whole word.
       const wholeWord = (match: M) => Number(match.wholeWords ?? match.quality >= WHOLE_WORD);
+      // A thread linked to the item the query names beats titles and picks of that name.
       const sorted = [...items].sort(
         (left, right) =>
+          Number(right.match.linked ?? false) - Number(left.match.linked ?? false) ||
           wordMatch(right.match) - wordMatch(left.match) ||
           exactPickAt(right.match) - exactPickAt(left.match) ||
           matchClass(right.match.quality) - matchClass(left.match.quality) ||

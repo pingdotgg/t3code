@@ -198,3 +198,35 @@ it.effect("releases the stream when a started client goes silent", () =>
     expect(yield* Deferred.isDone(released)).toBe(true);
   }),
 );
+
+it.effect("releases the stream when the engine never answers a frame", () =>
+  Effect.gen(function* () {
+    const released = yield* Deferred.make<void>();
+    let pulls = 0;
+    const socket = Socket.make({
+      reader: Effect.succeed({
+        pull: Effect.suspend((): Effect.Effect<readonly [string | Uint8Array]> => {
+          const pull = pulls++;
+          if (pull === 0)
+            return Effect.succeed([
+              JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS }),
+            ]);
+          if (pull === 1) return Effect.succeed([new Uint8Array(new Float32Array([0.25]).buffer)]);
+          return Effect.never;
+        }),
+        upgrade: () => Effect.void,
+      }),
+      writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
+    });
+    const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+    yield* runSpeechSocket(socket, {
+      startStream: () =>
+        Effect.acquireRelease(Effect.succeed(stream), () => Deferred.succeed(released, undefined)),
+    }).pipe(Effect.scoped, Effect.forkChild);
+
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Deferred.isDone(released)).toBe(false);
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* Deferred.isDone(released)).toBe(true);
+  }),
+);

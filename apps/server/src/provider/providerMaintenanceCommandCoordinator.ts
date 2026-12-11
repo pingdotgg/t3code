@@ -102,14 +102,15 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
       onQueued,
       run,
     }) {
-      const acquired = yield* acquireTarget(targetKey);
-      if (!acquired) {
-        return yield* Effect.fail(input.makeAlreadyRunningError(targetKey));
-      }
-
-      return yield* (onQueued ?? Effect.void).pipe(
-        Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
-        Effect.ensuring(releaseTarget(targetKey)),
+      return yield* Effect.acquireUseRelease(
+        acquireTarget(targetKey),
+        (acquired) =>
+          acquired
+            ? (onQueued ?? Effect.void).pipe(
+                Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
+              )
+            : Effect.fail(input.makeAlreadyRunningError(targetKey)),
+        (acquired) => (acquired ? releaseTarget(targetKey) : Effect.void),
       );
     });
 

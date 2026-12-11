@@ -24,10 +24,7 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting =
-  | "linkedEnvironmentsEnabled"
-  | "fastWorktreeCheckout"
-  | "threadGroupsEnabled";
+type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -74,7 +71,6 @@ export function LabsScreen() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
-  const peerLinks = environments.filter((entry) => entry.config.environment.capabilities.peerLinks);
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
   );
@@ -120,25 +116,6 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
-      {peerLinks.length === 0 ? null : (
-        <GroupedSection
-          key="links"
-          title={m(msg`Beta: ${{ feature: m(msg("Linked environments")) }}`)}
-          footer={m(
-            msg(
-              "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
-            ),
-          )}
-        >
-          {peerLinks.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="linkedEnvironmentsEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
       {fastCheckout.length === 0 ? null : (
         <GroupedSection
           key="checkout"
@@ -174,7 +151,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
+      {threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>

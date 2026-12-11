@@ -120,6 +120,17 @@ export function rememberComposerImageBytes(file: File, bytes: Uint8Array): void 
   composerImageFingerprints.set(file, `${second >>> 0}:${first >>> 0}`);
 }
 
+export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  const [leftBytes, rightBytes] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]).then(
+    (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
+    () => [null, null],
+  );
+  if (!leftBytes || !rightBytes) return false;
+  return leftBytes.every((byte, index) => byte === rightBytes[index]);
+}
+
 export async function readComposerImageBytes(file: File): Promise<void> {
   // An unreadable file keeps matching only itself.
   const bytes = await file.arrayBuffer().catch(() => null);

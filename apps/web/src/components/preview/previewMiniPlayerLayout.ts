@@ -249,15 +249,25 @@ export function resolvePreviewMiniPlayerFrame(input: {
     width ?? undefined,
   );
   const { detailsCard } = obstacles;
-  const anchored =
+  const anchor = (w: number) =>
     position ??
     (detailsCard
-      ? { x: detailsCard.right - size.width, y: detailsCard.bottom + PREVIEW_MINI_PLAYER_EDGE_GAP }
+      ? { x: detailsCard.right - w, y: detailsCard.bottom + PREVIEW_MINI_PLAYER_EDGE_GAP }
       : {
-          x: container.width - PREVIEW_MINI_PLAYER_EDGE_GAP - size.width,
+          x: container.width - PREVIEW_MINI_PLAYER_EDGE_GAP - w,
           y: PREVIEW_MINI_PLAYER_EDGE_GAP,
         });
-  return { ...clampPreviewMiniPlayerPosition(anchored, container, size, obstacles), ...size };
+  const place = (player: PreviewMiniPlayerSize): PreviewMiniPlayerFrame => ({
+    ...clampPreviewMiniPlayerPosition(anchor(player.width), container, player, obstacles),
+    ...player,
+  });
+  const frame = place(size);
+  if (width !== null || !overlapsObstacle(frame, size, container, obstacles)) return frame;
+  // A stored width keeps its size on purpose.
+  const area = availableArea(container, obstacles, spanOf(frame.x, size.width));
+  return area.height < PREVIEW_MINI_PLAYER_MIN_SIZE.height
+    ? frame
+    : place(fitPreviewMiniPlayerWidth(size.width, source, area));
 }
 
 export function resizePreviewMiniPlayer(input: {

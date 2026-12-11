@@ -1,15 +1,22 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -163,4 +170,125 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
     Effect.provideService(ServerActivation, Effect.never),
     Effect.provide(SqlitePersistence.layerMemory),
   ),
+);
+
+it.effect("starts a timed run only after its gate script exits 0", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const gateExit = yield* Ref.make(1);
+    const gateCwds = yield* Queue.unbounded<string | undefined>();
+    const launched = yield* Deferred.make<void>();
+    const gatedLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: () =>
+              Deferred.succeed(launched, undefined).pipe(Effect.andThen(Effect.die("synthetic"))),
+          }),
+          Layer.mock(ProcessRunner.ProcessRunner)({
+            run: ({ cwd }) =>
+              Queue.offer(gateCwds, cwd).pipe(
+                Effect.andThen(Ref.get(gateExit)),
+                Effect.map((code) => ({ code, timedOut: false }) as never),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          gateScript: "test -f ready",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      );
+      const skipped = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.nextRunAt !== task.nextRunAt),
+          Stream.runHead,
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("66 seconds");
+      expect(yield* Queue.take(gateCwds)).toBe("/repo");
+      yield* Fiber.join(skipped);
+      expect(yield* Deferred.isDone(launched)).toBe(false);
+      expect((yield* service.list()).tasks[0]?.lastRunStatus).toBe("never");
+
+      yield* Ref.set(gateExit, 0);
+      yield* TestClock.adjust("60 seconds");
+      yield* Deferred.await(launched);
+    }).pipe(Effect.provide(gatedLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { worktreePath: "/worktree", expected: "/worktree" },
+  { worktreePath: null, expected: "/project" },
+  { worktreePath: "/cleaned-up", expected: "/project" },
+])(
+  "checks a bound thread's gate script in $expected when its worktree is $worktreePath",
+  ({ worktreePath, expected }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+      const gateCwds = yield* Queue.unbounded<string | undefined>();
+      const gatedLayer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            dependencies,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  projectId: input.projectId,
+                  worktreePath,
+                  deletedAt: null,
+                  archivedAt: null,
+                } as never),
+              getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+            }),
+            Layer.mock(ProcessRunner.ProcessRunner)({
+              run: ({ cwd }) =>
+                cwd === "/cleaned-up"
+                  ? Effect.fail(
+                      new ProcessRunner.ProcessSpawnError({
+                        command: "/bin/sh",
+                        argumentCount: 2,
+                        cwd,
+                        cause: "ENOENT",
+                      }),
+                    )
+                  : Queue.offer(gateCwds, cwd).pipe(
+                      Effect.as({ code: 1, timedOut: false } as never),
+                    ),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO projection_projects ${sql.insert({
+          project_id: input.projectId,
+          title: "Project",
+          workspace_root: "/project",
+          scripts_json: "[]",
+          created_at: "2026-11-01T08:00:00.000Z",
+          updated_at: "2026-11-01T08:00:00.000Z",
+        })}`;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(
+          yield* decodeInput({
+            ...input,
+            threadId: "thread-gated",
+            gateScript: "test -f ready",
+            schedule: { type: "interval", everyMs: 60_000 },
+          }),
+        );
+        yield* TestClock.adjust("66 seconds");
+        expect(yield* Queue.take(gateCwds)).toBe(expected);
+      }).pipe(Effect.provide(gatedLayer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

@@ -10,10 +10,12 @@ import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
+  linkPairing,
   linkRequestAnswerInput,
   linkRequestFailureMessage,
   linkRequestTarget,
   linkRequestTargetName,
+  staleLinkChoices,
 } from "./linkRequest.ts";
 
 const item = {
@@ -169,6 +171,7 @@ describe("linkableMachines", () => {
         connected: true,
         connectOnly: false,
         linked: false,
+        saved: { enabled: vps.entry.enabled, connection: vps.connection },
         urls: ["https://vps.ts.net", "https://vps.example.com"],
       },
       {
@@ -178,6 +181,7 @@ describe("linkableMachines", () => {
         connected: false,
         connectOnly: false,
         linked: true,
+        saved: { enabled: mini.entry.enabled, connection: mini.connection },
         urls: [],
       },
     ]);
@@ -231,6 +235,7 @@ describe("linkableMachines", () => {
       connected: false,
       connectOnly: true,
       linked: false,
+      saved: null,
       urls: ["https://environment-mini.t3.example"],
     });
     expect(listed[2]).toMatchObject({ machine: "server", linked: true });
@@ -255,6 +260,87 @@ describe("linkableMachines", () => {
   });
 });
 
+describe("linkPairing", () => {
+  const saved = (
+    connection: Partial<EnvironmentPresentation["connection"]> = {},
+    enabled = true,
+  ) => ({
+    saved: {
+      enabled,
+      connection: { phase: "connected" as const, error: null, traceId: null, ...connection },
+    },
+  });
+  const ready = {
+    machine: saved(),
+    needsAddress: false,
+    prepared: true,
+    access: "granted" as const,
+    mintFailed: false,
+    pasted: false,
+    pasteChosen: false,
+  };
+
+  it("creates codes only on a saved machine at its own addresses, once it is ready", () => {
+    expect(linkPairing(ready)).toEqual({ kind: "mint" });
+    // Anything can answer at a typed address, or as a machine this app has no session with.
+    expect(linkPairing({ ...ready, needsAddress: true })).toEqual({
+      kind: "manual",
+      denied: false,
+    });
+    expect(linkPairing({ ...ready, machine: { saved: null } })).toEqual({
+      kind: "manual",
+      denied: false,
+    });
+    expect(linkPairing({ ...ready, machine: undefined }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, mintFailed: true }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, access: "denied" })).toEqual({ kind: "manual", denied: true });
+    // Still asking the machine is not a reason to ask the user for a code.
+    expect(linkPairing({ ...ready, access: "pending" })).toEqual({ kind: "checking" });
+    expect(linkPairing({ ...ready, prepared: false })).toEqual({ kind: "checking" });
+  });
+
+  it("says why a saved machine cannot create a code yet", () => {
+    const reason = (machine: ReturnType<typeof saved>) =>
+      linkPairing({ ...ready, machine, access: "pending", prepared: false });
+    expect(reason(saved({ phase: "reconnecting", error: "refused" }))).toEqual({
+      kind: "unavailable",
+      reason: "offline",
+    });
+    expect(reason(saved({}, false))).toEqual({ kind: "unavailable", reason: "disabled" });
+    expect(reason(saved({ phase: "reconnecting", awaitingApproval: true }))).toMatchObject({
+      reason: "approval",
+    });
+    expect(reason(saved({ phase: "error" }))).toMatchObject({ reason: "failed" });
+    expect(reason(saved({ phase: "connecting" }))).toMatchObject({ reason: "connecting" });
+    // A failed attempt is not a reason to ask for a code while the machine is away.
+    expect(
+      linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), mintFailed: true }),
+    ).toMatchObject({ kind: "unavailable" });
+    // A saved machine with no address yet still says it is away, so Reconnect can find one.
+    expect(
+      linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), needsAddress: true }),
+    ).toMatchObject({ kind: "unavailable", reason: "offline" });
+  });
+
+  it("uses a typed code across connection changes, and asking to paste only while it must", () => {
+    const offline = { ...ready, machine: saved({ phase: "reconnecting" }) };
+    expect(linkPairing({ ...offline, pasted: true })).toEqual({ kind: "manual", denied: false });
+    expect(linkPairing({ ...ready, pasted: true })).toEqual({ kind: "manual", denied: false });
+    expect(linkPairing({ ...ready, access: "denied", pasted: true })).toEqual({
+      kind: "manual",
+      denied: true,
+    });
+    expect(linkPairing({ ...offline, pasteChosen: true }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, pasteChosen: true })).toEqual({ kind: "mint" });
+    // Once codes can be created again the choice is dropped, so a later outage offers Reconnect.
+    expect(staleLinkChoices({ ...ready, pasteChosen: true }).pasteChosen).toBe(true);
+    expect(staleLinkChoices({ ...offline, pasteChosen: true }).pasteChosen).toBe(false);
+    // A failed code is dropped while the machine is away, even with a code typed meanwhile.
+    expect(staleLinkChoices({ ...offline, mintFailed: true, pasted: true }).mintFailed).toBe(true);
+    expect(staleLinkChoices({ ...ready, mintFailed: true }).mintFailed).toBe(false);
+  });
+});
+
 describe("linkRequestTarget", () => {
   const box = {
     environmentId: EnvironmentId.make("environment-box"),
@@ -263,6 +349,7 @@ describe("linkRequestTarget", () => {
     connected: true,
     connectOnly: false,
     linked: false,
+    saved: null,
     urls: ["http://10.0.0.2:3773", "https://box.t3connect.example/"],
   } as const;
 

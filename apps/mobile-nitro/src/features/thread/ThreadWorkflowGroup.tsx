@@ -48,9 +48,9 @@ function toneColor(theme: Theme, tone: SubagentRowTone): string {
     case "working":
       return theme.working;
     case "completed":
-      return theme.done;
+      return theme.online;
     case "failed":
-      return theme.danger;
+      return theme.closed;
     case "stopped":
       return theme.muted;
   }
@@ -110,7 +110,7 @@ export function ThreadWorkflowGroup(props: {
             paddingBottom: 12,
           }}
         >
-          <Icon name="point.3.connected.trianglepath.dotted" size={16} color={theme.iconMuted} />
+          <Icon name="point.3.connected.trianglepath.dotted" size={16} color={theme.icon} />
           <View layout={{ flex: 1, gap: 2 }}>
             <Text
               fontSize={14}
@@ -171,25 +171,19 @@ export function ThreadWorkflowGroup(props: {
                   }}
                   style={{
                     background: isSelected ? theme.primary : theme.subtle,
-                    borderColor: isSelected ? theme.primary : theme.border,
+                    borderColor: isSelected ? theme.primary : theme.subtle,
                     cornerRadius: 15,
                   }}
                 >
                   <Icon
                     name={RAIL_ICON[item.tone]}
                     size={12}
-                    color={
-                      isSelected
-                        ? theme.primaryForeground
-                        : item.tone === "queued"
-                          ? theme.muted
-                          : toneColor(theme, item.tone)
-                    }
+                    color={isSelected ? theme.primaryForeground : theme.iconMuted}
                   />
                   <Text
                     fontSize={12}
                     fontWeight="medium"
-                    color={isSelected ? theme.primaryForeground : theme.foreground}
+                    color={isSelected ? theme.primaryForeground : theme.muted}
                     numberOfLines={1}
                     iosRenderer="label"
                   >
@@ -334,7 +328,7 @@ function WorkflowMemberRow(props: {
           </Text>
         ) : null}
         {error ? (
-          <Text fontSize={11} color={theme.danger} numberOfLines={1} iosRenderer="label">
+          <Text fontSize={11} color={theme.closed} numberOfLines={1} iosRenderer="label">
             {error}
           </Text>
         ) : null}

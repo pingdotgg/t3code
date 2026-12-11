@@ -1420,3 +1420,124 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
+
+it("provider-run subagents are read-only to sends; delegate_task children are not", async () => {
+  const otherParentId = ThreadId.make("thread-mcp-other-parent");
+  const ownNativeId = ThreadId.make("thread-mcp-own-native");
+  const otherNativeId = ThreadId.make("thread-mcp-other-native");
+  const delegatedChildId = ThreadId.make("thread-mcp-delegated-child");
+  const thread = (threadId: ThreadId, parent?: ThreadId, creationSource = "web") => ({
+    ...baseThread({ threadId, title: threadId, instanceId: parentInstanceId, model: "gpt-5.4" }),
+    creationSource,
+    lineage: {
+      parentThreadId: parent ?? null,
+      relationshipToParent: parent === undefined ? null : "subagent",
+      rootThreadId: parent ?? threadId,
+    },
+  });
+  const threads = new Map(
+    [
+      thread(parentThreadId),
+      thread(otherParentId),
+      thread(ownNativeId, parentThreadId, "provider"),
+      thread(otherNativeId, otherParentId, "provider"),
+      thread(delegatedChildId, parentThreadId, "mcp"),
+    ].map((entry) => [entry.id, entry]),
+  );
+  const projection = (threadId: ThreadId) =>
+    ({
+      thread: threads.get(threadId),
+      runs: [
+        makeRun({
+          id: activeRunId,
+          ordinal: 1,
+          status: threadId === parentThreadId ? "running" : "completed",
+        }),
+      ],
+      visibleTurnItems: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      contextTransfers: [],
+      subagents: [],
+      updatedAt: now,
+    }) as unknown as OrchestrationV2ThreadProjection;
+  const shell = (threadId: ThreadId) =>
+    ({
+      ...liveThreadShell(threadId, { activeRunId: null }),
+      ...threads.get(threadId),
+      status: "completed",
+    }) as unknown as OrchestrationV2ThreadShell;
+  const sends: Array<ThreadId> = [];
+
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId) => Effect.succeed(projection(threadId)),
+          getProjectThreadRecords: (input) => Effect.succeed(projection(input.threadId)),
+          getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getRunCount: () => Effect.succeed(1),
+          listProjectThreads: () => Effect.succeed([...threads.keys()].map(shell)),
+          getShellSnapshot: () =>
+            Effect.succeed({ threads: [...threads.keys()].map(shell) } as never),
+          sendToThread: (input) => {
+            sends.push(input.threadId);
+            return Effect.succeed({
+              run: { id: "run-follow-up", status: "queued" },
+              delivery: "started",
+            } as unknown as ThreadManagementService.ThreadManagementSendResult);
+          },
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const listed = yield* service.listThreads(makeScope(), {});
+    expect(listed.threads.map((item) => [item.threadId, item.readOnly])).toEqual([
+      [parentThreadId, undefined],
+      [otherParentId, undefined],
+      [ownNativeId, true],
+      [otherNativeId, true],
+      [delegatedChildId, undefined],
+    ]);
+    expect(
+      (yield* service.readThread(makeScope(), { threadId: otherNativeId })).thread.readOnly,
+    ).toBe(true);
+    expect(
+      (yield* service.readThread(makeScope(), { threadId: delegatedChildId })).thread.readOnly,
+    ).toBeUndefined();
+
+    const own = yield* service
+      .sendToThread(makeScope(), { threadId: ownNativeId, message: "also check X" })
+      .pipe(Effect.flip);
+    expect(own.code).toBe("thread_not_sendable");
+    expect(own.message).toContain("your own subagent");
+    const other = yield* service
+      .sendToThread(makeScope(), { threadId: otherNativeId, message: "also check X" })
+      .pipe(Effect.flip);
+    expect(other.code).toBe("thread_not_sendable");
+    expect(other.message).toContain(`message its parent thread ${otherParentId}`);
+
+    yield* service.sendToThread(makeScope(), { threadId: delegatedChildId, message: "follow-up" });
+    expect(sends).toEqual([delegatedChildId]);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});

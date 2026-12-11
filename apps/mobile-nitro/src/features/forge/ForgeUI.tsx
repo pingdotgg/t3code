@@ -172,7 +172,9 @@ export function TextButton(props: {
       <Text
         fontSize={15}
         fontWeight="semibold"
-        color={props.busy === true ? theme.tertiary : (props.color ?? theme.primary)}
+        color={
+          props.busy === true ? theme.tertiary : (props.color ?? theme.secondaryButtonForeground)
+        }
       >
         {props.busy === true ? m(msg("Loading…")) : props.label}
       </Text>

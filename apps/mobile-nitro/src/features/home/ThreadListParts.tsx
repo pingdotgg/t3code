@@ -69,7 +69,7 @@ export function ShelfHeader(props: {
 const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,
-  unread: (theme) => theme.done,
+  unread: (theme) => theme.online,
   working: (theme) => theme.working,
 };
 

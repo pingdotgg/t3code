@@ -225,5 +225,46 @@ describe("Antigravity usage limits", () => {
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),
     );
+
+    it.effect.each([
+      {
+        name: "the token file's account",
+        token: JSON.stringify({ token: { access_token: "a" }, id_token_email: " person@x.com " }),
+        expected: "person@x.com",
+      },
+      {
+        name: "nothing for an API key",
+        authMethod: "gemini-api-key" as const,
+        token: JSON.stringify({ id_token_email: "person@x.com" }),
+        expected: undefined,
+      },
+      { name: "nothing without a token file", token: undefined, expected: undefined },
+      { name: "nothing for malformed JSON", token: "{", expected: undefined },
+      {
+        name: "nothing for an empty email",
+        token: JSON.stringify({ id_token_email: "" }),
+        expected: undefined,
+      },
+    ])("reports $name as the account email", ({ token, authMethod, expected }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-email-" });
+        if (token !== undefined) {
+          yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"));
+          yield* fs.writeFileString(
+            path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+            token,
+          );
+        }
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: authMethod ?? "oauth-personal",
+          environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+          executable: Effect.die("not spawned"),
+        });
+        expect(yield* usage.accountEmail).toBe(expected);
+      }).pipe(Effect.scoped),
+    );
   });
 });

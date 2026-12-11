@@ -205,10 +205,9 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       unsubscribe(watch);
       let settled = false;
       return (succeeded) => {
-        if (!settled) {
-          settled = true;
-          setSaving(threadKey, false);
-        }
+        if (settled) return false;
+        settled = true;
+        setSaving(threadKey, false);
         if (watches.get(threadKey) !== watch) return false;
         if (succeeded) {
           stopWatch(threadKey);

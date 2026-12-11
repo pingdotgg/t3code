@@ -23,7 +23,7 @@ internal suspend fun <T> withRecordedPcm(
   val pcm = File.createTempFile("dictation-", ".pcm", context.cacheDir)
   try {
     try {
-      withTimeout(30000) { decodeRecording(context, Uri.parse(uri), pcm) }
+      decodeRecording(context, Uri.parse(uri), pcm)
     } catch (_: TimeoutCancellationException) {
       throw VoiceTranscriptionException(
         "incomplete-audio",
@@ -47,7 +47,14 @@ private suspend fun decodeRecording(context: Context, uri: Uri, output: File) {
       extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
     } ?: throw VoiceTranscriptionException("incomplete-audio", "The recording has no audio track.")
     extractor.selectTrack(track)
-    decodeTrack(extractor, extractor.getTrackFormat(track), output)
+    val format = extractor.getTrackFormat(track)
+    // Decoding runs far faster than real time, so a long recording earns its own length on top.
+    val durationMillis = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+      format.getLong(MediaFormat.KEY_DURATION) / 1000
+    } else {
+      0L
+    }
+    withTimeout(30000 + durationMillis) { decodeTrack(extractor, format, output) }
   }
 }
 

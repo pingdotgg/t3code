@@ -671,6 +671,10 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   expect(statusReads).toBeGreaterThan(0);
   expect(localRefReads).toBe(0);
   expect(remoteRefReads).toBe(0);
+  expect(commitReads).toBe(0);
+
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await vi.waitFor(() => expect(commitReads).toBeGreaterThan(0));
 });
 
 it("defers listRefs queries until the base-ref picker is opened", async () => {
