@@ -257,8 +257,8 @@ export function SidebarThreadGroup(props: {
       ref={setNodeRef}
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
-        "flex h-9 shrink-0 list-none items-center gap-1 pt-1",
-        dragging && "relative z-20 rounded-md bg-sidebar shadow-lg",
+        "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
+        dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{
         transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
@@ -292,7 +292,8 @@ export function SidebarThreadGroup(props: {
         aria-expanded={!collapsed}
         onClick={props.onToggle}
         className={cn(
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
+          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
@@ -324,7 +325,12 @@ export function SidebarThreadGroup(props: {
             {sharedWake}
           </span>
         ) : null}
-        <span className="text-xs font-normal text-secondary-label tabular-nums">
+        <span
+          className={cn(
+            "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums pointer-fine:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 pointer-fine:group-any-hover/thread-group:opacity-0",
+            menuOpen && "pointer-fine:opacity-0",
+          )}
+        >
           {members.length}
           {props.outline.partial ? "+" : null}
         </span>
@@ -339,18 +345,26 @@ export function SidebarThreadGroup(props: {
           setMenuOpen(open);
         }}
       >
-        <MenuTrigger
-          render={
-            <Button
-              data-sidebar-action-for={id}
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Group actions for ${{ name: group.name }}`}
-            />
-          }
+        {/* Sits over the count, which hides while this shows. The open menu takes the hover. */}
+        <span
+          className={cn(
+            "absolute top-1 right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 pointer-coarse:opacity-100 sm:right-1",
+            menuOpen && "opacity-100",
+          )}
         >
-          <EllipsisIcon />
-        </MenuTrigger>
+          <MenuTrigger
+            render={
+              <Button
+                data-sidebar-action-for={id}
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Group actions for ${{ name: group.name }}`}
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+        </span>
         <MenuPopup
           align={menuPoint ? "start" : "end"}
           {...(menuPoint
