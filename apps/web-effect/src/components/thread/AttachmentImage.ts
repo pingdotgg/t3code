@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -13,6 +13,7 @@ import { Skeleton } from "../../ui/index.ts";
 import { ImageRef } from "../../domain/thread/timeline.ts";
 import { attachmentUrl, ExpandImages, guestAttachmentUrl } from "./attachmentCommands.ts";
 import { SnapShotDetails } from "./SnapShotDetails.ts";
+import { DecodeImageFallback, decodableImageKind } from "../files/imageDecode.ts";
 
 const AttachmentImageMessage = UiSchema.TaggedEnum({
   SucceededResolveImage: { url: Schema.String },
@@ -82,7 +83,7 @@ export const AttachmentImage = Html.component({
     update: {
       SucceededResolveImage: ($, { url }) =>
         $.evolve({ url }).emit(AttachmentImageEvents.ResolvedUrl({ url })),
-      FailedResolveImage: ($) => $.evolve({ failed: true }),
+      FailedResolveImage: ($) => $.evolve({ url: null, failed: true }),
       Pressed: ($) => {
         const gallery = $.props.gallery ?? [$.props];
         return $.run(
@@ -139,6 +140,8 @@ export const AttachmentImage = Html.component({
           );
       }
       const { snapShot, sentIn } = h.props;
+      const decodable = decodableImageKind(name);
+      const url = model.url;
       const preview = h.button
         .attr("type", "button")
         .attr("aria-label", m(msg`Preview ${{ label: name }}`))
@@ -161,6 +164,16 @@ export const AttachmentImage = Html.component({
                   : fit === "cover"
                     ? "block size-full object-cover"
                     : "max-h-40 max-w-56 object-cover",
+            )
+            // apps/web's AttachmentImage: HEIC and TIFF decode once the browser fails to draw them.
+            .pipe((img) =>
+              decodable === null
+                ? img
+                : img.onMount(
+                    DecodeImageFallback({ src: url, kind: decodable }).pipe(
+                      Mount.map(() => AttachmentImageMessage.FailedResolveImage()),
+                    ),
+                  ),
             ),
         );
       // apps/web draws a capture's details once its image has a URL.
