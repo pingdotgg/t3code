@@ -501,16 +501,20 @@ export function PullRequestApproveAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const [pending, setPending] = useState(false);
-  // Holds the approved state until the refreshed activity lands or the head moves.
+  // Holds the approved state until a subsequent activity read lands or the head moves;
+  // `readAt` latches on the first render after completion so mid-flight refreshes do not clear it.
   const [approvedHead, setApprovedHead] = useState<{
     readonly sha: string | undefined;
-    readonly readAt: number;
+    readonly readAt: number | null;
   } | null>(null);
-  if (
-    approvedHead !== null &&
-    (approvedHead.readAt !== reviewsReadAt || approvedHead.sha !== headSha)
-  ) {
-    setApprovedHead(null);
+  if (approvedHead !== null) {
+    if (approvedHead.sha !== headSha || viewerReview === "approved") {
+      setApprovedHead(null);
+    } else if (approvedHead.readAt === null) {
+      setApprovedHead({ sha: approvedHead.sha, readAt: reviewsReadAt });
+    } else if (approvedHead.readAt !== reviewsReadAt) {
+      setApprovedHead(null);
+    }
   }
   const pendingComments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
@@ -584,7 +588,7 @@ export function PullRequestApproveAction({
         ),
       });
     } else {
-      setApprovedHead({ sha: headSha, readAt: reviewsReadAt });
+      setApprovedHead({ sha: headSha, readAt: null });
       toastManager.add({
         type: "success",
         title: m(
