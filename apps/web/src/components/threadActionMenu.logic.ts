@@ -28,6 +28,7 @@ export type ThreadActionMenuId =
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
+  | "hand-off"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -159,6 +160,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-branch",
     "copy-thread",
     "copy-thread-id",
+    "hand-off",
   ].includes(action);
 }
 
@@ -251,22 +253,6 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.branch
-      ? [
-          {
-            id: "new-thread-on-branch" as const,
-            label: resolve(msg`New thread on ${{ branch: state.branch }}`),
-            icon: "message-square-plus",
-          },
-        ]
-      : []),
-    ...(state.supports.pinning
-      ? [
-          state.isPinned
-            ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
-            : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
-        ]
-      : []),
     ...(state.supports.settlement
       ? [
           state.isSettled
@@ -276,6 +262,27 @@ export function buildThreadActionMenuItems(
                 icon: "circle-check",
               }
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
+        ]
+      : []),
+    ...(state.supports.autoSettleOptOut
+      ? [
+          {
+            id: "auto-settle" as const,
+            label: resolve(msg("Auto-settle behavior")),
+            icon: "timer",
+            children: [
+              {
+                id: "auto-settle:enabled" as const,
+                label: resolve(msg("Follow settings")),
+                checked: state.autoSettleEnabled,
+              },
+              {
+                id: "auto-settle:disabled" as const,
+                label: resolve(msg({ context: "auto-settle never" })`Never`),
+                checked: !state.autoSettleEnabled,
+              },
+            ],
+          },
         ]
       : []),
     ...(state.supports.snooze
@@ -302,8 +309,15 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.grouped !== undefined
-      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
+    ...(state.supports.pinning
+      ? [
+          state.isPinned
+            ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
+            : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.hasCompletedRun && !state.isRunning
+      ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
     {
       id: "rename",
@@ -324,29 +338,12 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.hasCompletedRun && !state.isRunning
-      ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
-      : []),
-    ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
-      : []),
     ...(state.canMoveWorkspace
       ? [
           {
             id: "move-workspace" as const,
             label: resolve(msg("Move to project…")),
             icon: "folder",
-            disabled: state.isRunning,
-          },
-        ]
-      : []),
-    ...(state.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere" as const,
-            label: resolve(msg("Continue on another machine…")),
-            icon: "monitor-up",
-            // A move waits for nothing: the server refuses one while a turn runs.
             disabled: state.isRunning,
           },
         ]
@@ -372,32 +369,10 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.autoSettleOptOut
-      ? [
-          {
-            id: "auto-settle" as const,
-            label: resolve(msg("Auto-settle behavior")),
-            icon: "timer",
-            children: [
-              {
-                id: "auto-settle:enabled" as const,
-                label: resolve(msg("Follow settings")),
-                checked: state.autoSettleEnabled,
-              },
-              {
-                id: "auto-settle:disabled" as const,
-                label: resolve(msg({ context: "auto-settle never" })`Never`),
-                checked: !state.autoSettleEnabled,
-              },
-            ],
-          },
-        ]
-      : []),
     {
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
-      separatorBefore: true,
       children: [
         {
           id: "copy-path",
@@ -422,6 +397,50 @@ export function buildThreadActionMenuItems(
       ],
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    ...(state.grouped !== undefined
+      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
+      : []),
+    ...(state.canContinueElsewhere || state.canShareWithGuest || state.branch
+      ? [
+          {
+            id: "hand-off" as const,
+            label: resolve(msg`Hand off`),
+            icon: "square-arrow-out-up-right",
+            separatorBefore: true,
+            children: [
+              ...(state.canContinueElsewhere
+                ? [
+                    {
+                      id: "continue-elsewhere" as const,
+                      label: resolve(msg("Continue on another machine…")),
+                      icon: "monitor-up",
+                      // A move waits for nothing: the server refuses one while a turn runs.
+                      disabled: state.isRunning || !state.canOperate,
+                    },
+                  ]
+                : []),
+              ...(state.canShareWithGuest
+                ? [
+                    {
+                      id: "share-guest" as const,
+                      label: resolve(msg("Share with guest")),
+                      icon: "user-plus",
+                    },
+                  ]
+                : []),
+              ...(state.branch
+                ? [
+                    {
+                      id: "new-thread-on-branch" as const,
+                      label: resolve(msg`New thread on ${{ branch: state.branch }}`),
+                      icon: "message-square-plus",
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ]
+      : []),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),

@@ -39,22 +39,22 @@ describe("buildThreadActionMenuItems", () => {
       });
       const expected = reversed
         ? [
-            "unpin",
             "unsettle",
+            "auto-settle",
             "unsnooze",
+            "unpin",
             "rename",
             "regenerate-title",
-            "auto-settle",
             "archive",
             "delete",
           ]
         : [
-            "pin",
             "settle",
+            "auto-settle",
             "snooze",
+            "pin",
             "rename",
             "regenerate-title",
-            "auto-settle",
             "archive",
             "delete",
           ];
@@ -75,6 +75,10 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
-    expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+    const handOff = items.find((item) => item.id === "hand-off");
+    expect(handOff?.children?.map((item) => item.id)).toEqual(["continue-elsewhere"]);
+    expect(handOff?.children?.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(
+      true,
+    );
   });
 });

@@ -1738,12 +1738,29 @@ function threadRowMenu(input: {
     title: m(msg({ context: "verb, thread action" })`Archive`),
     image: "archivebox",
   };
-  const direct: RowMenuAction[] = [
-    {
-      id: "select",
-      title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
-      image: "checkmark.circle",
-    },
+  const copyAction: RowMenuAction = {
+    id: "copy",
+    title: m(msg({ context: "submenu of things to copy" })`Copy`),
+    image: "doc.on.doc",
+    subactions: [
+      { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },
+      { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
+    ],
+  };
+  const handOffActions: RowMenuAction[] = [
+    ...(input.canContinueElsewhere
+      ? [
+          {
+            id: "continue-elsewhere",
+            title: m(msg("Continue on another machine")),
+            image: "arrow.up.right",
+            disabled: !threadRuntimeCanArchive(thread.runtime),
+          } satisfies RowMenuAction,
+        ]
+      : []),
+    ...(input.canShareWithGuest
+      ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
+      : []),
     ...(thread.branch
       ? [
           {
@@ -1753,32 +1770,27 @@ function threadRowMenu(input: {
           },
         ]
       : []),
-    { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },
-    { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
-    ...(input.canShareWithGuest
-      ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
-      : []),
-    ...(input.canMoveWorkspace
-      ? [
-          {
-            id: "move-workspace",
-            title: m(msg("Move to project…")),
-            image: "folder",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
-          },
-        ]
-      : []),
-    ...(input.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere",
-            title: m(msg("Continue on another machine")),
-            image: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
-          },
-        ]
-      : []),
   ];
+  const handOffAction: RowMenuAction[] = handOffActions.length
+    ? [
+        {
+          id: "hand-off",
+          title: m(msg`Hand off`),
+          image: "arrow.up.right",
+          subactions: handOffActions,
+        },
+      ]
+    : [];
+  const moveActions: RowMenuAction[] = input.canMoveWorkspace
+    ? [
+        {
+          id: "move-workspace",
+          title: m(msg("Move to project…")),
+          image: "folder",
+          disabled: !threadRuntimeCanArchive(thread.runtime),
+        },
+      ]
+    : [];
   const arrangeAction: RowMenuAction = {
     id: "arrange",
     title: m(msg("Arrange threads")),
@@ -1830,12 +1842,12 @@ function threadRowMenu(input: {
         },
       ]
     : [];
-  const title: RowMenuAction[] = [
-    {
-      id: "rename",
-      title: m(msg({ context: "verb, thread action" })`Rename`),
-      image: "square.and.pencil",
-    },
+  const renameAction: RowMenuAction = {
+    id: "rename",
+    title: m(msg({ context: "verb, thread action" })`Rename`),
+    image: "square.and.pencil",
+  };
+  const secondaryTitle: RowMenuAction[] = [
     ...(context.titleRegenerationSupported
       ? [
           {
@@ -1843,11 +1855,8 @@ function threadRowMenu(input: {
             title: input.regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
             image: "arrow.clockwise",
             disabled: input.regenerating,
-          },
+          } satisfies RowMenuAction,
         ]
-      : []),
-    ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
-      ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),
     ...(input.canTurnIntoProject
       ? [
@@ -1856,9 +1865,36 @@ function threadRowMenu(input: {
             title: m(msg("Turn into project")),
             image: "folder.badge.plus",
             disabled: !threadRuntimeCanArchive(thread.runtime),
-          },
+          } satisfies RowMenuAction,
         ]
       : []),
+  ];
+  const markUnreadActions: RowMenuAction[] =
+    thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
+      ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
+      : [];
+  // Direct rows in deck order: triage first (always a plain action, never a submenu parent),
+  // then its own auto-settle row, snooze presets, pin, mark-unread, and the Copy / Hand off categories.
+  const directRows = (
+    triage: RowMenuAction[],
+    snooze: RowMenuAction[],
+    includePin: boolean,
+    includeAutoSettle: boolean,
+  ): RowMenuAction[] => [
+    {
+      id: "select",
+      title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+      image: "checkmark.circle",
+    },
+    ...triage,
+    ...(includeAutoSettle ? autoSettle : []),
+    ...snooze,
+    ...(includePin ? pin : []),
+    ...markUnreadActions,
+    copyAction,
+    renameAction,
+    ...moveActions,
+    ...handOffAction,
   ];
   const layout = (
     parts: Omit<Parameters<typeof layoutThreadListV2RowMenuActions<RowMenuAction>>[0], "nested">,
@@ -1866,28 +1902,42 @@ function threadRowMenu(input: {
     layoutThreadListV2RowMenuActions<RowMenuAction>({ nested: true, ...parts }, m).map(toMenuEntry);
   if (input.snoozed) {
     return layout({
-      direct: [...direct, { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }],
+      direct: directRows(
+        [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }],
+        [],
+        false,
+        true,
+      ),
       reorder: [],
       pin: [],
-      secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
+      secondary: [...secondaryTitle, ARCHIVE, DELETE],
     });
   }
   if (!context.settlementSupported) {
-    return layout({ direct: [...direct, ARCHIVE], reorder, pin, secondary: [...title, DELETE] });
+    return layout({
+      direct: directRows([ARCHIVE], [], true, false),
+      reorder,
+      pin: [],
+      secondary: [...secondaryTitle, DELETE],
+    });
   }
   if (input.variant === "slim") {
     return layout({
-      direct: [
-        ...direct,
-        {
-          id: "unsettle",
-          title: m(msg({ context: "verb, thread action" })`Un-settle`),
-          image: "arrow.uturn.backward",
-        },
-      ],
+      direct: directRows(
+        [
+          {
+            id: "unsettle",
+            title: m(msg({ context: "verb, thread action" })`Un-settle`),
+            image: "arrow.uturn.backward",
+          },
+        ],
+        [],
+        true,
+        true,
+      ),
       reorder: reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
-      pin,
-      secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
+      pin: [],
+      secondary: [...secondaryTitle, ARCHIVE, DELETE],
     });
   }
   const snooze = input.snoozeSecondary
@@ -1900,18 +1950,21 @@ function threadRowMenu(input: {
       ]
     : [];
   const entries = layout({
-    direct: [
-      ...direct,
-      {
-        id: "settle",
-        title: m(msg({ context: "verb, thread action" })`Settle`),
-        image: "checkmark",
-      },
-      ...snooze,
-    ],
+    direct: directRows(
+      [
+        {
+          id: "settle",
+          title: m(msg({ context: "verb, thread action" })`Settle`),
+          image: "checkmark",
+        },
+      ],
+      snooze,
+      true,
+      true,
+    ),
     reorder,
-    pin,
-    secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
+    pin: [],
+    secondary: [...secondaryTitle, ARCHIVE, DELETE],
   });
   // The snooze submenu lists the same choices as the swipe's.
   return entries.map((entry) =>
