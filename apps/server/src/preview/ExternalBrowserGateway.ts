@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 
-import { authenticateMediaRequest } from "../auth/http.ts";
+import { authenticateMediaRequest, failEnvironmentAuthInvalid } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
@@ -65,7 +66,6 @@ class ExternalBrowserSocketRejected extends Schema.TaggedError<ExternalBrowserSo
     reason: Schema.Literals([
       "frame_too_large",
       "unsupported_protocol_version",
-      "client_id_in_use",
       "hello_timeout",
       "heartbeat_timeout",
       "browser_too_slow",
@@ -138,6 +138,7 @@ export class ExternalBrowserGateway extends Context.Service<
 
 const make = Effect.gen(function* () {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const digest = yield* Digest.Digest;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const hosts = yield* SubscriptionRef.make<ReadonlyMap<string, ConnectedHost>>(new Map());
 
@@ -182,6 +183,7 @@ const make = Effect.gen(function* () {
       const brokerGone = yield* Deferred.make<void>();
       let host: ConnectedHost | undefined;
       let lastState = "";
+      let stateTooLarge = false;
       let lastSeenMs = yield* Clock.currentTimeMillis;
 
       yield* Effect.addFinalizer(() =>
@@ -213,6 +215,13 @@ const make = Effect.gen(function* () {
       const register = Effect.fn("ExternalBrowserGateway.register")(function* (
         hello: Extract<ExternalBrowserWsClientMessage, { readonly type: "hello" }>,
       ) {
+        // The id a browser picks only tells that session's browsers apart. The id everything else
+        // uses is derived with the session, so a browser cannot claim a built-in host's id, or
+        // another session's browser and the threads bound to it.
+        const clientId = `ext-${(yield* digest.digestHex(
+          Digest.sha256,
+          new TextEncoder().encode(`${sessionId}\n${hello.clientId}`),
+        )).slice(0, 32)}`;
         const external = {
           label: hello.label,
           browserName: hello.browserName,
@@ -220,19 +229,14 @@ const make = Effect.gen(function* () {
           loopbackShared: hello.loopbackShared === true,
           paused: false,
         };
-        // One step, so two sockets claiming a clientId cannot both pass the ownership check.
-        const registered = yield* SubscriptionRef.modifyEffect(
+        // One step, so a browser that reconnects replaces exactly the socket it had.
+        const previous = yield* SubscriptionRef.modifyEffect(
           hosts,
           Effect.fnUntraced(function* (current) {
-            const previous = current.get(hello.clientId);
-            // A clientId belongs to the session that brought it; another session cannot take its bindings.
-            if (previous !== undefined && previous.sessionId !== sessionId) {
-              return [undefined, current] as const;
-            }
             const connected = yield* Deferred.make<string>();
             const requests = yield* broker.connect(
               {
-                clientId: hello.clientId,
+                clientId,
                 environmentId,
                 supportedOperations: hello.supportedOperations,
               },
@@ -246,7 +250,7 @@ const make = Effect.gen(function* () {
             const entry: ConnectedHost = {
               ...link,
               ...external,
-              clientId: hello.clientId,
+              clientId,
               connectionId: yield* Deferred.await(connected),
               sessionId,
               connectedAt: DateTime.formatIso(yield* DateTime.now),
@@ -255,11 +259,10 @@ const make = Effect.gen(function* () {
             };
             // Set before the entry is published, so the finalizer always knows what to remove.
             host = entry;
-            return [{ previous }, new Map(current).set(hello.clientId, entry)] as const;
+            return [current.get(clientId), new Map(current).set(clientId, entry)] as const;
           }),
         );
-        if (registered === undefined) return yield* reject("client_id_in_use");
-        registered.previous?.close();
+        previous?.close();
         yield* send(link, {
           type: "welcome",
           protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
@@ -305,7 +308,18 @@ const make = Effect.gen(function* () {
             .pipe(Effect.ignore);
         }
         // Browsers resend their state freely; only a change is worth a snapshot to every client.
-        if (frame === lastState || byteLength > MAX_STATE_FRAME_BYTES) return;
+        if (frame === lastState) return;
+        // Clients keep the last state that fit; the log says why theirs stopped moving.
+        if (byteLength > MAX_STATE_FRAME_BYTES) {
+          if (stateTooLarge) return;
+          stateTooLarge = true;
+          return yield* Effect.logWarning("external browser state is too large to pass on", {
+            clientId: current.clientId,
+            byteLength,
+            maximumBytes: MAX_STATE_FRAME_BYTES,
+          });
+        }
+        stateTooLarge = false;
         lastState = frame;
         const next: ConnectedHost = {
           ...current,
@@ -407,7 +421,12 @@ export const routeLayer = HttpRouter.use((router) =>
         ) {
           return HttpServerResponse.text("Not Found", { status: 404 });
         }
-        const session = yield* authenticateMediaRequest(AuthBrowserHostServeScope);
+        const session = yield* authenticateMediaRequest(AuthBrowserHostServeScope, "browser-host");
+        // A browser host proves its key on every connect: a ticket for this socket carries the
+        // session's key, and a session without one (a cookie or bearer token) cannot serve.
+        if (session.proofKeyThumbprint === undefined) {
+          return yield* failEnvironmentAuthInvalid("invalid_credential", "invalid_proof");
+        }
         const sessions = yield* SessionStore.SessionStore;
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
         // Without deflate every pending write sits in the socket buffer serveSocket bounds.

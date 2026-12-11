@@ -3,6 +3,7 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthBrowserHostServeScope,
   AuthPreviewOperateScope,
   AuthSessionId,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
@@ -10,6 +11,7 @@ import {
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   ThreadId,
   type AuthEnvironmentScope,
   ExternalBrowserWsServerMessage,
@@ -126,7 +128,11 @@ const connectExtension = Effect.fn(function* (
   const extension = yield* openSocket(gateway, sessionId);
   yield* extension.hello(clientId);
   expect(yield* extension.next).toMatchObject({ type: "welcome", environmentId, sessionId });
-  return extension;
+  const host = (yield* gateway.snapshot).hosts.find(
+    (candidate) => candidate.sessionId === sessionId,
+  );
+  // The environment names the browser; what the browser calls itself is not its id here.
+  return { ...extension, clientId: host?.clientId ?? "" };
 });
 
 it.effect("a paired browser that says hello serves the agent's preview requests", () =>
@@ -135,7 +141,7 @@ it.effect("a paired browser that says hello serves the agent's preview requests"
     const extension = yield* connectExtension(gateway);
 
     expect(yield* broker.listExternalHosts(environmentId)).toEqual([
-      expect.objectContaining({ clientId: "chrome-laptop", label: "Chrome on laptop" }),
+      expect.objectContaining({ clientId: extension.clientId, label: "Chrome on laptop" }),
     ]);
 
     const opened = yield* broker
@@ -143,7 +149,7 @@ it.effect("a paired browser that says hello serves the agent's preview requests"
         scope: agentScope,
         operation: "open",
         input: { url: "https://example.com" },
-        browserHostId: "chrome-laptop",
+        browserHostId: extension.clientId,
       })
       .pipe(Effect.forkScoped);
     const request = yield* extension.next;
@@ -163,20 +169,24 @@ it.effect("a paired browser that says hello serves the agent's preview requests"
   }).pipe(Effect.provide(layerDependencies)),
 );
 
-const makeAuth = (
-  scopes: ReadonlyArray<AuthEnvironmentScope>,
-  error?: EnvironmentAuth.ServerAuthCredentialError,
-) =>
+const makeAuth = (session: {
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly proofKeyThumbprint?: string;
+  readonly error?: EnvironmentAuth.ServerAuthCredentialError;
+}) =>
   Layer.merge(
     Layer.mock(EnvironmentAuth.EnvironmentAuth, {
       authenticateWebSocketUpgrade: () =>
-        error
-          ? Effect.fail(error)
+        session.error
+          ? Effect.fail(session.error)
           : Effect.succeed({
               sessionId: AuthSessionId.make("extension-test"),
               subject: "extension-test",
               method: "bearer-access-token",
-              scopes,
+              scopes: session.scopes,
+              ...(session.proofKeyThumbprint === undefined
+                ? {}
+                : { proofKeyThumbprint: session.proofKeyThumbprint }),
             }),
     }),
     Layer.mock(SessionStore.SessionStore, {
@@ -187,11 +197,22 @@ const makeAuth = (
   );
 
 it.effect.each([
-  { session: "a preview operator without browser-host:serve", scopes: [AuthPreviewOperateScope] },
+  {
+    session: "a preview operator without browser-host:serve",
+    scopes: [AuthPreviewOperateScope],
+    proofKeyThumbprint: "key-1",
+    status: 403,
+  },
+  {
+    session: "a browser host session that proved no key",
+    scopes: [AuthBrowserHostServeScope],
+    status: 401,
+  },
   {
     session: "no credential",
     scopes: [],
     error: new EnvironmentAuth.ServerAuthMissingCredentialError({}),
+    status: 401,
   },
 ])("refuses a browser host socket from $session", (testCase) =>
   Effect.gen(function* () {
@@ -208,7 +229,7 @@ it.effect.each([
           ExternalBrowserGateway.routeLayer.pipe(
             Layer.provide(gateway),
             Layer.provide(NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-            Layer.provideMerge(makeAuth(testCase.scopes, testCase.error)),
+            Layer.provideMerge(makeAuth(testCase)),
           ),
           { disableLogger: true },
         ),
@@ -222,24 +243,31 @@ it.effect.each([
         }),
       ),
     );
-    expect(response.status).toBe(testCase.error ? 401 : 403);
+    expect(response.status).toBe(testCase.status);
     expect(served).toBe(0);
   }),
 );
 
-it.effect("another session cannot take over a connected browser's clientId", () =>
+it.effect("a browser cannot claim a built-in host's id or another session's browser", () =>
   Effect.gen(function* () {
-    const { gateway } = yield* startGateway(yield* Effect.scope);
-    yield* connectExtension(gateway, "chrome-laptop", "session-owner");
+    const { gateway, broker } = yield* startGateway(yield* Effect.scope);
+    const owner = yield* connectExtension(gateway, "chrome-laptop", "session-owner");
+    yield* gateway.bindThread({ threadId, clientId: owner.clientId });
 
-    const intruder = yield* openSocket(gateway, "session-intruder");
-    yield* intruder.hello("chrome-laptop");
-    yield* Fiber.join(intruder.served);
+    const posing = yield* connectExtension(
+      gateway,
+      SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+      "session-posing",
+    );
+    const intruder = yield* connectExtension(gateway, "chrome-laptop", "session-intruder");
+    yield* owner.settle;
 
-    expect(yield* Queue.size(intruder.sent)).toBe(0);
-    expect((yield* gateway.snapshot).hosts).toEqual([
-      expect.objectContaining({ clientId: "chrome-laptop", sessionId: "session-owner" }),
-    ]);
+    // Each is its own host: the built-in one is not replaced, and the owner keeps its socket
+    // and the thread bound to it.
+    expect(posing.clientId).not.toBe(SERVER_BROWSER_AUTOMATION_CLIENT_ID);
+    expect(new Set([owner.clientId, posing.clientId, intruder.clientId]).size).toBe(3);
+    expect((yield* gateway.snapshot).hosts).toHaveLength(3);
+    expect(yield* broker.getThreadBinding(threadId)).toBe(owner.clientId);
   }).pipe(Effect.provide(layerDependencies)),
 );
 
@@ -247,13 +275,13 @@ it.effect("a thread stays bound to its browser across restarts until the thread 
   Effect.gen(function* () {
     const first = yield* Scope.make();
     const { gateway } = yield* startGateway(first);
-    yield* connectExtension(gateway).pipe(Scope.provide(first));
-    yield* gateway.bindThread({ threadId, clientId: "chrome-laptop" });
+    const { clientId } = yield* connectExtension(gateway).pipe(Scope.provide(first));
+    yield* gateway.bindThread({ threadId, clientId });
     yield* Scope.close(first, Exit.void);
 
     // The browser is offline after the restart, yet the thread must not fall back to built-in.
     const restarted = yield* startGateway(yield* Effect.scope);
-    expect(yield* restarted.broker.getThreadBinding(threadId)).toBe("chrome-laptop");
+    expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
     yield* restarted.gateway.clearThread(threadId);
 
     const again = yield* startGateway(yield* Effect.scope);
@@ -277,11 +305,11 @@ it.effect("the user's decision on a new origin reaches the browser that asked", 
     yield* extension.settle;
 
     expect((yield* gateway.snapshot).hosts[0]?.pendingApprovals).toEqual([
-      { ...approval, clientId: "chrome-laptop" },
+      { ...approval, clientId: extension.clientId },
     ]);
 
     yield* gateway.resolveOriginApproval({
-      clientId: "chrome-laptop",
+      clientId: extension.clientId,
       approvalId: "approval-1",
       decision: "deny",
     });
