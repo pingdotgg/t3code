@@ -88,6 +88,8 @@ const modelSelection = {
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = modelSelection.instanceId;
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeThreadShellJson = Schema.encodeSync(OrchestrationV2ThreadShellJson);
+const decodeThreadShellJson = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
 
 const traceSqlStatements = () => {
   const statements: Array<string> = [];
@@ -2948,8 +2950,8 @@ it.effect.each([
         assert.deepPropertyVal(shell, "handoffLeftOut", handoffLeftOut);
       }
     }
-    const wireShell = Schema.encodeSync(OrchestrationV2ThreadShellJson)(projected);
-    const decoded = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson)(wireShell);
+    const wireShell = encodeThreadShellJson(projected);
+    const decoded = decodeThreadShellJson(wireShell);
     const client = presentThreadShell(EnvironmentId.make("environment:destination"), decoded);
     assert.deepPropertyVal(client, "handoffLeftOut", handoffLeftOut ?? null);
   }).pipe(Effect.provide(layerTest)),
