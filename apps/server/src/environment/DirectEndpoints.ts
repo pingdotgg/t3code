@@ -1,17 +1,17 @@
-import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import type { ServerDirectEndpoint, TailscaleServeStatus } from "@t3tools/contracts";
+import { buildTailscaleHttpsBaseUrl, type ServeMapping } from "@t3tools/tailscale";
 import {
-  buildTailscaleHttpsBaseUrl,
-  probeTailscaleHttpsEndpoint,
-  readTailscaleStatus,
-} from "@t3tools/tailscale";
+  checkTailscaleServe,
+  probeServeMapping,
+  type TailscaleServeCheck,
+} from "../tailscaleServe.ts";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -35,12 +35,18 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
-const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
-
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
   {
+    /** Reports whether the status or the served address changed. */
+    readonly setServeStatus: (
+      status: TailscaleServeStatus,
+      mapping?: ServeMapping,
+    ) => Effect.Effect<boolean>;
+    readonly refreshServe: (waitForCertificate: boolean) => Effect.Effect<TailscaleServeCheck>;
+    readonly canPairOverServe: (url: string) => Effect.Effect<boolean>;
+    readonly serveStatus: Effect.Effect<TailscaleServeStatus>;
+    readonly serveChanges: Stream.Stream<TailscaleServeStatus>;
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
   }
@@ -186,7 +192,11 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const serve = yield* SubscriptionRef.make<{
+    readonly status: TailscaleServeStatus;
+    readonly mapping?: ServeMapping | undefined;
+    readonly url?: string | undefined;
+  }>({ status: "starting" });
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -210,52 +220,86 @@ export const make = Effect.gen(function* () {
       onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
-    const servedUrl = yield* Ref.get(servedEndpoint);
+    const { url } = yield* SubscriptionRef.get(serve);
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     const endpoints =
       latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
         ? latestBoundCapture.endpoints
         : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
-    return Option.isSome(servedUrl)
-      ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
-      : endpoints;
+    return url ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: url }] : endpoints;
   });
 
-  const resolve = Effect.gen(function* () {
-    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      yield* Ref.set(servedEndpoint, servedUrl);
+  const checkCurrent = Effect.fn("DirectEndpoints.checkCurrent")(function* (
+    waitForCertificate = false,
+  ) {
+    const { status, mapping } = yield* SubscriptionRef.get(serve);
+    return yield* checkTailscaleServe(
+      { status, mapping, environmentId, port: config.tailscaleServePort },
+      waitForCertificate,
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+  });
+
+  const refreshServe = Effect.fn("DirectEndpoints.refreshServe")(function* (
+    waitForCertificate: boolean,
+  ) {
+    const current = yield* SubscriptionRef.get(serve);
+    if (!current.mapping) return yield* checkCurrent();
+    const result = yield* waitForCertificate
+      ? checkCurrent(true)
+      : probeServeMapping(current.mapping, environmentId, false).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        );
+    const url = result.status === "ready" ? result.url : undefined;
+    // Ignore results from a previous address or a route lost while the probe was in flight.
+    if (current.url !== url && (yield* SubscriptionRef.get(serve)) === current) {
+      yield* SubscriptionRef.set(serve, { ...current, url });
     }
-    return yield* resolveAvailable();
+    return result;
   });
 
   return DirectEndpoints.of({
+    setServeStatus: Effect.fn("DirectEndpoints.setServeStatus")(function* (status, mapping) {
+      const current = yield* SubscriptionRef.get(serve);
+      const changed =
+        current.status !== status ||
+        current.mapping?.magicDnsName !== mapping?.magicDnsName ||
+        current.mapping?.nodeId !== mapping?.nodeId;
+      if (changed) yield* SubscriptionRef.set(serve, { status, mapping });
+      return changed;
+    }),
+    refreshServe,
+    canPairOverServe: Effect.fn("DirectEndpoints.canPairOverServe")(function* (url) {
+      const current = yield* SubscriptionRef.get(serve);
+      if (!current.mapping || buildTailscaleHttpsBaseUrl(current.mapping) !== url) return false;
+      const checked = yield* checkCurrent().pipe(Effect.timeoutOption("6 seconds"));
+      return (
+        checked._tag === "Some" && checked.value.status === "ready" && checked.value.url === url
+      );
+    }),
+    serveStatus: SubscriptionRef.get(serve).pipe(Effect.map((s) => s.status)),
+    serveChanges: SubscriptionRef.changes(serve).pipe(Stream.map((s) => s.status)),
     resolveAvailable,
-    resolve: Effect.fn("DirectEndpoints.resolve")(function () {
-      return resolve;
+    resolve: Effect.fn("DirectEndpoints.resolve")(function* () {
+      if (config.tailscaleServeEnabled && (yield* SubscriptionRef.get(serve)).mapping) {
+        yield* refreshServe(false);
+      }
+      return yield* resolveAvailable();
     }),
   });
 });
 
 export const layer = Layer.effect(DirectEndpoints, make);
+
+/** The host retries certificate issuance once for all connected clients. */
+export const serveDiscovery = (service: DirectEndpoints["Service"]) =>
+  service.serveChanges.pipe(
+    Stream.mapEffect((status) =>
+      Effect.map(service.resolveAvailable(), (endpoints) => ({ status, endpoints })),
+    ),
+  );
 
 /**
  * Starts one full discovery in the caller's scope for a config subscription.

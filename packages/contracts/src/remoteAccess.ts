@@ -2,6 +2,21 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
+export const TailscaleServeStatus = Schema.Literals([
+  "starting",
+  "configured",
+  "port-in-use",
+  "cli-unavailable",
+  "not-logged-in",
+  "not-running",
+  "no-dns",
+  "permission-denied",
+  "https-disabled",
+  "unsupported-target",
+  "failed",
+]);
+export type TailscaleServeStatus = typeof TailscaleServeStatus.Type;
+
 export const AdvertisedEndpointProviderKind = Schema.Literals([
   "core",
   "private-network",

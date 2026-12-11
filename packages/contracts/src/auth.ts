@@ -511,6 +511,64 @@ export const AuthRevokeConnectDeviceResult = Schema.Struct({
 });
 export type AuthRevokeConnectDeviceResult = typeof AuthRevokeConnectDeviceResult.Type;
 
+export const TAILSCALE_PAIRING_WINDOW_MS = 5 * 60_000;
+const pairingKey = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/u));
+const tailscalePair = {
+  // A digest of the two desktops' identities or a random challenge for one phone invitation.
+  pairId: pairingKey,
+  attempt: Schema.String.check(Schema.isUUID()),
+};
+const desktopIdentity = {
+  attempt: tailscalePair.attempt,
+  thumbprint: pairingKey,
+};
+
+export const AuthTailscalePairingInput = Schema.Union([
+  Schema.Struct({
+    ...tailscalePair,
+    action: Schema.Literal("phone"),
+    tailscaleUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(300)),
+  }),
+  Schema.Struct({
+    ...tailscalePair,
+    action: Schema.Literal("approve-phone"),
+    peer: Schema.Struct(desktopIdentity),
+  }),
+  Schema.Struct({
+    ...tailscalePair,
+    action: Schema.Literal("start"),
+    tailscaleUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(300)),
+    thumbprint: pairingKey,
+  }),
+  Schema.Struct({
+    ...tailscalePair,
+    action: Schema.Literal("approve"),
+    peer: Schema.Struct(desktopIdentity),
+    label: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  }),
+  Schema.Struct({ ...tailscalePair, action: Schema.Literal("phone-status") }),
+  Schema.Struct({ ...tailscalePair, action: Schema.Literal("cancel") }),
+]);
+export type AuthTailscalePairingInput = typeof AuthTailscalePairingInput.Type;
+
+/** A public reference. Only the approved DPoP key can exchange it at /oauth/token. */
+export const TAILSCALE_PAIRING_PREFIX = "tailscale-pair:";
+export const AuthTailscalePairingUpdate = Schema.Union([
+  Schema.Boolean,
+  Schema.Struct(desktopIdentity),
+]);
+export const AuthTailscalePairingCheck = Schema.Struct({
+  ...tailscalePair,
+  phone: Schema.optionalKey(Schema.Literal(true)),
+});
+export const AuthTailscalePairingResult = Schema.NullOr(
+  Schema.Struct({
+    ...desktopIdentity,
+    approved: Schema.Boolean,
+  }),
+);
+export type AuthTailscalePairingResult = typeof AuthTailscalePairingResult.Type;
+
 const pairingCredentialFields = {
   label: Schema.optionalKey(TrimmedNonEmptyString),
   scopes: Schema.optionalKey(AuthGrantScopes),
@@ -519,6 +577,8 @@ const pairingCredentialFields = {
 export const AuthCreatePairingCredentialInput = Schema.Union([
   Schema.Struct({
     ...pairingCredentialFields,
+    /** Recheck the host's managed Serve route before issuing a code for it. */
+    tailscaleUrl: Schema.optionalKey(TrimmedNonEmptyString),
     access: Schema.optionalKey(AuthMcpClientAccess),
     purpose: Schema.optionalKey(Schema.Undefined),
     /**

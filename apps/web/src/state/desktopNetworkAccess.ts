@@ -11,6 +11,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
+import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 
 const DESKTOP_NETWORK_ACCESS_STALE_TIME_MS = 30_000;
 
@@ -99,4 +100,19 @@ export const desktopNetworkAccessStateAtom = createDesktopNetworkAccessStateAtom
 
 export function refreshDesktopNetworkAccessState(): void {
   appAtomRegistry.refresh(desktopNetworkAccessStateAtom);
+}
+
+// Desktop relaunches to apply Serve settings. Only the next launch should resume pairing.
+const TAILSCALE_SETUP_KEY = "t3code:resume-tailscale-setup";
+const SetupTime = Schema.NullOr(Schema.Number);
+
+export function rememberTailscaleSetup(pending: boolean) {
+  writeLocalStorageValue(TAILSCALE_SETUP_KEY, pending ? Date.now() : null, null, SetupTime);
+}
+
+export function takeTailscaleSetup(): boolean {
+  const savedAt = readLocalStorageValue(TAILSCALE_SETUP_KEY, null, SetupTime);
+  if (savedAt === null) return false;
+  rememberTailscaleSetup(false);
+  return Date.now() - savedAt < 2 * 60_000;
 }

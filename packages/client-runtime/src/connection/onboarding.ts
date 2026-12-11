@@ -62,6 +62,10 @@ import {
 } from "./routes.ts";
 
 export interface PairingConnectionInput {
+  /** An untrusted link can only narrow the allowed destination. */
+  readonly linkEnvironmentId?: string;
+  /** A mutual desktop grant must never fall back to a bearer exchange. */
+  readonly requireProofKey?: boolean;
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
@@ -157,8 +161,12 @@ export const preparePairingRegistration = Effect.fn(
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   // Checked before redeeming the one-time code, so a wrong link is not spent.
   if (
-    input.expectedEnvironmentId !== undefined &&
-    descriptor.environmentId !== input.expectedEnvironmentId
+    (input.expectedEnvironmentId !== undefined &&
+      descriptor.environmentId !== input.expectedEnvironmentId) ||
+    (input.linkEnvironmentId !== undefined &&
+      descriptor.environmentId !== input.linkEnvironmentId) ||
+    (target.linkEnvironmentId !== undefined &&
+      descriptor.environmentId !== target.linkEnvironmentId)
   ) {
     return yield* differentMachineError(descriptor.label);
   }
@@ -184,7 +192,10 @@ export const preparePairingRegistration = Effect.fn(
   }
   const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
   // An outdated server is still saved so it can be updated from this client.
-  if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
+  if (
+    compatibilityError !== null &&
+    (input.requireProofKey || compatibilityError.serverUpdateRequired !== true)
+  ) {
     return yield* compatibilityError;
   }
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
@@ -220,6 +231,9 @@ export const preparePairingRegistration = Effect.fn(
         expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
       }),
     });
+  }
+  if (input.requireProofKey) {
+    return yield* directPairingError(msg("This device could not sign the pairing request."));
   }
   const access = yield* bootstrapRemoteBearerSession({
     httpBaseUrl: target.httpBaseUrl,

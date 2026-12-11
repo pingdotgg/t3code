@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
+const PAIRING_ENVIRONMENT_PARAM = "environmentId";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
@@ -134,16 +135,24 @@ const toWsBaseUrl = (url: URL): string => {
 };
 
 export interface ResolvedRemotePairingTarget {
+  readonly linkEnvironmentId?: string;
   readonly credential: string;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
 }
 
 export interface HostedPairingRequest {
+  readonly linkEnvironmentId?: string;
   readonly host: string;
   readonly token: string;
   readonly label: string;
 }
+
+/** A link can restrict where its code is sent. It never authorizes a new route. */
+export const pairingLinkIdentity = (url: URL) => {
+  const linkEnvironmentId = readHashParams(url).get(PAIRING_ENVIRONMENT_PARAM)?.trim();
+  return linkEnvironmentId ? { linkEnvironmentId } : {};
+};
 
 export const getPairingTokenFromUrl = (url: URL): string | null => {
   const hashToken = readHashParams(url).get(PAIRING_TOKEN_PARAM)?.trim() ?? "";
@@ -160,16 +169,19 @@ export const stripPairingTokenFromUrl = (url: URL): URL => {
   const hashParams = readHashParams(next);
   if (hashParams.has(PAIRING_TOKEN_PARAM)) {
     hashParams.delete(PAIRING_TOKEN_PARAM);
+    hashParams.delete(PAIRING_ENVIRONMENT_PARAM);
     next.hash = hashParams.toString();
   }
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
   return next;
 };
 
-export const setPairingTokenOnUrl = (url: URL, credential: string): URL => {
+export const setPairingTokenOnUrl = (url: URL, credential: string, environmentId?: string): URL => {
   const next = new URL(url.toString());
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
-  next.hash = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]).toString();
+  const hash = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]);
+  if (environmentId) hash.set(PAIRING_ENVIRONMENT_PARAM, environmentId);
+  next.hash = hash.toString();
   return next;
 };
 
@@ -186,6 +198,7 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
     host,
     token,
     label,
+    ...pairingLinkIdentity(url),
   };
 };
 
@@ -228,6 +241,7 @@ export const resolveRemotePairingTarget = (input: {
       );
       return {
         credential: hostedPairingRequest.token,
+        ...pairingLinkIdentity(url),
         httpBaseUrl: toHttpBaseUrl(hostedBackendUrl),
         wsBaseUrl: toWsBaseUrl(hostedBackendUrl),
       };
@@ -239,6 +253,7 @@ export const resolveRemotePairingTarget = (input: {
     }
     return {
       credential,
+      ...pairingLinkIdentity(url),
       httpBaseUrl: toHttpBaseUrl(url),
       wsBaseUrl: toWsBaseUrl(url),
     };
@@ -260,3 +275,70 @@ export const resolveRemotePairingTarget = (input: {
     wsBaseUrl: toWsBaseUrl(normalizedHost),
   };
 };
+
+function isIpLiteral(host: string): boolean {
+  try {
+    const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
+    if (hostname.includes(":")) return true;
+
+    const octets = hostname.split(".");
+    return (
+      octets.length === 4 &&
+      octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function buildPairingUrlFromFields(
+  host: string,
+  code: string,
+  linkEnvironmentId?: string,
+): string {
+  const h = host.trim();
+  const c = code.trim();
+  if (!h) return "";
+  if (!c) return h;
+
+  try {
+    const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
+    // A replacement link owns its code and destination, even if the form still shows an old code.
+    if (getPairingTokenFromUrl(url)) return url.toString();
+    // A manually entered code goes only to the address shown.
+    url.search = "";
+    return setPairingTokenOnUrl(url, c, linkEnvironmentId).toString();
+  } catch {
+    return `${h}#token=${c}`;
+  }
+}
+
+export function parsePairingUrlToFields(url: string): {
+  host: string;
+  code: string;
+  linkEnvironmentId?: string;
+} {
+  const trimmed = url.trim();
+  if (!trimmed) return { host: "", code: "" };
+
+  try {
+    const parsed = new URL(trimmed);
+    const hostedPairingRequest = readHostedPairingRequest(parsed);
+    if (hostedPairingRequest) {
+      return {
+        host: hostedPairingRequest.host.replace(/\/$/, ""),
+        code: hostedPairingRequest.token,
+        ...pairingLinkIdentity(parsed),
+      };
+    }
+
+    const code = getPairingTokenFromUrl(parsed) ?? "";
+    const identity = pairingLinkIdentity(parsed);
+    parsed.hash = "";
+    parsed.search = "";
+    parsed.pathname = "/";
+    return { host: parsed.toString().replace(/\/$/, ""), code, ...identity };
+  } catch {
+    return { host: trimmed, code: "" };
+  }
+}

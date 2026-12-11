@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
+import { acquireSelectionLock as acquireServiceSelectionLock } from "@t3tools/shared/selectionLock";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   serviceLauncherIsRunning,

@@ -1,4 +1,10 @@
-import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { fetch as expoFetch } from "expo/fetch";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import {
+  ConnectionOnboarding,
+  connectPhone,
+  type PhonePairingInput,
+} from "@t3tools/client-runtime/connection";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -9,6 +15,16 @@ import * as Effect from "effect/Effect";
 import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
+
+export const connectTailscalePhone = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:connection:pair-tailscale-phone",
+  execute: (input: PhonePairingInput) =>
+    connectPhone(input).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, async (url, options) =>
+        expoFetch(url, { ...options, redirect: "error" }),
+      ),
+    ),
+});
 
 export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:connect-pairing-url",

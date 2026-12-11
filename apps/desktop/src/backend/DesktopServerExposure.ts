@@ -8,20 +8,33 @@ import {
   type AdvertisedEndpointProvider,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
+  type DesktopTailscaleServeStatus,
 } from "@t3tools/contracts";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
+import {
+  isTailscaleIpv4Address,
+  makeTailscaleServeOwner,
+  recordedServePorts,
+  servesTailscaleTarget,
+  TailscaleServeCleanupError,
+  type TailscaleServeOwner,
+  readTailscaleStatus,
+  readTailscaleServeStatus,
+} from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -258,6 +271,7 @@ export const DesktopServerExposureError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
   DesktopTailscaleServePersistenceError,
+  TailscaleServeCleanupError,
 ]);
 export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
 
@@ -267,6 +281,11 @@ export interface DesktopServerExposureBackendConfig {
   readonly httpBaseUrl: URL;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  /** Windows owns Serve when the backend runs in WSL. */
+  readonly hostServe?: {
+    readonly owner: TailscaleServeOwner;
+    readonly onCheck: (status: DesktopTailscaleServeStatus | undefined) => Effect.Effect<void>;
+  };
 }
 
 export interface DesktopServerExposureChange {
@@ -279,6 +298,10 @@ export class DesktopServerExposure extends Context.Service<
   {
     readonly getState: Effect.Effect<DesktopServerExposureState>;
     readonly backendConfig: Effect.Effect<DesktopServerExposureBackendConfig>;
+    readonly reservedServePorts: Effect.Effect<
+      ReadonlySet<number>,
+      Effect.Error<ReturnType<typeof recordedServePorts>>
+    >;
     readonly configureFromSettings: (input: {
       readonly port: number;
     }) => Effect.Effect<DesktopServerExposureState>;
@@ -288,7 +311,10 @@ export class DesktopServerExposure extends Context.Service<
     readonly setTailscaleServeEnabled: (input: {
       readonly enabled: boolean;
       readonly port?: number;
-    }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    }) => Effect.Effect<
+      DesktopServerExposureChange,
+      DesktopTailscaleServePersistenceError | TailscaleServeCleanupError
+    >;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
@@ -468,7 +494,17 @@ export const make = Effect.gen(function* () {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const reservedServePorts = recordedServePorts(environment.stateDir).pipe(
+    Effect.provideService(Path.Path, environment.path),
+    Effect.provideService(FileSystem.FileSystem, yield* FileSystem.FileSystem),
+  );
+  const [nativeOwner, wslOwner] = yield* Effect.all([
+    makeTailscaleServeOwner(environment.stateDir),
+    makeTailscaleServeOwner(environment.stateDir, "wsl"),
+  ]).pipe(Effect.provideService(Path.Path, environment.path));
   const stateRef = yield* Ref.make(initialRuntimeState());
+  const hostServeStatus = yield* Ref.make<DesktopTailscaleServeStatus | undefined>(undefined);
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
 
@@ -477,8 +513,8 @@ export const make = Effect.gen(function* () {
   const tailscaleStatusCache = yield* Cache.make({
     capacity: 1,
     timeToLive: TAILSCALE_STATUS_CACHE_TTL,
-    lookup: (_addresses: string) =>
-      readTailscaleStatus.pipe(
+    lookup: (key: string) =>
+      (key.startsWith("serve:") ? readTailscaleServeStatus : readTailscaleStatus).pipe(
         Effect.orElseSucceed(() => null),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       ),
@@ -505,11 +541,37 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const getState = readNetworkInterfaces.pipe(
-    Effect.flatMap(readCurrentState),
-    Effect.map(toContractState),
+  const getState = Effect.gen(function* () {
+    const state = yield* readCurrentState(yield* readNetworkInterfaces);
+    const status = yield* Ref.get(hostServeStatus);
+    const pending = new Set<string>();
+    if (!state.tailscaleServeEnabled) {
+      // Windows can inherit pending WSL routes after fallback. A WSL-only desktop
+      // can run alongside a native service, whose routes may still be active.
+      const owners = status === undefined ? [nativeOwner] : [];
+      if (environment.platform === "win32" || status !== undefined) owners.push(wslOwner);
+      for (const owner of owners) {
+        for (const route of yield* owner.read.pipe(Effect.orElseSucceed(() => []))) {
+          pending.add(`${route.magicDnsName}:${route.servePort}`);
+        }
+      }
+    }
+    return {
+      ...toContractState(state),
+      ...(status && state.tailscaleServeEnabled ? { tailscaleServeStatus: status } : {}),
+      ...(pending.size > 0 ? { tailscalePendingCleanup: [...pending] } : {}),
+    };
+  });
+  const backendConfig = Ref.get(stateRef).pipe(
+    Effect.map((state) => ({
+      ...toBackendConfig(state),
+      hostServe: {
+        owner: wslOwner,
+        onCheck: (status: DesktopTailscaleServeStatus | undefined) =>
+          Ref.set(hostServeStatus, status),
+      },
+    })),
   );
-  const backendConfig = Ref.get(stateRef).pipe(Effect.map(toBackendConfig));
 
   const configureFromSettings = Effect.fn("desktop.serverExposure.configureFromSettings")(
     function* ({ port }: { readonly port: number }) {
@@ -574,6 +636,14 @@ export const make = Effect.gen(function* () {
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
       });
+      const previous = yield* Ref.get(stateRef);
+      if (
+        previous.tailscaleServeEnabled &&
+        (!input.enabled || (input.port !== undefined && input.port !== previous.tailscaleServePort))
+      ) {
+        const owner = (yield* Ref.get(hostServeStatus)) === undefined ? nativeOwner : wslOwner;
+        yield* owner.release(previous.tailscaleServePort, input.enabled ? undefined : "disable");
+      }
       const result = yield* desktopSettings
         .setTailscaleServe({
           enabled: input.enabled,
@@ -619,25 +689,46 @@ export const make = Effect.gen(function* () {
       return coreEndpoints;
     }
 
+    const onWindowsForWsl = (yield* Ref.get(hostServeStatus)) !== undefined;
     const tailscaleEndpoints = yield* resolveTailscaleAdvertisedEndpoints({
       port: state.port,
       serveEnabled: state.tailscaleServeEnabled,
       servePort: state.tailscaleServePort,
       networkInterfaces: currentNetworkInterfaces,
-      readStatus: Cache.get(
-        tailscaleStatusCache,
-        tailscaleIpv4AddressKey(currentNetworkInterfaces),
-      ),
+      readStatus: onWindowsForWsl
+        ? readTailscaleServeStatus.pipe(Effect.orElseSucceed(() => null))
+        : Cache.get(
+            tailscaleStatusCache,
+            (state.tailscaleServeEnabled ? "serve:" : "") +
+              tailscaleIpv4AddressKey(currentNetworkInterfaces),
+          ),
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+    const https = tailscaleEndpoints.find(
+      (endpoint) => endpoint.status === "available" && endpoint.httpBaseUrl.startsWith("https://"),
+    );
+    if (https && onWindowsForWsl) {
+      const safe = yield* servesTailscaleTarget({
+        magicDnsName: new URL(https.httpBaseUrl).hostname,
+        servePort: state.tailscaleServePort,
+        host: DESKTOP_LOOPBACK_HOST,
+        port: state.port,
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!safe)
+        return [...coreEndpoints, ...tailscaleEndpoints.filter((endpoint) => endpoint !== https)];
+    }
     return [...coreEndpoints, ...tailscaleEndpoints];
   }).pipe(Effect.withSpan("desktop.serverExposure.getAdvertisedEndpoints"));
 
   return DesktopServerExposure.of({
     getState,
     backendConfig,
+    reservedServePorts,
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,

@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
+import { TailscaleServeRuntime } from "./tailscaleServe.ts";
 import type * as ServerConfig from "./config.ts";
 
 export const PersistedServerRuntimeState = Schema.Struct({
@@ -21,6 +22,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
   devUrl: Schema.optional(Schema.String),
   startedAt: Schema.String,
   serviceManaged: Schema.optional(Schema.Boolean),
+  tailscaleServe: Schema.optional(TailscaleServeRuntime),
   serverVersion: Schema.optional(Schema.String),
   // The managed policy this server loaded at startup, null for none; absent from older servers.
   managedPolicy: Schema.optional(

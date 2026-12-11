@@ -168,6 +168,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
+  tailscaleSetup: Schema.optionalKey(Schema.Boolean),
+  /** Supports mutual desktop pairing with key-bound, one-time grants. */
+  tailscaleDesktopPairing: Schema.optionalKey(Schema.Boolean),
+  tailscalePhonePairing: Schema.optionalKey(Schema.Boolean),
   /** Server answers server.getNpmRelease using its configured npm registry. */
   npmReleaseLookup: Schema.optionalKey(Schema.Boolean),
   /** Manual commands must update this install, not the host's default global prefix. */

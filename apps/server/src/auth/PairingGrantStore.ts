@@ -259,6 +259,10 @@ export class PairingGrantStore extends Context.Service<
       /** Spendable only after someone trusts `proofKeyThumbprint` as a T3 Connect device. */
       readonly requiresConnectApproval?: boolean;
     }) => Effect.Effect<IssuedBootstrapCredential, BootstrapCredentialInternalError>;
+    readonly readBoundCredential: (
+      id: string,
+      thumbprint: string,
+    ) => Effect.Effect<string | undefined, BootstrapCredentialInternalError>;
     /** A device's open or denied request, reused so retries keep one request and one code. */
     readonly findPendingConnect: (
       proofKeyThumbprint: string,
@@ -859,6 +863,20 @@ const make = Effect.gen(function* () {
     issueOneTimeToken,
     findPendingConnect,
     recordConnectRequestClient,
+    readBoundCredential: Effect.fn("PairingGrantStore.readBoundCredential")(
+      function* (id, thumbprint) {
+        const now = yield* DateTime.now;
+        const row = yield* pairingLinks
+          .getActiveById({ id, now })
+          .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
+        if (
+          Option.isSome(row) &&
+          row.value.subject === "one-time-token" &&
+          row.value.proofKeyThumbprint === thumbprint
+        )
+          return row.value.credential;
+      },
+    ),
     approveConnectRequest,
     isConnectDeviceTrusted,
     trustConnectDevice,

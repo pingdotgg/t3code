@@ -65,6 +65,18 @@ export class DesktopBackendConfiguration extends Context.Service<
   }
 >()("@t3tools/desktop/backend/DesktopBackendConfiguration") {}
 
+/** Startup checks and launches must agree when Windows falls back from an unavailable WSL backend. */
+export const selectPrimaryBackend = Effect.fn("desktop.backendConfiguration.selectPrimary")(
+  function* (
+    settings: DesktopAppSettings.DesktopSettings,
+    wsl: DesktopWslEnvironment.DesktopWslEnvironment["Service"],
+  ) {
+    const wslRequested = settings.wslOnly && settings.wslBackendEnabled;
+    const useWsl = wslRequested && (yield* wsl.isAvailable);
+    return { useWsl, wslRequested, distro: settings.wslDistro };
+  },
+);
+
 interface BackendObservabilitySettings {
   readonly otlpTracesUrl: Option.Option<string>;
   readonly otlpMetricsUrl: Option.Option<string>;
@@ -860,6 +872,7 @@ export const make = Effect.gen(function* () {
       distro: persistedSettings.wslDistro,
       readiness: yield* makeLaunchReadiness,
       hostTailscaleServe: {
+        ...backendExposure.hostServe,
         tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
         tailscaleServePort: backendExposure.tailscaleServePort,
       },
@@ -895,13 +908,9 @@ export const make = Effect.gen(function* () {
   });
 
   // Resolve on each restart so toggling wsl-only takes effect without recreating the pool.
-  const describePrimary = Effect.gen(function* () {
-    const persistedSettings = yield* settings.get;
-    const wslRequested = persistedSettings.wslOnly && persistedSettings.wslBackendEnabled;
-    // When WSL is unavailable its controls are hidden; fall back to Windows to keep recovery possible.
-    const useWsl = wslRequested && (yield* wslEnvironment.isAvailable);
-    return { useWsl, wslRequested, distro: persistedSettings.wslDistro };
-  });
+  const describePrimary = settings.get.pipe(
+    Effect.flatMap((current) => selectPrimaryBackend(current, wslEnvironment)),
+  );
 
   const currentBootstrapToken = Effect.gen(function* () {
     const secret = yield* getOrCreateBootstrapSecret;
@@ -914,15 +923,33 @@ export const make = Effect.gen(function* () {
     currentBootstrapToken,
     resolvePrimary: Effect.gen(function* () {
       const { useWsl, wslRequested } = yield* describePrimary;
-      if (useWsl) {
-        return yield* buildWslPrimaryConfig;
-      }
-      if (wslRequested) {
+      if (wslRequested && !useWsl) {
         yield* Effect.logWarning(
           "WSL-only backend requested but WSL is unavailable; starting the Windows primary instead.",
         );
       }
-      return yield* buildWindowsPrimaryConfig;
+      const config = yield* useWsl ? buildWslPrimaryConfig : buildWindowsPrimaryConfig;
+      if (environment.platform !== "win32" || Option.isSome(config.preflightFailure)) return config;
+
+      // The supervisor can switch to Windows after WSL preflight fails. Check the actual
+      // launch on each attempt, before either backend can bind a recorded target.
+      const { hostServe } = yield* serverExposure.backendConfig;
+      if (!hostServe) return config;
+      const wsl = config.hostTailscaleServe;
+      yield* hostServe.onCheck(wsl ? "starting" : undefined);
+      const prepared = yield* Effect.result(
+        hostServe.owner.prepareForBind(
+          wsl ? [config.bootstrap.port] : [],
+          wsl?.tailscaleServeEnabled ? wsl.tailscaleServePort : undefined,
+        ),
+      );
+      if (prepared._tag === "Failure") {
+        return {
+          ...config,
+          preflightFailure: Option.some({ reason: prepared.failure.message, fatal: false }),
+        };
+      }
+      return config;
     }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimary")),
     resolvePrimaryLabel: Effect.gen(function* () {
       const { useWsl, distro } = yield* describePrimary;
@@ -936,12 +963,27 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const shared = yield* sharedInputs;
         const readiness = yield* makeLaunchReadiness;
-        return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
+        const config = yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
           Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         );
+        if (Option.isSome(config.preflightFailure)) return config;
+        // A secondary backend retries on its original port without running the scan again.
+        const reserved = yield* Effect.result(serverExposure.reservedServePorts);
+        if (reserved._tag === "Success" && !reserved.success.has(input.port)) return config;
+        return {
+          ...config,
+          preflightFailure: Option.some({
+            reason:
+              reserved._tag === "Failure"
+                ? reserved.failure.message
+                : `Tailscale Serve reserves local port ${input.port}. Restart T3 Code to select another port for WSL.`,
+            fatal: true,
+            retryLimit: 1,
+          }),
+        };
       },
       (effect, input) =>
         effect.pipe(

@@ -9,8 +9,8 @@ import * as NodePath from "node:path";
 // Coarse boot time: a lease from an earlier boot is dead even when its PID is live again.
 const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
 
-/** Serialize durable selection and unit writes, never manager stop/start commands. */
-export async function acquireServiceSelectionLock(
+/** Serialize updates to a shared file across processes, including recovery after a crash. */
+export async function acquireSelectionLock(
   selectionPath: string,
   options?: { readonly waitForRetry?: () => Promise<void> },
 ): Promise<() => void> {
@@ -68,7 +68,7 @@ export async function acquireServiceSelectionLock(
         const [pidText, bootText] = previous.split(".");
         const pid = Number(pidText);
         if (!Number.isSafeInteger(pid) || pid <= 0)
-          throw new Error(`Invalid service selection lock owner at ${lock}.`);
+          throw new Error(`Invalid lock owner at ${lock}.`);
         const ownerBoot = Number(bootText);
         const fromEarlierBoot =
           Number.isSafeInteger(ownerBoot) && Math.abs(ownerBoot - bootEpochSeconds()) > 60;
@@ -94,7 +94,7 @@ export async function acquireServiceSelectionLock(
       removeEmptyLock();
       if (Date.now() >= deadline)
         throw new Error(
-          `Service selection is locked at ${lock}. Retry when the other operation finishes.`,
+          `Another process holds the lock at ${lock}. Retry when the other operation finishes.`,
         );
       await waitForRetry();
     }

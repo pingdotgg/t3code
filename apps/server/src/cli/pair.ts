@@ -1,7 +1,7 @@
 import {
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
-  ExecutionEnvironmentDescriptor,
+  type ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
 } from "@t3tools/contracts";
@@ -15,8 +15,10 @@ import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
+  probeEnvironmentDescriptor,
   readTailscaleServeRootHolder,
-  readTailscaleStatus,
+  readTailscaleServeStatus,
+  servesTailscaleTarget,
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -28,10 +30,16 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as CliError from "effect/cli/CliError";
+import { FetchHttpClient } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  checkTailscaleServe,
+  awaitEnvironmentDescriptor,
+  tailscaleHttpsUnreachable,
+} from "../tailscaleServe.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -49,12 +57,6 @@ import {
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
-
-const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
-const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
-// Tailscale's first HTTPS request may take seconds to provision a certificate.
-const TAILSCALE_PROBE_ATTEMPTS = 5;
-const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
 
 export type PairStateVariant = "userdata" | "dev";
 
@@ -197,7 +199,7 @@ const resolveTailscaleLocalTarget = (
 ): { readonly localPort: number; readonly localHost?: string } | DevServerNotProxiableError => {
   if (state.devUrl !== undefined) {
     const devUrl = new URL(state.devUrl);
-    if (devUrl.protocol !== "http:") {
+    if (devUrl.protocol !== "http:" || !isLoopbackHost(devUrl.hostname)) {
       return new DevServerNotProxiableError({ devUrl: state.devUrl });
     }
     const localPort = devUrl.port.length > 0 ? Number.parseInt(devUrl.port, 10) : 80;
@@ -231,36 +233,6 @@ const formatPairOutput = (input: {
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
     "",
   ].join("\n");
-
-type EnvironmentProbeResult =
-  | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
-  | { readonly _tag: "unreachable" }
-  | { readonly _tag: "not-a-t3-server" };
-
-const probeEnvironmentDescriptor: (
-  baseUrl: string,
-) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
-  "pair.probeEnvironmentDescriptor",
-)(
-  function* (baseUrl: string) {
-    const client = yield* HttpClient.HttpClient;
-    const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
-    const response = yield* client.execute(request).pipe(
-      Effect.timeout(PAIR_PROBE_TIMEOUT),
-      Effect.mapError(() => ({ _tag: "unreachable" }) as const),
-    );
-    // Gateway errors identify stale proxy mappings that pairing may repair.
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      return { _tag: "unreachable" } as const;
-    }
-    const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
-      Effect.mapError(() => ({ _tag: "not-a-t3-server" }) as const),
-    );
-    return { _tag: "descriptor", descriptor } as const;
-  },
-  Effect.catch((outcome) => Effect.succeed(outcome)),
-);
 
 interface DiscoveredPairTarget {
   readonly baseDir: string;
@@ -382,24 +354,17 @@ const makePairServerConfig = Effect.fn(function* (input: {
   });
 });
 
-const awaitEnvironmentDescriptor = Effect.fn(function* (baseUrl: string) {
-  let last: EnvironmentProbeResult = { _tag: "unreachable" };
-  for (let attempt = 0; attempt < TAILSCALE_PROBE_ATTEMPTS; attempt += 1) {
-    last = yield* probeEnvironmentDescriptor(baseUrl);
-    if (last._tag === "descriptor") {
-      return last;
-    }
-    yield* Effect.sleep(TAILSCALE_PROBE_RETRY_DELAY);
-  }
-  return last;
-});
-
 const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase")(
   function* (input: { readonly target: DiscoveredPairTarget; readonly servePort: number }) {
-    const notes: Array<string> = [];
-    const status = yield* readTailscaleStatus.pipe(
+    const status = yield* readTailscaleServeStatus.pipe(
       Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
     );
+    if (status.running === false) {
+      return yield* new CliError.UserError({
+        cause: "not-running",
+        userMessage: "Start Tailscale on this machine and sign in, then run this command again.",
+      });
+    }
     if (status.magicDnsName === null) {
       return yield* new MagicDnsNameMissingError();
     }
@@ -413,35 +378,41 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       servePort: input.servePort,
     });
 
+    const servesTarget = (descriptor: ExecutionEnvironmentDescriptor) =>
+      descriptor.environmentId === input.target.descriptor.environmentId &&
+      (descriptor.orchestrationProtocolVersion ?? 1) === ORCHESTRATION_PROTOCOL_VERSION;
+    const localTarget = resolveTailscaleLocalTarget(input.target.state);
+    if (isDevServerNotProxiableError(localTarget)) {
+      return yield* localTarget;
+    }
+    // The descriptor alone cannot detect a different application mounted at /oauth/.
+    const platform = yield* HostProcess.Platform;
+    const mapping = {
+      magicDnsName: status.magicDnsName,
+      servePort: input.servePort,
+      host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
+      port: localTarget.localPort,
+    };
+    const holder = yield* readTailscaleServeRootHolder(mapping).pipe(
+      Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+    );
+    if (holder === "other") {
+      return yield* new ServePortOccupiedError({ servePort: input.servePort });
+    }
     // Only unreachable ports or this environment's mappings are safe to reconfigure.
     const existing = yield* probeEnvironmentDescriptor(baseUrl);
     if (existing._tag === "descriptor") {
-      if (existing.descriptor.environmentId !== input.target.descriptor.environmentId) {
+      if (!servesTarget(existing.descriptor)) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
-      // A dev backend also answers /.well-known, but /pair needs the web origin.
-      if (input.target.state.devUrl === undefined) {
-        return { baseUrl, notes };
+      if (holder === "ours") {
+        return { baseUrl, notes: [] };
       }
     }
     if (existing._tag === "not-a-t3-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
 
-    const localTarget = resolveTailscaleLocalTarget(input.target.state);
-    if (isDevServerNotProxiableError(localTarget)) {
-      return yield* localTarget;
-    }
-    // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
-    // config, not the probe, decides whether the port is free.
-    const platform = yield* HostProcess.Platform;
-    const holder = yield* readTailscaleServeRootHolder(input.servePort, {
-      host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
-      port: localTarget.localPort,
-    }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
-    if (holder === "other") {
-      return yield* new ServePortOccupiedError({ servePort: input.servePort });
-    }
     yield* ensureTailscaleServe({
       localPort: localTarget.localPort,
       servePort: input.servePort,
@@ -460,21 +431,28 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         return new TailscaleServeFailedError({ servePort: input.servePort, cause });
       }),
     );
-    notes.push(
-      `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
-    );
+    const configured = `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`;
 
     const probed = yield* awaitEnvironmentDescriptor(baseUrl);
-    if (probed._tag === "descriptor") {
-      if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
-        return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
-      }
-    } else {
-      notes.push(
-        "The HTTPS endpoint has not answered yet. First use can take a moment while Tailscale provisions certificates.",
-      );
+    if (probed._tag === "not-a-t3-server") {
+      return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
-    return { baseUrl, notes };
+    if (probed._tag === "unreachable") {
+      return yield* new CliError.UserError({
+        cause: probed._tag,
+        userMessage: `${configured} ${tailscaleHttpsUnreachable} Run this command again to pair.`,
+      });
+    }
+    if (
+      !(yield* servesTailscaleTarget(mapping).pipe(
+        Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+      ))
+    )
+      return yield* new ServePortOccupiedError({ servePort: input.servePort });
+    if (!servesTarget(probed.descriptor)) {
+      return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
+    }
+    return { baseUrl, notes: [configured] };
   },
 );
 
@@ -517,15 +495,15 @@ const labelFlag = Flag.String("label").pipe(
 
 const tailscaleFlag = Flag.Boolean("tailscale").pipe(
   Flag.withDescription(
-    "Publish the server over Tailscale Serve HTTPS and pair through the tailnet URL.",
+    "Publish with Tailscale Serve and pair over HTTPS. Automatic when the server manages Serve. Use --no-tailscale for the direct address.",
   ),
-  Flag.withDefault(false),
+  Flag.optional,
 );
 
 const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withSchema(PortSchema),
   Flag.withDescription("HTTPS port for Tailscale Serve when --tailscale is enabled."),
-  Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
+  Flag.optional,
 );
 
 export const pairCommand = Command.make("pair", {
@@ -544,6 +522,15 @@ export const pairCommand = Command.make("pair", {
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
 
+      if (
+        Option.isSome(flags.tailscaleServePort) &&
+        !Option.getOrElse(flags.tailscale, () => false)
+      ) {
+        return yield* new CliError.UserError({
+          cause: "tailscale-serve-port",
+          userMessage: "Use --tailscale-serve-port with --tailscale.",
+        });
+      }
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
       const target = yield* discoverPairTarget(explicitBaseDir);
       // Each protocol keeps auth in its own database, so a token minted here
@@ -565,7 +552,38 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
-      if (flags.tailscale) {
+      const managed = target.state.tailscaleServe;
+      const servePort = Option.getOrElse(
+        flags.tailscaleServePort,
+        () => managed?.port ?? DEFAULT_TAILSCALE_SERVE_PORT,
+      );
+      if (managed && Option.getOrElse(flags.tailscale, () => true)) {
+        if (servePort !== managed.port) {
+          return yield* new CliError.UserError({
+            cause: "managed-port",
+            userMessage: `This server manages Tailscale HTTPS on port ${managed.port}. Change the port in Sharing & access or with \`t3 up --tailscale --tailscale-serve-port ${servePort}\` for a background service.`,
+          });
+        }
+        if (managed.environmentId !== target.descriptor.environmentId) {
+          return yield* new ServesOtherEnvironmentError({ servePort });
+        }
+        const check = yield* checkTailscaleServe(managed, true);
+        if (check.status !== "ready") {
+          const direct = Option.isNone(flags.tailscale)
+            ? (yield* resolveHostCliCommand("pair", [
+                "--no-tailscale",
+                ...(explicitBaseDir ? ["--base-dir", explicitBaseDir] : []),
+              ])).command
+            : undefined;
+          return yield* new CliError.UserError({
+            cause: check.status,
+            userMessage: direct
+              ? `${check.message} For the direct address, run \`${direct}\`.`
+              : check.message,
+          });
+        }
+        pairingBaseUrl = check.url;
+      } else if (Option.getOrElse(flags.tailscale, () => false)) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
         if (!ManagedLimits.allowsRemoteClients(policy)) {
@@ -576,7 +594,7 @@ export const pairCommand = Command.make("pair", {
         }
         const resolved = yield* resolveTailscalePairingBase({
           target,
-          servePort: flags.tailscaleServePort,
+          servePort,
         });
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
@@ -605,7 +623,11 @@ export const pairCommand = Command.make("pair", {
         ttl: flags.ttl,
         label: flags.label,
       });
-      const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const pairingUrl = buildPairingUrl(
+        pairingBaseUrl,
+        issued.credential,
+        pairingBaseUrl.startsWith("https://") ? target.descriptor.environmentId : undefined,
+      );
 
       yield* Console.log(
         formatPairOutput({

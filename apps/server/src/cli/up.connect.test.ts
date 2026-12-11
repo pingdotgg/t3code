@@ -41,12 +41,14 @@ vi.mock("./connect.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./connect.ts")>();
   return {
     ...actual,
-    linkEnvironmentForConnect: () =>
-      Effect.sync(() => {
-        events.push("link");
-        link.desired = true;
-        link.mode = "managed";
-        return { identity: "me@example.com" } as const;
+    prepareConnectLink: () =>
+      Effect.succeed({
+        identity: "me@example.com",
+        activate: Effect.sync(() => {
+          events.push("link");
+          link.desired = true;
+          link.mode = "managed";
+        }),
       }),
     disconnectCloud: () =>
       Effect.sync(() => {

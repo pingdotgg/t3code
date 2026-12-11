@@ -27,6 +27,10 @@ import {
   AuthBrowserSessionRequest,
   AuthBrowserSessionResult,
   AuthCreatePairingCredentialInput,
+  AuthTailscalePairingCheck,
+  AuthTailscalePairingInput,
+  AuthTailscalePairingUpdate,
+  AuthTailscalePairingResult,
   AuthMcpApprovalDecisionRequest,
   AuthMcpApprovalDetails,
   AuthMcpApprovalError,
@@ -669,6 +673,23 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       success: AuthPairingCredentialResult,
       error: EnvironmentPairingCredentialErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("tailscalePairing", "/api/auth/tailscale/pairing", {
+      headers: OptionalBearerHeaders,
+      payload: AuthTailscalePairingInput,
+      success: AuthTailscalePairingUpdate,
+      error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    // Use the exact descriptor path so another Serve mount cannot substitute a different key.
+    HttpApiEndpoint.post("checkTailscalePairing", "/.well-known/t3/environment", {
+      headers: OptionalDpopProofHeaders,
+      payload: AuthTailscalePairingCheck,
+      success: AuthTailscalePairingResult,
+      error: [EnvironmentAuthInvalidError, EnvironmentInternalError],
+    }),
   )
   .add(
     HttpApiEndpoint.post("revokePairingLink", "/api/auth/pairing-links/revoke", {

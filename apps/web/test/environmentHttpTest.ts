@@ -114,6 +114,8 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 );
               }),
             )
+            .handle("tailscalePairing", () => unexpectedEndpoint("auth.tailscalePairing"))
+            .handle("checkTailscalePairing", () => unexpectedEndpoint("auth.checkTailscalePairing"))
             .handle("revokePairingLink", () => unexpectedEndpoint("auth.revokePairingLink"))
             .handle("revokeClient", () => unexpectedEndpoint("auth.revokeClient"))
             .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients"))

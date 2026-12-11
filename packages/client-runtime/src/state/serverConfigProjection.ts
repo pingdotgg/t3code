@@ -322,6 +322,9 @@ export function applyServerConfigProjection(
             ),
           };
         }
+        if (payload.tailscaleServeStatus !== undefined) {
+          next = { ...next, tailscaleServeStatus: payload.tailscaleServeStatus };
+        }
         if (payload.directEndpoints !== undefined) {
           next = {
             ...next,

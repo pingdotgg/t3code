@@ -1,4 +1,10 @@
-import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { platformFetch } from "../platform/globals.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import {
+  ConnectionOnboarding,
+  connectPhone,
+  type PhonePairingInput,
+} from "@t3tools/client-runtime/connection";
 import { createEnvironmentPresentationAtoms } from "@t3tools/client-runtime/state/presentation";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -33,6 +39,19 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
   execute: (input: { readonly environmentId: EnvironmentId; readonly httpBaseUrl: string }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.updateBearer(input)),
+    ),
+});
+
+export const connectTailscalePhone = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:connection:pair-tailscale-phone",
+  execute: (input: PhonePairingInput) =>
+    connectPhone(input).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, async (url, options) => {
+        const response = await platformFetch(url, { ...options, redirect: "error" });
+        // Some native transports follow redirects regardless of the fetch option.
+        if (response.redirected) throw new TypeError("Unexpected pairing redirect.");
+        return response;
+      }),
     ),
 });
 

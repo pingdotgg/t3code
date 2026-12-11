@@ -46,6 +46,7 @@ const layerBackendConfiguration = (prepared = true) =>
 
 const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
   getState: Effect.die("unexpected getState"),
+  reservedServePorts: Effect.succeed(new Set<number>()),
   backendConfig: Effect.succeed({
     port: 4888,
     bindHost: "0.0.0.0",

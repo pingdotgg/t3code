@@ -138,7 +138,17 @@ describe("t3 pair", () => {
                 unref: Effect.succeed(Effect.void),
                 stdin: Sink.drain,
                 stdout: Stream.make(
-                  new TextEncoder().encode('{"Self":{"DNSName":"pair-test.tail.ts.net."}}'),
+                  new TextEncoder().encode(
+                    command.args[0] === "status"
+                      ? '{"Self":{"DNSName":"pair-test.tail.ts.net."}}'
+                      : serving
+                        ? JSON.stringify({
+                            Web: {
+                              "pair-test.tail.ts.net:443": { Handlers: { "/": { Proxy: origin } } },
+                            },
+                          })
+                        : "null",
+                  ),
                 ),
                 stderr: Stream.empty,
                 all: Stream.empty,
@@ -186,7 +196,6 @@ describe("t3 pair", () => {
     "leaves another app's Serve route alone when the host cannot reach its MagicDNS URL",
     () =>
       withDescriptorServer((origin) =>
-        // Another live app on loopback; a dead port's route may be taken back.
         withDescriptorServer((otherAppOrigin) =>
           Effect.gen(function* () {
             const fetch = yield* FetchHttpClient.Fetch;

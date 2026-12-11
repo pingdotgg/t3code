@@ -22,7 +22,9 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 
 ## Local network access
 
-New services bind to localhost only. Run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `t3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`. Hosted `app.t3.codes` always uses T3 Connect.
+New services bind to localhost only. Run `t3 up --tailscale` to [pair over Tailscale HTTPS](./remote-access.md#tailscale-https) without opening a LAN port. Run `t3 status` to check the address and `t3 pair` for a new code. Use `t3 up --no-tailscale` to turn it off.
+
+Run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `t3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`. The hosted app at `app.t3.codes` needs HTTPS, such as Tailscale HTTPS or T3 Connect.
 
 ## Configure the service environment
 

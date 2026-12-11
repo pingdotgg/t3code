@@ -16,7 +16,12 @@ import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as TailscaleServe from "../tailscaleServe.ts";
 import * as BootService from "../cloud/bootService.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
@@ -27,19 +32,19 @@ it.each([
     label: "a new machine starts from T3 Connect and asks",
     setup: { installed: false, connect: false, lan: false },
     flags: { connect: none, lan: none },
-    expected: { routes: { connect: true, lan: false }, ask: ["connect", "lan"] },
+    expected: { routes: { connect: true, lan: false }, ask: ["connect", "tailscale", "lan"] },
   },
   {
     label: "a build without T3 Connect never offers it",
     setup: { installed: false, connect: null, lan: false },
     flags: { connect: none, lan: none },
-    expected: { routes: { connect: false, lan: false }, ask: ["lan"] },
+    expected: { routes: { connect: false, lan: false }, ask: ["tailscale", "lan"] },
   },
   {
     label: "a rerun starts from the current setup",
     setup: { installed: true, connect: false, lan: true },
     flags: { connect: none, lan: none },
-    expected: { routes: { connect: false, lan: true }, ask: ["connect", "lan"] },
+    expected: { routes: { connect: false, lan: true }, ask: ["connect", "tailscale", "lan"] },
   },
   {
     label: "a route flag on a new machine turns on only that route",
@@ -54,7 +59,10 @@ it.each([
     expected: { routes: { connect: true, lan: false }, ask: [] },
   },
 ])("$label", ({ setup, flags, expected }) => {
-  expect(planRoutes(setup, flags)).toEqual(expected);
+  expect(planRoutes({ ...setup, tailscale: false }, { ...flags, tailscale: none })).toEqual({
+    ...expected,
+    routes: { ...expected.routes, tailscale: false },
+  });
 });
 
 const SERVICE = {
@@ -146,8 +154,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     readonly status?: Partial<BootService.BootServiceStatus>;
     readonly installFails?: boolean;
     readonly restartFails?: boolean;
+    readonly restartQueued?: boolean;
     readonly fails?: boolean;
     readonly reportStatus?: boolean;
+    readonly serve?: "ready" | "permission-denied";
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
     /** Lines the run prints, with `<baseDir>` standing for the test's home. */
@@ -189,6 +199,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       envAfter: "T3CODE_LAN=true\n",
     },
     {
+      label: "Tailscale starts with LAN off and prints a verified pairing link in the terminal",
+      serve: "ready",
+      answer: "y",
+      prints: ["Pairing URL: https://host.test.ts.net:8443/pair#token="],
+      installed: false,
+      env: "",
+      args: ["--tailscale", "--tailscale-serve-port", "8443"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=8443\n",
+      omits: "Remote access is off",
+    },
+    {
+      label: "a script gets the verified address and a command, with no pairing credential",
+      installed: true,
+      serve: "ready",
+      answer: "y",
+      env: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=8443\n",
+      args: ["--tailscale", "--yes"],
+      installs: 0,
+      restarts: 0,
+      prints: ["https://host.test.ts.net:8443/", "Run `t3 pair --base-dir <baseDir>`."],
+      omits: "#token=",
+      envAfter: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=8443\n",
+    },
+    {
+      label: "a queued restart saves Serve without checking the old server",
+      installed: true,
+      env: "T3CODE_LAN=false\n",
+      restartQueued: true,
+      args: ["--tailscale"],
+      installs: 0,
+      restarts: 1,
+      prints: ["Restart queued"],
+      envAfter: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\n",
+    },
+    {
+      label: "status reports the service's actual Serve failure and port",
+      installed: true,
+      reportStatus: true,
+      serve: "permission-denied",
+      env: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=443\n",
+      args: ["--json"],
+      installs: 0,
+      restarts: 0,
+      json: { tailscale: { enabled: true, port: 8443, status: "permission-denied" } },
+      envAfter: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=443\n",
+    },
+    {
+      label: "a failed Serve setup gives the operator command without issuing a pairing link",
+      installed: true,
+      serve: "permission-denied",
+      answer: "y",
+      env: "T3CODE_LAN=false\n",
+      args: ["--tailscale", "--tailscale-serve-port", "8443"],
+      installs: 0,
+      restarts: 1,
+      prints: ["sudo tailscale set --operator=$USER"],
+      omits: "#token=",
+      fails: true,
+      envAfter: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=8443\n",
+    },
+    {
+      label: "disabling a live Serve route still restarts when the saved setting is already off",
+      installed: true,
+      serve: "ready",
+      env: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=false\n",
+      args: ["--no-tailscale"],
+      installs: 0,
+      restarts: 1,
+      envAfter: "T3CODE_LAN=false\nT3CODE_TAILSCALE_SERVE=false\n",
+    },
+    {
+      label: "turning off Tailscale keeps the LAN setting and custom port",
+      installed: true,
+      env: "T3CODE_LAN=true\nT3CODE_TAILSCALE_SERVE=true\nT3CODE_TAILSCALE_SERVE_PORT=8443\n",
+      args: ["--no-tailscale"],
+      installs: 0,
+      restarts: 1,
+      envAfter: "T3CODE_LAN=true\nT3CODE_TAILSCALE_SERVE=false\nT3CODE_TAILSCALE_SERVE_PORT=8443\n",
+    },
+    {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
       prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
@@ -206,7 +298,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       installed: true,
       restartFails: true,
       env: "T3CODE_LAN=false\n",
-      args: ["--lan"],
+      args: ["--lan", "--tailscale", "--tailscale-serve-port", "8443"],
       installs: 0,
       restarts: 2,
       envAfter: "T3CODE_LAN=false\n",
@@ -246,6 +338,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      if (input.serve) {
+        const state = yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3773,
+          serviceManaged: true,
+        });
+        const environmentId = "test-host";
+        yield* persistServerRuntimeState({
+          path: `${baseDir}/userdata/server-runtime.json`,
+          state: {
+            ...state,
+            tailscaleServe: {
+              port: 8443,
+              status: input.serve === "ready" ? "configured" : input.serve,
+              environmentId,
+            },
+          },
+        });
+        yield* fs.writeFileString(`${baseDir}/userdata/environment-id`, environmentId);
+        if (input.serve === "ready") {
+          vi.spyOn(TailscaleServe, "checkTailscaleServe").mockImplementation((runtime) => {
+            expect(runtime).toEqual({ port: 8443, status: "configured", environmentId });
+            return Effect.succeed({
+              status: "ready",
+              url: "https://host.test.ts.net:8443/",
+              environmentId,
+            });
+          });
+        }
+      }
       let installs = 0;
       let restarts = 0;
       const status = {
@@ -258,13 +380,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         Layer.succeed(
           BootService.BootService,
           BootService.BootService.of({
-            status: Effect.succeed(status),
+            status: Effect.sync(() => ({ ...status })),
             withStopped: (operation) => operation,
             restart: Effect.sync(() => restarts++).pipe(
               Effect.andThen(
                 input.restartFails === true
                   ? Effect.fail(new BootService.BootServiceCommandError({ step: "restart" }))
-                  : Effect.succeed("restarted" as const),
+                  : Effect.succeed(
+                      input.restartQueued ? ("queued" as const) : ("restarted" as const),
+                    ),
               ),
             ),
             install: () =>
@@ -281,6 +405,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                     )
                   : Effect.sync(() => {
                       installs++;
+                      status.installed = true;
+                      status.current = true;
                       return {
                         program: ["t3"],
                         baseDir,
@@ -299,6 +425,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         : Command.runWith(upCommand, { version: packageJson.version });
       const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
         Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.Platform, "linux"),
         input.answer === undefined
           ? (effect) => effect
           : Effect.provideService(Terminal.Terminal, answering(input.answer)),

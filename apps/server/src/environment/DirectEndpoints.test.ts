@@ -2,7 +2,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
@@ -185,6 +185,12 @@ describe("resolveBoundEndpoints", () => {
   });
 });
 
+const serveMapping = {
+  magicDnsName: "bb-1.tail1234.ts.net",
+  servePort: 443,
+  host: "127.0.0.1",
+  port: 3773,
+};
 const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
@@ -213,6 +219,7 @@ const layerTailscaleUp = Layer.succeed(
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
+  orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
   label: "Serve test",
   platform: { os: "darwin", arch: "arm64" },
   serverVersion: "0.0.0-test",
@@ -282,6 +289,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             ),
           ),
         );
+        yield* service.setServeStatus("configured", serveMapping);
         const resolving = yield* Effect.forkScoped(service.resolve());
         yield* Deferred.await(probeStarted);
         const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
@@ -293,6 +301,10 @@ describe("DirectEndpoints Tailscale Serve", () => {
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ]);
         expect(yield* service.resolveAvailable()).toEqual(validated);
+        yield* service.setServeStatus("port-in-use");
+        expect(yield* service.resolveAvailable()).toEqual([bound]);
+        yield* service.setServeStatus("configured", serveMapping);
+        expect(yield* service.resolve()).toEqual(validated);
         yield* Ref.set(status, 502);
         const revalidating = yield* Effect.forkScoped(service.resolve());
         yield* Deferred.await(revalidationStarted);
@@ -372,6 +384,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
           ),
         );
 
+        yield* service.setServeStatus("configured", serveMapping);
         const expectedSecond = [
           { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
           { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773/" },

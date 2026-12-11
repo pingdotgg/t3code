@@ -1,3 +1,4 @@
+import { orchestrationProtocolCompatibilityError } from "@t3tools/client-runtime/connection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type {
   AuthBrowserSessionResult,
@@ -340,7 +341,10 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
   }
 }
 
-export async function submitServerAuthCredential(credential: string): Promise<void> {
+export async function submitServerAuthCredential(
+  credential: string,
+  linkEnvironmentId?: string,
+): Promise<void> {
   const trimmedCredential = credential.trim();
   if (!trimmedCredential) {
     throw new PrimaryEnvironmentPairingCredentialRequiredError({
@@ -348,6 +352,20 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
     });
   }
 
+  if (linkEnvironmentId) {
+    const descriptor = await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(Effect.flatMap((client) => client.metadata.descriptor())),
+    );
+    if (descriptor.environmentId !== linkEnvironmentId) {
+      throw new Error(
+        m(
+          msg`That address reaches ${{ host: descriptor.label }}, a different machine. Add it as its own environment instead.`,
+        ),
+      );
+    }
+    const incompatible = orchestrationProtocolCompatibilityError(descriptor);
+    if (incompatible) throw incompatible;
+  }
   resolvedAuthenticatedGateState = null;
   await exchangeBootstrapCredential(trimmedCredential);
   await waitForAuthenticatedSessionAfterBootstrap();

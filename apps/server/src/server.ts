@@ -22,6 +22,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -270,7 +271,8 @@ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
-import { manageTailscaleServe } from "@t3tools/tailscale";
+import { makeTailscaleServeOwner, manageTailscaleServe } from "@t3tools/tailscale";
+import { type TailscaleServeCheck, type TailscaleServeRuntime } from "./tailscaleServe.ts";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -411,6 +413,11 @@ const layerHttpServer = Layer.unwrap(
       tailscaleServeEnabled: config.tailscaleServeEnabled,
       privateNetworkOnly: config.privateNetworkOnly,
     });
+    const owner = yield* makeTailscaleServeOwner(config.stateDir);
+    yield* owner.prepareForBind(
+      config.devUrl ? [config.port, Number(config.devUrl.port || 80)] : [config.port],
+      config.tailscaleServeEnabled ? config.tailscaleServePort : undefined,
+    );
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     return NodeHttpServer.layer(
@@ -1059,7 +1066,7 @@ const layerMakeServer = Layer.unwrap(
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
     const runtimeStateParked = yield* Deferred.make<void>();
-    const tailscaleParked = yield* Deferred.make<void>();
+    const initialTailscale = yield* Deferred.make<TailscaleServeCheck>();
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1095,6 +1102,13 @@ const layerMakeServer = Layer.unwrap(
         const server = yield* HttpServer.HttpServer;
         const address = server.address;
         if (typeof address === "string" || !("port" in address)) {
+          if (config.tailscaleServeEnabled) {
+            yield* (yield* DirectEndpoints.DirectEndpoints).setServeStatus("unsupported-target");
+          }
+          yield* Deferred.succeed(initialTailscale, {
+            status: "unsupported-target",
+            message: "Tailscale Serve needs a local TCP port. Bind T3 Code to 127.0.0.1.",
+          });
           return;
         }
 
@@ -1105,33 +1119,49 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
+        const publish = (tailscaleServe?: TailscaleServeRuntime) =>
+          ownership
+            .publish({ ...state, tailscaleServe })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to persist server runtime state", { cause }),
+              ),
+            );
+        if (!config.tailscaleServeEnabled) return yield* publish();
+        const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+        const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+        const runtime = { port: config.tailscaleServePort, environmentId };
+        yield* publish({ ...runtime, status: "starting" });
+        const owner = yield* makeTailscaleServeOwner(config.stateDir);
+        const dev = config.devUrl;
+        const onCheck = Effect.fn("server.checkServe")(function* (
+          status: TailscaleServeRuntime["status"],
+          mapping?: TailscaleServeRuntime["mapping"],
+        ) {
+          const changed = yield* directEndpoints.setServeStatus(status, mapping);
+          if (changed) yield* publish({ ...runtime, status, mapping });
+          // The listener must be ready before its own HTTPS probe can answer.
+          yield* directEndpoints.refreshServe(changed).pipe(
+            Effect.flatMap((result) => Deferred.succeed(initialTailscale, result)),
+            Effect.forkScoped,
           );
+        });
+        if (dev && (dev.protocol !== "http:" || !isLocalLoopbackHost(dev.hostname))) {
+          return yield* onCheck("unsupported-target");
+        }
+        yield* manageTailscaleServe({
+          localPort: dev ? Number(dev.port || 80) : address.port,
+          localHost: dev
+            ? dev.hostname === "[::1]"
+              ? "[::1]"
+              : "127.0.0.1"
+            : loopbackUrlHostForAddress(address),
+          servePort: config.tailscaleServePort,
+          owner,
+          onCheck,
+        });
       }),
-    );
-    const layerTailscaleServe = config.tailscaleServeEnabled
-      ? Layer.effectDiscard(
-          Effect.gen(function* () {
-            yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
-            yield* awaitActivation;
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
-            if (typeof address === "string" || !("port" in address)) {
-              return;
-            }
-            yield* manageTailscaleServe({
-              localPort: address.port,
-              servePort: config.tailscaleServePort,
-              localHost: loopbackUrlHostForAddress(address),
-            });
-          }),
-        ).pipe(Layer.provide(NetService.layer))
-      : Layer.empty;
+    ).pipe(Layer.provide(NetService.layer));
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
@@ -1352,6 +1382,9 @@ const layerMakeServer = Layer.unwrap(
     );
 
     const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
+      ...(config.tailscaleServeEnabled
+        ? { initialTailscale: Deferred.await(initialTailscale) }
+        : {}),
       activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
       abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
       awaitAuxiliaryParked: Effect.all(
@@ -1359,7 +1392,6 @@ const layerMakeServer = Layer.unwrap(
           Deferred.await(runtimeStateParked),
           Deferred.await(cloudLinkParked),
           Deferred.await(routesReady),
-          ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
@@ -1378,7 +1410,6 @@ const layerMakeServer = Layer.unwrap(
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-      layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );

@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -539,6 +540,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | FileSystem.FileSystem
     | Path.Path
     | HttpClient.HttpClient
+    | ChildProcessSpawner.ChildProcessSpawner
     | Prompt.Environment
     | ServerConfig.ServerConfig
     | ServerEnvironment.ServerEnvironmentIdentity
@@ -583,7 +585,7 @@ function formatRelayClientReady(version: string): string {
   return `✓ Relay client ready · cloudflared ${version}`;
 }
 
-const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
+export const prepareConnectLink = Effect.fn("cloud.cli.prepareLink")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
   /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
@@ -612,17 +614,18 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   }
 
   const identity = yield* authorizeCli(options);
-  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
-  if (yield* CliState.dropRevokedCloudLink) {
-    yield* Console.log("Replacing the link T3 Connect revoked.");
-  }
-  if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
-  }
-  return { identity } as const;
+  const activate = Effect.gen(function* () {
+    yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+    if (yield* CliState.dropRevokedCloudLink) {
+      yield* Console.log("Replacing the link T3 Connect revoked.");
+    }
+    if (publishOnly) {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
+    }
+  });
+  return { identity, activate } as const;
 });
-export { linkEnvironmentForConnect };
 
 const connectLoginCommand = Command.make("login", {
   ...projectLocationFlags,
@@ -659,8 +662,9 @@ const connectLinkCommand = Command.make("link", {
       Effect.gen(function* () {
         yield* requireConnectAllowed;
         yield* Console.log("T3 Connect\n");
-        const linked = yield* linkEnvironmentForConnect(flags);
+        const linked = yield* prepareConnectLink(flags);
         if (linked) {
+          yield* linked.activate;
           const config = yield* ServerConfig.ServerConfig;
           const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
           const purpose = flags.publishOnly

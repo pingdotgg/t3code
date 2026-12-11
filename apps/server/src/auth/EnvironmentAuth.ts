@@ -607,6 +607,10 @@ export class EnvironmentAuth extends Context.Service<
     readonly listPairingLinks: (input?: {
       readonly excludeSubjects?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<AuthPairingLink>, ServerAuthInternalError>;
+    readonly readBoundCredential: (
+      id: string,
+      thumbprint: string,
+    ) => Effect.Effect<string | undefined, ServerAuthInternalError>;
     readonly revokePairingLink: (id: string) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly issueSession: (input?: {
       readonly ttl?: Duration.Duration;
@@ -1818,6 +1822,13 @@ export const make = Effect.gen(function* () {
     issuePairingCredential,
     issueStartupPairingCredential,
     listPairingLinks,
+    readBoundCredential: Effect.fn("EnvironmentAuth.readBoundCredential")((id, thumbprint) =>
+      bootstrapCredentials
+        .readBoundCredential(id, thumbprint)
+        .pipe(
+          Effect.mapError((cause) => new ServerAuthBootstrapCredentialValidationError({ cause })),
+        ),
+    ),
     revokePairingLink,
     issueSession,
     listSessions,

@@ -156,10 +156,11 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
   }
 
   const target = input.localTarget ?? { port: input.webPort, host: "127.0.0.1" };
-  // A mapping left by an earlier run, or one dialing a dead loopback port, is safe to replace.
-  const holder = yield* readTailscaleServeRootHolder(input.webPort, {
+  const holder = yield* readTailscaleServeRootHolder({
+    servePort: input.webPort,
     port: target.port,
     host: target.host.replace(/^\[|\]$/gu, ""),
+    magicDnsName: status.magicDnsName,
   }).pipe(
     Effect.mapError((error) => {
       const explanation =
