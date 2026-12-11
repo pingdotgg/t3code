@@ -1,6 +1,6 @@
 # T3 Code on Nitro UI (trial)
 
-A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.3.0`, Margelo's
+A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.4.0`, Margelo's
 Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
 `@t3tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
 `src/cloud` are Nitro-specific.
@@ -104,9 +104,9 @@ Release builds compile part of the JavaScript into the binary, so they are not s
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
   `template`.
-- Clerk needs iOS 17. `patches/nitro-ui-cli@0.3.0.patch` raises the iOS 16 that the
+- Clerk needs iOS 17. `patches/nitro-ui-cli@0.4.0.patch` raises the iOS 16 that the
   CLI writes into its generated app package.
-- `patches/nitro-ui-renderer@0.3.0.patch` makes `List` re-measure a cell whose
+- `patches/nitro-ui-renderer@0.4.0.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and exports
   `RootLayoutContext`. Layout only runs after a React commit, so a native view whose height
   changes on its own (the markdown view after an image loads) asks for a pass through it.

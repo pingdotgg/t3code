@@ -34,6 +34,8 @@ const MAX_VISIBLE_TEXT_LENGTH = 20_000;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
+// Bound isolated-world JPEG shrinking so a JS dialog or busy page falls back instead of dropping stills.
+const SHRINK_STILL_TIMEOUT_MS = 500;
 const WAIT_POLL_MS = 100;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
 
@@ -548,12 +550,67 @@ const readPageMetrics = async (cdp: CDPSession) => {
   );
 };
 
+/** Runs in the page's own isolated world, as the server has no image library. */
+const SHRINK_IMAGE = `async function (encoded, mimeType, width, height, quality) {
+  const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+  // Namespaced, as an XML document's createElement makes a plain element with no getContext.
+  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  context.imageSmoothingQuality = "high";
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const prefix = "data:" + mimeType + ";base64,";
+  const url = quality === undefined ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality);
+  return url.slice(prefix.length);
+}`;
+
+const shrinkImage = async (
+  cdp: CDPSession,
+  encoded: string,
+  mimeType: "image/png" | "image/jpeg",
+  width: number,
+  height: number,
+  quality?: number,
+) => {
+  const { frameTree } = await cdp.send("Page.getFrameTree");
+  const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id,
+    worldName: "t3-preview-screenshot",
+  });
+  const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
+    functionDeclaration: SHRINK_IMAGE,
+    executionContextId,
+    arguments: [
+      { value: encoded },
+      { value: mimeType },
+      { value: width },
+      { value: height },
+      ...(quality === undefined ? [] : [{ value: quality }]),
+    ],
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
+  return result.value as string;
+};
+
 // Never pass a clip scale: Chromium mirrors the top-left of the page into a `backdrop-filter`
 // in any capture it shrinks.
 export const captureViewport = async (
   cdp: CDPSession,
-  options: { readonly format: "png" | "jpeg"; readonly quality?: number },
+  options: {
+    readonly format: "png" | "jpeg";
+    readonly quality?: number;
+    readonly maxWidth?: number;
+    readonly maxHeight?: number;
+    readonly timeoutMs?: number;
+  },
 ) => {
+  const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
+  const deadline = performance.now() + timeoutMs;
   const capture = cdp.send("Page.captureScreenshot", {
     format: options.format,
     ...(options.quality === undefined ? {} : { quality: options.quality }),
@@ -569,13 +626,60 @@ export const captureViewport = async (
               "The browser is not producing screenshot frames. For a desktop tab, show or restore the T3 Code window and try again.",
           }),
         ),
-      SCREENSHOT_TIMEOUT_MS,
+      timeoutMs,
     );
   });
   // Hidden native guests can leave CDP captures pending forever. This deadline also
   // releases a viewer's still-capture lock, which an agent snapshot may be waiting for.
   const { data } = await Promise.race([capture, expired]).finally(() => clearTimeout(timer));
-  return data;
+  if (
+    options.format !== "jpeg" ||
+    (options.maxWidth === undefined && options.maxHeight === undefined)
+  ) {
+    return data;
+  }
+  let size: { readonly width: number; readonly height: number };
+  try {
+    size = jpegSize(data);
+  } catch {
+    return data;
+  }
+  const maxWidth = options.maxWidth ?? size.width;
+  const maxHeight = options.maxHeight ?? size.height;
+  if (size.width <= maxWidth && size.height <= maxHeight) {
+    return data;
+  }
+  const shrinkBudgetMs = Math.min(SHRINK_STILL_TIMEOUT_MS, deadline - performance.now());
+  if (shrinkBudgetMs <= 0) {
+    return data;
+  }
+  const scale = Math.min(maxWidth / size.width, maxHeight / size.height);
+  const width = Math.max(1, Math.round(size.width * scale));
+  const height = Math.max(1, Math.round(size.height * scale));
+  let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const shrunk = shrinkImage(
+      cdp,
+      data,
+      "image/jpeg",
+      width,
+      height,
+      options.quality === undefined
+        ? undefined
+        : Math.min(1, Math.max(0.01, options.quality / 100)),
+    );
+    shrunk.catch(constVoid);
+    return await Promise.race([
+      shrunk,
+      new Promise<string>((resolve) => {
+        shrinkTimer = setTimeout(() => resolve(data), shrinkBudgetMs);
+      }),
+    ]);
+  } catch {
+    return data;
+  } finally {
+    clearTimeout(shrinkTimer);
+  }
 };
 
 export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
@@ -596,41 +700,15 @@ export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
       .then(() => captureViewport(cdp, { format: "jpeg", quality })),
   );
 
-/** Runs in the page's own isolated world, as the server has no image library. */
-const SHRINK_PNG = `async function (png, width, height) {
-  const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-  // Namespaced, as an XML document's createElement makes a plain element with no getContext.
-  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  context.imageSmoothingQuality = "high";
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  return canvas.toDataURL("image/png").slice("data:image/png;base64,".length);
-}`;
-
-const shrinkPng = async (cdp: CDPSession, png: string, scale: number) => {
+const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
-  const { frameTree } = await cdp.send("Page.getFrameTree");
-  const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
-    frameId: frameTree.frame.id,
-    worldName: "t3-preview-screenshot",
-  });
-  const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
-    functionDeclaration: SHRINK_PNG,
-    executionContextId,
-    arguments: [
-      { value: png },
-      { value: Math.round(size.width * scale) },
-      { value: Math.round(size.height * scale) },
-    ],
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
-  return result.value as string;
+  return shrinkImage(
+    cdp,
+    png,
+    "image/png",
+    Math.round(size.width * scale),
+    Math.round(size.height * scale),
+  );
 };
 
 type SnapshotInput = {
@@ -1064,27 +1142,36 @@ export const select = async (
         ? Array.from(
             (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
               .options,
-            ({ value, label }) => ({ value, label: label.trim() }),
+            ({ value, label }) => ({ value, label }),
           )
         : null,
     undefined,
     { timeout },
   );
-  const values =
-    options &&
-    input.values.map(
-      (entry) =>
-        (
-          options.find((option) => option.value === entry) ??
-          options.find((option) => option.label === entry.trim())
-        )?.value ?? entry,
-    );
-  if (values === null)
+  if (options === null)
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  return { selected: await locator.selectOption(values, { timeout }) };
+  // A label match passes value and label: options can share a value, and Playwright matches labels
+  // whitespace-normalized, so either alone can pick an earlier option.
+  const choices = input.values.map((entry) => {
+    if (options.some((option) => option.value === entry)) return { value: entry };
+    const option =
+      options.find((option) => option.label === entry) ??
+      options.find((option) => option.label.trim() === entry.trim());
+    return option && { value: option.value, label: option.label };
+  });
+  const resolved = choices.filter((choice) => choice !== undefined);
+  // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
+  return {
+    selected: await locator.selectOption(
+      resolved.length === choices.length
+        ? resolved
+        : choices.map((choice, index) => choice?.value ?? input.values[index]!),
+      { timeout },
+    ),
+  };
 };
 
 export const drag = async (
@@ -1271,6 +1358,9 @@ export const parseNetError = (errorText: string) => {
   return { description, code: NET_ERROR_CODES[description] ?? -2 };
 };
 
+/** How long a recorded agent cursor eases toward its target; actions wait for it before dispatching. */
+export const RECORDING_CURSOR_GLIDE_MS = 300;
+
 export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => `(() => {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -1289,8 +1379,14 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  const cursorAt = (now) => {
+    const t = Math.min(1, Math.max(0, (now - cursor.at) / ${RECORDING_CURSOR_GLIDE_MS}));
+    const eased = 1 - (1 - t) ** 3;
+    return { x: cursor.fromX + (cursor.x - cursor.fromX) * eased, y: cursor.fromY + (cursor.y - cursor.fromY) * eased };
+  };
   const paint = () => {
     if (!frame) return;
+    const now = performance.now();
     const fit = Math.min(canvas.width / frame.width, canvas.height / frame.height);
     const width = frame.width * fit;
     const height = frame.height * fit;
@@ -1303,8 +1399,8 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     context.drawImage(frame, offsetX, offsetY, width, height);
     scale = (width / frame.width) * frame.cssScale;
     if (ring) {
-      const age = (performance.now() - ring.at) / 400;
-      if (age < 1) {
+      const age = (now - ring.at) / 400;
+      if (age >= 0 && age < 1) {
         context.beginPath();
         context.arc(offsetX + ring.x * scale, offsetY + ring.y * scale, (8 + 18 * age) * scale, 0, Math.PI * 2);
         context.strokeStyle = "rgba(59,130,246," + (0.9 * (1 - age)) + ")";
@@ -1315,8 +1411,9 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     if (cursor) {
       // The agent cursor (lucide MousePointer2, as in the live panel), never the human arrow.
       const s = 20 / 24 * scale;
+      const point = cursorAt(now);
       context.save();
-      context.translate(offsetX + cursor.x * scale - 2 * scale, offsetY + cursor.y * scale - 2 * scale);
+      context.translate(offsetX + point.x * scale - 2 * scale, offsetY + point.y * scale - 2 * scale);
       context.scale(s, s);
       context.lineWidth = 2;
       context.lineJoin = "round";
@@ -1379,9 +1476,12 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     },
     cursor(x, y, click) {
       if (tooLarge) return;
-      cursor = { x, y };
+      const now = performance.now();
+      // The idle repaint animates the glide; a retarget eases on from wherever the cursor is.
+      const from = cursor ? cursorAt(now) : { x, y };
+      if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, x, y, at: now };
       if (click) {
-        ring = { x, y, at: performance.now() };
+        ring = { x, y, at: Math.max(now, cursor.at + ${RECORDING_CURSOR_GLIDE_MS}) };
         clearInterval(ringTimer);
         ringTimer = setInterval(() => {
           paint();
