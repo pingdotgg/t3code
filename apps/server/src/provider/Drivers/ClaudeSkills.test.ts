@@ -142,6 +142,33 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
+  it.effect("lists plugins that claude.ai managed settings enable", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const install = path.join(configDir, "plugins", "cache", "org-tools");
+      yield* writeSkill(path.join(install, "skills"), "review", "# Review");
+      yield* fs.writeFileString(
+        path.join(configDir, "plugins", "installed_plugins.json"),
+        JSON.stringify({
+          plugins: { "org-tools@org-marketplace": [{ scope: "managed", installPath: install }] },
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(configDir, "remote-settings.json"),
+        JSON.stringify({ enabledPlugins: { "org-tools@org-marketplace": true } }),
+      );
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir });
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["org-tools:review"],
+      );
+    }),
+  );
+
   it.effect("merges plugin enablement and selects installs in native registry order", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
