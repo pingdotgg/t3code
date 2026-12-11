@@ -21,6 +21,7 @@ import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
+  type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -51,6 +52,7 @@ import {
 export type DraftAttachment = PickedAttachment & {
   readonly id: string;
   readonly kind: "image" | "video" | "file";
+  readonly source?: PastedTextAttachmentSource;
 };
 
 type Draft = {
@@ -125,7 +127,12 @@ function attachmentReference(
   const fields = { id, name: attachment.name, sizeBytes: attachment.sizeBytes };
   return attachment.kind === "image"
     ? { type: "image", ...fields, mimeType: imageMimeType(attachment) }
-    : { type: "file", ...fields, mimeType: attachment.mimeType };
+    : {
+        type: "file",
+        ...fields,
+        mimeType: attachment.mimeType,
+        ...(attachment.source ? { source: attachment.source } : {}),
+      };
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
@@ -164,10 +171,13 @@ async function transfer(
       },
     );
   } catch (cause) {
-    if (!signal.aborted) {
-      onTransportFailure();
-    }
-    throw cause;
+    if (signal.aborted) throw cause;
+    onTransportFailure();
+    // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
+    throw new Error(
+      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+      { cause },
+    );
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);
@@ -547,6 +557,7 @@ export async function addPastedTextAttachment(input: {
       width: 0,
       height: 0,
       thumbnailPath: "",
+      source: { _tag: "pasted-text" },
     },
   ]);
   return true;

@@ -552,36 +552,40 @@ function TerminalSessionViewport({
   );
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
+  // The hovered candidate's readings, longest first.
+  const [hoveredLink, setHoveredLink] = useState<ReadonlyArray<string> | null>(null);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
   const readHostname = useEffectEvent(() => hostname);
-  const hoveredMetadataQuery = (text: string | undefined) =>
-    text !== undefined && canOpenHostEditor && canReadFilesystem
+  const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
+    canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
           resolveTerminalLinkTarget(text, cwd, hostname),
           cwd,
           metadataThreadRef,
         )
-      : null;
-  const linkMetadataQuery = hoveredMetadataQuery(hoveredLink?.text);
-  const fallbackMetadataQuery = hoveredMetadataQuery(hoveredLink?.fallback);
+      : null,
+  );
   const canActivateTerminalLink = useEffectEvent((text: string) => {
     if (isTerminalUrl(text)) return true;
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-    const exists = (query: typeof linkMetadataQuery) => {
+    const exists = (query: (typeof linkMetadataQueries)[number] | undefined) => {
       const metadata = query ? AsyncResult.getOrElse(appAtomRegistry.get(query), () => null) : null;
       return metadata?.kind === "file" || metadata?.kind === "directory";
     };
-    if (text === hoveredLink?.text) return exists(linkMetadataQuery);
-    // The shorter reading stands in only once the whole candidate is known to be no file.
+    const index = hoveredLink?.indexOf(text) ?? -1;
+    // A shorter reading stands in only once every longer one is known to be no file.
     return (
-      text === hoveredLink?.fallback &&
-      (!linkMetadataQuery || AsyncResult.isSuccess(appAtomRegistry.get(linkMetadataQuery))) &&
-      !exists(linkMetadataQuery) &&
-      exists(fallbackMetadataQuery)
+      index !== -1 &&
+      linkMetadataQueries
+        .slice(0, index)
+        .every(
+          (query) =>
+            (!query || AsyncResult.isSuccess(appAtomRegistry.get(query))) && !exists(query),
+        ) &&
+      exists(linkMetadataQueries[index])
     );
   });
   const validateTerminalLink = useEffectEvent(async (text: string) => {
@@ -724,14 +728,14 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the imperative terminal's hovered link after filesystem metadata or editor permissions change
   useEffect(() => {
     const refresh = () => terminalRef.current?.refreshLinkActivation();
-    const unsubscribes = [linkMetadataQuery, fallbackMetadataQuery].flatMap((query) =>
+    const unsubscribes = linkMetadataQueries.flatMap((query) =>
       query ? [appAtomRegistry.subscribe(query, refresh, { immediate: true })] : [],
     );
     if (unsubscribes.length === 0) refresh();
     return () => {
       for (const unsubscribe of unsubscribes) unsubscribe();
     };
-  }, [linkMetadataQuery, fallbackMetadataQuery]);
+  }, [linkMetadataQueries]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint and consumes focus requests made while hidden
   useLayoutEffect(() => {
@@ -774,12 +778,9 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
-        onLinkHover: (text, fallback) =>
-          setHoveredLink(
-            text !== null && !isTerminalUrl(text)
-              ? { text, ...(fallback === undefined ? {} : { fallback }) }
-              : null,
-          ),
+        linkFolder: cwd,
+        onLinkHover: (text, ...fallbacks) =>
+          setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
         onContextMenu: (event) => {
           if (terminalRef.current) void showTerminalContextMenu(event);

@@ -55,6 +55,32 @@ acts on the render it started in. A function that a child calls during render, o
 `await`, comes from a module-level factory memoized on its inputs, so its closure keeps only
 those inputs.
 
+## Thread pop-out windows
+
+A pop-out is an empty `about:blank` window that the main page draws into with a React portal
+([`ThreadPopoutHost.tsx`](../../apps/web/src/components/ThreadPopoutHost.tsx)). It is not a second
+client: the chat stays in the main page's React tree, so it shares that page's connections, atoms,
+drafts and pending sends, and there is nothing to keep in sync between windows. The main window
+shows a placeholder for a popped-out thread, so a thread has one editor.
+
+It is desktop only. All of the app's code runs in the main page, and Chromium stops the frames,
+timers and resize observers of a page that is covered, minimized or in a background tab, which
+freezes every pop-out that page draws. The desktop main process turns background throttling off
+for the main window while a pop-out is open. A browser has no such switch.
+
+The code runs in one window and the nodes live in another, so:
+
+- The pop-out's document makes its nodes with the main document's `createElement` and similar
+  methods, so nodes that React or a library makes stay instances of the main window's `Element`, and
+  `instanceof` checks keep working. Markup parsed from `innerHTML` and events do not: a key pressed
+  in a pop-out is a `KeyboardEvent` of that window. Key routing uses `isElementOfAnyWindow()`.
+- The globals `window` and `document` are the main window's. Code a pop-out can show reads sizes,
+  selection, focus and listeners from `useOwnerWindow()` or from an element's `ownerDocument`.
+  A shortcut scope a pop-out registers passes its window as `view`.
+- Every portal mounts in `usePortalContainer()`. The `components/ui` popups already do. A bare
+  `createPortal(…, document.body)` opens in the main window.
+- Toasts and the dialog hosts in the root route stay in the main window.
+
 ## React Compiler
 
 The compiler memoizes a component or hook only when it can prove the code follows React's rules.

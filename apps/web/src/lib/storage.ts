@@ -39,7 +39,42 @@ function isStateStorage(
 }
 
 export function resolveStorage(storage: Partial<StateStorage> | null | undefined): StateStorage {
-  return isStateStorage(storage) ? storage : createMemoryStorage();
+  if (!isStateStorage(storage)) return createMemoryStorage();
+  const fallback = createMemoryStorage();
+  const shadowedNames = new Set<string>();
+  return {
+    getItem: (name) => {
+      if (shadowedNames.has(name)) return fallback.getItem(name);
+      try {
+        return storage.getItem(name);
+      } catch {
+        return fallback.getItem(name);
+      }
+    },
+    setItem: (name, value) => {
+      try {
+        const result = storage.setItem(name, value);
+        shadowedNames.delete(name);
+        fallback.removeItem(name);
+        return result;
+      } catch {
+        shadowedNames.add(name);
+        fallback.setItem(name, value);
+        return undefined;
+      }
+    },
+    removeItem: (name) => {
+      fallback.removeItem(name);
+      try {
+        const result = storage.removeItem(name);
+        shadowedNames.delete(name);
+        return result;
+      } catch {
+        shadowedNames.add(name);
+        return undefined;
+      }
+    },
+  };
 }
 
 export function createDeferredStorage<TValue>(

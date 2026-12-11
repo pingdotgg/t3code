@@ -33,6 +33,7 @@ import {
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -180,13 +181,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
         const isEditing = editing?.runId === run.id;
         const busy = busyRunId !== null;
         const canSteer =
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
-          (run.freshContext !== true || workflow?.promoteSkipsCompaction === true);
+          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
@@ -339,25 +340,26 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
   if (props.count === 0) return null;
   return (
     <View layout={{ alignItems: "center" }}>
-      <Pressable
-        onPress={() => openQueueSheet(props.target)}
-        layout={{
-          height: 44,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: 12,
-          borderWidth: 1,
-        }}
-        style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
-      >
-        <Icon name="list.number" size={13} color={theme.foreground} />
-        <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-          {m(
-            msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-          )}
-        </Text>
+      <Pressable onPress={() => openQueueSheet(props.target)}>
+        <GlassSurface
+          cornerRadius={22}
+          interactive
+          layout={{
+            height: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 12,
+          }}
+        >
+          <Icon name="list.number" size={13} color={theme.foreground} />
+          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+            {m(
+              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+            )}
+          </Text>
+        </GlassSurface>
       </Pressable>
     </View>
   );
