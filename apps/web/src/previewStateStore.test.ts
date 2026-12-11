@@ -13,9 +13,12 @@ import {
   applyPreviewServerEvent as applyPreviewServerEventImpl,
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
+  clearThreadPreviewState,
   previewStateAtom,
+  previewThreadRefsAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
+  rememberPreviewUrl,
   resetPreviewStateForTests,
   setActivePreviewTab,
 } from "./previewStateStore";
@@ -331,5 +334,22 @@ describe("previewStateStore (single-tab)", () => {
       url: "http://localhost:5173/new",
       title: "New",
     });
+  });
+});
+
+describe("clearThreadPreviewState", () => {
+  it("does not index a deleted thread that never had preview state", () => {
+    clearThreadPreviewState(ref);
+
+    expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(false);
+  });
+
+  it("drops a deleted thread's leftover preview state when it has no open sessions", () => {
+    rememberPreviewUrl(ref, "http://localhost:5173/");
+
+    clearThreadPreviewState(ref);
+
+    expect(readThreadPreviewState(ref)).toBe(__testing.EMPTY_THREAD_PREVIEW_STATE);
+    expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(false);
   });
 });
