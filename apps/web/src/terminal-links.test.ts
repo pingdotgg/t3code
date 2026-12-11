@@ -178,14 +178,18 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
   });
 
-  it.each([["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"]])(
-    "trims only unbalanced closing delimiters from %s",
-    (raw, text) => {
-      expect(extractTerminalLinks(`see ${raw}`)).toEqual([
-        { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
-      ]);
-    },
-  );
+  it.each([
+    ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
+    ["[(https://example.com/docs).]", "https://example.com/docs"],
+    ["(note: (./src/app.ts).)", "./src/app.ts"],
+    ["[https://example.com/a)b(c).]", "https://example.com/a)b(c)"],
+  ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
+    const line = `see ${raw}`;
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
 
   it("finds separate URLs in a Markdown label and destination", () => {
     const label = "https://example.com/?q[0]=1";
