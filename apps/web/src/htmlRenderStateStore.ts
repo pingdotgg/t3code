@@ -11,6 +11,20 @@ type Index = Array<readonly [key: string, length: number]>;
 
 // Holds states the browser would not store (no storage, or over quota) for this session.
 const memory = new Map<string, string>();
+type Listener = (state: string, source: unknown) => void;
+const listeners = new Map<string, Set<Listener>>();
+
+function remember(key: string, state: string): void {
+  memory.delete(key);
+  memory.set(key, state);
+  let total = 0;
+  for (const value of memory.values()) total += value.length;
+  for (const [oldest, value] of memory) {
+    if (memory.size <= 1 || (memory.size <= MAX_ENTRIES && total <= MAX_TOTAL_LENGTH)) break;
+    memory.delete(oldest);
+    total -= value.length;
+  }
+}
 
 function storage(): Storage | null {
   try {
@@ -49,11 +63,32 @@ export function readHtmlRenderState(key: string): string | null {
   }
 }
 
-/** Keeps the most recently written states within the storage budget, dropping the oldest first. */
-export function writeHtmlRenderState(key: string, state: string): void {
+/** Lets every mounted view of a render (inline and fullscreen) follow the others' changes. */
+export function subscribeHtmlRenderState(key: string, listener: Listener): () => void {
+  const keyListeners = listeners.get(key) ?? new Set();
+  listeners.set(key, keyListeners);
+  keyListeners.add(listener);
+  return () => {
+    keyListeners.delete(listener);
+    if (keyListeners.size === 0 && listeners.get(key) === keyListeners) listeners.delete(key);
+  };
+}
+
+/**
+ * Keeps the most recently written states within the storage budget, dropping the oldest first,
+ * and tells the render's other views. `source` is the writer's window, which is not told.
+ */
+export function writeHtmlRenderState(key: string, state: string, source?: unknown): void {
+  // Views echo states they are given, so an unchanged state stops here.
+  if (readHtmlRenderState(key) === state) return;
+  persist(key, state);
+  for (const listener of listeners.get(key) ?? []) listener(state, source);
+}
+
+function persist(key: string, state: string): void {
   const store = storage();
   if (store === null) {
-    memory.set(key, state);
+    remember(key, state);
     return;
   }
   const index = readIndex(store).filter(([entry]) => entry !== key);
@@ -68,10 +103,14 @@ export function writeHtmlRenderState(key: string, state: string): void {
     } catch {}
   }
   try {
-    store.setItem(KEY_PREFIX + key, state);
+    // The index goes first: an indexed key without a value is harmless, an unindexed value is never evicted.
     store.setItem(INDEX_KEY, JSON.stringify(index));
+    store.setItem(KEY_PREFIX + key, state);
     memory.delete(key);
   } catch {
-    memory.set(key, state);
+    try {
+      store.removeItem(KEY_PREFIX + key);
+    } catch {}
+    remember(key, state);
   }
 }
