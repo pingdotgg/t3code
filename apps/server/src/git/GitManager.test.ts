@@ -3866,6 +3866,46 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("createPullRequest leaves the head's open PR into another base unchanged", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/a"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "a.txt"), "a\n");
+      yield* runGit(repoDir, ["add", "a.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "A"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/a"]);
+      const intoB = {
+        number: 7,
+        title: "A into B",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/7",
+        baseRefName: "feature/b",
+        headRefName: "feature/a",
+      };
+      const actions: Array<PullRequestActionInput> = [];
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: { prListSequence: [[intoB], [intoB]] },
+        pullRequests: {
+          summary: () => Effect.succeed({ isDraft: false } as never),
+          runAction: (action) => Effect.sync(() => void actions.push(action)),
+        },
+      });
+      yield* manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "A into main",
+        body: "Body",
+        baseBranch: "main",
+        draft: true,
+      });
+      expect(actions).toEqual([]);
+      expect(created(providerCalls)).toMatchObject([{ baseRefName: "main" }]);
+    }),
+  );
+
   it.effect(
     "createPullRequest opens a private PR from the companion and never pushes to origin",
     () =>
