@@ -320,7 +320,7 @@ export function ArchivedThreadsPanel() {
 
   const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
-    <SettingsPageContainer className={empty ? "min-h-full" : undefined}>
+    <SettingsPageContainer className={empty ? "min-h-full" : ""}>
       {empty ? (
         <SettingsSection
           id={searchableSetting("archive").id}
