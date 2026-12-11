@@ -345,9 +345,11 @@ async function shutdown(exitCode) {
   process.exit(exitCode);
 }
 
-startWatchers();
+// Watchers start after the first cleanup so a rebuild meanwhile cannot run a second cleanup
+// that kills the app this one just launched.
 await terminateDevApps();
 startApp();
+startWatchers();
 
 process.once("SIGINT", () => {
   void shutdown(130);
