@@ -308,7 +308,7 @@ function ConversationCard({
     >
       <div className="px-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
               {event.kind === "review" ? (
                 <T>
@@ -332,7 +332,7 @@ function ConversationCard({
               )}
               {event.reviewState ? <ReviewStateBadge state={event.reviewState} /> : null}
             </h2>
-            <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
+            <PullRequestMetaLine className="flex-wrap text-2xs text-muted-foreground">
               <span>
                 <RelativeTime timestamp={event.at} />
               </span>
@@ -441,10 +441,10 @@ function ConversationGroup({
   if (first === undefined) return null;
 
   return (
-    <div className="relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div className="relative mb-2 pl-12 [contain-intrinsic-block-size:32px] [content-visibility:auto]">
       <ActorTimelineMarker
         actors={actors}
-        className="top-6"
+        className="top-4"
         fallback={<MessageSquareIcon className="size-3.5" />}
         muted={!open}
       />
@@ -452,12 +452,12 @@ function ConversationGroup({
         <div>
           <CollapsibleTrigger
             className={cn(
-              "flex w-full min-w-0 items-center gap-3 py-2 text-left transition-opacity hover:opacity-100",
+              "flex min-h-8 w-full min-w-0 items-center gap-3 text-left transition-opacity hover:opacity-100",
               open ? "text-foreground opacity-100" : "text-muted-foreground opacity-55",
             )}
           >
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold">
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="shrink-0 text-xs font-semibold">
                 {gt`${plural(
                   { count: events.length },
                   {
@@ -466,7 +466,7 @@ function ConversationGroup({
                   },
                 )}`}
               </span>
-              <span className="block truncate text-3xs text-muted-foreground">
+              <span className="min-w-0 truncate text-3xs text-muted-foreground">
                 {gt`${plural(
                   { count: actors.length },
                   {
@@ -802,20 +802,20 @@ function ReviewVerdictEvent({
       data-pr-link-target={isTarget ? "true" : undefined}
       tabIndex={isTarget ? -1 : undefined}
       className={cn(
-        "group relative mb-5",
+        "group relative mb-2",
         isTarget
           ? "ml-12 rounded-lg px-2 ring-1 ring-inset ring-primary/40 outline-none"
-          : "pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]",
+          : "pl-12 [contain-intrinsic-block-size:32px] [content-visibility:auto]",
         isTarget && event.body && "pb-2",
       )}
     >
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
-        className={cn("top-6", isTarget && "-left-12")}
+        className={cn("top-4", isTarget && "-left-12")}
         fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
-        <div className="min-w-0 flex-1">
+      <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
             <ActorName actor={event.actor} />
             <SharedTooltipTrigger
@@ -842,7 +842,7 @@ function ReviewVerdictEvent({
               )}
             </SharedTooltipTrigger>
           </h2>
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <PullRequestMetaLine className="flex-wrap text-2xs text-muted-foreground">
               <span>
                 <RelativeTime timestamp={event.at} />
