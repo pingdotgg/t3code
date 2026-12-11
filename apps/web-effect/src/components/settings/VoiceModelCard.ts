@@ -175,8 +175,8 @@ export const modelCard = <Msg, R = never>(
               ? ModelBadge(
                   h,
                   icon(AudioLines),
-                  m(msg("Live preview")),
-                  m(msg("Shows words in your draft as you speak, before the recording finishes.")),
+                  m(msg({ context: "speech model capability" })`Streaming`),
+                  m(msg("This model can transcribe speech while you record.")),
                 )
               : null,
             model.supportsTranslation

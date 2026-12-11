@@ -249,7 +249,7 @@ function engineRows(
       description: status.supportsStreaming
         ? m(
             msg(
-              "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
+              "Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.",
             ),
           )
         : m(msg("This model doesn’t support native streaming.")),
