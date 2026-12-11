@@ -299,7 +299,7 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit pattern.
-// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself.
+// Queries with filter words (`*.ts`, `!dist`, `src/`) stay plain, as fff reads those itself.
 const hasNonAsciiCasedLetter = (query: string) =>
   Array.from(query).some((letter) => letter > "\x7f" && caseForms(letter).length > 1);
 
