@@ -203,7 +203,11 @@ export interface ProviderOpMap {
     void
   >;
   readonly applyThreadTitle: ProviderOp<"applyThreadTitle", ApplyThreadTitleCallView, void>;
-  readonly forkThread: ProviderOp<"forkThread", ForkThreadCallView, OrchestrationV2ProviderThread>;
+  readonly forkThread: ProviderOp<
+    "forkThread",
+    ForkThreadCallView,
+    OrchestrationV2ProviderThread | void
+  >;
   readonly stopSubagent: ProviderOp<
     "stopSubagent",
     StopSubagentCallView,
@@ -236,8 +240,12 @@ function makeProviderOps(instanceId?: ProviderInstanceId): ProviderOpMap {
 
 export interface StoryProviderConfig {
   readonly driver?: string;
-  readonly capabilities?: Partial<Omit<OrchestrationV2ProviderCapabilities, "turns">> & {
+  readonly capabilities?: Partial<
+    Omit<OrchestrationV2ProviderCapabilities, "turns" | "threads" | "sessions">
+  > & {
     readonly turns?: Partial<OrchestrationV2ProviderCapabilities["turns"]>;
+    readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
+    readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
@@ -1006,6 +1014,121 @@ export const Thread = {
         threadId,
       }),
   }),
+
+  unarchive: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.unarchive",
+    threadId,
+    build: (ctx) =>
+      Effect.succeed({
+        type: "thread.unarchive",
+        commandId: ctx.nextCommandId("unarchive"),
+        threadId,
+      }),
+  }),
+
+  delete: (
+    threadId: ThreadId,
+    options: { readonly onlyIfUnused?: boolean } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: options.onlyIfUnused === true ? "thread.delete (onlyIfUnused)" : "thread.delete",
+    threadId,
+    build: (ctx) =>
+      Effect.succeed({
+        type: "thread.delete",
+        commandId: ctx.nextCommandId("delete"),
+        threadId,
+        ...(options.onlyIfUnused === undefined ? {} : { onlyIfUnused: options.onlyIfUnused }),
+      }),
+  }),
+
+  fork: (
+    sourceThreadId: ThreadId,
+    targetThreadId: ThreadId,
+    options: {
+      readonly title?: string;
+      readonly sideChat?: boolean;
+      readonly sourceRunId?: RunId;
+    } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `${options.sideChat === true ? "sideChat" : "thread.fork"} (${sourceThreadId} → ${targetThreadId})`,
+    threadId: targetThreadId,
+    build: (ctx) =>
+      Effect.succeed({
+        type: "thread.fork",
+        commandId: ctx.nextCommandId("fork"),
+        sourceThreadId,
+        targetThreadId,
+        sourcePoint:
+          options.sourceRunId === undefined
+            ? { type: "latest_stable" }
+            : { type: "run", threadId: sourceThreadId, runId: options.sourceRunId },
+        ...(options.title === undefined ? {} : { title: options.title }),
+        ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
+        createdBy: "user",
+        creationSource: "web",
+      }),
+  }),
+
+  mergeBack: (
+    sourceThreadId: ThreadId,
+    targetThreadId: ThreadId,
+    options: { readonly sourceRunId?: RunId } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.merge_back (${sourceThreadId} → ${targetThreadId})`,
+    threadId: targetThreadId,
+    build: (ctx) =>
+      Effect.succeed({
+        type: "thread.merge_back",
+        commandId: ctx.nextCommandId("merge-back"),
+        sourceThreadId,
+        targetThreadId,
+        sourcePoint:
+          options.sourceRunId === undefined
+            ? { type: "latest_stable" }
+            : { type: "run", threadId: sourceThreadId, runId: options.sourceRunId },
+        createdBy: "user",
+        creationSource: "web",
+      }),
+  }),
+
+  editQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId,
+    text: string,
+    options: { readonly modelSelection?: ModelSelection } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `queued-run.edit (${String(indexOrRunId)})`,
+    threadId,
+    build: Effect.fn("Story.Thread.editQueued")(function* (ctx) {
+      const runId =
+        typeof indexOrRunId === "number"
+          ? (yield* ctx.orchestrator
+              .getThreadProjection(threadId)
+              .pipe(
+                Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })),
+              )).runs.filter((r) => r.status === "queued")[indexOrRunId]?.id
+          : indexOrRunId;
+      if (runId === undefined) {
+        return yield* new StepFailed({
+          step: 0,
+          message: `Thread.editQueued: no queued run at index ${String(indexOrRunId)}`,
+        });
+      }
+      return {
+        type: "queued-run.edit" as const,
+        commandId: ctx.nextCommandId("edit-queued"),
+        threadId,
+        runId,
+        text,
+        ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
+      };
+    }),
+  }),
 };
 
 const resolveActiveTurn = (ctx: StoryContext, threadId: ThreadId) =>
@@ -1084,6 +1207,15 @@ export const Provider = {
         timeoutMs,
       }),
 
+  forkError:
+    (cause: string): ProviderErrorBuilder =>
+    (call) =>
+      new ProviderAdapter.ProviderAdapterForkThreadError({
+        driver: call.driver,
+        providerThreadId: call.args.sourceProviderThreadId as ProviderThreadId,
+        cause,
+      }),
+
   turnRunning: (threadId: ThreadId): ProviderEventBuilder => ({
     _tag: "ProviderEventBuilder",
     label: "turn running",
@@ -1127,8 +1259,16 @@ export const Provider = {
     threadId,
     build: Effect.fn("Story.Provider.assistantMessage")(function* (ctx) {
       const turn = yield* resolveActiveTurn(ctx, threadId);
+      const current = yield* ctx.orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
       const now = yield* DateTime.now;
       const messageId = ctx.nextMessageId("assistant");
+      const itemId = TurnItemId.make(`item:${messageId}`);
+      const ordinal =
+        turn.runOrdinal * 100 +
+        current.turnItems.filter((item) => item.runId === turn.runId).length +
+        1;
       return {
         events: [
           {
@@ -1149,11 +1289,35 @@ export const Provider = {
               updatedAt: now,
             },
           },
+          {
+            type: "turn_item.updated",
+            driver: turn.driver,
+            turnItem: {
+              id: itemId,
+              threadId,
+              runId: turn.runId,
+              nodeId: turn.rootNodeId,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              type: "assistant_message",
+              status: "completed",
+              title: null,
+              messageId,
+              text,
+              streaming: false,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
         ],
         awaitEvent: (event) =>
-          event.type === "message.updated" &&
+          event.type === "turn-item.updated" &&
           event.threadId === threadId &&
-          event.payload.id === messageId,
+          event.payload.id === itemId,
       };
     }),
   }),
@@ -1223,7 +1387,7 @@ export const Provider = {
         .getThreadProjection(threadId)
         .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
       const run = current.runs.find((r) => r.id === turn.runId);
-      const isRestarting = run?.status === "starting" && run.activeAttemptId !== turn.attemptId;
+      const awaitRunUpdated = run?.status === "running" && run.activeAttemptId === turn.attemptId;
       const now = yield* DateTime.now;
       return {
         events: [
@@ -1262,14 +1426,14 @@ export const Provider = {
           },
         ],
         awaitEvent: (event) =>
-          isRestarting
-            ? event.type === "provider-turn.updated" &&
-              event.threadId === threadId &&
-              event.payload.id === turn.providerTurnId &&
-              event.payload.status === "interrupted"
-            : event.type === "run.updated" &&
+          awaitRunUpdated
+            ? event.type === "run.updated" &&
               event.threadId === threadId &&
               event.payload.id === turn.runId &&
+              event.payload.status === "interrupted"
+            : event.type === "provider-turn.updated" &&
+              event.threadId === threadId &&
+              event.payload.id === turn.providerTurnId &&
               event.payload.status === "interrupted",
         settlesInterrupt: true,
       };
@@ -1732,6 +1896,14 @@ const make = (options: StoryOptions = {}) => {
             const capabilities: OrchestrationV2ProviderCapabilities = {
               ...CodexProviderCapabilitiesV2,
               ...config.capabilities,
+              sessions: {
+                ...CodexProviderCapabilitiesV2.sessions,
+                ...config.capabilities?.sessions,
+              },
+              threads: {
+                ...CodexProviderCapabilitiesV2.threads,
+                ...config.capabilities?.threads,
+              },
               turns: {
                 ...CodexProviderCapabilitiesV2.turns,
                 ...config.capabilities?.turns,
@@ -1962,8 +2134,10 @@ const make = (options: StoryOptions = {}) => {
                       },
                       rbInput.providerThread.appThreadId ?? undefined,
                     ),
-                  forkThread: (forkInput) =>
-                    suspendCall<OrchestrationV2ProviderThread>(
+                  forkThread: Effect.fn("Story.ProviderAdapter.forkThread")(function* (forkInput) {
+                    const forkNow = yield* DateTime.now;
+                    activeSessionKeyByThread.set(forkInput.targetThreadId, sessionKey);
+                    const result = yield* suspendCall<OrchestrationV2ProviderThread | undefined>(
                       instanceId,
                       driver,
                       "forkThread",
@@ -1973,7 +2147,36 @@ const make = (options: StoryOptions = {}) => {
                         targetThreadId: forkInput.targetThreadId,
                       },
                       forkInput.targetThreadId,
-                    ),
+                    );
+                    if (result !== undefined) return result;
+                    return {
+                      id: ProviderThreadId.make(
+                        `provider-thread:${instanceId}:${forkInput.targetThreadId}`,
+                      ),
+                      driver,
+                      providerInstanceId: instanceId,
+                      providerSessionId: input.providerSessionId,
+                      appThreadId: forkInput.targetThreadId,
+                      ownerNodeId: null,
+                      nativeThreadRef: {
+                        driver,
+                        nativeId: `native:fork:${instanceId}:${forkInput.targetThreadId}`,
+                        strength: "strong" as const,
+                      },
+                      nativeConversationHeadRef: null,
+                      status: "idle" as const,
+                      firstRunOrdinal: null,
+                      lastRunOrdinal: null,
+                      handoffIds: [],
+                      forkedFrom: {
+                        providerThreadId: forkInput.sourceProviderThread.id,
+                        nativeThreadRef: forkInput.sourceProviderThread.nativeThreadRef,
+                        sourceTurnId: forkInput.providerTurnId ?? null,
+                      },
+                      createdAt: forkNow,
+                      updatedAt: forkNow,
+                    };
+                  }),
                 };
               }),
             };
@@ -2090,13 +2293,23 @@ const make = (options: StoryOptions = {}) => {
               yield* waitUntilAllWorkersParkedOrDone;
               continue;
             }
-            yield* Effect.yieldNow;
-            const recheck = yield* worker.nextClaimableAt().pipe(Effect.orDie);
-            const recheckNowMs = DateTime.toEpochMillis(yield* DateTime.now);
-            if (Option.isSome(recheck) && DateTime.toEpochMillis(recheck.value) <= recheckNowMs) {
-              continue;
+            const beforeSeq = yield* eventSink.latestSequence().pipe(Effect.orDie);
+            let woke = false;
+            for (let quiet = 0; quiet < 16; quiet += 1) {
+              yield* Effect.yieldNow;
+              const recheck = yield* worker.nextClaimableAt().pipe(Effect.orDie);
+              const recheckNowMs = DateTime.toEpochMillis(yield* DateTime.now);
+              const afterSeq = yield* eventSink.latestSequence().pipe(Effect.orDie);
+              if (
+                (Option.isSome(recheck) && DateTime.toEpochMillis(recheck.value) <= recheckNowMs) ||
+                hasUnparkedWorker() ||
+                afterSeq !== beforeSeq
+              ) {
+                woke = true;
+                break;
+              }
             }
-            if (hasUnparkedWorker()) continue;
+            if (woke) continue;
             if (workerFailures.length > 0) {
               return yield* new StepFailed({
                 step: stepNumber,
@@ -2210,7 +2423,11 @@ const make = (options: StoryOptions = {}) => {
                   err !== null && typeof err === "object" && "_tag" in err
                     ? String((err as { readonly _tag: unknown })._tag)
                     : "";
-                const text = String(err);
+                const causeText =
+                  err !== null && typeof err === "object" && "cause" in err && err.cause != null
+                    ? String(err.cause)
+                    : "";
+                const text = causeText.length > 0 ? `${String(err)} (${causeText})` : String(err);
                 if (tag !== s.expected && !text.includes(s.expected)) {
                   return yield* fail(`expected ${s.expected}, got ${text}`, {
                     expected: s.expected,
