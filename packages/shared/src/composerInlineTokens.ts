@@ -210,21 +210,13 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
-  // A `$` after emphasis markers opens a skill (`*$review*`), so it cannot close an earlier formula.
+  // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
   const markedSkills = new Set(
     [...text.matchAll(SKILL_TOKEN_REGEX)]
       .filter((match) => /[*~]$/.test(match[1] ?? ""))
       .map((match) => match.index + (match[1] ?? "").length),
   );
-  let ranges = findMath(masked);
-  for (
-    let closer = ranges.find(({ end }) => markedSkills.has(end - 1));
-    closer;
-    closer = ranges.find(({ end }) => markedSkills.has(end - 1))
-  ) {
-    masked = `${masked.slice(0, closer.end - 1)}x${masked.slice(closer.end)}`;
-    ranges = findMath(masked);
-  }
+  const ranges = findMath(masked).filter(({ end }) => !markedSkills.has(end - 1));
   return ranges.map(({ start, end }) => ({
     start,
     end,

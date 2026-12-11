@@ -250,6 +250,19 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
   });
 
+  it("reads math once however many emphasised skills follow a stray dollar", () => {
+    let parses = 0;
+    const text = `$review ${"*$review text ".repeat(750)}`;
+    const tokens = collectWithoutMath(text, {
+      findMath: (source) => {
+        parses += 1;
+        return markdownMathRanges(source);
+      },
+    });
+    expect(parses).toBe(1);
+    expect(tokens).toHaveLength(751);
+  });
+
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
