@@ -127,10 +127,10 @@ const decodeRemoteManagedSettings = Schema.decodeUnknownOption(
 );
 
 /**
- * Claude's managed settings files, lowest precedence first. Unless the highest source present
- * opts into `managedSourcesBehavior: "merge"`, it alone is the managed tier.
+ * Claude's managed settings files, lowest precedence first: only the highest source present,
+ * unless that source sets `managedSourcesBehavior: "merge"`.
  */
-const claudeManagedSettingsPaths = Effect.fnUntraced(function* (
+const claudeManagedSettingsPaths = Effect.fn("claudeManagedSettingsPaths")(function* (
   configDirPath: string,
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
@@ -157,7 +157,7 @@ const claudeManagedSettingsPaths = Effect.fnUntraced(function* (
 });
 
 /** Claude Code settings files, lowest precedence first. */
-const claudeSettingsPaths = Effect.fnUntraced(function* (
+const claudeSettingsPaths = Effect.fn("claudeSettingsPaths")(function* (
   configDirPath: string,
   cwd: string | undefined,
   platform: NodeJS.Platform,
