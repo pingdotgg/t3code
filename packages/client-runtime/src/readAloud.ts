@@ -176,7 +176,7 @@ export function createTimedWords(input: {
     }
     const next = words[index + 1];
     if (clock.playing && next)
-      // @effect-diagnostics-next-line globalTimers:off - Players call this outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Players call this outside an Effect runtime.
       timer = setTimeout(
         refresh,
         Math.max(
@@ -222,7 +222,7 @@ export function createTimedWords(input: {
      */
     followLevels: (listener: (level: number) => void) => {
       let level = 0;
-      // @effect-diagnostics-next-line globalTimers:off - Players call this outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Players call this outside an Effect runtime.
       const timer = setInterval(() => {
         const clock = input.clock();
         const next = smoothReadAloudLevel(
