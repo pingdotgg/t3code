@@ -299,10 +299,20 @@ export const TrackCitationSource = Mount.makeStream(
             subtree: true,
             characterData: true,
           });
-          const onMove = () => place();
+          // apps/web: a quote scrolled out of the timeline would take the editor out of view with
+          // it, leaving focus in an unseen editor, so the editor goes back to the chip.
+          const viewport = source.closest<HTMLElement>("[data-thread-timeline]");
+          const inView = () => {
+            if (viewport === null || range === null) return true;
+            const rects = range.getClientRects();
+            const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+            const bounds = viewport.getBoundingClientRect();
+            return rect.bottom > bounds.top && rect.top < bounds.bottom;
+          };
+          const onMove = () => (inView() ? place() : lose());
           node.ownerDocument.addEventListener("scroll", onMove, { capture: true, passive: true });
           view?.addEventListener("resize", onMove);
-          place();
+          onMove();
           return () => {
             observer.disconnect();
             node.ownerDocument.removeEventListener("scroll", onMove, { capture: true });
