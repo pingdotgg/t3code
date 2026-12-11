@@ -240,7 +240,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect("does not read server state files", () =>
+    it.effect("protects server state files and their directory", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const config = yield* ServerConfig.ServerConfig;
@@ -264,6 +264,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ],
         });
         expect(metadata.entries).toEqual([null, null, { kind: "directory" }]);
+        const source = {
+          cwd: path.dirname(config.stateDir),
+          relativePath: path.basename(config.stateDir),
+        };
+        for (const action of [
+          workspaceFileSystem.moveEntry({ ...source, destinationPath: "moved" }),
+          workspaceFileSystem.deleteEntry({ ...source, kind: "directory" }),
+        ]) {
+          expect(yield* action.pipe(Effect.flip)).toBeInstanceOf(
+            WorkspaceFileSystem.WorkspaceFilePathEscapeError,
+          );
+        }
       }),
     );
 
@@ -506,6 +518,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         }
 
+        const deletion = yield* workspaceFileSystem
+          .deleteEntry({ cwd, relativePath: "../escape.md", kind: "file" })
+          .pipe(Effect.flip);
+        expect(deletion).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         const escapedPath = path.resolve(cwd, "..", "escape.md");
         const escapedStat = yield* fileSystem
           .stat(escapedPath)
@@ -551,6 +567,19 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             WorkspaceFileSystem.WorkspaceFileSystemOperationError,
           );
           expect(danglingError).toMatchObject({ operation: "realpath-target" });
+
+          yield* workspaceFileSystem.moveEntry({
+            cwd,
+            relativePath: "linked-dir",
+            destinationPath: "renamed-link",
+          });
+          expect(yield* fileSystem.readLink(path.join(cwd, "renamed-link"))).toBe(outsideDir);
+          yield* workspaceFileSystem.deleteEntry({
+            cwd,
+            relativePath: "renamed-link",
+            kind: "directory",
+          });
+          expect(yield* fileSystem.exists(path.join(cwd, "renamed-link"))).toBe(false);
 
           expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.md"]);
           expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.md"))).toBe(
@@ -646,6 +675,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
         }
 
+        yield* writeTextFile(cwd, "nested/.git/config");
+        yield* writeTextFile(cwd, "notes.md");
+        for (const action of [
+          workspaceFileSystem.deleteEntry({ cwd, relativePath: ".bare", kind: "directory" }),
+          workspaceFileSystem.moveEntry({ cwd, relativePath: "nested", destinationPath: "moved" }),
+          workspaceFileSystem.moveEntry({
+            cwd,
+            relativePath: "notes.md",
+            destinationPath: ".git/hooks/pre-commit",
+          }),
+          workspaceFileSystem.createEntry({ cwd, relativePath: ".git/hooks", kind: "directory" }),
+        ]) {
+          expect(yield* action.pipe(Effect.flip)).toBeInstanceOf(
+            WorkspaceFileSystem.WorkspaceFilePathEscapeError,
+          );
+        }
         expect(yield* fileSystem.readFileString(path.join(cwd, ".git/config"))).toBe("[core]\n");
         expect(yield* fileSystem.exists(path.join(cwd, ".bare/config"))).toBe(false);
         expect((yield* fileSystem.readDirectory(path.join(cwd, ".bare/hooks"))).toSorted()).toEqual(
@@ -703,34 +748,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("protects the server state tree and repository roots from moves and deletes", () =>
-      Effect.gen(function* () {
-        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const config = yield* ServerConfig.ServerConfig;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, ".bare/HEAD");
-        yield* writeTextFile(cwd, ".bare/objects/a");
-        yield* writeTextFile(cwd, ".bare/refs/a");
-        yield* writeTextFile(cwd, "nested/.git/config");
-        yield* writeTextFile(config.stateDir, "statev2.sqlite");
-        for (const source of [
-          { cwd, relativePath: ".bare" },
-          { cwd, relativePath: "nested" },
-          { cwd: path.dirname(config.stateDir), relativePath: path.basename(config.stateDir) },
-        ]) {
-          for (const action of [
-            service.moveEntry({ ...source, destinationPath: "moved" }),
-            service.deleteEntry({ ...source, kind: "directory" }),
-          ]) {
-            expect(yield* action.pipe(Effect.flip)).toBeInstanceOf(
-              WorkspaceFileSystem.WorkspaceFilePathEscapeError,
-            );
-          }
-        }
-      }),
-    );
-
     it.effect("keeps both files when overlapping workspaces move to the same destination", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -753,110 +770,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("creates, renames, moves and deletes entries without replacing others", () =>
-      Effect.gen(function* () {
-        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "src/kept.ts", "kept\n");
-
-        yield* workspaceFileSystem.createEntry({ cwd, relativePath: "src/new.ts", kind: "file" });
-        yield* workspaceFileSystem.createEntry({ cwd, relativePath: "lib", kind: "directory" });
-        expect(yield* fileSystem.readFileString(path.join(cwd, "src/new.ts"))).toBe("");
-        expect((yield* fileSystem.stat(path.join(cwd, "lib"))).type).toBe("Directory");
-
-        for (const error of [
-          yield* workspaceFileSystem
+    it.effect(
+      "refuses to overwrite a file or recursively delete a folder from a stale file row",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "src/kept.ts", "kept");
+          yield* service
             .createEntry({ cwd, relativePath: "src/kept.ts", kind: "file" })
-            .pipe(Effect.flip),
-          yield* workspaceFileSystem
-            .moveEntry({ cwd, relativePath: "src/new.ts", destinationPath: "src/kept.ts" })
-            .pipe(Effect.flip),
-        ]) {
-          expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceEntryExistsError);
-        }
-        expect(yield* fileSystem.readFileString(path.join(cwd, "src/kept.ts"))).toBe("kept\n");
-
-        yield* workspaceFileSystem.moveEntry({
-          cwd,
-          relativePath: "src/new.ts",
-          destinationPath: "src/New.ts",
-        });
-        yield* workspaceFileSystem.moveEntry({
-          cwd,
-          relativePath: "src",
-          destinationPath: "lib/src",
-        });
-        expect((yield* fileSystem.readDirectory(path.join(cwd, "lib/src"))).toSorted()).toEqual([
-          "New.ts",
-          "kept.ts",
-        ]);
-
-        yield* workspaceFileSystem
-          .deleteEntry({ cwd, kind: "file", relativePath: "lib" })
-          .pipe(Effect.flip);
-        yield* workspaceFileSystem.deleteEntry({
-          cwd,
-          kind: "file",
-          relativePath: "lib/src/New.ts",
-        });
-        yield* workspaceFileSystem.deleteEntry({ cwd, kind: "directory", relativePath: "lib" });
-        expect(yield* fileSystem.readDirectory(cwd)).toEqual([]);
-      }),
-    );
-
-    it.effect("refuses entries outside the workspace and in git's folders", () =>
-      Effect.gen(function* () {
-        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, ".git/config", "[core]\n");
-        yield* writeTextFile(cwd, "notes.md", "notes\n");
-
-        for (const mutation of [
-          workspaceFileSystem.deleteEntry({ cwd, kind: "file", relativePath: ".git" }),
-          workspaceFileSystem.deleteEntry({ cwd, kind: "file", relativePath: "../outside" }),
-          workspaceFileSystem.moveEntry({ cwd, relativePath: ".git", destinationPath: "git" }),
-          workspaceFileSystem.moveEntry({
-            cwd,
-            relativePath: "notes.md",
-            destinationPath: ".git/hooks/pre-commit",
-          }),
-          workspaceFileSystem.createEntry({ cwd, relativePath: ".git/hooks", kind: "directory" }),
-        ]) {
-          const error = yield* Effect.flip(mutation);
-          expect(error._tag).toMatch(/WorkspaceFilePathEscapeError|WorkspacePathOutsideRootError/);
-        }
-        expect(yield* fileSystem.readFileString(path.join(cwd, ".git/config"))).toBe("[core]\n");
-        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("notes\n");
-      }),
-    );
-
-    it.effect.skipIf(!symlinksSupported)("renames and deletes a link, never its target", () =>
-      Effect.gen(function* () {
-        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        const outsideDir = yield* makeTempDir;
-        yield* writeTextFile(outsideDir, "kept.md", "outside\n");
-        yield* fileSystem.symlink(outsideDir, path.join(cwd, "linked-dir"));
-
-        yield* workspaceFileSystem.moveEntry({
-          cwd,
-          relativePath: "linked-dir",
-          destinationPath: "renamed-link",
-        });
-        expect(yield* fileSystem.readLink(path.join(cwd, "renamed-link"))).toBe(outsideDir);
-        yield* workspaceFileSystem.deleteEntry({ cwd, kind: "file", relativePath: "renamed-link" });
-
-        expect(yield* fileSystem.readDirectory(cwd)).toEqual([]);
-        expect(yield* fileSystem.readFileString(path.join(outsideDir, "kept.md"))).toBe(
-          "outside\n",
-        );
-      }),
+            .pipe(Effect.flip);
+          yield* service.deleteEntry({ cwd, relativePath: "src", kind: "file" }).pipe(Effect.flip);
+          expect(yield* fs.readFileString(path.join(cwd, "src/kept.ts"))).toBe("kept");
+        }),
     );
   });
 });

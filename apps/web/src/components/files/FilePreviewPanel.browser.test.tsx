@@ -682,27 +682,20 @@ describe("rendered Markdown task saves", () => {
     expect(state.writeFile).not.toHaveBeenCalled();
   });
 
-  it("keeps markdown edits read-only until the file mutation finishes", async () => {
+  it("blocks task edits during a folder move and resumes saving after release", async () => {
     using _settings = setup();
+    await using screen = await render(markdownPreview(false, undefined, "src/tasks.md"));
+    const tasks = screen.getByRole("checkbox");
+    await expect.element(tasks).toBeEnabled();
     const release = reserveFileMutation([
-      { environmentId, cwd: "/workspace", relativePath: "tasks.md" },
+      { environmentId, cwd: "/workspace", relativePath: "src" },
     ]);
-    expect(release).not.toBeNull();
-    await using screen = await render(markdownPreview(false));
     try {
-      await expect.element(screen.getByRole("checkbox")).toBeDisabled();
-      expect(state.writeFile).not.toHaveBeenCalled();
+      await expect.element(tasks).toBeDisabled();
     } finally {
       await act(async () => release?.());
     }
-    await expect.element(screen.getByRole("checkbox")).toBeEnabled();
-  });
-
-  it("still toggles and saves tasks from a complete read", async () => {
-    using _settings = setup();
-    await using screen = await render(markdownPreview(false));
-    // The virtualized list mounts its pieces after measuring the viewport.
-    await expect.element(screen.getByRole("checkbox")).toBeInTheDocument();
+    await expect.element(tasks).toBeEnabled();
     using _timers = fakeTimers();
     const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(checkbox).not.toBeNull();
@@ -713,7 +706,7 @@ describe("rendered Markdown task saves", () => {
       environmentId,
       input: {
         cwd: "/workspace",
-        relativePath: "tasks.md",
+        relativePath: "src/tasks.md",
         contents: "- [x] Keep the rest of this file\n",
       },
     });

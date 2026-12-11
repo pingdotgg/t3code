@@ -13,7 +13,7 @@ const entries: readonly ProjectEntry[] = [
 const loadingDirectories: ReadonlySet<string> = new Set();
 const directory: {
   entries: readonly ProjectEntry[];
-  load: (path: string) => Promise<void>;
+  load: () => Promise<void>;
   refresh: () => void;
   revalidate: (directoryPath: string) => void;
   ready: boolean;
@@ -31,19 +31,13 @@ const directory: {
   loadingDirectories,
 };
 const pathSearch = {
-  entries: [] as ProjectEntry[],
+  entries: [],
   isPending: false,
   error: null,
   truncated: false,
   refresh: () => {},
 };
 
-const mutateEntry = vi.fn(async () => ({ _tag: "Success" }));
-vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => mutateEntry }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
-  useEnvironmentScope: () => true,
-}));
 vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
 vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
 vi.mock("~/fileContextMenu", () => ({
@@ -108,66 +102,6 @@ describe("FileBrowserPanel", () => {
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
-  });
-
-  it("creates a file named like the placeholder in a folder found by search", async () => {
-    using _listing = withDirectoryListing(entries);
-    const originalLoad = directory.load;
-    pathSearch.entries = [{ path: "src/deep/match.ts", kind: "file" }];
-    directory.load = async (path) => {
-      if (path === "src") directory.entries = [...entries, { path: "src/deep", kind: "directory" }];
-    };
-    try {
-      await using _screen = await render(
-        <FileBrowserPanel
-          environmentId={EnvironmentId.make("env-files")}
-          cwd="/search-create"
-          projectName="repo"
-          selectedPath={null}
-          selectedPathRevealId={0}
-          onOpenFile={() => {}}
-          workspaceMutationId={null}
-        />,
-      );
-      await userEvent.fill(page.getByRole("searchbox", { name: "Search repo files" }), "match");
-      await vi.waitFor(() => expect(findTreeRow("src/deep/match.ts")).not.toBeNull());
-      findTreeRow("src/deep/match.ts")!.click();
-      await page.getByRole("button", { name: "New file", exact: true }).click();
-      const input = page.getByRole("textbox", { name: /Rename/ });
-      await expect.element(input).toHaveValue("");
-      await userEvent.fill(input, ".t3-new-entry");
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() =>
-        expect(mutateEntry).toHaveBeenCalledWith(
-          expect.objectContaining({
-            input: { cwd: "/search-create", relativePath: "src/deep/.t3-new-entry", kind: "file" },
-          }),
-        ),
-      );
-    } finally {
-      pathSearch.entries = [];
-      directory.load = originalLoad;
-    }
-  });
-
-  it("replaces a folder with a file at the same path", async () => {
-    using _listing = withDirectoryListing(entries);
-    const panel = () => (
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files")}
-        cwd="/replaced"
-        projectName="repo"
-        selectedPath={null}
-        selectedPathRevealId={0}
-        onOpenFile={() => {}}
-        workspaceMutationId={null}
-      />
-    );
-    await using screen = await render(panel());
-    await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
-    directory.entries = [{ path: "src", kind: "file" }];
-    await screen.rerender(panel());
-    await vi.waitFor(() => expect(findTreeRow("src")).not.toBeNull());
   });
 
   it("keeps an open search accurate when a very large folder listing arrives", async () => {

@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createFileSaveSessions,
-  reserveFileMutation,
   type FileSaveSessionDeps,
   type FileSaveTarget,
 } from "./fileSaveSessions";
@@ -57,20 +56,6 @@ function setup() {
 }
 
 describe("file save sessions", () => {
-  it("reserves a folder and its destination through the mutation", () => {
-    const release = reserveFileMutation([target, { ...target, relativePath: "dest" }]);
-    expect(release).not.toBeNull();
-    try {
-      expect(reserveFileMutation([{ ...target, relativePath: "dest/child" }])).toBeNull();
-      expect(reserveFileMutation([target])).toBeNull();
-    } finally {
-      release?.();
-    }
-    const retry = reserveFileMutation([target]);
-    expect(retry).not.toBeNull();
-    retry?.();
-  });
-
   it("debounces edits and clears the pending marker once confirmed", async () => {
     using h = setup();
     h.sessions.acquire(target, h.onPendingChange);

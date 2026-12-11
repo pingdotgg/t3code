@@ -44,19 +44,6 @@ describe("project files queries", () => {
     vi.unstubAllGlobals();
   });
 
-  it("protects a retained draft even without a mounted editor", () => {
-    vi.stubGlobal("window", {});
-    setProjectFileQueryData(environmentId, "/repo", "src/file.ts", "draft");
-    try {
-      expect(hasUnsavedProjectFiles(environmentId, "/repo", "src")).toBe(true);
-      expect(hasUnsavedProjectFiles(environmentId, "/repo", "src/file.ts")).toBe(true);
-      expect(hasUnsavedProjectFiles(environmentId, "/other", "src")).toBe(false);
-    } finally {
-      clearProjectFileQueryData(environmentId, "/repo", "src/file.ts");
-    }
-    expect(hasUnsavedProjectFiles(environmentId, "/repo", "src")).toBe(false);
-  });
-
   it("keeps the latest optimistic draft when an older write finishes", () => {
     vi.stubGlobal("window", {});
     const initial = {
@@ -76,6 +63,7 @@ describe("project files queries", () => {
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
     ).toBe(false);
 
+    expect(hasUnsavedProjectFiles(environmentId, "/repo", "convex.json")).toBe(true);
     expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
       relativePath: "convex.json",
       contents: '{"nodeVersion":"22"}',
@@ -87,6 +75,7 @@ describe("project files queries", () => {
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}'),
     ).toBe(true);
     drainRegistryTasks();
+    expect(hasUnsavedProjectFiles(environmentId, "/repo", "convex.json")).toBe(false);
     // With no preview open, the saved overlay stays after its unsaved mount is released.
     expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
       '{"nodeVersion":"22"}',

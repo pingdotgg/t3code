@@ -587,23 +587,6 @@ describe("rightPanelStore", () => {
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
-  it("preserves the active file when a move collides and repairs explorer trails", () => {
-    const store = useRightPanelStore.getState();
-    const state = () =>
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.openFile(refA, "src/file.ts");
-    store.openFile(refA, "dest/file.ts", undefined, "preview");
-    store.renameFileSurfaces(refA, "src", "dest");
-    expect(state().surfaces.map((s) => s.id)).toEqual(["file:dest/file.ts"]);
-    expect(state().activeSurfaceId).toBe("file:dest/file.ts");
-    expect(isPreviewFileSurface(state().surfaces[0]!)).toBe(false);
-    store.navigateFolder(refA, "file:dest/file.ts", "", "dest/file.ts");
-    store.renameFileSurfaces(refA, "dest", "lib");
-    expect(state().surfaces[0]).toMatchObject({ folderTrail: "lib/file.ts" });
-    store.closeFileSurfaces(refA, "lib");
-    expect(state().surfaces[0]).toEqual({ id: "files", kind: "files" });
-  });
-
   it("moves and closes file tabs with the files and folders changed on disk", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
@@ -612,10 +595,12 @@ describe("rightPanelStore", () => {
     store.openFile(refA, "src/a.ts");
     store.openFile(refA, "src-old.ts");
     store.openFile(refA, "src/lib/b.ts");
+    store.openFile(refA, "app/lib/b.ts", undefined, "preview");
 
     store.renameFileSurfaces(refA, "src", "app");
     expect(ids()).toEqual(["file:app/a.ts", "file:src-old.ts", "file:app/lib/b.ts"]);
     expect(state().activeSurfaceId).toBe("file:app/lib/b.ts");
+    expect(isPreviewFileSurface(state().surfaces[2]!)).toBe(false);
 
     store.closeFileSurfaces(refA, "app/lib");
     expect(ids()).toEqual(["file:app/a.ts", "file:src-old.ts", "files"]);
