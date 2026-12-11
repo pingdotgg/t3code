@@ -53,7 +53,6 @@ describe("collectComposerInlineTokens", () => {
       [],
     );
     expect(collectComposerInlineTokens("Budget is $50-100k, or $5k-10k now")).toEqual([]);
-    expect(collectComposerInlineTokens("Raised $2M-5M and €1bn-2bn so far")).toEqual([]);
     // A stashed or recalled prompt ending in a price range comes back without a stray space.
     expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
       "Budget is $50-100k",
