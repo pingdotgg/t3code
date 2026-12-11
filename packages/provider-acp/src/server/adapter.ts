@@ -4238,6 +4238,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const segment = textStreamFor(context, kind).current;
           if (segment === null) return;
           if (flushOf !== undefined && (segment !== flushOf || !segment.dirty)) return;
+          // Agents send bare newlines between tool calls; such a segment is not a message.
+          if (kind === "assistant" && !segment.emitted && segment.text.trim().length === 0) return;
           yield* writeTextSegment(context, kind, segment, completed);
         }, textEmissionPermit.withPermit);
 
