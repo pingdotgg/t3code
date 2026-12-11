@@ -60,6 +60,7 @@ import {
   deriveWorkspacePaneLayout,
   isPrimarySidebarPinned,
   isWorkspaceListPath,
+  MEDIUM_LAYOUT_MIN_WIDTH,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
@@ -369,8 +370,8 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
-  // Only a split window spans a hinge, so the observer runs only then; folding drops its last report.
-  const observesHinge = baseLayout.usesSplitView;
+  // Phone-width windows never span a hinge, so they skip the observer; folding drops its last report.
+  const observesHinge = baseLayout.usesSplitView || viewportWidth >= MEDIUM_LAYOUT_MIN_WIDTH;
   if (!observesHinge && (hinge !== null || windowHinge !== null)) handleHingeChange(null, null);
   const layout = useMemo(() => {
     const aligned = alignListPaneToHinge({

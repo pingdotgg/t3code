@@ -251,15 +251,13 @@ const appServiceDisposers = [
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   deferUntilLaunchSettled(() => installUiRuntimeMemoryWarningGc()),
-  deferUntilLaunchSettled(() =>
-    subscribeComposerDraftModelReconciliation({
-      registry: appAtomRegistry,
-      threadShellAtom: environmentThreadShells.threadShellAtom,
-      threadRefsAtom: environmentThreadShells.threadRefsAtom,
-      shellStateAtom: environmentShell.stateAtom,
-      pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
-    }),
-  ),
+  subscribeComposerDraftModelReconciliation({
+    registry: appAtomRegistry,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    shellStateAtom: environmentShell.stateAtom,
+    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+  }),
   // These read the secure store and the widget host, IPC the first frame should not wait on.
   deferUntilLaunchSettled(() => installSubscriptionUsageRefresh()),
   deferUntilLaunchSettled(() => installPermissionUpdateNotice()),
