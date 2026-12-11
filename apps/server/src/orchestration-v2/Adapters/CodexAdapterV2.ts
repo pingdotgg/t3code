@@ -1547,7 +1547,8 @@ interface ActiveCodexTurnContext {
    */
   pendingSteers?: Map<string, CodexSteerUpdate>;
   hookStopReason?: string;
-  appliedServiceTier?: string;
+  /** The speed and effort Codex accepted after this turn started; a goal's turns share one. */
+  accepted?: { serviceTier?: string; effort?: string };
   capacityRetryAttempt?: number;
   capacityRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   closedCommandItemIds?: ReadonlySet<string>;
@@ -2781,6 +2782,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           string,
           { readonly context: ActiveCodexTurnContext; readonly retry: ActiveCodexProviderRetry }
         >();
+        // Settings updates still waiting for Codex's reply, by native thread.
+        const settingsUpdatesInFlight = new Map<string, Set<Deferred.Deferred<void>>>();
         const goalActivations = new Map<
           string,
           { stopped: boolean; wakeObjective: string | undefined }
@@ -6028,6 +6031,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeTurnId: payload.turn.id,
                 startedAt: codexTimestamp(payload.turn.startedAt),
               });
+              // Its input is the run's first selection; Codex runs it on what it accepted since.
+              // Shared, so an update still awaiting its reply reaches this turn too.
+              next.accepted = goalHold.context.accepted ??= {};
               const goalRun = continuedRuns.get(goalHold.context.providerTurnId) ?? [
                 goalHold.context,
               ];
@@ -8312,22 +8318,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       }),
                     );
                     if (!claimed) return;
+                    // A pick still waiting for Codex's reply records on this turn; copy after it.
+                    yield* Effect.forEach(
+                      Array.from(settingsUpdatesInFlight.get(nativeThreadId) ?? []),
+                      (landed) => Deferred.await(landed),
+                      { discard: true },
+                    );
+                    // A speed or effort changed during the failed attempt outlives the retry.
+                    const { serviceTier, effort } = context.accepted ?? {};
                     // Notifications before the RPC response also take the terminalization permit.
                     yield* startNativeTurn(
                       {
                         ...context.input,
-                        // A speed changed during the failed attempt outlives the retry.
-                        ...(context.appliedServiceTier === undefined
+                        ...(serviceTier === undefined && effort === undefined
                           ? {}
                           : {
                               modelSelection: {
                                 ...context.input.modelSelection,
                                 options: [
-                                  ...(context.input.modelSelection.options ?? []).filter(
-                                    (option) =>
-                                      option.id !== "serviceTier" && option.id !== "fastMode",
+                                  ...(context.input.modelSelection.options ?? []).filter((option) =>
+                                    option.id === "reasoningEffort"
+                                      ? effort === undefined
+                                      : serviceTier === undefined ||
+                                        (option.id !== "serviceTier" && option.id !== "fastMode"),
                                   ),
-                                  { id: "serviceTier", value: context.appliedServiceTier },
+                                  ...(serviceTier === undefined
+                                    ? []
+                                    : [{ id: "serviceTier", value: serviceTier }]),
+                                  ...(effort === undefined
+                                    ? []
+                                    : [{ id: "reasoningEffort", value: effort }]),
                                 ],
                               },
                             }),
@@ -9192,7 +9212,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         };
 
         // turn/steer carries no settings, and the turns Codex starts on its own reuse the thread's.
-        const applyServiceTier = Effect.fn("CodexAdapterV2.applyServiceTier")(function* (
+        const applyThreadSettings = Effect.fn("CodexAdapterV2.applyThreadSettings")(function* (
           threadId: string,
           modelSelection: ModelSelection | undefined,
         ) {
@@ -9200,23 +9220,79 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             adapterOptions.resolveRuntime === undefined
               ? getCodexServiceTierOptionValue(modelSelection)
               : undefined;
-          if (serviceTier === undefined) return;
-          const applied = yield* client
-            .request("thread/settings/update", { threadId, serviceTier })
-            .pipe(
-              Effect.as(true),
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.codex-service-tier-update-failed", {
-                  cause,
-                }).pipe(Effect.as(false)),
-              ),
-            );
-          if (!applied) return;
-          for (const turn of (yield* Ref.get(activeTurns)).values()) {
-            if (turn.providerThread.nativeThreadRef?.nativeId === threadId) {
-              turn.appliedServiceTier = serviceTier;
+          // A capacity retry copies its turn's settings before its next turn registers, so a pick
+          // made in between waits for that turn.
+          const retrying = capacityContinuations.get(threadId)?.context.capacityRetryPending;
+          const retried = retrying === undefined ? undefined : yield* Deferred.await(retrying);
+          // Between goal turns no turn is active; the held one stands in for the next.
+          const held = goalHolds.get(threadId)?.context;
+          const standIns = [held, retried].filter((turn) => turn !== undefined);
+          const turns = [
+            ...Array.from((yield* Ref.get(activeTurns)).values()).filter(
+              (turn) =>
+                !standIns.includes(turn) &&
+                turn.providerThread.nativeThreadRef?.nativeId === threadId,
+            ),
+            ...standIns,
+          ];
+          // An effort picked with another model waits for the turn that starts that model.
+          const effortTurns = turns.filter(
+            (turn) => turn.input.modelSelection.model === modelSelection?.model,
+          );
+          // Compared with what turn/start sent, which falls back to the catalog default.
+          const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+          const selectedEffort =
+            modelSelection === undefined ? undefined : codexReasoningEffort(models, modelSelection);
+          const effort =
+            selectedEffort !== undefined &&
+            effortTurns.some(
+              (turn) =>
+                (turn.accepted?.effort ??
+                  codexReasoningEffort(models, turn.input.modelSelection)) !== selectedEffort,
+            )
+              ? ((yield* decodeTurnReasoningEffort(selectedEffort).pipe(
+                  Effect.orElseSucceed(() => null),
+                )) ?? undefined)
+              : undefined;
+          if (serviceTier === undefined && effort === undefined) return;
+          const landed = yield* Deferred.make<void>();
+          const inFlight = settingsUpdatesInFlight.get(threadId) ?? new Set();
+          settingsUpdatesInFlight.set(threadId, inFlight.add(landed));
+          yield* Effect.gen(function* () {
+            const applied = yield* client
+              .request("thread/settings/update", {
+                threadId,
+                ...(serviceTier === undefined ? {} : { serviceTier }),
+                ...(effort === undefined ? {} : { effort }),
+              })
+              .pipe(
+                // A capacity retry waits for this reply, so one Codex never sends cannot hold it.
+                Effect.timeout("10 seconds"),
+                Effect.as(true),
+                Effect.catch((cause) =>
+                  Effect.logWarning("orchestration-v2.codex-thread-settings-update-failed", {
+                    cause,
+                  }).pipe(Effect.as(false)),
+                ),
+              );
+            if (!applied) return;
+            if (serviceTier !== undefined) {
+              for (const turn of turns) (turn.accepted ??= {}).serviceTier = serviceTier;
             }
-          }
+            if (effort !== undefined) {
+              for (const turn of effortTurns) (turn.accepted ??= {}).effort = effort;
+            }
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                inFlight.delete(landed);
+                if (inFlight.size === 0 && settingsUpdatesInFlight.get(threadId) === inFlight) {
+                  settingsUpdatesInFlight.delete(threadId);
+                }
+                return Deferred.succeed(landed, undefined);
+              }),
+            ),
+          );
         });
 
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
@@ -9597,7 +9673,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
               }
 
-              yield* applyServiceTier(threadId, turnInput.modelSelection);
+              yield* applyThreadSettings(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(turnInput);
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
@@ -9680,7 +9756,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             modelSelection,
           }) {
             const threadId = providerThread.nativeThreadRef?.nativeId;
-            if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
+            if (threadId != null) yield* applyThreadSettings(threadId, modelSelection);
           }),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
