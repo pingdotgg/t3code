@@ -518,7 +518,7 @@ export const TraitsPicker = memo(function TraitsPicker({
   if (!traits.hasAnyControls) {
     return null;
   }
-  const { label: triggerLabel } = buildTraitsTriggerDisplay(
+  const { label: displayLabel } = buildTraitsTriggerDisplay(
     {
       descriptors: traits.descriptors,
       primarySelectDescriptorId: traits.primarySelectDescriptor?.id ?? null,
@@ -531,6 +531,8 @@ export const TraitsPicker = memo(function TraitsPicker({
     },
     resolve,
   );
+  // A select with no current value or default has no display label; name the option instead.
+  const triggerLabel = displayLabel || traits.primarySelectDescriptor?.label || "";
   const isCodexStyle = props.provider === "codex";
 
   return (
