@@ -1961,7 +1961,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const resolveFolderMove = (point: { x: number; y: number }) => {
     const key = contextDragKeyRef.current;
     const thread = key === null ? undefined : threadByKeyRef.current.get(key);
-    if (!thread || contextDragThreads().length !== 1 || !canMoveThreadWorkspace(thread)) {
+    if (
+      !thread ||
+      contextDragThreads().length !== 1 ||
+      !canMoveThreadWorkspace(thread) ||
+      !threadRuntimeCanArchive(thread.runtime)
+    ) {
       return null;
     }
     const row = document
