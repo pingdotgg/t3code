@@ -397,7 +397,10 @@ export function ProjectScopePopover(
                   h.span
                     .class("relative flex shrink-0")
                     .children(ProjectBadge(h, project), ScopeCheck(h, inScope(project))),
-                  h.span.class("min-w-0 truncate text-sm").children(project.title),
+                  h.span
+                    .class("min-w-0 truncate text-sm")
+                    .attr("dir", textDirection(project.title))
+                    .children(project.title),
                   h.span.class("ml-auto flex shrink-0 items-center").children(
                     h.span.class("invisible flex group-hover/scope-row:visible").children(
                       ScopeRowAction(
