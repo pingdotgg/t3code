@@ -128,6 +128,8 @@ export function updateTooltip(state: DesktopUpdateState, m: M): string {
     }
     return state.message ?? m(msg("Update failed"));
   }
+  const disabledReason = updateDisabledReason(state, m);
+  if (disabledReason !== null) return disabledReason;
   // The updater discards every release of the other track, so "up to date" would be false here.
   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
   if (state.status === "up-to-date" && buildChannel !== state.channel) {

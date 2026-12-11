@@ -5,6 +5,7 @@ import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Check, CircleArrowUp, Download, RefreshCw, RotateCw } from "lucide";
@@ -651,13 +652,21 @@ export const SidebarUpdatePill = Html.component({
       }
       const action = state === null ? "none" : resolveUpdateAction(state);
       const showsUpdate = action !== "none" || status === "downloading" || runsEverything;
-      const disabledReason = showsUpdate ? null : updateDisabledReason(state, m);
+      // apps/web: an idle button that can never check for updates is not drawn.
+      if (
+        !showsUpdate &&
+        status !== "checking" &&
+        (state === null ||
+          managedUpdatesDenial(model.machines[0]?.serverConfig?.managedPolicy, m) !== undefined ||
+          updateDisabledReason(state, m) !== null)
+      ) {
+        return h.span.class("contents").children(dialog);
+      }
       // A failed check leaves no offer to show, so the idle button says why.
       const idleDetail =
-        disabledReason ??
-        (!showsUpdate && status !== "checking" && state?.status === "error"
+        !showsUpdate && status !== "checking" && state?.status === "error"
           ? updateTooltip(state, m)
-          : null);
+          : null;
       const disabled = runsEverything
         ? pending
         : pending ||
@@ -670,9 +679,7 @@ export const SidebarUpdatePill = Html.component({
           ? updateTooltip(state, m)
           : status === "checking"
             ? m(msg("Checking for updates…"))
-            : disabledReason !== null
-              ? m(msg("Updates unavailable"))
-              : m(msg("Check for updates"));
+            : m(msg("Check for updates"));
       const label =
         idleDetail === null ? tooltip : m(msg`${{ tooltip }}: ${{ detail: idleDetail }}`);
       const tipContent =

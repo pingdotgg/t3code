@@ -462,15 +462,18 @@ export const DesktopUpdateSettingsRows = Html.component({
       const disabled =
         pending ||
         (action === "none" ? !canCheckForUpdate(state) : state?.status === "downloading");
+      const disabledReason = updatesDenial ?? updateDisabledReason(state, m);
       const description =
         action !== "none"
           ? m(msg("Update available."))
-          : (updatesDenial ??
-            updateDisabledReason(state, m) ??
-            m(msg("Current version of the application.")));
+          : (disabledReason ?? m(msg("Current version of the application.")));
       const releaseUrl =
         state !== null && action !== "none" ? releaseUrlOf(downloadedVersionOf(state)) : null;
-      const tooltip = state === null ? null : updateTooltip(state, m);
+      // The description already says why updates are off.
+      const tooltip =
+        state === null || (action === "none" && disabledReason !== null)
+          ? null
+          : updateTooltip(state, m);
       const update = {
         size: "sm",
         variant: "outline",

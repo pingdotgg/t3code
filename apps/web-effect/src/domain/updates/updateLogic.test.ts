@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import { messagesFor } from "../../i18n/messages.ts";
-import { updateCardTitle } from "./updateLogic.ts";
+import { updateCardTitle, updateTooltip } from "./updateLogic.ts";
 
 const m = messagesFor("en");
 
@@ -42,4 +42,15 @@ it("keeps the button's own words for a failed or unapplied update", () => {
     updateCardTitle({ ...state, errorContext: "install" }, m),
     "Install failed for 0.0.50-nightly.2. Click to retry.",
   );
+});
+
+it("explains disabled updates before the track a stale build ignores, as apps/web (#52075)", () => {
+  const disabled = {
+    ...state,
+    enabled: false,
+    status: "disabled",
+    channel: "nightly",
+    message: "Updates are managed by your package manager.",
+  } satisfies DesktopUpdateState;
+  assert.strictEqual(updateTooltip(disabled, m), "Updates are managed by your package manager.");
 });
