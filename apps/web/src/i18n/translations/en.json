@@ -5613,6 +5613,7 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
   "ade9e61c4ba82bd0": "Project",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID or link",
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -9876,6 +9877,11 @@
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
   "7833bb766b06f6d4": "Don't ask again",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
+  "34866ffe6c166212": "Turn off",
+  "f43fa890850a3e27": "Turned off",
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
+  "6e033e6754f40bdd": "Turn on",
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
@@ -19576,6 +19582,13 @@
   "2cc1ee6977e4b43a": "Approve the app on GitHub to finish signing in.",
   "7979a498bb621ce5": "A far higher GitHub API rate limit than a personal token or gh login.",
   "f3884f4e29e50718": "Sign in with GitHub",
+  "edf393ff951b533a": "Welcome to T3 Code",
+  "f932a5c20cca3fa7": "Sign in below for the best experience",
+  "4ce0ed431793c08c": "Sign in with Google",
+  "ac1c9d60f51adb0b": "Sign in with email",
+  "02b46c0369b573ca": "Sign in with a passkey",
+  "0bf62ec4a057e34d": "Could not sign in",
+  "32597d36fc24d5f2": "Try again, or skip for now.",
   "c97e21dd6897fa79": [
     "Signed in as",
     {
@@ -20810,7 +20823,8 @@
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
-  "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
+  "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+  "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
@@ -22960,5 +22974,22 @@
   "2c3e0ec0fbb00819": "Copy commit SHA",
   "a045b52b2f442f74": "Commit SHA copied",
   "04e228d8ab05eeb2": "Failed to copy commit SHA",
-  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread"
+  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "fa895ba7c209a3e5": [
+    "Your session on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cannot create pairing codes."
+  ],
+  "906ff163a619191c": "Use a pairing code instead"
 }

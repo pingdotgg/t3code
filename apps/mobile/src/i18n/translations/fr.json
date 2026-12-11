@@ -3618,6 +3618,10 @@
   "26b95e1b582381ed": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "08ace06c89b1257e": "Terminer la connexion",
   "702686f194689cec": "Ne plus demander",
+  "688280f8a1e75025": "Désactiver",
+  "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
+  "2f534072153fe558": "Désactivé",
+  "a10f79215faceff5": [["preview"], ", désactivé"],
   "9fe86c1eda93d28b": ["Image indisponible. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Cette connexion ne peut pas lire les fichiers de l’hôte. Appairez à nouveau avec un nouveau lien pour les voir.",
   "bd07c6957afd1119": "Impossible de charger le travail du sous-agent.",
@@ -10112,6 +10116,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ticket",
   "bbb46141e6b2842e": "ID ou lien",
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
@@ -14146,5 +14151,19 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
-  ]
+  ],
+  "ed38905fcb789a13": [
+    "Votre session sur ",
+    ["targetName"],
+    " ne peut pas créer de codes d’appairage."
+  ],
+  "1ea17acfdb86b419": "Utiliser plutôt un code d’appairage",
+  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
+  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
+  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
+  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage."
 }

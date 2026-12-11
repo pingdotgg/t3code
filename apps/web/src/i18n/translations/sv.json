@@ -5683,6 +5683,7 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Gren",
   "ade9e61c4ba82bd0": "Projekt",
+  "c58b93a7d1fc5b54": "Ärende",
   "bbb46141e6b2842e": "ID eller länk",
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
@@ -9990,6 +9991,11 @@
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "7833bb766b06f6d4": "Fråga inte igen",
+  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
+  "34866ffe6c166212": "Stäng av",
+  "f43fa890850a3e27": "Avstängd",
+  "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
+  "6e033e6754f40bdd": "Slå på",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "f52e87345a345e4a": [["server"], " behöver en inloggning i T3 Code"],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
@@ -19690,6 +19696,13 @@
   "2cc1ee6977e4b43a": "Godkänn appen på GitHub för att slutföra inloggningen.",
   "7979a498bb621ce5": "En mycket högre gräns för GitHub API än en personlig token eller gh login.",
   "f3884f4e29e50718": "Logga in med GitHub",
+  "edf393ff951b533a": "Välkommen till T3 Code",
+  "f932a5c20cca3fa7": "Logga in nedan för bästa upplevelse",
+  "4ce0ed431793c08c": "Logga in med Google",
+  "ac1c9d60f51adb0b": "Logga in med e-post",
+  "02b46c0369b573ca": "Logga in med en nyckel",
+  "0bf62ec4a057e34d": "Det gick inte att logga in",
+  "32597d36fc24d5f2": "Försök igen eller hoppa över nu.",
   "c97e21dd6897fa79": [
     "Inloggad som",
     {
@@ -20960,7 +20973,8 @@
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
-  "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
+  "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
+  "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
@@ -23101,5 +23115,22 @@
   "2c3e0ec0fbb00819": "Kopiera commit-SHA",
   "a045b52b2f442f74": "Commit-SHA kopierat",
   "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
-  "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd"
+  "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
+  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
+  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
+  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "fa895ba7c209a3e5": [
+    "Din session på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte skapa parkopplingskoder."
+  ],
+  "906ff163a619191c": "Använd en parkopplingskod i stället"
 }

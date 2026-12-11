@@ -76,12 +76,16 @@ export interface WordsHastOptions {
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
 const RAW_HEADING = /<h[12][\s/>]/i;
+const HEADING = /^h[1-6]$/;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
+// Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
+// As in an HTML parser, an attribute can follow a quoted value directly, and a `/` after a space
+// or quote that does not end the tag (`<img src="a" / >`) separates attributes like a space.
 const TAG =
-  /<(\/?)([a-zA-Z][\w:-]*)((?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*)[\t\n\f\r ]*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
+  /<(\/?)([a-zA-Z][\w:-]*)((?:(?:(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))+|(?<=["']))[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<>`]+))?)*)(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
 const ATTRIBUTE =
-  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/g;
+  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<>`]+)))?/g;
 
 // Start tags an HTML parser closes an open `<p>` for, and the elements that scope that search.
 const CLOSES_PARAGRAPH = new Set(
@@ -106,6 +110,9 @@ const LIST_ITEM_SCOPE = new Set(
     " ",
   ),
 );
+
+// Where implicit cell and row closing stops, so a table inside a cell keeps its own.
+const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -212,7 +219,13 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         });
         continue;
       }
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
+      // Any heading end tag closes the open heading, as `<h2>Title</h3>` does in an HTML parser.
+      const heading = HEADING.test(tagName);
+      const at = stack.findLastIndex(
+        (node) =>
+          node.type === "element" &&
+          (node.tagName === tagName || (heading && HEADING.test(node.tagName))),
+      );
       if (at > 0) {
         for (let index = at; index < stack.length; index++) {
           if ((stack[index] as Element).tagName === "svg") svgDepth--;
@@ -243,6 +256,17 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         if (LIST_ITEM_SCOPE.has(openTag)) break;
       }
     }
+    // A new cell closes the open cell and a new row the open row, as an HTML parser does.
+    if (!inSvg && (tagName === "td" || tagName === "th" || tagName === "tr")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "tr" ? openTag === "tr" : openTag === "td" || openTag === "th") {
+          stack.length = index;
+          break;
+        }
+        if (TABLE_SCOPE.has(openTag)) break;
+      }
+    }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
       const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
@@ -259,7 +283,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const element: Element = {
       type: "element",
-      tagName: inSvg ? match[2]! : tagName,
+      // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
+      tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
       properties: properties(match[3], inSvg),
       children: [],
     };
