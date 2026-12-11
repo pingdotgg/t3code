@@ -267,11 +267,11 @@ export function ComposerSpeechDownload(props: {
  */
 export function ComposerDictationLevel(props: { ownerKey: string; live: boolean }) {
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const { level } = useVoiceInputSessionActivity(session, props.ownerKey);
+  const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (
     <VoiceLevelLine
-      level={level}
+      revision={levels}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
       fadeEdges
       className={cn("h-8 w-full text-foreground", !props.live && "opacity-50")}

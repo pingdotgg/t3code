@@ -75,6 +75,8 @@ export type VoiceInputSessionSnapshot = {
 
 export type VoiceInputSessionActivity = {
   readonly level: number;
+  /** Counts levels received, so a meter redraws its scrolling history even when the level repeats. */
+  readonly levels: number;
   readonly preview: SpeechStreamText | null;
 };
 
@@ -86,7 +88,7 @@ type SessionKey = {
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
 
-const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, preview: null };
+const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, preview: null };
 /** More levels than any meter draws at once, newest last. */
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
@@ -182,7 +184,7 @@ export class VoiceInputSession {
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
-        this.publishActivity({ ...this.activity, level });
+        this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
       onError: (message: string, code?: VoiceInputErrorCode) => {
         if (!this.disposed) void this.controller.interruptRecording(message, null, code);
@@ -379,7 +381,11 @@ export class VoiceInputSession {
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
-    if (activity.level === this.activity.level && activity.preview === this.activity.preview)
+    if (
+      activity.level === this.activity.level &&
+      activity.levels === this.activity.levels &&
+      activity.preview === this.activity.preview
+    )
       return;
     this.activity = activity;
     for (const listener of this.activityListeners) listener();
