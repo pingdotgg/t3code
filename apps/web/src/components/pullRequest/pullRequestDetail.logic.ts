@@ -743,7 +743,7 @@ export type PullRequestLinkSubject =
 
 const LINK_EXCERPT_LENGTH = 280;
 
-/** The words of a markdown body, without markup, HTML or images, for a short preview. */
+/** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
 function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const words: string[] = [];
   const visit = (node: Nodes, inCode = false) => {
@@ -772,7 +772,8 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
     const code = inCode || (node.type === "element" && node.tagName === "code");
     if ("children" in node) for (const child of node.children) visit(child, code);
   };
-  visit(markdownTree(body, { skipHtml: true }));
+  // Raw HTML stays in the tree, so a `<br>` or `<img>` between words still parts them.
+  visit(markdownTree(body));
   const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;
