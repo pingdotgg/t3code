@@ -97,7 +97,7 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
-import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -221,25 +221,51 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   return text;
 }
 
-const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
-  {
-    getItem: (name) => {
+function createIdleComposerDraftStorage() {
+  let pendingWrite: { name: string; value: StorageValue<ComposerPersistState> } | null = null;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const cancelScheduled = () => {
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+  };
+
+  const commitPending = () => {
+    const pending = pendingWrite;
+    pendingWrite = null;
+    cancelScheduled();
+    if (!pending) return;
+    const text = serializeComposerDraftState(pending.value);
+    try {
+      composerDraftBaseStorage.setItem(pending.name, text);
+      if (composerDraftPendingWrite?.text === text) {
+        composerDraftLastWrite = composerDraftPendingWrite;
+      }
+    } catch {
+      // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
+    }
+    composerDraftPendingWrite = null;
+  };
+
+  return {
+    getItem: (name: string) => {
       try {
         return composerDraftBaseStorage.getItem(name);
       } catch {
         return null;
       }
     },
-    setItem: (name, text) => {
-      try {
-        composerDraftBaseStorage.setItem(name, text);
-        if (composerDraftPendingWrite?.text === text)
-          composerDraftLastWrite = composerDraftPendingWrite;
-      } catch {
-        // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
-      }
+    setItem: (name: string, value: StorageValue<ComposerPersistState>) => {
+      pendingWrite = { name, value };
+      cancelScheduled();
+      // A quit can end the renderer without an unload event, so a draft edit is on disk this soon.
+      debounceTimer = setTimeout(commitPending, COMPOSER_PERSIST_DEBOUNCE_MS);
     },
-    removeItem: (name) => {
+    removeItem: (name: string) => {
+      pendingWrite = null;
+      cancelScheduled();
       try {
         composerDraftBaseStorage.removeItem(name);
       } catch {
@@ -248,10 +274,11 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
     },
-  },
-  serializeComposerDraftState,
-  COMPOSER_PERSIST_DEBOUNCE_MS,
-);
+    flush: commitPending,
+  };
+}
+
+const composerDebouncedStorage = createIdleComposerDraftStorage();
 
 const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   getItem: (name) => {
@@ -265,10 +292,32 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
 };
 
+const preUnloadComposerFlushListeners = new Set<() => void>();
+
+export function flushComposerDraftPersistence(): void {
+  composerDebouncedStorage.flush();
+}
+
+export function registerPreUnloadComposerFlush(listener: () => void): () => void {
+  preUnloadComposerFlushListeners.add(listener);
+  return () => {
+    preUnloadComposerFlushListeners.delete(listener);
+  };
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
+  const flushPersistedDrafts = () => {
+    for (const listener of preUnloadComposerFlushListeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore individual listener failures so remaining drafts still flush.
+      }
+    }
     composerDebouncedStorage.flush();
-  });
+  };
+  window.addEventListener("beforeunload", flushPersistedDrafts);
+  window.addEventListener("pagehide", flushPersistedDrafts);
 }
 
 export const PersistedComposerImageAttachment = Schema.Struct({
@@ -505,14 +554,13 @@ export interface ComposerThreadDraftState {
   interactionMode: ProviderInteractionMode | null;
 }
 
-export function composerDraftHasUserContent(
+export function composerDraftHasNonPromptContent(
   draft: ComposerThreadDraftState | null | undefined,
 ): boolean {
   if (!draft) {
     return false;
   }
   return (
-    draft.prompt.trim().length > 0 ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||
@@ -523,6 +571,15 @@ export function composerDraftHasUserContent(
     draft.environmentContexts.length > 0 ||
     draft.replyTo !== null
   );
+}
+
+export function composerDraftHasUserContent(
+  draft: ComposerThreadDraftState | null | undefined,
+): boolean {
+  if (!draft) {
+    return false;
+  }
+  return draft.prompt.trim().length > 0 || composerDraftHasNonPromptContent(draft);
 }
 
 export interface DraftSessionState {
@@ -582,17 +639,68 @@ interface ProjectDraftSession extends DraftSessionState {
 
 export type ComposerThreadTarget = ScopedThreadRef | DraftId;
 
+interface DraftThreadRegistrationOptions {
+  threadId?: ThreadId;
+  branch?: string | null;
+  worktreePath?: string | null;
+  createdAt?: string;
+  envMode?: DraftThreadEnvMode;
+  startFromOrigin?: boolean;
+  workspaceExplicit?: boolean;
+  runtimeMode?: RuntimeMode;
+  interactionMode?: ProviderInteractionMode;
+  environmentSelection?: "auto" | "manual";
+  loadBalancedEnvironmentId?: EnvironmentId | null;
+  checkoutPullRequest?: DraftCheckoutPullRequest | null;
+  /** Omitted keeps the draft's group. */
+  group?: ThreadGroup | null;
+}
+
+interface DraftThreadContextUpdateOptions {
+  branch?: string | null;
+  worktreePath?: string | null;
+  projectRef?: ScopedProjectRef;
+  createdAt?: string;
+  envMode?: DraftThreadEnvMode;
+  startFromOrigin?: boolean;
+  workspaceExplicit?: boolean;
+  runtimeMode?: RuntimeMode;
+  interactionMode?: ProviderInteractionMode;
+  environmentSelection?: "auto" | "manual";
+  loadBalancedEnvironmentId?: EnvironmentId | null;
+  checkoutPullRequest?: DraftCheckoutPullRequest | null;
+  worktreeRepositories?: ReadonlyArray<string> | null;
+}
+
+interface ModelSelectionUpdateOptions {
+  explicit?: boolean;
+  /** Replace existing options even when the incoming selection has none. */
+  replaceOptions?: boolean;
+}
+
+export interface PendingDraftNavigation {
+  readonly draftId: DraftId;
+  readonly fromRouteKey: string | null;
+}
+
 interface ComposerDraftStoreState {
   draftsByThreadKey: Record<string, ComposerThreadDraftState>;
   draftThreadsByThreadKey: Record<string, DraftThreadState>;
   logicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string>;
   backgroundSubmissionThreadKeys: Record<string, true>;
   /**
+   * Ephemeral target while a new-thread navigation commits so the view switches synchronously
+   * before async router navigation settles. Never persisted.
+   */
+  pendingDraftNavigation: PendingDraftNavigation | null;
+  /**
    * Where each finalized draft went, so `/draft/<id>` keeps leading to its thread (Back, an
-   * "Open draft" toast) after the draft is gone. In memory only, one small entry per sent draft.
+   * "Open draft" toast) after the draft is gone. In memory only, capped to recent drafts.
    */
   promotedDraftRedirects: Record<string, ScopedThreadRef>;
   rewindingThreadKeys: ReadonlySet<string>;
+  /** Drafts currently submitting in-flight before promotion so Cmd/Ctrl+N cannot reuse or hijack them. */
+  submittingDraftThreadKeys: ReadonlySet<string>;
   stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   stickyOptionsByModelByProvider: Partial<
     Record<ProviderInstanceId, Partial<Record<string, ReadonlyArray<ProviderOptionSelection>>>>
@@ -617,64 +725,38 @@ interface ComposerDraftStoreState {
     logicalProjectKey: string,
     projectRef: ScopedProjectRef,
     draftId: DraftId,
-    options?: {
-      threadId?: ThreadId;
-      branch?: string | null;
-      worktreePath?: string | null;
-      createdAt?: string;
-      envMode?: DraftThreadEnvMode;
-      startFromOrigin?: boolean;
-      workspaceExplicit?: boolean;
-      runtimeMode?: RuntimeMode;
-      interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
-      loadBalancedEnvironmentId?: EnvironmentId | null;
-      checkoutPullRequest?: DraftCheckoutPullRequest | null;
-      /** Omitted keeps the draft's group. */
-      group?: ThreadGroup | null;
-    },
+    options?: DraftThreadRegistrationOptions,
   ) => void;
+  openDraftThread: (input: {
+    readonly logicalProjectKey: string;
+    readonly projectRef: ScopedProjectRef;
+    readonly draftId: DraftId;
+    readonly draftThreadOptions?: DraftThreadRegistrationOptions | undefined;
+    readonly contextUpdate?: DraftThreadContextUpdateOptions | null | undefined;
+    readonly applySticky?: boolean | undefined;
+    readonly modelSelectionOverride?: ModelSelection | null | undefined;
+    readonly seedPrompt?: string | undefined;
+    readonly optimisticNavigation?: { readonly fromRouteKey: string | null } | undefined;
+  }) => void;
+  clearPendingDraftNavigation: (draftId?: DraftId) => void;
   setProjectDraftThreadId: (
     projectRef: ScopedProjectRef,
     draftId: DraftId,
-    options?: {
-      threadId?: ThreadId;
-      branch?: string | null;
-      worktreePath?: string | null;
-      createdAt?: string;
-      envMode?: DraftThreadEnvMode;
-      startFromOrigin?: boolean;
-      workspaceExplicit?: boolean;
-      runtimeMode?: RuntimeMode;
-      interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
-      loadBalancedEnvironmentId?: EnvironmentId | null;
-      checkoutPullRequest?: DraftCheckoutPullRequest | null;
-    },
+    options?: DraftThreadRegistrationOptions,
   ) => void;
   setDraftThreadContext: (
     threadRef: ComposerThreadTarget,
-    options: {
-      branch?: string | null;
-      worktreePath?: string | null;
-      projectRef?: ScopedProjectRef;
-      createdAt?: string;
-      envMode?: DraftThreadEnvMode;
-      startFromOrigin?: boolean;
-      workspaceExplicit?: boolean;
-      runtimeMode?: RuntimeMode;
-      interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
-      loadBalancedEnvironmentId?: EnvironmentId | null;
-      checkoutPullRequest?: DraftCheckoutPullRequest | null;
-      worktreeRepositories?: ReadonlyArray<string> | null;
-    },
+    options: DraftThreadContextUpdateOptions,
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
     projectRef: ScopedProjectRef,
     threadRef: ComposerThreadTarget,
   ) => void;
+  markDraftThreadSubmitting: (threadRef: ComposerThreadTarget) => void;
+  clearDraftThreadSubmitting: (threadRef: ComposerThreadTarget) => void;
+  isDraftThreadSubmitting: (threadRef: ComposerThreadTarget) => boolean;
+  isBackgroundDraftSubmission: (threadRef: ScopedThreadRef) => boolean;
   markDraftThreadPromoting: (threadRef: ComposerThreadTarget, promotedTo?: ScopedThreadRef) => void;
   finalizePromotedDraftThread: (threadRef: ComposerThreadTarget) => void;
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
@@ -684,11 +766,7 @@ interface ComposerDraftStoreState {
   setModelSelection: (
     threadRef: ComposerThreadTarget,
     modelSelection: ModelSelection | null | undefined,
-    opts?: {
-      explicit?: boolean;
-      /** Replace existing options even when the incoming selection has none. */
-      replaceOptions?: boolean;
-    },
+    opts?: ModelSelectionUpdateOptions,
   ) => void;
   /** Lets the thread's model show again once the server accepted this exact pick. */
   releaseModelSelection: (threadRef: ScopedThreadRef, modelSelection: ModelSelection) => void;
@@ -1924,6 +2002,16 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
   );
 }
 
+function withoutSubmittingDraftKey(
+  keys: ReadonlySet<string>,
+  threadKey: string,
+): ReadonlySet<string> {
+  if (!keys.has(threadKey)) return keys;
+  const next = new Set(keys);
+  next.delete(threadKey);
+  return next;
+}
+
 function removeDraftThreadReferences(
   state: Pick<
     ComposerDraftStoreState,
@@ -1947,7 +2035,7 @@ function removeDraftThreadReferences(
   const { [threadKey]: _removedDraftThread, ...restDraftThreadsByThreadKey } =
     state.draftThreadsByThreadKey;
   const { [threadKey]: removedComposerDraft, ...restDraftsByThreadKey } = state.draftsByThreadKey;
-  if (composerDestination && removedComposerDraft) {
+  if (composerDestination && removedComposerDraft && !shouldRemoveDraft(removedComposerDraft)) {
     const destinationKey = composerTargetKey(composerDestination);
     const existingDestination = restDraftsByThreadKey[destinationKey];
     if (existingDestination && existingDestination !== removedComposerDraft) {
@@ -2920,6 +3008,320 @@ function toHydratedDraftThreadState(
   };
 }
 
+function reduceLogicalProjectDraftThreadId(
+  state: ComposerDraftStoreState,
+  normalizedLogicalProjectKey: string,
+  projectRef: ScopedProjectRef,
+  draftId: DraftId,
+  options?: DraftThreadRegistrationOptions,
+): ComposerDraftStoreState | Partial<ComposerDraftStoreState> {
+  const existingThread = state.draftThreadsByThreadKey[draftId];
+  const nextDraftThread = createDraftThreadState(
+    projectRef,
+    options?.threadId ?? existingThread?.threadId ?? ThreadId.make(draftId),
+    normalizedLogicalProjectKey,
+    existingThread,
+    options,
+  );
+  const mappingKey = draftMappingKey(normalizedLogicalProjectKey, nextDraftThread.group?.id);
+  const previousThreadKeyForLogicalProject =
+    state.logicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey];
+  const hasSameLogicalMapping = previousThreadKeyForLogicalProject === draftId;
+  const hasNoStaleMappingsForDraft = Object.entries(
+    state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+  ).every(([logicalKey, mappedDraftId]) => mappedDraftId !== draftId || logicalKey === mappingKey);
+  if (
+    hasSameLogicalMapping &&
+    hasNoStaleMappingsForDraft &&
+    draftThreadsEqual(existingThread, nextDraftThread)
+  ) {
+    return state;
+  }
+  const nextLogicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string> =
+    Object.fromEntries(
+      Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
+        ([logicalKey, mappedDraftId]) => mappedDraftId !== draftId || logicalKey === mappingKey,
+      ),
+    );
+  nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
+  const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
+    ...state.draftThreadsByThreadKey,
+    [draftId]: nextDraftThread,
+  };
+  const existingDraft = state.draftsByThreadKey[draftId];
+  let nextDraftsByThreadKey = state.draftsByThreadKey;
+  if (
+    existingThread &&
+    existingThread.environmentId !== projectRef.environmentId &&
+    existingDraft !== undefined
+  ) {
+    const nextDraft = clearStaleFileUploadMetadata(existingDraft, projectRef.environmentId);
+    if (nextDraft !== existingDraft) {
+      nextDraftsByThreadKey = {
+        ...state.draftsByThreadKey,
+        [draftId]: nextDraft,
+      };
+    }
+  }
+  const previousDraftThread =
+    previousThreadKeyForLogicalProject === undefined
+      ? undefined
+      : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
+  // Keep populated drafts unmapped: sidebar rows still expose them when a new draft is opened.
+  if (
+    previousThreadKeyForLogicalProject &&
+    previousThreadKeyForLogicalProject !== draftId &&
+    !isComposerThreadKeyInUse(
+      nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
+      previousThreadKeyForLogicalProject,
+    ) &&
+    !isDraftThreadPromoting(previousDraftThread) &&
+    !composerDraftHasUserContent(state.draftsByThreadKey[previousThreadKeyForLogicalProject]) &&
+    !draftThreadHasOpenPreview(previousDraftThread)
+  ) {
+    delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
+    if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {
+      nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
+      delete nextDraftsByThreadKey[previousThreadKeyForLogicalProject];
+    }
+  }
+  return {
+    draftsByThreadKey: nextDraftsByThreadKey,
+    draftThreadsByThreadKey: nextDraftThreadsByThreadKey,
+    logicalProjectDraftThreadKeyByLogicalProjectKey:
+      nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
+  };
+}
+
+function reduceDraftThreadContext(
+  state: ComposerDraftStoreState,
+  threadKey: string,
+  options: DraftThreadContextUpdateOptions,
+): ComposerDraftStoreState | Partial<ComposerDraftStoreState> {
+  const existing = state.draftThreadsByThreadKey[threadKey];
+  if (!existing) {
+    return state;
+  }
+  const nextProjectRef = options.projectRef ?? {
+    environmentId: existing.environmentId,
+    projectId: existing.projectId,
+  };
+  if (nextProjectRef.projectId.length === 0 || nextProjectRef.environmentId.length === 0) {
+    return state;
+  }
+  const projectChanged =
+    nextProjectRef.environmentId !== existing.environmentId ||
+    nextProjectRef.projectId !== existing.projectId;
+  const nextWorktreePath =
+    options.worktreePath === undefined
+      ? projectChanged
+        ? null
+        : existing.worktreePath
+      : (options.worktreePath ?? null);
+  const nextBranch =
+    options.branch === undefined
+      ? projectChanged
+        ? null
+        : existing.branch
+      : (options.branch ?? null);
+  const nextStartFromOrigin =
+    options.startFromOrigin === undefined ? existing.startFromOrigin : options.startFromOrigin;
+  const environmentSelection =
+    options.environmentSelection ??
+    (options.branch != null || options.worktreePath != null
+      ? "manual"
+      : existing.environmentSelection);
+  const checkoutPullRequest = resolveCheckoutPullRequest(
+    existing,
+    options.checkoutPullRequest,
+    projectChanged,
+  );
+  const worktreeRepositories =
+    options.worktreeRepositories === undefined
+      ? projectChanged
+        ? undefined
+        : existing.worktreeRepositories
+      : (options.worktreeRepositories ?? undefined);
+  const nextDraftThread: DraftThreadState = {
+    threadId: existing.threadId,
+    environmentId: nextProjectRef.environmentId,
+    projectId: nextProjectRef.projectId,
+    logicalProjectKey: existing.logicalProjectKey,
+    ...(environmentSelection ? { environmentSelection } : {}),
+    loadBalancedEnvironmentId:
+      options.loadBalancedEnvironmentId === undefined
+        ? projectChanged
+          ? null
+          : (existing.loadBalancedEnvironmentId ?? null)
+        : options.loadBalancedEnvironmentId,
+    createdAt:
+      options.createdAt === undefined
+        ? existing.createdAt
+        : options.createdAt || existing.createdAt,
+    runtimeMode: options.runtimeMode ?? existing.runtimeMode,
+    interactionMode: options.interactionMode ?? existing.interactionMode,
+    branch: nextBranch,
+    worktreePath: nextWorktreePath,
+    envMode: options.envMode ?? (nextWorktreePath ? "worktree" : (existing.envMode ?? "local")),
+    startFromOrigin: nextStartFromOrigin,
+    ...((options.workspaceExplicit ?? existing.workspaceExplicit)
+      ? { workspaceExplicit: true as const }
+      : {}),
+    ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
+    ...(worktreeRepositories ? { worktreeRepositories } : {}),
+    ...(existing.group ? { group: existing.group } : {}),
+    promotedTo: existing.promotedTo ?? null,
+  };
+  const isUnchanged =
+    nextDraftThread.environmentId === existing.environmentId &&
+    nextDraftThread.projectId === existing.projectId &&
+    nextDraftThread.logicalProjectKey === existing.logicalProjectKey &&
+    nextDraftThread.environmentSelection === existing.environmentSelection &&
+    nextDraftThread.loadBalancedEnvironmentId === existing.loadBalancedEnvironmentId &&
+    nextDraftThread.createdAt === existing.createdAt &&
+    nextDraftThread.runtimeMode === existing.runtimeMode &&
+    nextDraftThread.interactionMode === existing.interactionMode &&
+    nextDraftThread.branch === existing.branch &&
+    nextDraftThread.worktreePath === existing.worktreePath &&
+    nextDraftThread.envMode === existing.envMode &&
+    nextDraftThread.startFromOrigin === existing.startFromOrigin &&
+    nextDraftThread.workspaceExplicit === existing.workspaceExplicit &&
+    checkoutPullRequestsEqual(nextDraftThread.checkoutPullRequest, existing.checkoutPullRequest) &&
+    worktreeRepositoriesEqual(
+      nextDraftThread.worktreeRepositories,
+      existing.worktreeRepositories,
+    ) &&
+    scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
+  if (isUnchanged) {
+    return state;
+  }
+  const existingDraft = state.draftsByThreadKey[threadKey];
+  const nextDraft =
+    existing.environmentId !== nextProjectRef.environmentId && existingDraft !== undefined
+      ? clearStaleFileUploadMetadata(existingDraft, nextProjectRef.environmentId)
+      : undefined;
+  return {
+    draftThreadsByThreadKey: {
+      ...state.draftThreadsByThreadKey,
+      [threadKey]: nextDraftThread,
+    },
+    ...(nextDraft !== undefined && nextDraft !== existingDraft
+      ? {
+          draftsByThreadKey: {
+            ...state.draftsByThreadKey,
+            [threadKey]: nextDraft,
+          },
+        }
+      : {}),
+  };
+}
+
+function reduceApplyStickyState(
+  state: ComposerDraftStoreState,
+  threadKey: string,
+): ComposerDraftStoreState | Partial<ComposerDraftStoreState> {
+  const stickyMap = state.stickyModelSelectionByProvider;
+  const stickyActiveProvider = state.stickyActiveProvider;
+  const existing = state.draftsByThreadKey[threadKey];
+  const base = existing ?? createEmptyThreadDraft();
+  const nextMap = compactModelSelectionByProvider(stickyMap);
+  if (
+    Equal.equals(base.modelSelectionByProvider, nextMap) &&
+    base.activeProvider === stickyActiveProvider &&
+    base.modelSelectionExplicit === undefined
+  ) {
+    return state;
+  }
+  const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
+  const nextDraft: ComposerThreadDraftState = {
+    ...retained,
+    modelSelectionByProvider: nextMap,
+    activeProvider: stickyActiveProvider,
+  };
+  const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+  if (shouldRemoveDraft(nextDraft)) {
+    delete nextDraftsByThreadKey[threadKey];
+  } else {
+    nextDraftsByThreadKey[threadKey] = nextDraft;
+  }
+  return { draftsByThreadKey: nextDraftsByThreadKey };
+}
+
+function reduceSetPrompt(
+  state: ComposerDraftStoreState,
+  threadKey: string,
+  prompt: string,
+): ComposerDraftStoreState | Partial<ComposerDraftStoreState> {
+  const existing = state.draftsByThreadKey[threadKey];
+  if (existing === undefined && prompt.length === 0) {
+    return state;
+  }
+  if (existing !== undefined && existing.prompt === prompt && !shouldRemoveDraft(existing)) {
+    return state;
+  }
+  const base = existing ?? createEmptyThreadDraft();
+  const nextDraft: ComposerThreadDraftState = {
+    ...base,
+    prompt,
+  };
+  const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+  if (shouldRemoveDraft(nextDraft)) {
+    delete nextDraftsByThreadKey[threadKey];
+  } else {
+    nextDraftsByThreadKey[threadKey] = nextDraft;
+  }
+  return { draftsByThreadKey: nextDraftsByThreadKey };
+}
+
+function reduceModelSelection(
+  state: ComposerDraftStoreState,
+  threadKey: string,
+  normalized: ModelSelection | null,
+  opts?: ModelSelectionUpdateOptions,
+): ComposerDraftStoreState | Partial<ComposerDraftStoreState> {
+  const existing = state.draftsByThreadKey[threadKey];
+  if (!existing && normalized === null) {
+    return state;
+  }
+  const base = existing ?? createEmptyThreadDraft();
+  const nextMap = { ...base.modelSelectionByProvider };
+  if (normalized) {
+    const current = nextMap[normalized.instanceId];
+    if (normalized.options !== undefined || opts?.replaceOptions) {
+      nextMap[normalized.instanceId] = normalized as ModelSelection;
+    } else {
+      nextMap[normalized.instanceId] = createModelSelection(
+        normalized.instanceId,
+        normalized.model,
+        current?.options,
+      );
+    }
+  }
+  const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
+  if (
+    opts?.explicit !== true &&
+    Equal.equals(base.modelSelectionByProvider, nextMap) &&
+    base.activeProvider === nextActiveProvider &&
+    !base.modelSelectionExplicit
+  ) {
+    return state;
+  }
+  const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
+  const nextDraft: ComposerThreadDraftState = {
+    ...restBase,
+    modelSelectionByProvider: nextMap,
+    activeProvider: nextActiveProvider,
+    ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
+  };
+  const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+  if (shouldRemoveDraft(nextDraft)) {
+    delete nextDraftsByThreadKey[threadKey];
+  } else {
+    nextDraftsByThreadKey[threadKey] = nextDraft;
+  }
+  return { draftsByThreadKey: nextDraftsByThreadKey };
+}
+
 const composerDraftStore = create<ComposerDraftStoreState>()(
   persist(
     (setBase, get) => {
@@ -2930,8 +3332,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         draftThreadsByThreadKey: {},
         logicalProjectDraftThreadKeyByLogicalProjectKey: {},
         backgroundSubmissionThreadKeys: {},
+        pendingDraftNavigation: null,
         promotedDraftRedirects: {},
         rewindingThreadKeys: new Set<string>(),
+        submittingDraftThreadKeys: new Set<string>(),
         stickyModelSelectionByProvider: {},
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
@@ -3028,95 +3432,91 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (normalizedLogicalProjectKey.length === 0 || draftId.length === 0) {
             return;
           }
-          set((state) => {
-            const existingThread = state.draftThreadsByThreadKey[draftId];
-            const nextDraftThread = createDraftThreadState(
+          set((state) =>
+            reduceLogicalProjectDraftThreadId(
+              state,
+              normalizedLogicalProjectKey,
               projectRef,
-              options?.threadId ?? existingThread?.threadId ?? ThreadId.make(draftId),
-              normalizedLogicalProjectKey,
-              existingThread,
+              draftId,
               options,
+            ),
+          );
+        },
+        openDraftThread: (input) => {
+          const normalizedLogicalProjectKey = logicalProjectDraftKey(input.logicalProjectKey);
+          if (normalizedLogicalProjectKey.length === 0 || input.draftId.length === 0) {
+            return;
+          }
+          const normalizedModelOverride = input.modelSelectionOverride
+            ? normalizeModelSelection(input.modelSelectionOverride)
+            : null;
+          set((state) => {
+            let nextState: ComposerDraftStoreState = state;
+            let changed = false;
+            const applyPatch = (patch: Partial<ComposerDraftStoreState>) => {
+              if (patch === nextState) return;
+              nextState = { ...nextState, ...patch };
+              changed = true;
+            };
+            if (input.contextUpdate) {
+              applyPatch(reduceDraftThreadContext(nextState, input.draftId, input.contextUpdate));
+            }
+            applyPatch(
+              reduceLogicalProjectDraftThreadId(
+                nextState,
+                normalizedLogicalProjectKey,
+                input.projectRef,
+                input.draftId,
+                input.draftThreadOptions,
+              ),
             );
-            const mappingKey = draftMappingKey(
-              normalizedLogicalProjectKey,
-              nextDraftThread.group?.id,
-            );
-            const previousThreadKeyForLogicalProject =
-              state.logicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey];
-            const hasSameLogicalMapping = previousThreadKeyForLogicalProject === draftId;
-            const hasNoStaleMappingsForDraft = Object.entries(
-              state.logicalProjectDraftThreadKeyByLogicalProjectKey,
-            ).every(
-              ([logicalKey, mappedDraftId]) =>
-                mappedDraftId !== draftId || logicalKey === mappingKey,
-            );
+            if (input.applySticky) {
+              applyPatch(reduceApplyStickyState(nextState, input.draftId));
+            }
+            if (normalizedModelOverride) {
+              applyPatch(
+                reduceModelSelection(nextState, input.draftId, normalizedModelOverride, {
+                  replaceOptions: true,
+                }),
+              );
+            }
             if (
-              hasSameLogicalMapping &&
-              hasNoStaleMappingsForDraft &&
-              draftThreadsEqual(existingThread, nextDraftThread)
+              input.seedPrompt !== undefined &&
+              !composerDraftHasUserContent(nextState.draftsByThreadKey[input.draftId])
             ) {
+              applyPatch(reduceSetPrompt(nextState, input.draftId, input.seedPrompt));
+            }
+            const nextPendingDraftNavigation =
+              input.optimisticNavigation !== undefined
+                ? {
+                    draftId: input.draftId,
+                    fromRouteKey: input.optimisticNavigation.fromRouteKey,
+                  }
+                : nextState.pendingDraftNavigation;
+            const pendingChanged =
+              input.optimisticNavigation !== undefined &&
+              (state.pendingDraftNavigation?.draftId !== nextPendingDraftNavigation?.draftId ||
+                state.pendingDraftNavigation?.fromRouteKey !==
+                  nextPendingDraftNavigation?.fromRouteKey);
+            if (!changed && !pendingChanged) {
               return state;
             }
-            const nextLogicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string> =
-              Object.fromEntries(
-                Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
-                  ([logicalKey, mappedDraftId]) =>
-                    mappedDraftId !== draftId || logicalKey === mappingKey,
-                ),
-              );
-            nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
-            const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
-              ...state.draftThreadsByThreadKey,
-              [draftId]: nextDraftThread,
-            };
-            const existingDraft = state.draftsByThreadKey[draftId];
-            let nextDraftsByThreadKey = state.draftsByThreadKey;
-            if (
-              existingThread &&
-              existingThread.environmentId !== projectRef.environmentId &&
-              existingDraft !== undefined
-            ) {
-              const nextDraft = clearStaleFileUploadMetadata(
-                existingDraft,
-                projectRef.environmentId,
-              );
-              if (nextDraft !== existingDraft) {
-                nextDraftsByThreadKey = {
-                  ...state.draftsByThreadKey,
-                  [draftId]: nextDraft,
-                };
-              }
-            }
-            const previousDraftThread =
-              previousThreadKeyForLogicalProject === undefined
-                ? undefined
-                : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
-            // Keep populated drafts unmapped: sidebar rows still expose them when a new draft is opened.
-            if (
-              previousThreadKeyForLogicalProject &&
-              previousThreadKeyForLogicalProject !== draftId &&
-              !isComposerThreadKeyInUse(
-                nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
-                previousThreadKeyForLogicalProject,
-              ) &&
-              !isDraftThreadPromoting(previousDraftThread) &&
-              !composerDraftHasUserContent(
-                state.draftsByThreadKey[previousThreadKeyForLogicalProject],
-              ) &&
-              !draftThreadHasOpenPreview(previousDraftThread)
-            ) {
-              delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
-              if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {
-                nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
-                delete nextDraftsByThreadKey[previousThreadKeyForLogicalProject];
-              }
-            }
             return {
-              draftsByThreadKey: nextDraftsByThreadKey,
-              draftThreadsByThreadKey: nextDraftThreadsByThreadKey,
+              draftsByThreadKey: nextState.draftsByThreadKey,
+              draftThreadsByThreadKey: nextState.draftThreadsByThreadKey,
               logicalProjectDraftThreadKeyByLogicalProjectKey:
-                nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
+                nextState.logicalProjectDraftThreadKeyByLogicalProjectKey,
+              ...(pendingChanged ? { pendingDraftNavigation: nextPendingDraftNavigation } : {}),
             };
+          });
+        },
+        clearPendingDraftNavigation: (draftId) => {
+          set((state) => {
+            if (state.pendingDraftNavigation === null) return state;
+            if (draftId !== undefined && state.pendingDraftNavigation.draftId !== draftId) {
+              return state;
+            }
+            return { pendingDraftNavigation: null };
           });
         },
         setProjectDraftThreadId: (projectRef, draftId, options) => {
@@ -3132,133 +3532,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          set((state) => {
-            const existing = state.draftThreadsByThreadKey[threadKey];
-            if (!existing) {
-              return state;
-            }
-            const nextProjectRef = options.projectRef ?? {
-              environmentId: existing.environmentId,
-              projectId: existing.projectId,
-            };
-            if (
-              nextProjectRef.projectId.length === 0 ||
-              nextProjectRef.environmentId.length === 0
-            ) {
-              return state;
-            }
-            const projectChanged =
-              nextProjectRef.environmentId !== existing.environmentId ||
-              nextProjectRef.projectId !== existing.projectId;
-            const nextWorktreePath =
-              options.worktreePath === undefined
-                ? projectChanged
-                  ? null
-                  : existing.worktreePath
-                : (options.worktreePath ?? null);
-            const nextBranch =
-              options.branch === undefined
-                ? projectChanged
-                  ? null
-                  : existing.branch
-                : (options.branch ?? null);
-            const nextStartFromOrigin =
-              options.startFromOrigin === undefined
-                ? existing.startFromOrigin
-                : options.startFromOrigin;
-            const environmentSelection =
-              options.environmentSelection ??
-              (options.branch != null || options.worktreePath != null
-                ? "manual"
-                : existing.environmentSelection);
-            const checkoutPullRequest = resolveCheckoutPullRequest(
-              existing,
-              options.checkoutPullRequest,
-              projectChanged,
-            );
-            const worktreeRepositories =
-              options.worktreeRepositories === undefined
-                ? projectChanged
-                  ? undefined
-                  : existing.worktreeRepositories
-                : (options.worktreeRepositories ?? undefined);
-            const nextDraftThread: DraftThreadState = {
-              threadId: existing.threadId,
-              environmentId: nextProjectRef.environmentId,
-              projectId: nextProjectRef.projectId,
-              logicalProjectKey: existing.logicalProjectKey,
-              ...(environmentSelection ? { environmentSelection } : {}),
-              loadBalancedEnvironmentId:
-                options.loadBalancedEnvironmentId === undefined
-                  ? projectChanged
-                    ? null
-                    : (existing.loadBalancedEnvironmentId ?? null)
-                  : options.loadBalancedEnvironmentId,
-              createdAt:
-                options.createdAt === undefined
-                  ? existing.createdAt
-                  : options.createdAt || existing.createdAt,
-              runtimeMode: options.runtimeMode ?? existing.runtimeMode,
-              interactionMode: options.interactionMode ?? existing.interactionMode,
-              branch: nextBranch,
-              worktreePath: nextWorktreePath,
-              envMode:
-                options.envMode ?? (nextWorktreePath ? "worktree" : (existing.envMode ?? "local")),
-              startFromOrigin: nextStartFromOrigin,
-              ...((options.workspaceExplicit ?? existing.workspaceExplicit)
-                ? { workspaceExplicit: true as const }
-                : {}),
-              ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
-              ...(worktreeRepositories ? { worktreeRepositories } : {}),
-              ...(existing.group ? { group: existing.group } : {}),
-              promotedTo: existing.promotedTo ?? null,
-            };
-            const isUnchanged =
-              nextDraftThread.environmentId === existing.environmentId &&
-              nextDraftThread.projectId === existing.projectId &&
-              nextDraftThread.logicalProjectKey === existing.logicalProjectKey &&
-              nextDraftThread.environmentSelection === existing.environmentSelection &&
-              nextDraftThread.loadBalancedEnvironmentId === existing.loadBalancedEnvironmentId &&
-              nextDraftThread.createdAt === existing.createdAt &&
-              nextDraftThread.runtimeMode === existing.runtimeMode &&
-              nextDraftThread.interactionMode === existing.interactionMode &&
-              nextDraftThread.branch === existing.branch &&
-              nextDraftThread.worktreePath === existing.worktreePath &&
-              nextDraftThread.envMode === existing.envMode &&
-              nextDraftThread.startFromOrigin === existing.startFromOrigin &&
-              nextDraftThread.workspaceExplicit === existing.workspaceExplicit &&
-              checkoutPullRequestsEqual(
-                nextDraftThread.checkoutPullRequest,
-                existing.checkoutPullRequest,
-              ) &&
-              worktreeRepositoriesEqual(
-                nextDraftThread.worktreeRepositories,
-                existing.worktreeRepositories,
-              ) &&
-              scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
-            if (isUnchanged) {
-              return state;
-            }
-            const existingDraft = state.draftsByThreadKey[threadKey];
-            const nextDraft =
-              existing.environmentId !== nextProjectRef.environmentId && existingDraft !== undefined
-                ? clearStaleFileUploadMetadata(existingDraft, nextProjectRef.environmentId)
-                : undefined;
-            return {
-              draftThreadsByThreadKey: {
-                ...state.draftThreadsByThreadKey,
-                [threadKey]: nextDraftThread,
-              },
-              ...(nextDraft !== undefined && nextDraft !== existingDraft
-                ? {
-                    draftsByThreadKey: {
-                      ...state.draftsByThreadKey,
-                      [threadKey]: nextDraft,
-                    },
-                  }
-                : {}),
-            };
-          });
+          set((state) => reduceDraftThreadContext(state, threadKey, options));
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {
@@ -3278,10 +3552,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               logicalProjectDraftThreadKeyByLogicalProjectKey:
                 state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             };
+            let nextSubmitting = state.submittingDraftThreadKeys;
             for (const threadKey of matchingThreadKeys) {
               nextState = removeDraftThreadReferences(nextState, threadKey);
+              nextSubmitting = withoutSubmittingDraftKey(nextSubmitting, threadKey);
             }
-            return nextState;
+            return {
+              ...nextState,
+              ...(nextSubmitting !== state.submittingDraftThreadKeys
+                ? { submittingDraftThreadKeys: nextSubmitting }
+                : {}),
+            };
           });
         },
         clearProjectDraftThreadById: (projectRef, threadRef) => {
@@ -3298,8 +3579,55 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             ) {
               return state;
             }
-            return removeDraftThreadReferences(state, threadKey);
+            const nextSubmitting = withoutSubmittingDraftKey(
+              state.submittingDraftThreadKeys,
+              threadKey,
+            );
+            return {
+              ...removeDraftThreadReferences(state, threadKey),
+              ...(nextSubmitting !== state.submittingDraftThreadKeys
+                ? { submittingDraftThreadKeys: nextSubmitting }
+                : {}),
+            };
           });
+        },
+        markDraftThreadSubmitting: (threadRef) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) {
+            return;
+          }
+          set((state) => {
+            if (state.submittingDraftThreadKeys.has(threadKey)) {
+              return state;
+            }
+            const next = new Set(state.submittingDraftThreadKeys);
+            next.add(threadKey);
+            return { submittingDraftThreadKeys: next };
+          });
+        },
+        clearDraftThreadSubmitting: (threadRef) => {
+          const threadKey =
+            resolveComposerDraftKey(get(), threadRef) ??
+            (typeof threadRef === "string" ? threadRef : scopedThreadKey(threadRef));
+          if (!threadKey) {
+            return;
+          }
+          set((state) => {
+            const next = withoutSubmittingDraftKey(state.submittingDraftThreadKeys, threadKey);
+            return next === state.submittingDraftThreadKeys
+              ? state
+              : { submittingDraftThreadKeys: next };
+          });
+        },
+        isDraftThreadSubmitting: (threadRef) => {
+          const state = get();
+          const threadKey =
+            resolveComposerDraftKey(state, threadRef) ??
+            (typeof threadRef === "string" ? threadRef : scopedThreadKey(threadRef));
+          return threadKey.length > 0 && state.submittingDraftThreadKeys.has(threadKey);
+        },
+        isBackgroundDraftSubmission: (threadRef) => {
+          return get().backgroundSubmissionThreadKeys[scopedThreadKey(threadRef)] === true;
         },
         markDraftThreadPromoting: (threadRef, promotedTo) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
@@ -3313,7 +3641,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextPromotedTo =
               promotedTo ?? scopeThreadRef(existing.environmentId, existing.threadId);
-            if (scopedThreadRefsEqual(existing.promotedTo, nextPromotedTo)) {
+            const nextSubmitting = withoutSubmittingDraftKey(
+              state.submittingDraftThreadKeys,
+              threadKey,
+            );
+            if (
+              scopedThreadRefsEqual(existing.promotedTo, nextPromotedTo) &&
+              nextSubmitting === state.submittingDraftThreadKeys
+            ) {
               return state;
             }
             return {
@@ -3324,6 +3659,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   promotedTo: nextPromotedTo,
                 },
               },
+              ...(nextSubmitting !== state.submittingDraftThreadKeys
+                ? { submittingDraftThreadKeys: nextSubmitting }
+                : {}),
             };
           });
         },
@@ -3337,8 +3675,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!existing?.promotedTo) {
               return state;
             }
+            const nextSubmitting = withoutSubmittingDraftKey(
+              state.submittingDraftThreadKeys,
+              threadKey,
+            );
             return {
               ...removeDraftThreadReferences(state, threadKey, existing.promotedTo),
+              ...(nextSubmitting !== state.submittingDraftThreadKeys
+                ? { submittingDraftThreadKeys: nextSubmitting }
+                : {}),
               promotedDraftRedirects: {
                 ...state.promotedDraftRedirects,
                 [threadKey]: existing.promotedTo,
@@ -3357,10 +3702,27 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             ).includes(threadKey);
             const hasComposerDraft = state.draftsByThreadKey[threadKey] !== undefined;
-            if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft) {
+            const clearsPending = state.pendingDraftNavigation?.draftId === threadKey;
+            const nextSubmitting = withoutSubmittingDraftKey(
+              state.submittingDraftThreadKeys,
+              threadKey,
+            );
+            if (
+              !hasDraftThread &&
+              !hasLogicalProjectMapping &&
+              !hasComposerDraft &&
+              !clearsPending &&
+              nextSubmitting === state.submittingDraftThreadKeys
+            ) {
               return state;
             }
-            return removeDraftThreadReferences(state, threadKey);
+            return {
+              ...removeDraftThreadReferences(state, threadKey),
+              ...(clearsPending ? { pendingDraftNavigation: null } : {}),
+              ...(nextSubmitting !== state.submittingDraftThreadKeys
+                ? { submittingDraftThreadKeys: nextSubmitting }
+                : {}),
+            };
           });
         },
         setStickyModelSelection: (modelSelection) => {
@@ -3395,33 +3757,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          set((state) => {
-            const stickyMap = state.stickyModelSelectionByProvider;
-            const stickyActiveProvider = state.stickyActiveProvider;
-            const existing = state.draftsByThreadKey[threadKey];
-            const base = existing ?? createEmptyThreadDraft();
-            const nextMap = compactModelSelectionByProvider(stickyMap);
-            if (
-              Equal.equals(base.modelSelectionByProvider, nextMap) &&
-              base.activeProvider === stickyActiveProvider &&
-              base.modelSelectionExplicit === undefined
-            ) {
-              return state;
-            }
-            const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
-            const nextDraft: ComposerThreadDraftState = {
-              ...retained,
-              modelSelectionByProvider: nextMap,
-              activeProvider: stickyActiveProvider,
-            };
-            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-            if (shouldRemoveDraft(nextDraft)) {
-              delete nextDraftsByThreadKey[threadKey];
-            } else {
-              nextDraftsByThreadKey[threadKey] = nextDraft;
-            }
-            return { draftsByThreadKey: nextDraftsByThreadKey };
-          });
+          set((state) => reduceApplyStickyState(state, threadKey));
         },
         setPrompt: (threadRef, prompt) => {
           const current = get();
@@ -3429,20 +3765,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!threadKey || (current.draftsByThreadKey[threadKey]?.prompt ?? "") === prompt) {
             return;
           }
-          set((state) => {
-            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
-            const nextDraft: ComposerThreadDraftState = {
-              ...existing,
-              prompt,
-            };
-            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-            if (shouldRemoveDraft(nextDraft)) {
-              delete nextDraftsByThreadKey[threadKey];
-            } else {
-              nextDraftsByThreadKey[threadKey] = nextDraft;
-            }
-            return { draftsByThreadKey: nextDraftsByThreadKey };
-          });
+          set((state) => reduceSetPrompt(state, threadKey, prompt));
         },
         setTerminalContexts: (threadRef, contexts) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
@@ -3485,49 +3808,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           const normalized = normalizeModelSelection(modelSelection);
-          set((state) => {
-            const existing = state.draftsByThreadKey[threadKey];
-            if (!existing && normalized === null) {
-              return state;
-            }
-            const base = existing ?? createEmptyThreadDraft();
-            const nextMap = { ...base.modelSelectionByProvider };
-            if (normalized) {
-              const current = nextMap[normalized.instanceId];
-              if (normalized.options !== undefined || opts?.replaceOptions) {
-                nextMap[normalized.instanceId] = normalized as ModelSelection;
-              } else {
-                nextMap[normalized.instanceId] = createModelSelection(
-                  normalized.instanceId,
-                  normalized.model,
-                  current?.options,
-                );
-              }
-            }
-            const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
-            if (
-              opts?.explicit !== true &&
-              Equal.equals(base.modelSelectionByProvider, nextMap) &&
-              base.activeProvider === nextActiveProvider &&
-              !base.modelSelectionExplicit
-            ) {
-              return state;
-            }
-            const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
-            const nextDraft: ComposerThreadDraftState = {
-              ...restBase,
-              modelSelectionByProvider: nextMap,
-              activeProvider: nextActiveProvider,
-              ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
-            };
-            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-            if (shouldRemoveDraft(nextDraft)) {
-              delete nextDraftsByThreadKey[threadKey];
-            } else {
-              nextDraftsByThreadKey[threadKey] = nextDraft;
-            }
-            return { draftsByThreadKey: nextDraftsByThreadKey };
-          });
+          set((state) => reduceModelSelection(state, threadKey, normalized, opts));
         },
         releaseModelSelection: (threadRef, modelSelection) => {
           const threadKey = scopedThreadKey(threadRef);
@@ -4921,6 +5202,13 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
           (threadKey) => parseScopedThreadKey(threadKey)?.environmentId !== environmentId,
         ),
       ),
+      submittingDraftThreadKeys: new Set(
+        [...state.submittingDraftThreadKeys].filter(
+          (threadKey) =>
+            !removedThreadKeys.has(threadKey) &&
+            parseScopedThreadKey(threadKey)?.environmentId !== environmentId,
+        ),
+      ),
     };
   });
   composerDebouncedStorage.flush();
@@ -4932,11 +5220,69 @@ export function useComposerThreadDraft(threadRef: ComposerThreadTarget): Compose
   });
 }
 
+function buildHasUnsentDraftByThreadKey(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+): Record<string, true> {
+  const next: Record<string, true> = {};
+  for (const [key, draft] of Object.entries(state.draftsByThreadKey)) {
+    const session = state.draftThreadsByThreadKey[key];
+    if (session) {
+      const sessionThreadKey = scopedThreadKey(
+        scopeThreadRef(session.environmentId, session.threadId),
+      );
+      if (
+        state.draftsByThreadKey[sessionThreadKey] === undefined &&
+        composerDraftHasUserContent(draft)
+      ) {
+        next[sessionThreadKey] = true;
+      }
+    } else if (composerDraftHasUserContent(draft)) {
+      next[key] = true;
+    }
+  }
+  return next;
+}
+
+function sameUnsentDraftMap(
+  left: Readonly<Record<string, true>>,
+  right: Readonly<Record<string, true>>,
+): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (right[key] !== true) return false;
+  }
+  return true;
+}
+
+const useHasUnsentDraftStore = create<{
+  hasUnsentDraftByThreadKey: Readonly<Record<string, true>>;
+}>(() => ({
+  hasUnsentDraftByThreadKey: buildHasUnsentDraftByThreadKey(composerDraftStore.getState()),
+}));
+
+let previousDraftsForUnsent = composerDraftStore.getState().draftsByThreadKey;
+let previousDraftThreadsForUnsent = composerDraftStore.getState().draftThreadsByThreadKey;
+composerDraftStore.subscribe((state) => {
+  if (
+    state.draftsByThreadKey === previousDraftsForUnsent &&
+    state.draftThreadsByThreadKey === previousDraftThreadsForUnsent
+  ) {
+    return;
+  }
+  previousDraftsForUnsent = state.draftsByThreadKey;
+  previousDraftThreadsForUnsent = state.draftThreadsByThreadKey;
+  const next = buildHasUnsentDraftByThreadKey(state);
+  if (!sameUnsentDraftMap(useHasUnsentDraftStore.getState().hasUnsentDraftByThreadKey, next)) {
+    useHasUnsentDraftStore.setState({ hasUnsentDraftByThreadKey: next });
+  }
+});
+
 export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): boolean {
-  return useComposerDraftStore((state) =>
-    threadRef === null
-      ? false
-      : composerDraftHasUserContent(getComposerDraftState(state, threadRef)),
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  return useHasUnsentDraftStore((state) =>
+    key === null ? false : state.hasUnsentDraftByThreadKey[key] === true,
   );
 }
 

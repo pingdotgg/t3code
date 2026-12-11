@@ -29,7 +29,10 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
-import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
+import {
+  resolveFastServerEnvironmentLabel,
+  resolveFriendlyHostLabelCommand,
+} from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
@@ -195,14 +198,23 @@ export const make = Effect.gen(function* () {
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
-  // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
-  const hostMetadataFiber = yield* Effect.all(
-    {
-      label: resolveServerEnvironmentLabel({ cwdBaseName }),
-      machine: detectServerEnvironmentMachineKind(),
-    },
-    { concurrency: "unbounded" },
-  ).pipe(Effect.forkScoped);
+  const initialLabel = yield* resolveFastServerEnvironmentLabel({ cwdBaseName });
+  let currentLabel = initialLabel.label;
+  // Probe machine kind and friendly host label concurrently with startup and join on descriptor reads.
+  const machineFiber = yield* detectServerEnvironmentMachineKind().pipe(Effect.forkScoped);
+  const friendlyLabelFiber = initialLabel.needsFriendlyProbe
+    ? yield* resolveFriendlyHostLabelCommand().pipe(
+        Effect.tap((friendlyLabel) =>
+          Effect.sync(() => {
+            if (friendlyLabel !== null) {
+              currentLabel = friendlyLabel;
+            }
+          }),
+        ),
+        Effect.orElseSucceed(() => null),
+        Effect.forkScoped,
+      )
+    : null;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
@@ -374,16 +386,26 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => lastEnvironmentName),
   );
 
+  const resolvedHostLabel =
+    friendlyLabelFiber === null
+      ? Effect.sync(() => currentLabel)
+      : Fiber.join(friendlyLabelFiber).pipe(
+          Effect.timeoutOption("500 millis"),
+          Effect.map((result) =>
+            Option.isSome(result) && result.value !== null ? result.value : currentLabel,
+          ),
+        );
+
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
-          concurrency: "unbounded",
-        });
+      const [machine, hostLabel, { agentActivityPublishing, alwaysOn }, name] = yield* Effect.all(
+        [Fiber.join(machineFiber), resolvedHostLabel, runtimeFields, environmentName],
+        { concurrency: "unbounded" },
+      );
       return {
         ...baseDescriptor,
-        label: name || machineLabel,
+        label: name || hostLabel,
         platform: {
           os: platformOs(hostPlatform),
           arch: platformArch(hostArchitecture),

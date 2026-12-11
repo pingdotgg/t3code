@@ -39,7 +39,33 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
-export const resolveEarlyLinuxElectronOptionsFromProcess = (
+const MEMORY_DISABLE_FEATURES = ["BackForwardCache", "SpareRendererForSitePerProcess"] as const;
+
+function parseFeatureNames(value: string | null): ReadonlySet<string> {
+  if (value === null) return new Set();
+  const names = new Set<string>();
+  for (const entry of value.split(",")) {
+    const match = entry.trim().match(/^\*?([^<:]+)/);
+    if (match?.[1]) names.add(match[1]);
+  }
+  return names;
+}
+
+function mergeDisableFeaturesSwitch(input: {
+  readonly existing: string | null;
+  readonly enableFeatures: string | null;
+  readonly featuresToDisable: ReadonlyArray<string>;
+}): string | null {
+  const enabledNames = parseFeatureNames(input.enableFeatures);
+  const disabledNames = parseFeatureNames(input.existing);
+  const additions = input.featuresToDisable.filter(
+    (feature) => !enabledNames.has(feature) && !disabledNames.has(feature),
+  );
+  if (additions.length === 0) return null;
+  return input.existing === null ? additions.join(",") : `${input.existing},${additions.join(",")}`;
+}
+
+const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
@@ -71,6 +97,24 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    const enableFeaturesSwitch = readCommandLineSwitchValue(
+      Electron.app.commandLine,
+      "enable-features",
+    );
+    const existingDisableFeaturesSwitch = readCommandLineSwitchValue(
+      Electron.app.commandLine,
+      "disable-features",
+    );
+    let effectiveDisableFeaturesSwitch = existingDisableFeaturesSwitch;
+    const mergedMemoryDisableFeatures = mergeDisableFeaturesSwitch({
+      existing: existingDisableFeaturesSwitch,
+      enableFeatures: enableFeaturesSwitch,
+      featuresToDisable: MEMORY_DISABLE_FEATURES,
+    });
+    if (mergedMemoryDisableFeatures !== null) {
+      effectiveDisableFeaturesSwitch = mergedMemoryDisableFeatures;
+    }
+
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
@@ -99,7 +143,6 @@ export const make = Effect.gen(function* () {
           ),
           "applications",
         );
-        NodeFS.mkdirSync(applicationsDir, { recursive: true });
         const iconPath = Electron.app.isPackaged
           ? NodePath.posix.join(
               applicationsDir,
@@ -108,31 +151,25 @@ export const make = Effect.gen(function* () {
               `${linux.linuxDesktopEntryName}.png`,
             )
           : undefined;
-        if (iconPath !== undefined) {
-          try {
-            NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
-            // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
-            NodeFS.writeFileSync(
-              iconPath,
-              NodeFS.readFileSync(
-                NodePath.posix.join(
-                  Electron.app.getAppPath(),
-                  "apps/desktop/prod-resources/icon.png",
-                ),
-              ),
-            );
-          } catch {}
-        }
         const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
+        let previousEntry: string | undefined;
+        try {
+          previousEntry = NodeFS.readFileSync(desktopEntryPath, "utf8");
+        } catch {}
+        const relaunchedByUpdater = Option.contains(
+          linuxDesktopEntryConfig.relaunchedByUpdater,
+          "true",
+        );
         const { appImagePath } = linuxDesktopEntryConfig;
         if (
+          previousEntry !== undefined &&
           Option.isSome(appImagePath) &&
           Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
-          Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
+          relaunchedByUpdater
         ) {
           try {
             const replacedPath = replacedVersionedAppImagePath({
-              previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
+              previousEntry,
               appImagePath: appImagePath.value,
             });
             // Relative, so the pair survives a moved folder; symlink never overwrites a file.
@@ -164,19 +201,38 @@ export const make = Effect.gen(function* () {
           }
           execTarget = handlerPath;
         }
-        NodeFS.writeFileSync(
-          desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
-          "utf8",
-        );
+        const renderedDesktopEntry = renderUrlHandlerDesktopEntry({
+          displayName: resolveDesktopAppBranding({
+            isDevelopment: linux.isDevelopment,
+            appVersion: Electron.app.getVersion(),
+          }).displayName,
+          execTarget,
+          scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+          ...(iconPath === undefined ? {} : { iconPath }),
+        });
+        const desktopEntryChanged = previousEntry !== renderedDesktopEntry;
+        if (
+          iconPath !== undefined &&
+          (relaunchedByUpdater || desktopEntryChanged || !NodeFS.existsSync(iconPath))
+        ) {
+          try {
+            NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
+            // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
+            NodeFS.writeFileSync(
+              iconPath,
+              NodeFS.readFileSync(
+                NodePath.posix.join(
+                  Electron.app.getAppPath(),
+                  "apps/desktop/prod-resources/icon.png",
+                ),
+              ),
+            );
+          } catch {}
+        }
+        if (desktopEntryChanged) {
+          NodeFS.mkdirSync(applicationsDir, { recursive: true });
+          NodeFS.writeFileSync(desktopEntryPath, renderedDesktopEntry, "utf8");
+        }
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
@@ -184,11 +240,11 @@ export const make = Effect.gen(function* () {
         Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
       }
       // Chromium keeps only the last --disable-features value, so pass the merged list.
-      const disableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
+      const linuxDisableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
         env: process.env,
         ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
-        enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
-        disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
+        enableFeatures: enableFeaturesSwitch,
+        disableFeatures: effectiveDisableFeaturesSwitch,
         readHyprctlVersionJson: () =>
           NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
             encoding: "utf8",
@@ -197,9 +253,16 @@ export const make = Effect.gen(function* () {
             maxBuffer: 64 * 1024,
           }),
       });
-      if (disableFeatures !== null) {
-        Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
+      if (linuxDisableFeatures !== null) {
+        effectiveDisableFeaturesSwitch = linuxDisableFeatures;
       }
+    }
+
+    if (
+      effectiveDisableFeaturesSwitch !== null &&
+      effectiveDisableFeaturesSwitch !== existingDisableFeaturesSwitch
+    ) {
+      Electron.app.commandLine.appendSwitch("disable-features", effectiveDisableFeaturesSwitch);
     }
 
     return { linux, linuxPasswordStoreCommandLine };

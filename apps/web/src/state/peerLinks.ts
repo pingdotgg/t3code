@@ -121,7 +121,7 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
 export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) {
   const { environments } = useEnvironments();
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
-  const nowMinute = useNowMinute();
+  const nowMinute = useNowMinute(enabled);
   const hosts = environments
     .filter(
       (environment) =>

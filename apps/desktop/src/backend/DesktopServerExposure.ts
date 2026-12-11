@@ -488,12 +488,16 @@ export const make = Effect.gen(function* () {
 
   // The server refuses to bind wider than the policy's clients allow, so network access or Serve
   // saved before the policy would keep the backend from starting. The backend runs without them;
-  // the saved choice stays for when the policy allows it.
-  const remoteAllowed = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
-    Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
-    Effect.orElseSucceed(() => false),
+  // the saved choice stays for when the policy allows it. Read lazily so layer construction
+  // never blocks pre-ready startup on policy file/registry I/O.
+  const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
+  const readRemoteAllowed = yield* Effect.cached(
+    managedPolicy.read.pipe(
+      Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
+      Effect.orElseSucceed(() => false),
+    ),
   );
-  const withinPolicy = (settings: DesktopAppSettings.DesktopSettings) =>
+  const withinPolicy = (settings: DesktopAppSettings.DesktopSettings, remoteAllowed: boolean) =>
     remoteAllowed
       ? settings
       : { ...settings, serverExposureMode: "local-only" as const, tailscaleServeEnabled: false };
@@ -514,11 +518,14 @@ export const make = Effect.gen(function* () {
   const configureFromSettings = Effect.fn("desktop.serverExposure.configureFromSettings")(
     function* ({ port }: { readonly port: number }) {
       yield* Effect.annotateCurrentSpan({ port });
-      const settings = yield* desktopSettings.get;
-      const currentNetworkInterfaces = yield* readNetworkInterfaces;
+      const [settings, currentNetworkInterfaces, remoteAllowed] = yield* Effect.all(
+        [desktopSettings.get, readNetworkInterfaces, readRemoteAllowed],
+        { concurrency: "unbounded" },
+      );
+      const effectiveSettings = withinPolicy(settings, remoteAllowed);
       const resolved = resolveRuntimeState({
-        requestedMode: withinPolicy(settings).serverExposureMode,
-        settings: withinPolicy(settings),
+        requestedMode: effectiveSettings.serverExposureMode,
+        settings: effectiveSettings,
         port,
         networkInterfaces: currentNetworkInterfaces,
         advertisedHostOverride: config.desktopLanHostOverride,
@@ -538,10 +545,14 @@ export const make = Effect.gen(function* () {
       ...currentSettings,
       serverExposureMode: mode,
     };
-    const currentNetworkInterfaces = yield* readNetworkInterfaces;
+    const [currentNetworkInterfaces, remoteAllowed] = yield* Effect.all(
+      [readNetworkInterfaces, readRemoteAllowed],
+      { concurrency: "unbounded" },
+    );
+    const effectiveSettings = withinPolicy(nextSettings, remoteAllowed);
     const resolved = resolveRuntimeState({
-      requestedMode: withinPolicy(nextSettings).serverExposureMode,
-      settings: withinPolicy(nextSettings),
+      requestedMode: effectiveSettings.serverExposureMode,
+      settings: effectiveSettings,
       port: previous.port,
       networkInterfaces: currentNetworkInterfaces,
       advertisedHostOverride: config.desktopLanHostOverride,
@@ -590,9 +601,10 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      const remoteAllowed = yield* readRemoteAllowed;
       const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
         ...current,
-        tailscaleServeEnabled: withinPolicy(result.settings).tailscaleServeEnabled,
+        tailscaleServeEnabled: withinPolicy(result.settings, remoteAllowed).tailscaleServeEnabled,
         tailscaleServePort: result.settings.tailscaleServePort,
       }));
 

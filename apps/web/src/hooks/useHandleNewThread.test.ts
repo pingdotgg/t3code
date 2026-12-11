@@ -63,6 +63,39 @@ const testState = vi.hoisted(() => {
     setLogicalProjectDraftThreadId: vi.fn(),
     setModelSelection: vi.fn(),
     setPrompt: vi.fn(),
+    openDraftThread: vi.fn(
+      (input: {
+        readonly logicalProjectKey: string;
+        readonly projectRef: unknown;
+        readonly draftId: string;
+        readonly draftThreadOptions?: unknown;
+        readonly contextUpdate?: unknown;
+        readonly applySticky?: boolean;
+        readonly modelSelectionOverride?: unknown;
+        readonly seedPrompt?: string;
+      }) => {
+        if (input.contextUpdate) {
+          draftStore.setDraftThreadContext(input.draftId, input.contextUpdate);
+        }
+        draftStore.setLogicalProjectDraftThreadId(
+          input.logicalProjectKey,
+          input.projectRef,
+          input.draftId,
+          input.draftThreadOptions,
+        );
+        if (input.applySticky) {
+          draftStore.applyStickyState(input.draftId);
+        }
+        if (input.modelSelectionOverride) {
+          draftStore.setModelSelection(input.draftId, input.modelSelectionOverride, {
+            replaceOptions: true,
+          });
+        }
+        if (input.seedPrompt !== undefined) {
+          draftStore.setPrompt(input.draftId, input.seedPrompt);
+        }
+      },
+    ),
   };
 
   return {
@@ -138,6 +171,7 @@ const testState = vi.hoisted(() => {
       draftStore.setPrompt.mockClear();
       draftStore.applyStickyState.mockClear();
       draftStore.setModelSelection.mockClear();
+      draftStore.openDraftThread.mockClear();
       projectFileRead = new Promise<ProjectFile>((resolve) => {
         completeProjectFileRead = resolve;
       });

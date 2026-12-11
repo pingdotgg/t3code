@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -471,6 +472,8 @@ interface HarnessOptions {
   readonly branchPullRequest?: GitManager.GitManager["Service"]["branchPullRequest"];
   readonly pullRequestSummary?: PullRequestService.PullRequestService["Service"]["summary"];
   readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
+  readonly shouldRunOpportunisticWork?: Effect.Effect<boolean>;
+  readonly waitForOpportunisticWork?: Effect.Effect<void>;
   readonly existingWorktreePaths?: ReadonlyArray<string>;
   readonly unreadablePaths?: ReadonlyArray<string>;
   readonly onExists?: (path: string) => Effect.Effect<void>;
@@ -652,7 +655,24 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       subscribeRefreshes: Stream.fromPubSub(pullRequestRefreshes),
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-      resolve: options.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
+      resolve:
+        options.resolveRepositoryIdentity ??
+        (() =>
+          Effect.succeed({
+            canonicalKey: "example.test/owner/repository",
+            locator: {
+              source: "git-remote" as const,
+              remoteName: "origin",
+              remoteUrl: "https://example.test/owner/repository.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            owner: "owner",
+            name: "repository",
+          })),
+    }),
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunOpportunisticWork: options.shouldRunOpportunisticWork ?? Effect.succeed(true),
+      waitForOpportunisticWork: options.waitForOpportunisticWork ?? Effect.void,
     }),
     Layer.succeed(ServerSettings.ServerSettingsService, serverSettings),
     Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
@@ -1307,11 +1327,8 @@ describe("ThreadSettlementServiceV2 worker", () => {
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
 
-        for (let minute = 0; minute < 4; minute++) {
-          yield* TestClock.adjust("1 minute");
-          yield* Queue.take(fixture.snapshotReads);
-          yield* reactor.drain;
-        }
+        yield* TestClock.adjust("4 minutes");
+        yield* reactor.drain;
         assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
 
         yield* TestClock.adjust("1 minute");
@@ -1351,11 +1368,8 @@ describe("ThreadSettlementServiceV2 worker", () => {
       yield* Effect.gen(function* () {
         const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
-        for (let minute = 1; minute <= 29; minute += 1) {
-          yield* TestClock.adjust("1 minute");
-          yield* Queue.take(fixture.snapshotReads);
-          yield* reactor.drain;
-        }
+        yield* TestClock.adjust("29 minutes");
+        yield* reactor.drain;
         assert.deepStrictEqual(yield* branches, ["old-feature", "recent-feature"]);
 
         yield* TestClock.adjust("1 minute");
@@ -1610,6 +1624,100 @@ describe("ThreadSettlementServiceV2 worker", () => {
           expect(
             (yield* Ref.get(fixture.commands)).map((command) => command.threadId).toSorted(),
           ).toEqual([otherThread.id]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect(
+    "skips git branch PR lookups and backs off 15 minutes for local repos with no remote across 5 branches",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const threads = Array.from({ length: 5 }, (_, index) =>
+          makeThread(`local-${index + 1}`, {
+            branch: `feature/local-${index + 1}`,
+            latestRunId: RunId.make(`run-local-${index + 1}`),
+            latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+            latestUserMessageAt: DateTime.makeUnsafe(NOW),
+          }),
+        );
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot(threads),
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          resolveRepositoryIdentity: () => Effect.succeed(null),
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
+          assert.deepStrictEqual(yield* Ref.get(fixture.branchCalls), []);
+          assert.strictEqual(yield* Ref.get(fixture.snapshotReadCount), 1);
+
+          yield* TestClock.adjust("14 minutes");
+          yield* reactor.drain;
+          assert.strictEqual(yield* Ref.get(fixture.snapshotReadCount), 1);
+          assert.deepStrictEqual(yield* Ref.get(fixture.branchCalls), []);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect(
+    "parks opportunistic PR sweeps while idle yet still settles genuine inactivity deadlines",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        let opportunisticAllowed = false;
+        const opportunisticGate = yield* Deferred.make<void>();
+        const branchThread = makeThread("idle-branch", {
+          branch: "feature/idle",
+          latestRunId: RunId.make("run-idle-branch"),
+          latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+          latestUserMessageAt: DateTime.makeUnsafe(NOW),
+        });
+        const expiringThread = makeThread("expiring-inactivity", {
+          branch: null,
+          latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - (DAY_MS - 10 * 60 * 1_000)),
+        });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([branchThread, expiringThread]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: 1,
+            sidebarAutoSettleOnMerge: true,
+          },
+          shouldRunOpportunisticWork: Effect.sync(() => opportunisticAllowed),
+          waitForOpportunisticWork: Deferred.await(opportunisticGate),
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
+          // Boot sweep while idle skips opportunistic PR lookups.
+          assert.deepStrictEqual(yield* Ref.get(fixture.branchCalls), []);
+          assert.strictEqual(yield* Ref.get(fixture.snapshotReadCount), 1);
+
+          // 5 minutes later while still idle: no opportunistic PR recheck sweep runs.
+          yield* TestClock.adjust("5 minutes");
+          yield* reactor.drain;
+          assert.strictEqual(yield* Ref.get(fixture.snapshotReadCount), 1);
+          assert.deepStrictEqual(yield* Ref.get(fixture.branchCalls), []);
+
+          // At 10 minutes + 1s, the genuine 1-day inactivity deadline fires even while idle.
+          yield* TestClock.adjust("6 minutes");
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.commands)).map((command) => command.threadId),
+            [expiringThread.id],
+          );
+          assert.deepStrictEqual(yield* Ref.get(fixture.branchCalls), []);
+
+          // Once a client becomes active, opportunistic PR lookups wake immediately.
+          opportunisticAllowed = true;
+          yield* Deferred.succeed(opportunisticGate, undefined);
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+          assert.strictEqual((yield* Ref.get(fixture.branchCalls)).length, 1);
         }).pipe(Effect.provide(fixture.layer));
       }),
   );

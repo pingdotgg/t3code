@@ -62,7 +62,7 @@ export function useActiveRowReveal(
     let stopWaiting: (() => void) | null = null;
     const cancel = () => {
       if (frameId !== null) {
-        cancelAnimationFrame(frameId);
+        window.cancelAnimationFrame(frameId);
         frameId = null;
       }
       stopWaiting?.();
@@ -83,13 +83,24 @@ export function useActiveRowReveal(
       if (row.getClientRects().length === 0) {
         const observedBox = row.closest<HTMLElement>("[data-thread-item], li") ?? row;
         const observedTargets = observedBox === row ? row : [observedBox, row];
-        stopWaiting = observeResize(observedTargets, (entries) => {
-          if (!entries.some((e) => e.contentRect.width > 0 || e.contentRect.height > 0)) return;
-          if (row.getClientRects().length === 0) return;
-          stopWaiting?.();
-          stopWaiting = null;
-          frameId = requestAnimationFrame(attemptReveal);
-        });
+        stopWaiting = observeResize(
+          observedTargets,
+          (entries) => {
+            if (!entries.some((e) => e.contentRect.width > 0 || e.contentRect.height > 0)) return;
+            if (row.getClientRects().length === 0) return;
+            stopWaiting?.();
+            stopWaiting = null;
+            if (
+              typeof window === "undefined" ||
+              typeof window.requestAnimationFrame !== "function"
+            ) {
+              attemptReveal();
+            } else {
+              frameId = window.requestAnimationFrame(attemptReveal);
+            }
+          },
+          { flush: false },
+        );
         return;
       }
       completeSidebarRouteReveal(reveal);
@@ -99,7 +110,11 @@ export function useActiveRowReveal(
     };
     // Defer out of React's commit phase so layout runs once before paint rather than forcing
     // a synchronous reflow mid-commit, while still revealing content-visibility:auto rows.
-    frameId = requestAnimationFrame(attemptReveal);
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      attemptReveal();
+      return cancel;
+    }
+    frameId = window.requestAnimationFrame(attemptReveal);
     return cancel;
   };
   return revealRow;

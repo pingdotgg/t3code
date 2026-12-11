@@ -40,10 +40,17 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
-const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+// Desktop and web drop idle thread snapshots sooner than mobile, which reloads over cellular.
+const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
+  idleTtlMs: 20_000,
+  resumeLruMax: 4,
+  skipPersistWhileRunActive: true,
+  trimPersistedSnapshots: true,
+});
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  environmentThreads.peekRetainedState,
 );
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -70,6 +77,21 @@ export function useEnvironmentThread(
       ? environmentThreads.stateAtom(environmentId, threadId)
       : EMPTY_THREAD_STATE_ATOM,
   );
+  if (environmentId !== null && threadId !== null) {
+    if (AsyncResult.isInitial(result)) {
+      return (
+        environmentThreads.peekRetainedState(environmentId, threadId) ??
+        EMPTY_ENVIRONMENT_THREAD_STATE
+      );
+    }
+    if (
+      AsyncResult.isSuccess(result) &&
+      result.value === EMPTY_ENVIRONMENT_THREAD_STATE &&
+      result.waiting
+    ) {
+      return environmentThreads.peekRetainedState(environmentId, threadId) ?? result.value;
+    }
+  }
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
 }

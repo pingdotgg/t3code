@@ -1,6 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isPlainEditableKeyDown } from "../../lib/editableFocus";
 import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
 import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
@@ -131,6 +132,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (isPlainEditableKeyDown(event)) return;
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
@@ -228,6 +230,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     input.closeThreadFind();
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
+    if (isPlainEditableKeyDown(event)) return;
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
     if (
       !isOwnBarePage(pane, event.target) &&

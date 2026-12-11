@@ -270,19 +270,58 @@ function presentedLatestRun(
   return presentedUsageLimitRun(projection) ?? latestUnheldRun(projection.runs);
 }
 
+const latestThreadRunCache = new WeakMap<ThreadStructure, ThreadRunSummary | null>();
+const threadActivityRunCache = new WeakMap<ThreadStructure, ThreadRunSummary | null>();
+const threadActivityRunByProvidersCache = new WeakMap<
+  ThreadStructure,
+  WeakMap<ProviderDrivers, ThreadRunSummary | null>
+>();
+const providerSubagentStatusCache = new WeakMap<ThreadStructure, ProviderSubagentStatus | null>();
+const threadStructureRuntimeCache = new WeakMap<ThreadStructure, ThreadStructureRuntime | null>();
+const resumableRunIdCache = new WeakMap<
+  object,
+  { readonly errorClass: string | null | undefined; readonly value: RunId | null }
+>();
+
 export function deriveLatestThreadRun(projection: ThreadStructure): ThreadRunSummary | null {
+  if (latestThreadRunCache.has(projection)) {
+    return latestThreadRunCache.get(projection) ?? null;
+  }
   const run = presentedLatestRun(projection);
-  return run === null ? null : summarizeThreadRun(projection, run);
+  const result = run === null ? null : summarizeThreadRun(projection, run);
+  latestThreadRunCache.set(projection, result);
+  return result;
 }
 
 export function deriveThreadActivityRun(
   projection: ThreadStructure,
   providers?: ProviderDrivers,
 ): ThreadRunSummary | null {
+  if (providers === undefined) {
+    if (threadActivityRunCache.has(projection)) {
+      return threadActivityRunCache.get(projection) ?? null;
+    }
+    const run =
+      latestMatchingRun(projection, (candidate) => ACTIVITY_RUN_STATUSES.has(candidate.status)) ??
+      presentedLatestRun(projection);
+    const result = run === null ? null : summarizeThreadRun(projection, run);
+    threadActivityRunCache.set(projection, result);
+    return result;
+  }
+  let byProviders = threadActivityRunByProvidersCache.get(projection);
+  if (byProviders !== undefined && byProviders.has(providers)) {
+    return byProviders.get(providers) ?? null;
+  }
   const run =
     latestMatchingRun(projection, (candidate) => ACTIVITY_RUN_STATUSES.has(candidate.status)) ??
     presentedLatestRun(projection);
-  return run === null ? null : summarizeThreadRun(projection, run, providers);
+  const result = run === null ? null : summarizeThreadRun(projection, run, providers);
+  if (byProviders === undefined) {
+    byProviders = new WeakMap();
+    threadActivityRunByProvidersCache.set(projection, byProviders);
+  }
+  byProviders.set(providers, result);
+  return result;
 }
 
 /**
@@ -303,16 +342,24 @@ export interface ProviderSubagentStatus {
 export function deriveProviderSubagentStatus(
   projection: ThreadStructure,
 ): ProviderSubagentStatus | null {
-  if (!isProviderNativeSubagentThread(projection.thread)) return null;
-  const node = projection.nodes.findLast(
-    (candidate) => candidate.kind === "root_turn" && candidate.runId === null,
-  );
-  if (node === undefined) return null;
-  return {
-    status: node.status,
-    startedAt: node.startedAt === null ? null : DateTime.formatIso(node.startedAt),
-    completedAt: node.completedAt === null ? null : DateTime.formatIso(node.completedAt),
-  };
+  if (providerSubagentStatusCache.has(projection)) {
+    return providerSubagentStatusCache.get(projection) ?? null;
+  }
+  let result: ProviderSubagentStatus | null = null;
+  if (isProviderNativeSubagentThread(projection.thread)) {
+    const node = projection.nodes.findLast(
+      (candidate) => candidate.kind === "root_turn" && candidate.runId === null,
+    );
+    if (node !== undefined) {
+      result = {
+        status: node.status,
+        startedAt: node.startedAt === null ? null : DateTime.formatIso(node.startedAt),
+        completedAt: node.completedAt === null ? null : DateTime.formatIso(node.completedAt),
+      };
+    }
+  }
+  providerSubagentStatusCache.set(projection, result);
+  return result;
 }
 
 export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
@@ -451,21 +498,30 @@ export function deriveResumableRunId(
   >,
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
+  const errorClass = runtime?.lastErrorClass;
+  const cached = resumableRunIdCache.get(projection);
+  if (cached !== undefined && cached.errorClass === errorClass) {
+    return cached.value;
+  }
   const run = latestExecutedRun(projection.runs);
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&
-      runtime?.lastErrorClass === "usage_limit" &&
+      errorClass === "usage_limit" &&
       latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
-  if (!resumable) return null;
-  // Without native resume the server can only resend a message the provider never received.
-  if (
-    runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
-    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
-  ) {
-    return null;
+  let value: RunId | null = null;
+  if (resumable) {
+    // Without native resume the server can only resend a message the provider never received.
+    if (!(
+      runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
+      unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+        undefined
+    )) {
+      value = run.id;
+    }
   }
-  return run.id;
+  resumableRunIdCache.set(projection, { errorClass, value });
+  return value;
 }
 
 function runProviderSession(
@@ -508,6 +564,9 @@ export function deriveThreadRuntime(
 export function deriveThreadStructureRuntime(
   projection: ThreadStructure,
 ): ThreadStructureRuntime | null {
+  if (threadStructureRuntimeCache.has(projection)) {
+    return threadStructureRuntimeCache.get(projection) ?? null;
+  }
   const latestRun = deriveLatestThreadRun(projection);
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
@@ -529,12 +588,15 @@ export function deriveThreadStructureRuntime(
     }),
   );
   // A pull request watch can hold a thread that never ran.
-  if (latestRun === null && !backgroundWorkHoldsRun) return null;
+  if (latestRun === null && !backgroundWorkHoldsRun) {
+    threadStructureRuntimeCache.set(projection, null);
+    return null;
+  }
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
   const sessionError = providerSession?.lastError ?? null;
-  return {
+  const result: ThreadStructureRuntime = {
     status: usageLimitedRun
       ? "failed"
       : backgroundWorkHoldsRun && latestRunProjection?.status !== "failed"
@@ -550,6 +612,8 @@ export function deriveThreadStructureRuntime(
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
     lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
   };
+  threadStructureRuntimeCache.set(projection, result);
+  return result;
 }
 
 const isoOrEmpty = (at: DateTime.Utc | null) => (at === null ? "" : DateTime.formatIso(at));

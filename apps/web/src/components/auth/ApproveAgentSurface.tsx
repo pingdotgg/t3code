@@ -1,4 +1,3 @@
-import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
@@ -16,6 +15,7 @@ import { m } from "../../i18n/messages";
 import { isElectron } from "../../env";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { useClerkAuth, useClerkInstance } from "../clerk/clerkBridge";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -89,14 +89,14 @@ export function ApproveAgentSurface() {
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
-  const clerk = useClerk();
-  const { isLoaded, isSignedIn } = useAuth();
+  const clerk = useClerkInstance();
+  const { isLoaded, isSignedIn } = useClerkAuth();
   const loadFailed = useClerkLoadFailed();
   const session = useAtomValue(managedRelaySessionAtom);
   const signInOpened = useRef(false);
 
   const openSignIn = () =>
-    clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
+    clerk?.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in once Clerk has loaded and nobody is signed in
@@ -191,7 +191,7 @@ export function ApproveAgentSurface() {
           <Button
             size="sm"
             variant="link"
-            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
+            onClick={() => void clerk?.signOut({ redirectUrl: window.location.href })}
             type="button"
           >
             <T>Use another account</T>

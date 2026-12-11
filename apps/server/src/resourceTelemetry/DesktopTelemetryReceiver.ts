@@ -20,12 +20,14 @@ import { applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -35,6 +37,9 @@ import * as Ndjson from "effect/encoding/Ndjson";
 
 import { eventVersion as messageVersion } from "./NativeTelemetryClient.ts";
 import * as ServerConfig from "../config.ts";
+import { notifyDesktopLauncherPipeClosed, setDesktopLauncherPipeActive } from "../launcherWatch.ts";
+import * as EventLoopMonitor from "../observability/EventLoopMonitor.ts";
+import * as HostResources from "./HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeBeforeSnapshotWithoutMutex } from "../utils/subscribeBeforeSnapshot.ts";
 
@@ -43,7 +48,6 @@ const MIN_SNAPSHOT_STALE_AFTER_MS = 90_000;
 const STALE_GRACE_MS = 30_000;
 const DEFAULT_HOST_POWER_ACTIVE_INTERVAL_MS = 30_000;
 const DEFAULT_HOST_POWER_IDLE_INTERVAL_MS = 120_000;
-const STALE_CHECK_INTERVAL = Duration.seconds(30);
 
 export class DesktopTelemetryDescriptorUnavailable extends Schema.TaggedError<DesktopTelemetryDescriptorUnavailable>()(
   "DesktopTelemetryDescriptorUnavailable",
@@ -449,6 +453,18 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   const updateReportChanges = yield* PubSub.sliding<DesktopUpdateStatusReport>(16);
   const controlMutex = yield* Semaphore.make(1);
   const snapshotMutex = yield* Semaphore.make(1);
+  const diagnosticsDemandRef = yield* Ref.make(false);
+  const staleReset = yield* Queue.sliding<void>(1);
+  const firstSampleReceived = yield* Deferred.make<void>();
+  const streamEnded = yield* Deferred.make<void>();
+  const hostPressureActivity = yield* HostResources.HostPressureActivity;
+  const demandSourceId = "desktop-telemetry-receiver";
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      EventLoopMonitor.setDiagnosticsDemand(demandSourceId, false);
+      hostPressureActivity?.setDiagnosticsDemand(false);
+    }),
+  );
   const health = yield* Ref.make<DesktopTelemetryReceiverHealth>({
     status: config.desktopTelemetryFd === undefined ? "unavailable" : "starting",
     lastSampleAt: Option.none(),
@@ -503,11 +519,22 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   const setDiagnosticsDemand: DesktopTelemetryReceiver["Service"]["setDiagnosticsDemand"] = (
     enabled,
   ) =>
-    sendControlMessage({
-      version: 1,
-      type: "setDiagnosticsDemand",
-      enabled,
-    });
+    Ref.set(diagnosticsDemandRef, enabled).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          EventLoopMonitor.setDiagnosticsDemand(demandSourceId, enabled);
+          hostPressureActivity?.setDiagnosticsDemand(enabled);
+          Queue.offerUnsafe(staleReset, undefined);
+        }),
+      ),
+      Effect.andThen(
+        sendControlMessage({
+          version: 1,
+          type: "setDiagnosticsDemand",
+          enabled,
+        }),
+      ),
+    );
 
   const sendHostPowerIntervals = (
     settings: Parameters<typeof resolveServerBackgroundActivitySettings>[0],
@@ -561,14 +588,25 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
 
   if (config.desktopTelemetryFd !== undefined) {
     const fd = config.desktopTelemetryFd;
+    let pipeMarkedClosed = false;
+    const markPipeClosed = () => {
+      if (pipeMarkedClosed) return;
+      pipeMarkedClosed = true;
+      setDesktopLauncherPipeActive(false);
+    };
     // The parent waits before closing; use cancellable socket reads so filesystem reads cannot block exit.
     const readable = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => new NodeNet.Socket({ fd, readable: true, writable: false }),
+        try: () => {
+          const socket = new NodeNet.Socket({ fd, readable: true, writable: false });
+          setDesktopLauncherPipeActive(true);
+          return socket;
+        },
         catch: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
       }),
       (stream) =>
         Effect.sync(() => {
+          markPipeClosed();
           stream.destroy();
         }),
     );
@@ -640,6 +678,8 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           recordContact.pipe(
             Effect.andThen(Ref.set(latest, Option.some(message))),
             Effect.andThen(updateSampleHealth(sampledAt)),
+            Effect.andThen(Deferred.succeed(firstSampleReceived, undefined)),
+            Effect.andThen(Queue.offer(staleReset, undefined)),
             Effect.andThen(PubSub.publish(changes, message)),
             Effect.asVoid,
           ),
@@ -659,73 +699,122 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           lastError: Option.some(error.message),
         })),
       ),
+      Effect.ensuring(
+        Deferred.succeed(streamEnded, undefined).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              markPipeClosed();
+              notifyDesktopLauncherPipeClosed();
+            }),
+          ),
+          Effect.asVoid,
+        ),
+      ),
       Effect.forkScoped,
     );
 
-    yield* Effect.forever(
-      Effect.sleep(STALE_CHECK_INTERVAL).pipe(
-        Effect.andThen(
-          snapshotMutex.withPermits(1)(
-            Effect.gen(function* () {
-              const now = yield* DateTime.now;
-              const nowMs = DateTime.toEpochMillis(now);
-              const staleAfterMs = yield* Ref.get(snapshotStaleAfterMs);
-              const staleSnapshot = yield* Ref.modify(latest, (current) => {
-                if (
-                  Option.isNone(current) ||
-                  current.value.power.stale ||
-                  nowMs - current.value.sampledAtUnixMs < staleAfterMs
-                ) {
-                  return [Option.none<DesktopHostTelemetrySnapshot>(), current] as const;
-                }
-                const stale: DesktopHostTelemetrySnapshot = {
-                  ...current.value,
-                  power: { ...current.value.power, stale: true },
-                };
-                return [Option.some(stale), Option.some(stale)] as const;
-              });
-              if (Option.isNone(staleSnapshot)) {
-                const lastContact = yield* Ref.get(lastContactAtMs);
-                if (!isDesktopTelemetryContactStale(lastContact, nowMs)) return;
-                const staleMessage = new DesktopTelemetryStale({
-                  fd,
-                  staleAfterMs: INITIAL_SAMPLE_DEADLINE_MS,
-                }).message;
-                const changed = yield* Ref.modify(health, (current) => {
-                  if (
-                    current.status === "stopped" ||
-                    Option.isSome(current.lastSampleAt) ||
-                    (current.status === "degraded" &&
-                      Option.contains(current.lastError, staleMessage))
-                  ) {
-                    return [Option.none<DesktopTelemetryReceiverHealth>(), current] as const;
-                  }
-                  const next: DesktopTelemetryReceiverHealth = {
-                    ...current,
-                    status: "degraded",
-                    lastError: Option.some(staleMessage),
-                  };
-                  return [Option.some(next), next] as const;
-                });
-                if (Option.isSome(changed)) {
-                  yield* PubSub.publish(healthChanges, changed.value);
-                }
-                return;
+    // Replace unconditional 30s polling with a one-shot startup deadline plus a single resettable
+    // staleness timer armed only while diagnostics demand expects periodic samples.
+    yield* Effect.gen(function* () {
+      const startupOutcome = yield* Effect.raceFirst(
+        Deferred.await(firstSampleReceived).pipe(Effect.as("received" as const)),
+        Deferred.await(streamEnded).pipe(Effect.as("ended" as const)),
+      ).pipe(Effect.timeoutOption(Duration.millis(INITIAL_SAMPLE_DEADLINE_MS)));
+      if (Option.isSome(startupOutcome) && startupOutcome.value === "ended") return;
+      if (Option.isNone(startupOutcome)) {
+        yield* snapshotMutex.withPermits(1)(
+          Effect.gen(function* () {
+            const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+            const lastContact = yield* Ref.get(lastContactAtMs);
+            if (!isDesktopTelemetryContactStale(lastContact, nowMs)) return;
+            const staleMessage = new DesktopTelemetryStale({
+              fd,
+              staleAfterMs: INITIAL_SAMPLE_DEADLINE_MS,
+            }).message;
+            const changed = yield* Ref.modify(health, (current) => {
+              if (
+                current.status === "stopped" ||
+                Option.isSome(current.lastSampleAt) ||
+                (current.status === "degraded" && Option.contains(current.lastError, staleMessage))
+              ) {
+                return [Option.none<DesktopTelemetryReceiverHealth>(), current] as const;
               }
-              yield* updateHealth((currentHealth) => ({
-                ...currentHealth,
-                status: currentHealth.status === "stopped" ? "stopped" : "degraded",
-                lastError:
-                  currentHealth.status === "stopped"
-                    ? currentHealth.lastError
-                    : Option.some(new DesktopTelemetryStale({ fd, staleAfterMs }).message),
-              }));
-              yield* PubSub.publish(changes, staleSnapshot.value);
-            }),
-          ),
-        ),
-      ),
-    ).pipe(Effect.forkScoped);
+              const next: DesktopTelemetryReceiverHealth = {
+                ...current,
+                status: "degraded",
+                lastError: Option.some(staleMessage),
+              };
+              return [Option.some(next), next] as const;
+            });
+            if (Option.isSome(changed)) {
+              yield* PubSub.publish(healthChanges, changed.value);
+            }
+          }),
+        );
+      }
+
+      while (!(yield* Deferred.isDone(streamEnded))) {
+        if (!(yield* Ref.get(diagnosticsDemandRef))) {
+          const outcome = yield* Effect.raceFirst(
+            Deferred.await(streamEnded).pipe(Effect.as("ended" as const)),
+            Queue.take(staleReset).pipe(Effect.as("reset" as const)),
+          );
+          if (outcome === "ended") return;
+          continue;
+        }
+        const staleAfterMs = yield* Ref.get(snapshotStaleAfterMs);
+        const outcome = yield* Effect.raceFirst(
+          Deferred.await(streamEnded).pipe(Effect.as("ended" as const)),
+          Queue.take(staleReset).pipe(Effect.as("reset" as const)),
+        ).pipe(Effect.timeoutOption(Duration.millis(staleAfterMs)));
+        if (Option.isSome(outcome)) {
+          if (outcome.value === "ended") return;
+          continue;
+        }
+        if (!(yield* Ref.get(diagnosticsDemandRef))) continue;
+
+        yield* snapshotMutex.withPermits(1)(
+          Effect.gen(function* () {
+            const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+            const currentStaleAfterMs = yield* Ref.get(snapshotStaleAfterMs);
+            const staleSnapshot = yield* Ref.modify(latest, (current) => {
+              if (
+                Option.isNone(current) ||
+                current.value.power.stale ||
+                nowMs - current.value.sampledAtUnixMs < currentStaleAfterMs
+              ) {
+                return [Option.none<DesktopHostTelemetrySnapshot>(), current] as const;
+              }
+              const stale: DesktopHostTelemetrySnapshot = {
+                ...current.value,
+                power: { ...current.value.power, stale: true },
+              };
+              return [Option.some(stale), Option.some(stale)] as const;
+            });
+            if (Option.isNone(staleSnapshot)) return;
+            yield* updateHealth((currentHealth) => ({
+              ...currentHealth,
+              status: currentHealth.status === "stopped" ? "stopped" : "degraded",
+              lastError:
+                currentHealth.status === "stopped"
+                  ? currentHealth.lastError
+                  : Option.some(
+                      new DesktopTelemetryStale({
+                        fd,
+                        staleAfterMs: currentStaleAfterMs,
+                      }).message,
+                    ),
+            }));
+            yield* PubSub.publish(changes, staleSnapshot.value);
+          }),
+        );
+        const afterStale = yield* Effect.raceFirst(
+          Deferred.await(streamEnded).pipe(Effect.as("ended" as const)),
+          Queue.take(staleReset).pipe(Effect.as("reset" as const)),
+        );
+        if (afterStale === "ended") return;
+      }
+    }).pipe(Effect.forkScoped);
   }
 
   return DesktopTelemetryReceiver.of({

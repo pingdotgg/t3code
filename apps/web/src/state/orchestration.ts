@@ -7,6 +7,7 @@ import { environmentShell } from "./shell";
 
 export const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
+  cacheTtlMs: 30_000,
 });
 
 export const threadTitlesRead = createEnvironmentRpcCommand(connectionAtomRuntime, {

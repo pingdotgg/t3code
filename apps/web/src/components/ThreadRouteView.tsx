@@ -4,13 +4,19 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import {
+  clearPendingThreadNavigation,
+  ensureOptimisticNavigationCancellation,
+  threadRouteTargetKey,
+  usePendingThreadNavigation,
+} from "./optimisticThreadNavigation";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -72,10 +78,10 @@ export function useThreadLoadFailure(
 }
 
 /**
- * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
- * layout, since an element only survives a route swap when the same parent renders it. Draft
- * promotion runs in the draft store; this only follows the redirect it leaves behind.
- * `background` keeps the thread mounted, inert and in place under Settings or Usage.
+ * Unkeyed so navigating across server threads, drafts, and draft promotion reuses one ChatView.
+ * Rendered by the `_chat` layout, since an element only survives a route swap when the same parent
+ * renders it. Draft promotion runs in the draft store; this only follows the redirect it leaves
+ * behind. `background` keeps the thread mounted, inert and in place under Settings or Usage.
  */
 export function ThreadRouteView({
   target,
@@ -85,16 +91,81 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
-  // Matches still name the thread being left while a navigation away from it loads.
-  const navigating = useRouterState({ select: (state) => state.isLoading });
-  const draftId = target.kind === "draft" ? target.draftId : null;
+  const router = useRouter();
+  const currentRouteKey = threadRouteTargetKey(target);
+  const pendingDraftNavigation = useComposerDraftStore((store) => store.pendingDraftNavigation);
+  const pendingDraftSession = useComposerDraftStore((store) =>
+    pendingDraftNavigation === null ? null : store.getDraftSession(pendingDraftNavigation.draftId),
+  );
+  const pendingDraftRedirect = useComposerDraftStore((store) =>
+    pendingDraftNavigation === null
+      ? null
+      : store.getPromotedDraftRedirect(pendingDraftNavigation.draftId),
+  );
+  const pendingThreadNavigation = usePendingThreadNavigation();
+  const pendingThreadDraftSession = useComposerDraftStore((store) =>
+    pendingThreadNavigation?.target.kind === "draft"
+      ? store.getDraftSession(pendingThreadNavigation.target.draftId)
+      : null,
+  );
+  const pendingThreadDraftRedirect = useComposerDraftStore((store) =>
+    pendingThreadNavigation?.target.kind === "draft"
+      ? store.getPromotedDraftRedirect(pendingThreadNavigation.target.draftId)
+      : null,
+  );
+  // A pending navigation outlives other route changes until the route reaches its target, since
+  // a navigation started earlier can land first; unrelated navigations cancel it on onBeforeLoad.
+  const pendingDraftReached =
+    pendingDraftNavigation !== null &&
+    (currentRouteKey === `draft:${pendingDraftNavigation.draftId}` ||
+      (pendingDraftRedirect !== null &&
+        currentRouteKey ===
+          threadRouteTargetKey({ kind: "server", threadRef: pendingDraftRedirect })));
+  const pendingThreadReached =
+    pendingThreadNavigation !== null &&
+    (threadRouteTargetKey(pendingThreadNavigation.target) === currentRouteKey ||
+      (pendingThreadDraftRedirect !== null &&
+        currentRouteKey ===
+          threadRouteTargetKey({ kind: "server", threadRef: pendingThreadDraftRedirect })));
+  const useOptimisticDraft =
+    !background &&
+    pendingDraftNavigation !== null &&
+    !pendingDraftReached &&
+    (pendingDraftSession !== null || pendingDraftRedirect !== null);
+  const useOptimisticThread =
+    !background &&
+    !useOptimisticDraft &&
+    pendingThreadNavigation !== null &&
+    !pendingThreadReached &&
+    (pendingThreadNavigation.target.kind === "server" ||
+      pendingThreadDraftSession !== null ||
+      pendingThreadDraftRedirect !== null);
+  const effectiveTarget: ThreadRouteTarget = useOptimisticDraft
+    ? { kind: "draft", draftId: pendingDraftNavigation.draftId }
+    : useOptimisticThread
+      ? pendingThreadNavigation.target
+      : target;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures unrelated router navigations cancel pending optimistic state
+  useEffect(() => {
+    ensureOptimisticNavigationCancellation(router);
+  }, [router]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears optimistic navigation once the router reaches its target
+  useEffect(() => {
+    if (pendingDraftNavigation !== null && pendingDraftReached) {
+      useComposerDraftStore.getState().clearPendingDraftNavigation(pendingDraftNavigation.draftId);
+    }
+    if (pendingThreadNavigation !== null && pendingThreadReached) {
+      clearPendingThreadNavigation(pendingThreadNavigation.id);
+    }
+  }, [pendingDraftNavigation, pendingDraftReached, pendingThreadNavigation, pendingThreadReached]);
+  const draftId = effectiveTarget.kind === "draft" ? effectiveTarget.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
   );
   const draftRedirect = useComposerDraftStore((store) =>
     draftId === null ? null : store.getPromotedDraftRedirect(draftId),
   );
-  const serverThreadRef = target.kind === "server" ? target.threadRef : null;
+  const serverThreadRef = effectiveTarget.kind === "server" ? effectiveTarget.threadRef : null;
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
   // One view per thread: its own window has the chat, so this one offers the way back.
   const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
@@ -106,32 +177,12 @@ export function ThreadRouteView({
   const draftThread = useComposerDraftStore((store) =>
     serverThreadRef ? store.getDraftThreadByRef(serverThreadRef) : null,
   );
-  // Reached from the sidebar before finalize, the thread still has its draft.
-  const serverThreadDraftId = useComposerDraftStore((store) =>
-    serverThreadRef ? store.getDraftIdByRef(serverThreadRef) : null,
-  );
-  // The ChatView that carried a draft keeps its key through the redirect to its thread, and only
-  // until the route leaves that thread, so later visits reuse the shared unkeyed ChatView.
-  const [handoffKey, setHandoffKey] = useState<{ threadKey: string; key: string } | null>(null);
-  const nextHandoffKey =
-    draftId !== null && draftSession === null && draftRedirect
-      ? handoffKey?.key === draftId
-        ? handoffKey
-        : { threadKey: scopedThreadKey(draftRedirect), key: draftId }
-      : serverThreadRef && handoffKey?.threadKey === scopedThreadKey(serverThreadRef)
-        ? handoffKey
-        : serverThreadRef && serverThreadDraftId
-          ? { threadKey: scopedThreadKey(serverThreadRef), key: serverThreadDraftId }
-          : null;
-  if (nextHandoffKey !== handoffKey) {
-    setHandoffKey(nextHandoffKey);
-  }
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Read only then: once listed, ChatView keeps
   // this stream open and its updates need not re-render the route.
   const unlistedThreadRef =
-    target.kind === "server" && serverThreadShell === null && draftThread === null
-      ? target.threadRef
+    effectiveTarget.kind === "server" && serverThreadShell === null && draftThread === null
+      ? effectiveTarget.threadRef
       : null;
   const unlistedThreadDetail = useEnvironmentThread(
     unlistedThreadRef?.environmentId ?? null,
@@ -176,22 +227,22 @@ export function ThreadRouteView({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
-    if (target.kind !== "server" || !bootstrapComplete) {
+    if (serverThreadRef === null || !bootstrapComplete) {
       return;
     }
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
-      clearPendingFileDropsForThread(target.threadRef);
+      clearPendingFileDropsForThread(serverThreadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (!background && !router.state.isLoading) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [background, bootstrapComplete, navigate, renderState, router, serverThreadRef]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
-  if (target.kind === "draft") {
+  if (effectiveTarget.kind === "draft") {
     if (
       draftSession &&
       hiddenKeys.has(
@@ -203,8 +254,7 @@ export function ThreadRouteView({
     } else if (draftSession) {
       view = (
         <ChatView
-          key={target.draftId}
-          draftId={target.draftId}
+          draftId={effectiveTarget.draftId}
           environmentId={draftSession.environmentId}
           threadId={draftSession.threadId}
           routeKind="draft"
@@ -220,14 +270,12 @@ export function ThreadRouteView({
         <Navigate
           to="/$environmentId/$threadId"
           params={buildThreadRouteParams(draftRedirect)}
-          replace
+          replace={!useOptimisticDraft && !useOptimisticThread}
         />
       );
     } else if (draftRedirect) {
-      // Same slot and key as the server route renders, so the swap keeps this instance.
       view = (
         <ChatView
-          key={target.draftId}
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
@@ -237,7 +285,7 @@ export function ThreadRouteView({
         <Navigate
           to="/$environmentId/$threadId"
           params={buildThreadRouteParams(draftRedirect)}
-          replace
+          replace={!useOptimisticDraft && !useOptimisticThread}
         />
       );
     } else {
@@ -253,13 +301,12 @@ export function ThreadRouteView({
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
   } else if (poppedOut) {
-    view = <PoppedOutThreadState threadRef={target.threadRef} />;
+    view = <PoppedOutThreadState threadRef={effectiveTarget.threadRef} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
-        key={nextHandoffKey?.key}
-        environmentId={target.threadRef.environmentId}
-        threadId={target.threadRef.threadId}
+        environmentId={effectiveTarget.threadRef.environmentId}
+        threadId={effectiveTarget.threadRef.threadId}
         routeKind="server"
       />
     );

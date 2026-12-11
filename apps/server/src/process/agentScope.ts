@@ -470,10 +470,12 @@ export const make = Effect.gen(function* () {
   });
 
   let sliceControlGroup: string | undefined;
+  let sliceUnavailableUntilAgentWrap = false;
   const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
     const scope = yield* systemd;
     if (scope === undefined) return undefined;
     if (sliceControlGroup === undefined) {
+      if (sliceUnavailableUntilAgentWrap && scopeByThread.size === 0) return undefined;
       const shown = yield* run(scope.systemctl, [
         "--user",
         "show",
@@ -482,8 +484,12 @@ export const make = Effect.gen(function* () {
       ]);
       const controlGroup =
         shown._tag === "Some" ? parseKeyValues(shown.value.stdout).get("ControlGroup") : undefined;
-      // Empty until the first agent starts the slice.
-      if (controlGroup === undefined || controlGroup.length === 0) return undefined;
+      // Empty until the first agent starts the slice; avoid spawning systemctl on every idle tick.
+      if (controlGroup === undefined || controlGroup.length === 0) {
+        if (scopeByThread.size === 0) sliceUnavailableUntilAgentWrap = true;
+        return undefined;
+      }
+      sliceUnavailableUntilAgentWrap = false;
       sliceControlGroup = controlGroup;
     }
     const ownedControlGroup = path.join(sliceControlGroup, ownedSlice);
@@ -526,6 +532,7 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      sliceUnavailableUntilAgentWrap = false;
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
       // A continuing shared scope cannot attribute a tool's OOM to one thread.

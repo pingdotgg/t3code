@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - synchronous digests avoid retaining full message bodies per stream.
+import * as NodeCrypto from "node:crypto";
 import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
 import type {
   CheckpointId,
@@ -15,10 +17,6 @@ import type {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts";
-import {
-  dedupeSubagentBodies,
-  dedupeTurnItemBodies,
-} from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
@@ -738,40 +736,93 @@ function remember<K, V>(memory: Map<K, V>, key: K, value: V): void {
   if (memory.size > LIVE_DEDUPE_MEMORY) memory.delete(memory.keys().next().value as K);
 }
 
+function digestString(value: string): string {
+  return `${value.length}:${NodeCrypto.createHash("sha256").update(value).digest("base64url")}`;
+}
+
+function digestMessageText(value: string): string {
+  // UTF-16LE keeps incremental chunk hashes identical across arbitrary JS string slice boundaries.
+  return NodeCrypto.createHash("sha256").update(value, "utf16le").digest("base64url");
+}
+
+interface MessageTextDigest {
+  length: number;
+  readonly hasher: NodeCrypto.Hash;
+}
+
+function makeMessageTextDigest(value: string): MessageTextDigest {
+  return {
+    length: value.length,
+    hasher: NodeCrypto.createHash("sha256").update(value, "utf16le"),
+  };
+}
+
+function digestCheckpointFiles(files: OrchestrationV2Checkpoint["files"]): string {
+  return `${files.length}:${NodeCrypto.createHash("sha256").update(JSON.stringify(files)).digest("base64url")}`;
+}
+
+interface SubagentBodyDigests {
+  readonly prompt: string;
+  readonly result: string | null;
+}
+
+function dedupeSubagentByDigest<
+  T extends Pick<OrchestrationV2Subagent, "prompt" | "result"> & {
+    readonly promptOmitted?: true;
+    readonly resultOmitted?: true;
+  },
+>(value: T, previous: SubagentBodyDigests | undefined): T {
+  const prompt =
+    value.prompt !== "" && previous !== undefined && previous.prompt === digestString(value.prompt);
+  const result =
+    value.result !== null &&
+    previous?.result !== null &&
+    previous !== undefined &&
+    previous.result === digestString(value.result);
+  if (!prompt && !result) return value;
+  return {
+    ...value,
+    ...(prompt ? { prompt: "", promptOmitted: true as const } : {}),
+    ...(result ? { result: null, resultOmitted: true as const } : {}),
+  };
+}
+
 /**
- * One per subscription, after coalescing, so it remembers only records the client received. A
- * record event comes before the turn item that repeats its body, so the item (or a repeated
- * subagent record) ships blank and marked. The other order, or a forgotten record, only costs
- * bytes: the repeat ships whole.
+ * One per subscription, after coalescing, storing SHA-256 digests instead of raw bodies so
+ * repeated turn items ship blank without pinning multi-MB strings in RAM.
  */
 export function makeLiveBodyDeduper(): (
   item: OrchestrationV2ThreadStreamItem,
 ) => OrchestrationV2ThreadStreamItem {
-  const messageText = new Map<MessageId, string>();
-  const checkpointFiles = new Map<CheckpointId, OrchestrationV2Checkpoint["files"]>();
-  const subagents = new Map<NodeId, Pick<OrchestrationV2Subagent, "prompt" | "result">>();
-  const source = {
-    messageText: (id: MessageId) => messageText.get(id),
-    checkpointFiles: (id: CheckpointId) => checkpointFiles.get(id),
-    subagent: (id: NodeId) => subagents.get(id),
-  };
+  const messageText = new Map<MessageId, MessageTextDigest>();
+  const checkpointFiles = new Map<CheckpointId, string>();
+  const subagents = new Map<NodeId, SubagentBodyDigests>();
   const rememberSubagent = ({ id, prompt, result }: OrchestrationV2Subagent) =>
-    remember(subagents, id, { prompt, result });
+    remember(subagents, id, {
+      prompt: digestString(prompt),
+      result: result === null ? null : digestString(result),
+    });
   return (item) => {
     if (item.kind === "snapshot") {
       // The client now holds exactly these records; their bodies are never blanked.
+      // Only the trailing LIVE_DEDUPE_MEMORY entries survive eviction, so skip hashing earlier ones.
       const { messages, checkpoints, subagents: records } = item.projection;
-      for (const message of messages) remember(messageText, message.id, message.text);
-      for (const checkpoint of checkpoints)
-        remember(checkpointFiles, checkpoint.id, checkpoint.files);
-      for (const subagent of records) rememberSubagent(subagent);
+      for (const message of messages.slice(-LIVE_DEDUPE_MEMORY)) {
+        remember(messageText, message.id, makeMessageTextDigest(message.text));
+      }
+      for (const checkpoint of checkpoints.slice(-LIVE_DEDUPE_MEMORY)) {
+        remember(checkpointFiles, checkpoint.id, digestCheckpointFiles(checkpoint.files));
+      }
+      for (const subagent of records.slice(-LIVE_DEDUPE_MEMORY)) rememberSubagent(subagent);
       return item;
     }
     if (item.kind === "text-delta") {
       if (item.target === "message") {
         const previous = messageText.get(item.id);
         if (previous !== undefined && previous.length === item.offset) {
-          remember(messageText, item.id, `${previous}${item.chunk}`);
+          previous.hasher.update(item.chunk, "utf16le");
+          previous.length += item.chunk.length;
+          remember(messageText, item.id, previous);
         } else {
           messageText.delete(item.id);
         }
@@ -782,19 +833,48 @@ export function makeLiveBodyDeduper(): (
     const { event } = item;
     switch (event.type) {
       case "message.updated":
-        remember(messageText, event.payload.id, event.payload.text);
+        remember(messageText, event.payload.id, makeMessageTextDigest(event.payload.text));
         return item;
       case "checkpoint.captured":
-        remember(checkpointFiles, event.payload.id, event.payload.files);
+        remember(checkpointFiles, event.payload.id, digestCheckpointFiles(event.payload.files));
         return item;
       case "subagent.updated": {
-        const payload = dedupeSubagentBodies(event.payload, subagents.get(event.payload.id));
+        const payload = dedupeSubagentByDigest(event.payload, subagents.get(event.payload.id));
         rememberSubagent(event.payload);
         return payload === event.payload ? item : { ...item, event: { ...event, payload } };
       }
       case "turn-item.updated": {
-        const payload = dedupeTurnItemBodies(event.payload, source);
-        return payload === event.payload ? item : { ...item, event: { ...event, payload } };
+        const turnItem = event.payload;
+        let payload: OrchestrationV2TurnItem = turnItem;
+        switch (turnItem.type) {
+          case "user_message":
+          case "assistant_message": {
+            const remembered = messageText.get(turnItem.messageId);
+            if (
+              turnItem.text !== "" &&
+              remembered !== undefined &&
+              remembered.length === turnItem.text.length &&
+              remembered.hasher.copy().digest("base64url") === digestMessageText(turnItem.text)
+            ) {
+              payload = { ...turnItem, text: "", textOmitted: true };
+            }
+            break;
+          }
+          case "checkpoint":
+            if (
+              turnItem.files.length > 0 &&
+              checkpointFiles.get(turnItem.checkpointId) === digestCheckpointFiles(turnItem.files)
+            ) {
+              payload = { ...turnItem, files: [], filesOmitted: true };
+            }
+            break;
+          case "subagent":
+            payload = dedupeSubagentByDigest(turnItem, subagents.get(turnItem.subagentId));
+            break;
+          default:
+            break;
+        }
+        return payload === turnItem ? item : { ...item, event: { ...event, payload } };
       }
       default:
         return item;

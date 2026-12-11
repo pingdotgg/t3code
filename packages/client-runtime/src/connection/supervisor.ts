@@ -1209,6 +1209,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
       for (;;) {
+        if (awaitingAtFrames === undefined && lease.session.awaitAwaitingReply !== undefined) {
+          yield* lease.session.awaitAwaitingReply;
+          if (!(yield* lease.session.awaitingReply)) {
+            continue;
+          }
+        }
         yield* Effect.sleep(UNANSWERED_REQUEST_CHECK_EVERY);
         const frames = yield* lease.session.inboundFrames;
         if (awaitingAtFrames === frames) {

@@ -16,7 +16,17 @@ import { useEffect, type ReactNode } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { ELECTRON_CLERK_SESSION_STORAGE_KEY, resolveRelayClerkTokenOptions } from "./publicConfig";
+
+function writeRememberedElectronClerkSession(active: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    // "0" records a confirmed sign-out, so Clerk stays idle on later launches.
+    window.localStorage.setItem(ELECTRON_CLERK_SESSION_STORAGE_KEY, active ? "1" : "0");
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
 
 export function deactivateManagedRelayAuthentication(): void {
   setManagedRelaySession(appAtomRegistry, null);
@@ -57,11 +67,16 @@ async function cleanUpManagedRelayAccount(): Promise<void> {
 }
 
 const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
-  deactivate: deactivateManagedRelayAuthentication,
+  deactivate: () => {
+    writeRememberedElectronClerkSession(false);
+    deactivateManagedRelayAuthentication();
+  },
   detach: deactivateManagedRelayAuthentication,
   cleanUp: cleanUpManagedRelayAccount,
-  activate: ({ source, accountId }) =>
-    activateManagedRelayAuthentication(accountId, clerkTokenReader(source)),
+  activate: ({ source, accountId }) => {
+    writeRememberedElectronClerkSession(true);
+    activateManagedRelayAuthentication(accountId, clerkTokenReader(source));
+  },
 });
 
 export function ManagedRelayAuthProvider({ children }: { readonly children: ReactNode }) {

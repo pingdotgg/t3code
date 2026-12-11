@@ -1,4 +1,5 @@
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   Outlet,
@@ -12,35 +13,51 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  lazy,
+  startTransition,
+  Suspense,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
+import {
+  readRelayClientInstallDialogState,
+  subscribeRelayClientInstallDialog,
+} from "../cloud/relayClientInstallDialog";
+import { readConfirmDialogState, subscribeConfirmDialogHost } from "../confirmDialog";
+import { useAddProjectToMachineStore } from "../components/addProjectToMachineStore";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
+import { guestShareDialogThreadAtom } from "../components/chat/guestShareDialogState";
+import {
+  DeferredElectronAuthHost,
+  ElectronClerkBoundary,
+  hasRememberedElectronClerkSession,
+  isElectronClerkAuthRoute,
+  preloadElectronManagedAuthShell,
+  useElectronClerkActive,
+} from "../components/clerk/DeferredElectronAuth";
+import {
+  readSshPasswordPromptQueue,
+  subscribeSshPasswordPromptQueue,
+} from "../components/desktop/sshPasswordPromptStore";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
-import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
-import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
+import { mcpAppDialogRequestAtom } from "../components/mcp/useInAnotherAppDialogStore";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
-import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
-import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
-import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
-import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
-import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
-import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
-import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
-import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
+import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
-import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
-import { isShellLessPage } from "../components/sidebar/mainAppLocation";
-import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
-import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
-import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
-import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
+import { useThemeEditorStore } from "../components/settings/themeEditorStore";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -54,15 +71,20 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
-import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
-import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
+import { threadHandoffDialogThreadAtom } from "../state/threadHandoff";
+import { threadWorkspaceDialogAtom } from "../state/threadWorkspace";
+import { closeAllThreadPopouts, useThreadPopoutStore } from "../threadPopoutStore";
+import {
+  readWorktreeLayoutApprovalState,
+  subscribeWorktreeLayoutApprovalHost,
+} from "../worktreeLayoutApproval";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
@@ -71,6 +93,124 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
 // page must stay on its result instead of falling through to the hosted app.
 let hostedPairingPageOpened = false;
+
+const LazyGuestShareDialogHost = lazy(() =>
+  import("../components/chat/GuestShareControls").then((module) => ({
+    default: module.GuestShareDialogHost,
+  })),
+);
+const LazyThreadWorkspaceDialogHost = lazy(() =>
+  import("../components/chat/ThreadWorkspaceDialog").then((module) => ({
+    default: module.ThreadWorkspaceDialogHost,
+  })),
+);
+const LazyThreadHandoffDialogHost = lazy(() =>
+  import("../components/chat/ThreadHandoffDialog").then((module) => ({
+    default: module.ThreadHandoffDialogHost,
+  })),
+);
+const LazyThreadPopoutHost = lazy(() =>
+  import("../components/ThreadPopoutHost").then((module) => ({
+    default: module.ThreadPopoutHost,
+  })),
+);
+const LazyAddProjectToMachineDialogHost = lazy(() =>
+  import("../components/AddProjectToMachineDialog").then((module) => ({
+    default: module.AddProjectToMachineDialogHost,
+  })),
+);
+const LazyConfirmDialogHost = lazy(() =>
+  import("../components/ConfirmDialogHost").then((module) => ({
+    default: module.ConfirmDialogHost,
+  })),
+);
+const LazyWorktreeLayoutApprovalDialogHost = lazy(() =>
+  import("../components/WorktreeLayoutApprovalDialogHost").then((module) => ({
+    default: module.WorktreeLayoutApprovalDialogHost,
+  })),
+);
+const LazyDevReplayHost = lazy(() =>
+  import("../components/DevReplayHost").then((module) => ({ default: module.DevReplayHost })),
+);
+const LazyConnectOnboardingDialog = lazy(() =>
+  import("../components/cloud/ConnectOnboardingDialog").then((module) => ({
+    default: module.ConnectOnboardingDialog,
+  })),
+);
+const LazyRelayClientInstallDialog = lazy(() =>
+  import("../components/cloud/RelayClientInstallDialog").then((module) => ({
+    default: module.RelayClientInstallDialog,
+  })),
+);
+const LazySshPasswordPromptDialog = lazy(() =>
+  import("../components/desktop/SshPasswordPromptDialog").then((module) => ({
+    default: module.SshPasswordPromptDialog,
+  })),
+);
+const LazyRunningThreadKeepAlive = lazy(() =>
+  import("../components/desktop/RunningThreadKeepAlive").then((module) => ({
+    default: module.RunningThreadKeepAlive,
+  })),
+);
+const LazyProjectCloneToastCoordinator = lazy(() =>
+  import("../components/ProjectCloneToastCoordinator").then((module) => ({
+    default: module.ProjectCloneToastCoordinator,
+  })),
+);
+const LazyConnectDeviceApprovalCoordinator = lazy(() =>
+  import("../components/ConnectDeviceApprovalCoordinator").then((module) => ({
+    default: module.ConnectDeviceApprovalCoordinator,
+  })),
+);
+const LazyChatGptWelcomeCoordinator = lazy(() =>
+  import("../components/settings/ChatGptWelcomeCoordinator").then((module) => ({
+    default: module.ChatGptWelcomeCoordinator,
+  })),
+);
+const LazyHostedPromptLinkLandingGate = lazy(() =>
+  import("../components/promptLinks/HostedPromptLinkLanding").then(
+    ({ useHostedPromptLinkLanding }) => {
+      function HostedPromptLinkLandingGate({ children }: { readonly children: ReactNode }) {
+        const landing = useHostedPromptLinkLanding(true);
+        return landing !== null ? landing : children;
+      }
+      return { default: HostedPromptLinkLandingGate };
+    },
+  ),
+);
+const LazyThemeEditorHost = lazy(() =>
+  import("../components/settings/ThemeEditorHost").then((module) => ({
+    default: module.ThemeEditorHost,
+  })),
+);
+
+let electronBackgroundBootstrapScheduled = false;
+
+function startClientTracingDeferred(): void {
+  void import("../observability/clientTracing")
+    .then((module) => module.configureClientTracing())
+    .catch(() => undefined);
+}
+
+function startElectronBackgroundBootstrapDeferred(): void {
+  if (electronBackgroundBootstrapScheduled) return;
+  electronBackgroundBootstrapScheduled = true;
+  const run = () => {
+    void resolveInitialServerAuthGateState().catch(() => undefined);
+    startClientTracingDeferred();
+  };
+  if (typeof window !== "undefined") {
+    window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(run, { timeout: 2_000 });
+      } else {
+        run();
+      }
+    }, 2_000);
+    return;
+  }
+  run();
+}
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -98,6 +238,12 @@ export const Route = createRootRoute({
     }
 
     if (isLocalEnvironmentDisabled() || isHostedStaticApp(new URL(window.location.href))) {
+      if (
+        isElectron &&
+        (hasRememberedElectronClerkSession() || isElectronClerkAuthRoute(location.pathname))
+      ) {
+        await preloadElectronManagedAuthShell();
+      }
       return {
         authGateState: {
           status: "hosted-static",
@@ -105,10 +251,31 @@ export const Route = createRootRoute({
       };
     }
 
+    if (isElectron) {
+      // Desktop authenticates its local backend with desktopBridge's bearer token, so mount
+      // React immediately while auth bootstrap and tracing settle past initial interaction.
+      startElectronBackgroundBootstrapDeferred();
+      if (
+        getDesktopSnapShotBridge() &&
+        shouldResumeSnapShotSetupOnStartup() &&
+        location.pathname !== "/settings/snap-shot"
+      ) {
+        throw redirect({ to: "/settings/snap-shot", replace: true });
+      }
+      if (hasRememberedElectronClerkSession() || isElectronClerkAuthRoute(location.pathname)) {
+        await preloadElectronManagedAuthShell();
+      }
+      return {
+        authGateState: {
+          status: "authenticated",
+        } as const,
+      };
+    }
+
     const authGateState = await resolveInitialServerAuthGateState();
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
-      void configureClientTracing();
+      startClientTracingDeferred();
     }
     if (
       authGateState.status === "authenticated" &&
@@ -160,6 +327,7 @@ function RootRouteView() {
         {/* One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
             thread, panel or message pay for tooltips nobody hovers. */}
         <SharedTooltipProvider>
+          <DeferredElectronAuthHost />
           <RootRouteBranch />
         </SharedTooltipProvider>
       </AnchoredToastProvider>
@@ -167,8 +335,19 @@ function RootRouteView() {
   );
 }
 
+function hasHostedPromptLink(href: string): boolean {
+  return (
+    isHostedStaticApp() &&
+    promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin) !== null
+  );
+}
+
 function RootRouteBranch() {
   const pathname = useLocation({ select: (location) => location.pathname });
+  const promptLinkInUrl = useLocation({ select: (location) => hasHostedPromptLink(location.href) });
+  // Once mounted, the gate stays: unwrapping it would remount the whole app.
+  const [promptLinkGateMounted, setPromptLinkGateMounted] = useState(promptLinkInUrl);
+  if (promptLinkInUrl && !promptLinkGateMounted) setPromptLinkGateMounted(true);
   const { authGateState } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
@@ -176,15 +355,16 @@ function RootRouteBranch() {
   // Once true, stays true: a visit to /welcome means the bootstrap already chose a route.
   const [returningFromWelcome, setReturningFromWelcome] = useState(pathname === "/welcome");
   if (pathname === "/welcome" && !returningFromWelcome) setReturningFromWelcome(true);
-  const hostedPromptLinkLanding = useHostedPromptLinkLanding(
-    authGateState.status === "hosted-static",
-  );
 
-  if (isShellLessPage(pathname)) return <Outlet />;
-
-  // Handle links before onboarding redirects lose them.
-  if (hostedPromptLinkLanding !== null) {
-    return hostedPromptLinkLanding;
+  if (isShellLessPage(pathname)) {
+    if (isElectronClerkAuthRoute(pathname)) {
+      return (
+        <ElectronClerkBoundary>
+          <Outlet />
+        </ElectronClerkBoundary>
+      );
+    }
+    return <Outlet />;
   }
 
   const isWelcome = pathname === "/welcome";
@@ -200,39 +380,49 @@ function RootRouteBranch() {
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
         <DesktopWebLinkCoordinator />
       ) : null}
-      {isElectron ? <RunningThreadKeepAlive /> : null}
-      <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
-      <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
-      <ConfirmDialogHost />
-      <WorktreeLayoutApprovalDialogHost />
+      <DeferredRootHosts>
+        {isElectron ? <LazyRunningThreadKeepAlive /> : null}
+        <LazyProjectCloneToastCoordinator />
+        <LazyConnectDeviceApprovalCoordinator />
+        {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <LazyDevReplayHost /> : null}
+      </DeferredRootHosts>
+      <DeferredConfirmDialogHost />
+      <DeferredWorktreeLayoutApprovalDialogHost />
+      <DeferredRelayClientInstallDialogHost />
+      <DeferredSshPasswordPromptDialogHost />
       <CustomSnoozeDialogHost />
       <ThreadGroupDialogHost />
-      <GuestShareDialogHost />
-      <ThreadHandoffDialogHost />
-      <ThreadWorkspaceDialogHost />
-      <ProjectCloneToastCoordinator />
-      <ConnectDeviceApprovalCoordinator />
-      <AddProjectToMachineDialogHost />
-      <UseInAnotherAppDialogHost />
-      {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
+      <DeferredGuestShareDialogHost />
+      <DeferredThreadHandoffDialogHost />
+      <DeferredThreadWorkspaceDialogHost />
+      <DeferredAddProjectToMachineDialogHost />
+      <DeferredUseInAnotherAppDialogHost />
+      <DeferredConnectOnboardingDialogHost isWelcome={isWelcome} />
     </>
   );
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
-        <Outlet />
-        <ThreadPopoutHost />
+        {isWelcome ? (
+          <ElectronClerkBoundary>
+            <Outlet />
+          </ElectronClerkBoundary>
+        ) : (
+          <Outlet />
+        )}
+        <DeferredThreadPopoutHost />
       </AppSidebarLayout>
     </CommandPalette>
   );
 
-  return (
+  const branchContent = (
     <>
-      <ChatGptWelcomeCoordinator />
+      <DeferredRootHosts>
+        <LazyChatGptWelcomeCoordinator />
+      </DeferredRootHosts>
       {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
@@ -256,9 +446,205 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+      <DeferredThemeEditorHost />
     </>
   );
+
+  if (authGateState.status === "hosted-static" && promptLinkGateMounted) {
+    // Handle hosted prompt links before onboarding redirects lose them.
+    return (
+      <Suspense fallback={null}>
+        <LazyHostedPromptLinkLandingGate>{branchContent}</LazyHostedPromptLinkLandingGate>
+      </Suspense>
+    );
+  }
+
+  return branchContent;
+}
+
+const getFalse = () => false;
+const isConfirmDialogActive = () => readConfirmDialogState().status !== "idle";
+const hasWorktreeLayoutApprovalRequest = () => readWorktreeLayoutApprovalState().request !== null;
+const isRelayClientInstallDialogActive = () =>
+  readRelayClientInstallDialogState().status !== "idle";
+const hasSshPasswordPrompt = () => readSshPasswordPromptQueue().length > 0;
+
+function DeferredConfirmDialogHost() {
+  const active = useSyncExternalStore(subscribeConfirmDialogHost, isConfirmDialogActive, getFalse);
+  if (!active) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyConfirmDialogHost />
+    </Suspense>
+  );
+}
+
+function DeferredWorktreeLayoutApprovalDialogHost() {
+  const hasRequest = useSyncExternalStore(
+    subscribeWorktreeLayoutApprovalHost,
+    hasWorktreeLayoutApprovalRequest,
+    getFalse,
+  );
+  if (!hasRequest) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyWorktreeLayoutApprovalDialogHost />
+    </Suspense>
+  );
+}
+
+function DeferredRelayClientInstallDialogHost() {
+  const active = useSyncExternalStore(
+    subscribeRelayClientInstallDialog,
+    isRelayClientInstallDialogActive,
+    getFalse,
+  );
+  if (!active) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyRelayClientInstallDialog />
+    </Suspense>
+  );
+}
+
+function DeferredSshPasswordPromptDialogHost() {
+  const hasPrompt = useSyncExternalStore(
+    subscribeSshPasswordPromptQueue,
+    hasSshPasswordPrompt,
+    getFalse,
+  );
+  if (!hasPrompt) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazySshPasswordPromptDialog />
+    </Suspense>
+  );
+}
+
+function DeferredGuestShareDialogHost() {
+  const hasThread = useAtomValue(guestShareDialogThreadAtom) !== null;
+  if (!hasThread) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyGuestShareDialogHost />
+    </Suspense>
+  );
+}
+
+function DeferredThreadHandoffDialogHost() {
+  const hasThread = useAtomValue(threadHandoffDialogThreadAtom) !== null;
+  if (!hasThread) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyThreadHandoffDialogHost />
+    </Suspense>
+  );
+}
+
+function DeferredThreadPopoutHost() {
+  const hasPopouts = useThreadPopoutStore((state) => state.popouts.length > 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native windows when a route without the app shell, such as /connect, unmounts this host
+  useEffect(() => closeAllThreadPopouts, []);
+  if (!hasPopouts) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyThreadPopoutHost />
+    </Suspense>
+  );
+}
+
+function DeferredThreadWorkspaceDialogHost() {
+  const hasRequest = useAtomValue(threadWorkspaceDialogAtom) !== null;
+  if (!hasRequest) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyThreadWorkspaceDialogHost />
+    </Suspense>
+  );
+}
+
+function DeferredAddProjectToMachineDialogHost() {
+  const hasRequest = useAddProjectToMachineStore((state) => state.request !== null);
+  if (!hasRequest) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyAddProjectToMachineDialogHost />
+    </Suspense>
+  );
+}
+
+function DeferredUseInAnotherAppDialogHost() {
+  const hasRequest = useAtomValue(mcpAppDialogRequestAtom) !== null;
+  if (!hasRequest) return null;
+  return (
+    <ElectronClerkBoundary>
+      <UseInAnotherAppDialogHost />
+    </ElectronClerkBoundary>
+  );
+}
+
+function DeferredConnectOnboardingDialogHost({ isWelcome }: { readonly isWelcome: boolean }) {
+  const electronClerkActive = useElectronClerkActive();
+  if (!hasCloudPublicConfig()) return null;
+  if (isElectron) {
+    if (!isWelcome && !electronClerkActive) return null;
+    return (
+      <ElectronClerkBoundary fallback="none">
+        <Suspense fallback={null}>
+          <LazyConnectOnboardingDialog />
+        </Suspense>
+      </ElectronClerkBoundary>
+    );
+  }
+  return (
+    <DeferredRootHosts delayMs={2_200}>
+      <LazyConnectOnboardingDialog />
+    </DeferredRootHosts>
+  );
+}
+
+function DeferredThemeEditorHost() {
+  const hasSession = useThemeEditorStore((store) => store.session !== null);
+  if (!hasSession) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyThemeEditorHost />
+    </Suspense>
+  );
+}
+
+/** Yields non-critical dialog and coordinator hosts past the first paint and first interaction. */
+function DeferredRootHosts({
+  children,
+  delayMs = 1_600,
+}: {
+  readonly children: ReactNode;
+  readonly delayMs?: number;
+}) {
+  const [ready, setReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers non-visual root dialog/coordinator mounts until after initial paint and idle settlement
+  useEffect(() => {
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+    const frameId = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        const markReady = () => startTransition(() => setReady(true));
+        if (typeof window.requestIdleCallback === "function") {
+          idleId = window.requestIdleCallback(markReady, { timeout: 1_500 });
+        } else {
+          markReady();
+        }
+      }, delayMs);
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+    };
+  }, [delayMs]);
+  return ready ? <Suspense fallback={null}>{children}</Suspense> : null;
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {

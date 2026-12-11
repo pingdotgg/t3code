@@ -249,7 +249,7 @@ import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
-import * as DeviceService from "./device/DeviceService.ts";
+import * as DeviceService from "./device/DeviceServiceTag.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -302,7 +302,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
-import * as UsageService from "./usage/UsageService.ts";
+import * as UsageService from "./usage/UsageServiceTag.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -1678,8 +1678,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
+    const seenStreamingItemSeqs = new Map<string, number>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, seenStreamingItemSeqs);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1705,6 +1706,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           threadManagement.readShellSnapshot({
             location: "active",
             ...(threadIds === undefined ? {} : { threadIds }),
+            includeSequence: false,
           }),
         listProjects: projects.listShells(),
         latestSequence: applicationEvents.latestApplicationSequence,
@@ -1759,7 +1761,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const batch =
         threadIds.length > 1
           ? yield* threadManagement
-              .getShellSnapshot({ threadIds })
+              .getShellSnapshot({ threadIds, includeSequence: false })
               .pipe(Effect.orElseSucceed(() => null))
           : null;
       const batchedShells =
@@ -2589,7 +2591,10 @@ export const layerWsRpc = (
         function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
           const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
             sql,
-            readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
+            readThreads: threadManagement.readShellSnapshot({
+              location: "archive",
+              includeSequence: false,
+            }),
             listProjects: projectStore.listShells(),
             latestSequence: applicationEvents.latestApplicationSequence,
           });
@@ -2620,7 +2625,10 @@ export const layerWsRpc = (
         ) {
           const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
             sql,
-            readThreads: threadManagement.readShellSnapshot(options),
+            readThreads: threadManagement.readShellSnapshot({
+              ...options,
+              includeSequence: false,
+            }),
             listProjects: Effect.succeed([]),
             latestSequence: applicationEvents.latestApplicationSequence,
           }).pipe(
@@ -2800,7 +2808,11 @@ export const layerWsRpc = (
             searchOlderSettled: threadSearch.searchOlderSettled,
             sql,
             readThreads: (threadIds) =>
-              threadManagement.readShellSnapshot({ location: "active", threadIds }),
+              threadManagement.readShellSnapshot({
+                location: "active",
+                threadIds,
+                includeSequence: false,
+              }),
             latestSequence: applicationEvents.latestApplicationSequence,
           }).pipe(
             Effect.mapError(
@@ -2849,7 +2861,11 @@ export const layerWsRpc = (
             sql,
             listThreads: threadManagement.listOlderSettledThreads(input),
             readThreads: (threadIds) =>
-              threadManagement.readShellSnapshot({ location: "active", threadIds }),
+              threadManagement.readShellSnapshot({
+                location: "active",
+                threadIds,
+                includeSequence: false,
+              }),
             latestSequence: applicationEvents.latestApplicationSequence,
           }).pipe(
             Effect.map((page) => ({
@@ -4887,7 +4903,10 @@ export const layer = Layer.unwrap(
             Object.create(request, {
               upgrade: {
                 value: Effect.map(request.upgrade, (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                  withSocketHeartbeat(
+                    splitFrames ? splitLargeSocketFrames(socket) : socket,
+                    request,
+                  ),
                 ),
               },
             }),

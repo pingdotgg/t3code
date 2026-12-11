@@ -1,8 +1,9 @@
-import { useAuth, useClerk } from "@clerk/react";
 import { MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
 import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { useClerkAuth, useClerkInstance } from "./clerkBridge";
 
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
@@ -38,12 +39,13 @@ export function useT3ConnectAccountPage(): {
   readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
   readonly portals: ReactNode;
 } {
-  const clerk = useClerk();
-  const { isSignedIn } = useAuth();
+  const clerk = useClerkInstance();
+  const { isSignedIn } = useClerkAuth();
   const m = useMessages();
   const [targets, setTargets] = useState<PortalTargets>({});
 
   const open = (page: T3ConnectAccountPageUrl = "t3-connect") => {
+    if (!clerk) return;
     const setTarget = (key: string, element: HTMLDivElement | undefined) =>
       setTargets((current) => ({ ...current, [key]: element }));
     clerk.openUserProfile({
@@ -68,5 +70,5 @@ export function useT3ConnectAccountPage(): {
     ];
   });
 
-  return { open: isSignedIn ? open : null, portals };
+  return { open: isSignedIn && clerk !== null ? open : null, portals };
 }

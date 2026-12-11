@@ -1,7 +1,6 @@
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   type EnvironmentSpeechModel,
-  type EnvironmentSpeechModelDownload,
   type EnvironmentSpeechStatus,
   type SpeechAcceleration,
   type SpeechModelUnloadTimeout,
@@ -10,7 +9,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -41,70 +39,34 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
+import {
+  decodeSpeechPcm,
+  SpeechBusyError,
+  SpeechDownloadCancelledError,
+  type SpeechError,
+  SpeechInvalidAudioError,
+  SpeechModelNotFoundError,
+  type SpeechModels,
+  SpeechOperationError,
+  SpeechService,
+  type SpeechStream,
+  SpeechUnsupportedPlatformError,
+} from "./SpeechServiceTag.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
 
-export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAudioError>()(
-  "SpeechInvalidAudioError",
-  { byteLength: Schema.Number, message: Schema.String },
-) {}
-
-export function decodeSpeechPcm(pcmBytes: Uint8Array): Float32Array {
-  if (pcmBytes.byteLength === 0 || pcmBytes.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0) {
-    throw new SpeechInvalidAudioError({
-      byteLength: pcmBytes.byteLength,
-      message: "audio must be 16 kHz mono Float32 PCM",
-    });
-  }
-  // WebSocket frames can be pooled Node Buffers whose backing storage is larger
-  // than the frame. Copy the view so only the received bytes are decoded.
-  const pcm = new Float32Array(Uint8Array.from(pcmBytes).buffer);
-  for (const sample of pcm) {
-    if (!Number.isFinite(sample) || sample < -1 || sample > 1) {
-      throw new SpeechInvalidAudioError({
-        byteLength: pcmBytes.byteLength,
-        message: "audio contains an invalid PCM sample",
-      });
-    }
-  }
-  return pcm;
-}
-
-export class SpeechOperationError extends Schema.TaggedError<SpeechOperationError>()(
-  "SpeechOperationError",
-  { operation: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Environment speech ${this.operation} failed.`;
-  }
-}
-
-export class SpeechUnsupportedPlatformError extends Schema.TaggedError<SpeechUnsupportedPlatformError>()(
-  "SpeechUnsupportedPlatformError",
-  { platform: Schema.String, architecture: Schema.String },
-) {}
-
-export class SpeechBusyError extends Schema.TaggedError<SpeechBusyError>()("SpeechBusyError", {
-  operation: Schema.String,
-}) {}
-
-export class SpeechModelNotFoundError extends Schema.TaggedError<SpeechModelNotFoundError>()(
-  "SpeechModelNotFoundError",
-  { modelId: Schema.String },
-) {}
-
-export class SpeechDownloadCancelledError extends Schema.TaggedError<SpeechDownloadCancelledError>()(
-  "SpeechDownloadCancelledError",
-  { modelId: Schema.String },
-) {}
-
-export type SpeechError =
-  | SpeechOperationError
-  | SpeechInvalidAudioError
-  | SpeechUnsupportedPlatformError
-  | SpeechModelNotFoundError
-  | SpeechDownloadCancelledError
-  | SpeechBusyError;
+export {
+  decodeSpeechPcm,
+  SpeechBusyError,
+  SpeechDownloadCancelledError,
+  type SpeechError,
+  SpeechInvalidAudioError,
+  SpeechModelNotFoundError,
+  SpeechOperationError,
+  SpeechService,
+  type SpeechStream,
+  SpeechUnsupportedPlatformError,
+};
 
 const isSpeechError = Schema.is(
   Schema.Union([
@@ -118,45 +80,6 @@ const isSpeechError = Schema.is(
 );
 
 type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
-type SpeechModels = { readonly models: ReadonlyArray<EnvironmentSpeechModel> };
-
-export type SpeechStream = {
-  readonly feed: (
-    pcm: Uint8Array,
-  ) => Effect.Effect<Awaited<ReturnType<LoadedModel["feed"]>>, SpeechError>;
-  readonly finish: Effect.Effect<string, SpeechError>;
-};
-
-export class SpeechService extends Context.Service<
-  SpeechService,
-  {
-    readonly status: Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
-    readonly models: (includeBenchmarks: boolean) => Effect.Effect<SpeechModels, SpeechError>;
-    readonly downloadModel: (
-      modelId: string,
-    ) => Effect.Effect<Required<EnvironmentSpeechModelDownload>, SpeechError>;
-    readonly selectModel: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
-    readonly cancelDownload: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
-    readonly removeModel: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
-    /** Uses catalog model files already on this machine, from a file or folder path. */
-    readonly linkModels: (source: string) => Effect.Effect<SpeechModels, SpeechError>;
-    readonly prepareModel: Effect.Effect<void, SpeechError>;
-    readonly unloadModel: () => Effect.Effect<void, SpeechError>;
-    readonly transcribe: (
-      pcmBytes: Uint8Array,
-      options: SpeechTranscriptionOptions,
-    ) => Effect.Effect<string, SpeechError>;
-    readonly startStream: (
-      options: SpeechTranscriptionOptions,
-    ) => Effect.Effect<SpeechStream, SpeechError, Scope.Scope>;
-    readonly updateAcceleration: (
-      acceleration: SpeechAcceleration,
-    ) => Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
-    readonly updateModelUnloadTimeout: (
-      timeout: SpeechModelUnloadTimeout,
-    ) => Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
-  }
->()("t3/speech/SpeechService") {}
 
 const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, number> = {
   immediately: 0,

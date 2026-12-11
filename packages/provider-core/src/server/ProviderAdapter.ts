@@ -26,6 +26,7 @@ import {
   ProviderInstanceId,
   ProviderMcpSignInError,
   PositiveInt,
+  ProjectId,
   ProviderUserInputAnswers,
   ProviderSessionId,
   ProviderThreadId,
@@ -581,6 +582,7 @@ export interface ProviderAdapterV2OpenSessionInput {
 
 export interface ProviderAdapterV2EnsureThreadInput {
   readonly threadId: ThreadId;
+  readonly projectId?: ProjectId;
   readonly title?: string;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;

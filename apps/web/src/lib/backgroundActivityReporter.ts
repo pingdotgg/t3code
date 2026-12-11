@@ -591,6 +591,7 @@ export const layer = Layer.effectDiscard(
       },
     );
 
+    // Untraced so periodic activity leases do not trigger idle OTLP trace flushes.
     const report = Effect.gen(function* () {
       const entries = yield* SubscriptionRef.get(registry.entries);
       const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
@@ -600,7 +601,7 @@ export const layer = Layer.effectDiscard(
       for (const [environmentId, entry] of enabledEntries) {
         yield* forkEnvironmentReport(environmentId, entry);
       }
-    }).pipe(Effect.withSpan("web.backgroundActivity.report"));
+    }).pipe(Effect.withTracerEnabled(false));
 
     yield* Effect.acquireRelease(
       Effect.sync(() => {

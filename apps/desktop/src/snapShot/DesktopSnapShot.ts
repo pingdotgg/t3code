@@ -190,6 +190,7 @@ function captureFailure(cause: unknown, captureId?: string): DesktopSnapShotErro
 export class DesktopSnapShot extends Context.Service<
   DesktopSnapShot,
   {
+    readonly markStartupPending?: Effect.Effect<void>;
     readonly initialize: Effect.Effect<void>;
     readonly configure: (settings: ClientSettings) => Effect.Effect<void>;
     readonly requestPermissions: (includeAccessibility: boolean) => Effect.Effect<void>;
@@ -1605,6 +1606,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopSnapShot.of({
+    markStartupPending: startupReady.close,
     initialize: configurationMutex.withPermits(1)(
       startupReady.close.pipe(
         Effect.andThen(clientSettings.get),

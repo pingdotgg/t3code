@@ -479,15 +479,21 @@ export const make = Effect.gen(function* () {
   );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
-    environment.platform === "linux" && environment.isPackaged
-      ? yield* fileSystem
-          .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
-          .pipe(
-            Effect.map((packageType) => packageType.trim() === "deb"),
-            Effect.orElseSucceed(() => false),
-          )
-      : false;
+  const [isDebPackage, initialAppUpdateYmlConfig] = yield* Effect.all(
+    [
+      environment.platform === "linux" && environment.isPackaged
+        ? fileSystem
+            .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
+            .pipe(
+              Effect.map((packageType) => packageType.trim() === "deb"),
+              Effect.orElseSucceed(() => false),
+            )
+        : Effect.succeed(false),
+      readAppUpdateYml,
+    ],
+    { concurrency: "unbounded" },
+  );
+  yield* Ref.set(appUpdateYmlConfigRef, initialAppUpdateYmlConfig);
 
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map(
@@ -511,6 +517,9 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+
+  // Compute availability upfront so backend bootstrap reads an accurate flag even when full updater setup is deferred.
+  yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(yield* resolveDisabledReason));
 
   // Without nightly, an install on that channel stays put until its user picks stable: moving it
   // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
@@ -1409,10 +1418,11 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const appUpdateYmlConfig = yield* readAppUpdateYml;
+      const [appUpdateYmlConfig, notAppliedInstall] = yield* Effect.all(
+        [readAppUpdateYml, readNotAppliedInstall],
+        { concurrency: "unbounded" },
+      );
       yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
-
-      const notAppliedInstall = yield* readNotAppliedInstall;
       if (Option.isSome(notAppliedInstall.version)) {
         if (notAppliedInstall.pendingMs === 0) {
           yield* flagNotAppliedInstall(notAppliedInstall.version.value);
@@ -1434,19 +1444,6 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (mockUpdates) {
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: `http://localhost:${config.mockUpdateServerPort}`,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: policy.feedUrl,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      }
-
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
@@ -1459,6 +1456,18 @@ export const make = Effect.gen(function* () {
       );
       if (Option.isSome(disabledReason)) {
         return;
+      }
+      if (mockUpdates) {
+        yield* electronUpdater.setFeedURL({
+          provider: "generic",
+          url: `http://localhost:${config.mockUpdateServerPort}`,
+        } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      } else if (policy.feedUrl !== undefined) {
+        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
+        yield* electronUpdater.setFeedURL({
+          provider: "generic",
+          url: policy.feedUrl,
+        } as ElectronUpdater.ElectronUpdaterFeedUrl);
       }
       yield* Ref.set(updaterConfiguredRef, true);
 

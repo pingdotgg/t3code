@@ -1,6 +1,6 @@
 import { toHtml } from "hast-util-to-html";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
-import { cloneElement, isValidElement, memo, type DOMAttributes } from "react";
+import { cloneElement, isValidElement, memo, type DOMAttributes, type ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import type { highlightCodeToHast } from "../../lib/incrementalHighlighting";
@@ -9,18 +9,34 @@ type HighlightedRoot = ReturnType<typeof highlightCodeToHast>;
 type HighlightedNode = HighlightedRoot["children"][number];
 const runtime = { Fragment, jsx, jsxs };
 
-function elementShell(node: Extract<HighlightedNode, { type: "element" }>) {
+type HighlightedElementNode = Extract<HighlightedNode, { type: "element" }>;
+
+const elementShellCache = new WeakMap<
+  HighlightedElementNode,
+  ReactElement<DOMAttributes<HTMLElement>>
+>();
+const lineHtmlCache = new WeakMap<HighlightedElementNode, { readonly __html: string }>();
+
+function elementShell(node: HighlightedElementNode) {
+  const cached = elementShellCache.get(node);
+  if (cached !== undefined) return cached;
   const element = toJsxRuntime({ ...node, children: [] }, runtime);
   if (!isValidElement<DOMAttributes<HTMLElement>>(element)) {
     throw new Error("Expected a highlighted code element");
   }
+  elementShellCache.set(node, element);
   return element;
 }
 
 const HighlightedLine = memo(function HighlightedLine({ node }: { node: HighlightedNode }) {
   if (node.type !== "element") return toJsxRuntime(node, runtime);
+  let html = lineHtmlCache.get(node);
+  if (html === undefined) {
+    html = { __html: toHtml({ type: "root", children: node.children }) };
+    lineHtmlCache.set(node, html);
+  }
   return cloneElement(elementShell(node), {
-    dangerouslySetInnerHTML: { __html: toHtml({ type: "root", children: node.children }) },
+    dangerouslySetInnerHTML: html,
   });
 });
 

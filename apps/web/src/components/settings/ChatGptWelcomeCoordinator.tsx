@@ -47,8 +47,13 @@ export function ChatGptWelcomeCoordinator() {
           })),
   );
   const next = profiles.find((profile) => !acknowledged.includes(profile.key));
+  const [lastProfile, setLastProfile] = useState(next);
+  if (next !== undefined && next.key !== lastProfile?.key) setLastProfile(next);
+  const activeProfile = next ?? lastProfile;
+  if (activeProfile === undefined) return null;
+  const open = next !== undefined;
   const dismiss = () => {
-    if (!next) return;
+    if (next === undefined) return;
     const updated = [...acknowledged, next.key];
     setAcknowledged(updated);
     try {
@@ -57,9 +62,9 @@ export function ChatGptWelcomeCoordinator() {
   };
   return (
     <Dialog
-      open={next !== undefined}
-      onOpenChange={(open) => {
-        if (!open) dismiss();
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) dismiss();
       }}
     >
       <DialogPopup>
@@ -76,7 +81,7 @@ export function ChatGptWelcomeCoordinator() {
           </DialogDescription>
           <p className="text-xs text-muted-foreground">
             <T>
-              <Var>{next?.providerName}</Var> on <Var>{next?.environmentLabel}</Var>
+              <Var>{activeProfile.providerName}</Var> on <Var>{activeProfile.environmentLabel}</Var>
             </T>
           </p>
         </DialogHeader>

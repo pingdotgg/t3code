@@ -36,6 +36,11 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import {
+  EMPTY_CAPABILITIES,
+  KIRO_BUILT_IN_MODELS,
+  KIRO_DEFAULT_MODEL_SLUG,
+} from "./disabledInstance.ts";
 
 const KIRO_DRIVER_KIND = ProviderDriverKind.make("kiro");
 const KIRO_PRESENTATION = {
@@ -43,17 +48,7 @@ const KIRO_PRESENTATION = {
   showInteractionModeToggle: false,
   supportedRuntimeModes: KIRO_SUPPORTED_RUNTIME_MODES,
 } as const;
-const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
-const KIRO_DEFAULT_MODEL_SLUG = "default";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
-const KIRO_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
-  {
-    slug: KIRO_DEFAULT_MODEL_SLUG,
-    name: "Kiro default",
-    isCustom: false,
-    capabilities: EMPTY_CAPABILITIES,
-  },
-];
 const KIRO_API_KEY_ENV = "KIRO_API_KEY";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 

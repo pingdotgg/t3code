@@ -2,8 +2,14 @@ import { flushSync } from "react-dom";
 
 type ResizeCallback = (entries: readonly ResizeObserverEntry[]) => void;
 
+export interface ObserveResizeOptions {
+  /** Wrap callback delivery in React flushSync (default true). Pass false for scroll-mounted rows. */
+  readonly flush?: boolean;
+}
+
 interface Subscription {
   readonly callback: ResizeCallback;
+  readonly flush: boolean;
   active: boolean;
 }
 
@@ -15,6 +21,19 @@ interface Target {
 
 let observer: ResizeObserver | null = null;
 const targets = new Map<Element, Target>();
+
+function invokeBatches(batches: ReadonlyArray<readonly [Subscription, ResizeObserverEntry[]]>) {
+  for (const [subscription, batch] of batches) {
+    if (!subscription.active) continue;
+    try {
+      subscription.callback(batch);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+}
 
 function deliver(entries: readonly ResizeObserverEntry[]) {
   const batches = new Map<Subscription, ResizeObserverEntry[]>();
@@ -41,28 +60,33 @@ function deliver(entries: readonly ResizeObserverEntry[]) {
     }
   }
   if (batches.size === 0) return;
-  flushSync(() => {
-    for (const [subscription, batch] of batches) {
-      if (!subscription.active) continue;
-      try {
-        subscription.callback(batch);
-      } catch (error) {
-        queueMicrotask(() => {
-          throw error;
-        });
-      }
-    }
-  });
+  const syncBatches: Array<readonly [Subscription, ResizeObserverEntry[]]> = [];
+  const deferredBatches: Array<readonly [Subscription, ResizeObserverEntry[]]> = [];
+  for (const entry of batches) {
+    if (entry[0].flush) syncBatches.push(entry);
+    else deferredBatches.push(entry);
+  }
+  if (syncBatches.length > 0) {
+    flushSync(() => invokeBatches(syncBatches));
+  }
+  if (deferredBatches.length > 0) {
+    invokeBatches(deferredBatches);
+  }
 }
 
 /** Flushes callbacks together before paint; ordinary React updates would leave a stale frame. */
 export function observeResize(
   elements: Element | readonly Element[],
   callback: ResizeCallback,
+  options?: ObserveResizeOptions,
 ): () => void {
   if (typeof ResizeObserver === "undefined") return () => {};
   const shared = (observer ??= new ResizeObserver(deliver));
-  const subscription: Subscription = { callback, active: true };
+  const subscription: Subscription = {
+    callback,
+    flush: options?.flush !== false,
+    active: true,
+  };
   const observed: readonly Element[] = Array.isArray(elements) ? elements : [elements as Element];
   for (const element of observed) {
     const target = targets.get(element);

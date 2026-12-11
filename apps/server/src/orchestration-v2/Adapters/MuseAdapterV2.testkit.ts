@@ -25,6 +25,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import { makeMuseAdapterV2 } from "@t3tools/provider-muse/server";
 
@@ -436,6 +437,36 @@ export function layer(input: {
   );
 }
 
+const PULL_REQUEST_LINKING_BLOCK = /<pull_request_linking>[\s\S]*?<\/pull_request_linking>/;
+
+function materializeMuseTurnStartRuntimeInstructions(
+  entry: ProviderReplayEntryType,
+): ProviderReplayEntryType {
+  if (entry.type !== "expect_outbound" || !isRecord(entry.frame)) return entry;
+  const params = isRecord(entry.frame.params) ? entry.frame.params : undefined;
+  if (params === undefined || !Array.isArray(params.input)) return entry;
+  return {
+    ...entry,
+    frame: {
+      ...entry.frame,
+      params: {
+        ...params,
+        input: params.input.map((part) =>
+          isRecord(part) && typeof part.text === "string"
+            ? {
+                ...part,
+                text: part.text.replace(
+                  PULL_REQUEST_LINKING_BLOCK,
+                  PULL_REQUEST_LINKING_INSTRUCTIONS,
+                ),
+              }
+            : part,
+        ),
+      },
+    },
+  };
+}
+
 /** Uses canonical workspace paths, with turn/start in museWorkspaceRoot form (verbatim on Windows). */
 export const materializeMuseReplayWorkspace = Effect.fn("materializeMuseReplayWorkspace")(
   function* (transcript: ProviderReplayTranscript, workspace: string) {
@@ -454,7 +485,7 @@ export const materializeMuseReplayWorkspace = Effect.fn("materializeMuseReplayWo
         entry.type === "expect_outbound" &&
         isRecord(entry.frame) &&
         entry.frame.method === "turn/start"
-          ? turnStarts.entries[index]!
+          ? materializeMuseTurnStartRuntimeInstructions(turnStarts.entries[index]!)
           : entry,
       ),
     };

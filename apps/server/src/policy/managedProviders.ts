@@ -24,6 +24,11 @@ import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
+import {
+  resolveServerInjectedMallocKeysToStrip,
+  T3CODE_STRIP_INJECTED_MALLOC_ENV,
+} from "../linuxMallocEnv.ts";
+
 interface KnownDriver {
   readonly label: string;
   readonly configFields: ReadonlySet<string>;
@@ -158,12 +163,28 @@ const LAUNCH_OVERRIDE_VARIABLES = ["T3CODE_CODEX_LAUNCH_ARGS"] as const;
 export const providerHostEnvironment = (
   summary: ManagedPolicySummary | undefined,
   environment: NodeJS.ProcessEnv,
+  platform?: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  if (summary === undefined) return environment;
+  const injectedMallocKeysToStrip = resolveServerInjectedMallocKeysToStrip(
+    environment,
+    platform ?? "linux",
+  );
+  const stripMarker = environment[T3CODE_STRIP_INJECTED_MALLOC_ENV] !== undefined;
+  if (summary === undefined && !stripMarker && injectedMallocKeysToStrip.size === 0) {
+    return environment;
+  }
   const next = { ...environment };
-  for (const name of Object.keys(next)) {
-    if (LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase())) {
-      delete next[name];
+  if (stripMarker) {
+    delete next[T3CODE_STRIP_INJECTED_MALLOC_ENV];
+  }
+  for (const key of injectedMallocKeysToStrip) {
+    delete next[key];
+  }
+  if (summary !== undefined) {
+    for (const name of Object.keys(next)) {
+      if (LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase())) {
+        delete next[name];
+      }
     }
   }
   // Drivers keep this object, so PATH reads through to the host for a refresh after launch to reach them.

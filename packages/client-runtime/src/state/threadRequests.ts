@@ -657,7 +657,7 @@ export function createChildThreadApprovalsAtom(input: {
         return previous;
       previous = next;
       return next;
-    });
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`child-thread-approvals:${key}`));
   });
   const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
   return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));

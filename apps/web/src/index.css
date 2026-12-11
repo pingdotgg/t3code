@@ -1059,6 +1059,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   .messages-timeline-row-frame {
     padding-inline: 0;
+    contain: layout style;
   }
 
   .settings-slider {
@@ -1905,16 +1906,16 @@ body {
    card) must opt in via the surface-grain utility, or they lose the
    grain's subtle brightening and stand out against the body. */
 :root {
-  --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
-  --surface-grain-size: 256px 256px;
+  --surface-grain: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgAgMAAAAOFJJnAAAADFBMVEUgICBgYGCgoKDg4OCQ4VvaAAAABHRSTlMJCQkJaVQRcgAAAStJREFUeNoBIAHf/gBPoTKolRCArwDwZZXCaLcmzgD8zu+Sfbw1cAC+lPr+DoZ8DgBtC45hosJENgAFS+j03julLgDI9tPP5eG1IQDCtHH5bH4pnABafQhiVhB4bgCd6U5wY4VUjwA+T4DFUBxEzAAIzEdeRBF08ADYZHVm8gorfACsvqbXl5bP2QBl7bC8SJGllACBaMIZgaRcMACqsLrbSzZudADjthw8IGZScAALAcZuNen4WgBxxqNaBf6o4gBSUlCCBEGJ8ABuRu74wStAAAAdC3zGX1H7pAA8FtAfLFy9LACWSO7peD/81gBu6xUmXAV0DQBs5ecF3+Kj6QAz+m6uynPvxABxDQSjJSXSpgDq3pz/R/vPKgAxx+u6QDDesgCyZhPuUA3xMh2kg0E0Xk5tAAAAAElFTkSuQmCC");
+  --surface-grain-size: 32px 32px;
 }
 
-/* The live T3 Chat texture is a 128px grayscale tile with a constant 7/255
-   alpha. Keep our procedural texture cheap while matching that scale and
-   strength for the branded preset. */
+/* The live T3 Chat texture is a grayscale tile with a constant 7/255 alpha.
+   Use a pre-baked static noise bitmap instead of an SVG feTurbulence filter so
+   backdrop-filter glass surfaces never re-evaluate fractal noise per frame. */
 html[data-theme-id="t3-chat"] {
-  --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 128 128' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.02745'/%3E%3C/svg%3E");
-  --surface-grain-size: 128px 128px;
+  --surface-grain: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgAgMAAAAOFJJnAAAADFBMVEUgICBgYGCgoKDg4OCQ4VvaAAAABHRSTlMHBwcH+i5LwgAAAStJREFUeNoBIAHf/gDrz7IwDLoA0AAgRoD7yTAdfQCh4GQefM820wBo/wjo8xIcHABb6dLAoYZ/LwCyRdhl9GfnQAB6sMBVDX94ZgAOmVG1FYVGtgAvc1xxISkqcADP5ZkUHknw9gBxpkl9MTodAAA3cQztDMkAvgALiLvrB5UIgACgU00FsZEsjgCfe0lANl1B8wBwdtsiQVOcIQB1J8MCOm5StQA9yCpadEFf1ABxzuoMe3aluQC68Cvu/2m4RgAQt3sEJ3v+lQBy5JLyyFa4XgB6z6nIgm2X4AB48RNHoMPAMwB665gFBt8tHwDAMPVe6kZiegAh1YBVvqfP1wDHMA+M819ncgB7TePJVXwR1wAzc6EsuhPKVQBQsQyRlWWADwCHDJF/quH5nA0sezD9K8/CAAAAAElFTkSuQmCC");
+  --surface-grain-size: 32px 32px;
 }
 
 body {
@@ -2437,7 +2438,7 @@ code {
    switch, virtualized scroll) never replays the fade. Opacity only, one shot,
    no layout change. */
 @media (prefers-reduced-motion: no-preference) {
-  .chat-markdown[data-streaming] > *,
+  .chat-markdown[data-streaming] > :not(:first-child),
   .chat-markdown[data-streaming] .chat-markdown-shiki,
   .chat-markdown[data-streaming] .chat-markdown-mermaid {
     transition: opacity 600ms ease-out;

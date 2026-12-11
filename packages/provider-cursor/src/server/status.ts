@@ -24,6 +24,7 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
+import { cursorFallbackModels } from "./disabledInstance.ts";
 
 const CURSOR_PRESENTATION = {
   displayName: "Grok Build",
@@ -40,7 +41,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
   "CursorProviderStatus.buildInitialCursorProviderSnapshot",
 )(function* (cursorSettings: CursorSettings): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const models = getCursorFallbackModels(cursorSettings);
+  const models = cursorFallbackModels(cursorSettings);
 
   if (!cursorSettings.enabled) {
     return buildServerProvider({
@@ -73,12 +74,6 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
     },
   });
 });
-
-function getCursorFallbackModels(
-  cursorSettings: Pick<CursorSettings, "customModels">,
-): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings([], cursorSettings.customModels, EMPTY_CAPABILITIES);
-}
 
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = [];
@@ -256,7 +251,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
   authenticationType: "api-key" | "browser" = "api-key",
 ): Effect.fn.Return<ServerProviderDraft, never, CursorSdkCatalog.CursorSdkCatalog> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const fallbackModels = getCursorFallbackModels(cursorSettings);
+  const fallbackModels = cursorFallbackModels(cursorSettings);
 
   if (!cursorSettings.enabled) {
     return buildServerProvider({

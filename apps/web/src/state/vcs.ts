@@ -9,7 +9,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { subscribeDocumentReturn } from "../lib/documentActivity";
 
-const vcs = createVcsEnvironmentAtoms(connectionAtomRuntime);
+const vcs = createVcsEnvironmentAtoms(connectionAtomRuntime, { idleTtlMs: 3_500 });
 const statusWithEquality = Atom.family((status: ReturnType<typeof vcs.status>) =>
   Atom.withEquality(
     status,
@@ -19,7 +19,7 @@ const statusWithEquality = Atom.family((status: ReturnType<typeof vcs.status>) =
         AsyncResult.isSuccess(next) &&
         previous.waiting === next.waiting &&
         Equal.equals(previous.value, next.value)),
-  ),
+  ).pipe(Atom.setIdleTTL(3_000)),
 );
 
 export const vcsEnvironment = {
@@ -35,7 +35,7 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
     if (data === null) return null;
     const { isRepo, refName, hasWorkingTreeChanges, pr } = data;
     return { isRepo, refName, hasWorkingTreeChanges, pr };
-  }).pipe(Atom.withEquality(Equal.equals)),
+  }).pipe(Atom.withEquality(Equal.equals), Atom.setIdleTTL(0)),
 );
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
 

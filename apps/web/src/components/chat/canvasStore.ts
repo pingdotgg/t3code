@@ -38,9 +38,16 @@ interface ChatCanvasStoreState {
     readonly closed?: ChatCanvasMeasurements;
   };
   readonly detailsCardMeasurement: DetailsCardMeasurement | null;
+  /**
+   * Bounded LRU cache of details card measurements per thread so switching threads does not drop
+   * inline card clearance while the deferred details panel re-measures.
+   */
+  readonly detailsCardMeasurementsByThreadKey: ReadonlyMap<string, DetailsCardMeasurement>;
   readonly setMeasurements: (next: ChatCanvasMeasurements, rightPanelOpen: boolean) => void;
   readonly measureDetailsCard: (next: DetailsCardMeasurement) => void;
 }
+
+const MAX_DETAILS_CARD_MEASUREMENTS = 16;
 
 const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
   width: 0,
@@ -54,6 +61,15 @@ const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
   timelineGutter: 0,
   findBar: null,
 };
+
+const detailsCardThreadKey = (threadRef: ScopedThreadRef) =>
+  `${threadRef.environmentId}:${threadRef.threadId}`;
+
+const sameDetailsCardMeasurement = (a: DetailsCardMeasurement, b: DetailsCardMeasurement) =>
+  a.threadRef.environmentId === b.threadRef.environmentId &&
+  a.threadRef.threadId === b.threadRef.threadId &&
+  a.width === b.width &&
+  a.fullContentHeight === b.fullContentHeight;
 
 const sameEdges = (a: CanvasEdges | null, b: CanvasEdges | null) =>
   a === b ||
@@ -81,6 +97,7 @@ export const createChatCanvasStore = () =>
     measurements: INITIAL_MEASUREMENTS,
     measurementsByRightPanel: {},
     detailsCardMeasurement: null,
+    detailsCardMeasurementsByThreadKey: new Map<string, DetailsCardMeasurement>(),
     setMeasurements: (next, rightPanelOpen) =>
       set((state) => {
         const key = rightPanelOpen ? "open" : "closed";
@@ -94,13 +111,29 @@ export const createChatCanvasStore = () =>
       }),
     measureDetailsCard: (next) =>
       set((state) => {
+        const key = detailsCardThreadKey(next.threadRef);
+        const cached = state.detailsCardMeasurementsByThreadKey.get(key);
+        const measurement =
+          cached !== undefined && sameDetailsCardMeasurement(cached, next) ? cached : next;
         const current = state.detailsCardMeasurement;
-        return current?.threadRef.environmentId === next.threadRef.environmentId &&
-          current.threadRef.threadId === next.threadRef.threadId &&
-          current.width === next.width &&
-          current.fullContentHeight === next.fullContentHeight
-          ? state
-          : { detailsCardMeasurement: next };
+        if (
+          current !== null &&
+          sameDetailsCardMeasurement(current, measurement) &&
+          cached === measurement
+        ) {
+          return state;
+        }
+        const nextByThreadKey = new Map(state.detailsCardMeasurementsByThreadKey);
+        nextByThreadKey.delete(key);
+        nextByThreadKey.set(key, measurement);
+        if (nextByThreadKey.size > MAX_DETAILS_CARD_MEASUREMENTS) {
+          const oldestKey = nextByThreadKey.keys().next().value;
+          if (oldestKey !== undefined) nextByThreadKey.delete(oldestKey);
+        }
+        return {
+          detailsCardMeasurement: measurement,
+          detailsCardMeasurementsByThreadKey: nextByThreadKey,
+        };
       }),
   }));
 
@@ -108,6 +141,25 @@ export type ChatCanvasStore = ReturnType<typeof createChatCanvasStore>;
 
 export const selectCanvasMeasurements = (state: ChatCanvasStoreState, rightPanelOpen: boolean) =>
   state.measurementsByRightPanel[rightPanelOpen ? "open" : "closed"] ?? state.measurements;
+
+export const selectDetailsCardMeasurement = (
+  state: ChatCanvasStoreState,
+  threadRef: ScopedThreadRef | null,
+  expectedWidth?: number,
+): DetailsCardMeasurement | null => {
+  if (threadRef === null) return null;
+  const cached = state.detailsCardMeasurementsByThreadKey.get(detailsCardThreadKey(threadRef));
+  if (cached !== undefined && (expectedWidth === undefined || cached.width === expectedWidth)) {
+    return cached;
+  }
+  if (
+    state.detailsCardMeasurement !== null &&
+    (expectedWidth === undefined || state.detailsCardMeasurement.width === expectedWidth)
+  ) {
+    return state.detailsCardMeasurement;
+  }
+  return null;
+};
 
 export function resolveChatCanvasModel({
   measurements,
@@ -118,7 +170,7 @@ export function resolveChatCanvasModel({
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
-  /** The thread whose details card sits on the canvas; other threads' measurements are stale. */
+  /** The active thread on the canvas; null clears inline details card clearance. */
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
@@ -137,12 +189,19 @@ export function resolveChatCanvasModel({
     frame: null,
     topInset: detailsCardTopInset,
   });
-  const measuredHeight =
+  // Keep a width-matching cached or last-known measurement across thread switches while the
+  // deferred details panel re-measures so preview mini-players stay anchored, and reserve the
+  // card's lane immediately on cold switches when no preview is active so chat width stays steady.
+  const sameThreadMeasurement =
     threadRef !== null &&
     detailsCardMeasurement !== null &&
     detailsCardMeasurement.threadRef.environmentId === threadRef.environmentId &&
-    detailsCardMeasurement.threadRef.threadId === threadRef.threadId &&
-    detailsCardMeasurement.width === preferredDetailsCard?.width
+    detailsCardMeasurement.threadRef.threadId === threadRef.threadId;
+  const measuredHeight =
+    threadRef !== null &&
+    detailsCardMeasurement !== null &&
+    detailsCardMeasurement.width === preferredDetailsCard?.width &&
+    (sameThreadMeasurement || detailsCardMeasurement.fullContentHeight > 0)
       ? detailsCardMeasurement.fullContentHeight
       : null;
   // Only the mini player uses detailsCard.bottom; reserve the card's lane immediately on thread

@@ -288,7 +288,13 @@ const reloadRefsWhenRevisionMoves =
 
 export function createVcsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+  options: {
+    /** Overrides how long unmounted ref lists and statuses stay cached. */
+    readonly idleTtlMs?: number;
+  } = {},
 ) {
+  const refsIdleTtlMs = options.idleTtlMs ?? VCS_REFS_IDLE_TTL_MS;
+  const statusIdleTtlMs = options.idleTtlMs ?? VCS_STATUS_IDLE_TTL_MS;
   /**
    * One flat family on purpose: families hold entries via WeakRef, so a nested
    * per-environment family can be collected between lookups, dropping every
@@ -307,7 +313,7 @@ export function createVcsEnvironmentAtoms<R, E>(
         );
       })
       .pipe(
-        Atom.setIdleTTL(VCS_REFS_IDLE_TTL_MS),
+        Atom.setIdleTTL(refsIdleTtlMs),
         Atom.withLabel(`environment-data:vcs:list-refs:${key}`),
       );
   });
@@ -425,7 +431,7 @@ export function createVcsEnvironmentAtoms<R, E>(
   // One shared stream per checkout; switching remote/files modes cancels the outgoing feed immediately while keeping the last value.
   const statusStream = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:vcs:status",
-    idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
+    idleTtlMs: statusIdleTtlMs,
     subscribe: ({ cwd }: { readonly cwd: string }) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -494,7 +500,7 @@ export function createVcsEnvironmentAtoms<R, E>(
     }),
     branch: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:branch",
-      idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
+      idleTtlMs: statusIdleTtlMs,
       subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsBranch>) =>
         subscribeVcsBranch(input),
     }),
@@ -553,7 +559,7 @@ export function createVcsEnvironmentAtoms<R, E>(
     worktreeSetup: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:worktree-setup",
       tag: WS_METHODS.subscribeWorktreeSetup,
-      idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
+      idleTtlMs: statusIdleTtlMs,
     }),
     cancelWorktreeSetup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:cancel-worktree-setup",

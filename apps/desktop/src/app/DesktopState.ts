@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import type * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -22,6 +23,8 @@ export class DesktopState extends Context.Service<
     readonly canInstallUpdates: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
+    // Gate main-window creation on protocol/IPC setup while local backend startup runs concurrently.
+    readonly rendererSurfaceReady: Ref.Ref<Deferred.Deferred<void> | null>;
   }
 >()("@t3tools/desktop/app/DesktopState") {}
 
@@ -31,6 +34,7 @@ const make = Effect.all({
   canInstallUpdates: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
+  rendererSurfaceReady: Ref.make<Deferred.Deferred<void> | null>(null),
 });
 
 export const layer = Layer.effect(DesktopState, make);

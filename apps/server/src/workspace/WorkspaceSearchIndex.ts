@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -42,9 +43,17 @@ import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
 
-// fff-node's native library stays external; single-executables require disk packages instead of importing them.
+// fff-node's native library stays external and is loaded lazily on first index creation
+// so idle servers that never run workspace search do not pay its native addon memory at startup.
 const requireForFff = NodeModule.createRequire(import.meta.url);
-const { FileFinder } = requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node");
+let cachedFileFinder: (typeof import("@ff-labs/fff-node"))["FileFinder"] | undefined;
+function getFileFinder(): (typeof import("@ff-labs/fff-node"))["FileFinder"] {
+  if (cachedFileFinder === undefined) {
+    cachedFileFinder = (requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node"))
+      .FileFinder;
+  }
+  return cachedFileFinder;
+}
 
 // A glob intersects existing extension constraints; fff ORs bare `*.ext` constraints together.
 const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extension) =>
@@ -59,7 +68,8 @@ const WORKSPACE_INDEX_PAGE_SIZE = WORKSPACE_INDEX_MAX_ENTRIES + 2;
 const WORKSPACE_INDEX_SCAN_TIMEOUT = "15 seconds";
 const WORKSPACE_INDEX_SCAN_TIMEOUT_MS = 15_000;
 const PASSIVE_REFRESH_INTERVAL_MS = 60_000;
-export const WORKSPACE_INDEX_IDLE_TTL = "15 minutes";
+export const WORKSPACE_INDEX_IDLE_TTL = "5 minutes";
+const WORKSPACE_INDEX_MAX_CACHED = 4;
 const CONTENT_SEARCH_TIME_BUDGET_MS = 250;
 const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
 const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -1017,7 +1027,7 @@ const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
 ) {
   const result = yield* Effect.try({
     try: () =>
-      FileFinder.create({
+      getFileFinder().create({
         basePath: cwd,
         disableMmapCache: true,
         // Content indexing costs CPU/memory; path-only consumers use the lightweight index.
@@ -2168,10 +2178,100 @@ export const layer = (key: string) => {
   return Layer.effect(WorkspaceSearchIndex, make(cwd, variant));
 };
 
-export class WorkspaceSearchIndexMap extends LayerMap.Service<WorkspaceSearchIndexMap>()(
-  "t3/workspace/WorkspaceSearchIndexMap",
+class BaseWorkspaceSearchIndexMap extends LayerMap.Service<BaseWorkspaceSearchIndexMap>()(
+  "t3/workspace/WorkspaceSearchIndexMap/Base",
   {
     lookup: layer,
     idleTimeToLive: WORKSPACE_INDEX_IDLE_TTL,
   },
 ) {}
+
+export class WorkspaceSearchIndexMap extends Context.Service<
+  WorkspaceSearchIndexMap,
+  BaseWorkspaceSearchIndexMap["Service"]
+>()("t3/workspace/WorkspaceSearchIndex/WorkspaceSearchIndexMap") {
+  static readonly layer = Layer.effect(
+    WorkspaceSearchIndexMap,
+    Effect.gen(function* () {
+      const base = yield* BaseWorkspaceSearchIndexMap;
+      const lruLock = yield* Semaphore.make(1);
+      const recentKeys: Array<string> = [];
+      const activeRefs = new Map<string, number>();
+      const evictIdleUnlocked = Effect.gen(function* () {
+        for (let index = recentKeys.length - 1; index >= 0; index -= 1) {
+          const existing = recentKeys[index]!;
+          if (!(yield* RcMap.has(base.rcMap, existing))) {
+            recentKeys.splice(index, 1);
+          }
+        }
+        let index = 0;
+        while (recentKeys.length > WORKSPACE_INDEX_MAX_CACHED && index < recentKeys.length) {
+          const candidate = recentKeys[index]!;
+          if ((activeRefs.get(candidate) ?? 0) > 0) {
+            index += 1;
+            continue;
+          }
+          recentKeys.splice(index, 1);
+          yield* base.invalidate(candidate);
+        }
+      });
+      const evictIdle = Effect.fn("WorkspaceSearchIndexMap.evictIdle")(
+        function* () {
+          yield* evictIdleUnlocked;
+        },
+        (effect) => lruLock.withPermit(effect),
+      );
+      const touch = Effect.fn("WorkspaceSearchIndexMap.touch")(
+        function* (key: string) {
+          const existingIndex = recentKeys.indexOf(key);
+          if (existingIndex !== -1) recentKeys.splice(existingIndex, 1);
+          recentKeys.push(key);
+          yield* evictIdleUnlocked;
+        },
+        (effect) => lruLock.withPermit(effect),
+      );
+      const get: BaseWorkspaceSearchIndexMap["Service"]["get"] = (key) =>
+        Layer.effectContext(
+          Effect.gen(function* () {
+            const scope = yield* Effect.scope;
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                activeRefs.set(key, (activeRefs.get(key) ?? 0) + 1);
+              }),
+              () =>
+                Effect.suspend(() => {
+                  const remaining = (activeRefs.get(key) ?? 1) - 1;
+                  if (remaining <= 0) {
+                    activeRefs.delete(key);
+                    return evictIdle();
+                  }
+                  activeRefs.set(key, remaining);
+                  return Effect.void;
+                }),
+            );
+            const context = yield* Layer.buildWithScope(base.get(key), scope);
+            yield* touch(key);
+            return context;
+          }),
+        );
+      const invalidate: BaseWorkspaceSearchIndexMap["Service"]["invalidate"] = Effect.fn(
+        "WorkspaceSearchIndexMap.invalidate",
+      )(
+        function* (key: string) {
+          const index = recentKeys.indexOf(key);
+          if (index !== -1) recentKeys.splice(index, 1);
+          yield* base.invalidate(key);
+        },
+        (effect) => lruLock.withPermit(effect),
+      );
+      return new Proxy(base, {
+        get(target, prop, receiver) {
+          if (prop === "get") return get;
+          if (prop === "invalidate") return invalidate;
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }),
+  ).pipe(Layer.provide(BaseWorkspaceSearchIndexMap.layer));
+}

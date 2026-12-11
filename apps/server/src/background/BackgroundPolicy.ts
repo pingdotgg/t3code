@@ -13,12 +13,17 @@ import {
   type ResolvedBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as HostPowerMonitor from "./HostPowerMonitor.ts";
 
 export class BackgroundPolicy extends Context.Service<
@@ -36,6 +41,8 @@ export class BackgroundPolicy extends Context.Service<
     readonly snapshot: Effect.Effect<BackgroundPolicySnapshot>;
     readonly shouldRunScopeWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
+    /** Suspends without polling until opportunistic work is allowed again. */
+    readonly waitForOpportunisticWork: Effect.Effect<void>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
   }
@@ -109,6 +116,20 @@ function upsertClientActivityLease(
 
   next.set(key, lease);
   return next;
+}
+
+function pruneExpiredLeases(
+  leases: ReadonlyMap<string, ClientActivityLease>,
+  now: DateTime.Utc,
+): Map<string, ClientActivityLease> {
+  let pruned: Map<string, ClientActivityLease> | undefined;
+  for (const [key, current] of leases) {
+    if (!isLeaseActive(current, now)) {
+      pruned ??= new Map(leases);
+      pruned.delete(key);
+    }
+  }
+  return pruned ?? (leases as Map<string, ClientActivityLease>);
 }
 
 function isForegroundLease(lease: ClientActivityLease, now: DateTime.Utc): boolean {
@@ -197,7 +218,129 @@ function computeSnapshot(input: {
 export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const hostPressureActivity = yield* HostResources.HostPressureActivity;
+  const scope = yield* Effect.scope;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  type LeaseExpiryTimerState =
+    | { readonly _tag: "Idle" }
+    | {
+        readonly _tag: "Scheduled";
+        readonly token: number;
+        readonly scheduledAtMs: number;
+        readonly fiber: Fiber.Fiber<void, never>;
+      };
+  const leaseExpiry: {
+    mutationGeneration: number;
+    timer: LeaseExpiryTimerState;
+  } = {
+    mutationGeneration: 0,
+    timer: { _tag: "Idle" },
+  };
+  let opportunisticWorkGate: Deferred.Deferred<void> | null = null;
+
+  const wakeOpportunisticWorkWaiters = Effect.suspend(() => {
+    const gate = opportunisticWorkGate;
+    if (gate === null) return Effect.void;
+    opportunisticWorkGate = null;
+    return Deferred.succeed(gate, undefined).pipe(Effect.asVoid);
+  });
+
+  yield* hostPowerMonitor.streamChanges.pipe(
+    Stream.runForEach(() => wakeOpportunisticWorkWaiters),
+    Effect.forkIn(scope),
+  );
+  const settingsChanges = yield* serverSettings.subscribeChanges;
+  yield* settingsChanges.pipe(
+    Stream.runForEach(() => wakeOpportunisticWorkWaiters),
+    Effect.forkIn(scope),
+  );
+
+  const interruptLeaseExpiryTimer = Effect.suspend(() => {
+    const previous = leaseExpiry.timer;
+    leaseExpiry.timer = { _tag: "Idle" };
+    return previous._tag === "Scheduled"
+      ? Fiber.interrupt(previous.fiber).pipe(Effect.ignore)
+      : Effect.void;
+  });
+
+  const cancelLeaseExpiryFiber = Effect.suspend(() => {
+    leaseExpiry.mutationGeneration += 1;
+    return interruptLeaseExpiryTimer;
+  });
+
+  yield* Effect.addFinalizer(() =>
+    cancelLeaseExpiryFiber.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          hostPressureActivity?.setClientActivity(false);
+        }),
+      ),
+    ),
+  );
+
+  const syncClientActivity = (
+    leases: ReadonlyMap<string, ClientActivityLease>,
+    now: DateTime.Utc,
+  ): number | null => {
+    let earliestForegroundExpiryMs: number | null = null;
+    for (const lease of leases.values()) {
+      if (isForegroundLease(lease, now)) {
+        const expiresAtMs = DateTime.toEpochMillis(lease.expiresAt);
+        if (earliestForegroundExpiryMs === null || expiresAtMs < earliestForegroundExpiryMs) {
+          earliestForegroundExpiryMs = expiresAtMs;
+        }
+      }
+    }
+    hostPressureActivity?.setClientActivity(earliestForegroundExpiryMs !== null);
+    return earliestForegroundExpiryMs;
+  };
+
+  // Single one-shot expiry timer so HostResources parks cleanly once the last foreground lease expires.
+  const syncAndScheduleClientActivityExpiry: Effect.Effect<void> = Effect.gen(function* () {
+    const generation = ++leaseExpiry.mutationGeneration;
+    const initialNow = yield* DateTime.now;
+    const initialLeases = yield* Ref.get(leasesRef);
+    const initialEarliestMs = syncClientActivity(initialLeases, initialNow);
+    if (leaseExpiry.mutationGeneration !== generation) return;
+    if (
+      (initialEarliestMs === null && leaseExpiry.timer._tag === "Idle") ||
+      (leaseExpiry.timer._tag === "Scheduled" &&
+        leaseExpiry.timer.scheduledAtMs === initialEarliestMs)
+    ) {
+      return;
+    }
+    yield* interruptLeaseExpiryTimer;
+    if (leaseExpiry.mutationGeneration !== generation) return;
+    const now = yield* DateTime.now;
+    const leases = yield* Ref.get(leasesRef);
+    const earliestExpiryMs = syncClientActivity(leases, now);
+    if (leaseExpiry.mutationGeneration !== generation || earliestExpiryMs === null) return;
+    const delayMs = Math.max(1, earliestExpiryMs - DateTime.toEpochMillis(now) + 1);
+    const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (leaseExpiry.timer._tag !== "Scheduled" || leaseExpiry.timer.token !== generation) {
+            return;
+          }
+          leaseExpiry.timer = { _tag: "Idle" };
+          const currentNow = yield* DateTime.now;
+          yield* Ref.update(leasesRef, (current) => pruneExpiredLeases(current, currentNow));
+          yield* syncAndScheduleClientActivityExpiry;
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+    if (leaseExpiry.mutationGeneration === generation) {
+      leaseExpiry.timer = {
+        _tag: "Scheduled",
+        token: generation,
+        scheduledAtMs: earliestExpiryMs,
+        fiber,
+      };
+    } else {
+      yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+    }
+  });
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -205,12 +348,16 @@ export const make = Effect.fn("background.policy.make")(function* () {
   );
 
   const snapshot = Effect.gen(function* () {
-    const [hostPower, leases, now, settings] = yield* Effect.all([
+    const [hostPower, now, settings] = yield* Effect.all([
       hostPowerMonitor.snapshot,
-      Ref.get(leasesRef),
       DateTime.now,
       backgroundActivitySettings,
     ]);
+    // Lazily prune expired leases on read instead of running a 15s polling loop.
+    const leases = yield* Ref.updateAndGet(leasesRef, (current) =>
+      pruneExpiredLeases(current, now),
+    );
+    syncClientActivity(leases, now);
     return computeSnapshot({ hostPower, leases, now, settings, updatedAt: now });
   });
 
@@ -234,22 +381,33 @@ export const make = Effect.fn("background.policy.make")(function* () {
       updatedAt: now,
       expiresAt,
     };
-    yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    yield* Ref.update(leasesRef, (current) => {
+      leaseExpiry.mutationGeneration += 1;
+      return upsertClientActivityLease(current, lease, now);
+    });
+    yield* syncAndScheduleClientActivityExpiry;
+    yield* wakeOpportunisticWorkWaiters;
   });
 
-  const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
-    sessionId,
-    rpcClientId,
-  ) =>
-    Ref.update(leasesRef, (leases) => {
-      const next = new Map(leases);
+  const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = Effect.fn(
+    "BackgroundPolicy.removeRpcClient",
+  )(function* (sessionId, rpcClientId) {
+    const now = yield* DateTime.now;
+    yield* Ref.update(leasesRef, (current) => {
+      leaseExpiry.mutationGeneration += 1;
+      const next = new Map(current);
       for (const [key, lease] of next) {
-        if (lease.sessionId === sessionId && lease.rpcClientId === rpcClientId) {
+        if (
+          (lease.sessionId === sessionId && lease.rpcClientId === rpcClientId) ||
+          !isLeaseActive(lease, now)
+        ) {
           next.delete(key);
         }
       }
       return next;
     });
+    yield* syncAndScheduleClientActivityExpiry;
+  });
 
   const shouldRunScopeWork: BackgroundPolicy["Service"]["shouldRunScopeWork"] = Effect.fn(
     "BackgroundPolicy.shouldRunScopeWork",
@@ -273,24 +431,14 @@ export const make = Effect.fn("background.policy.make")(function* () {
     (current) => current.shouldRunOpportunisticWork,
   );
 
-  yield* Effect.forever(
-    Effect.sleep("15 seconds").pipe(
-      Effect.andThen(
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          yield* Ref.update(leasesRef, (leases) => {
-            const next = new Map(leases);
-            for (const [key, lease] of next) {
-              if (!isLeaseActive(lease, now)) {
-                next.delete(key);
-              }
-            }
-            return next;
-          });
-        }),
-      ),
-    ),
-  ).pipe(Effect.forkScoped);
+  const waitForOpportunisticWork: Effect.Effect<void> = Effect.gen(function* () {
+    if (yield* shouldRunOpportunisticWork) return;
+    while (true) {
+      const gate = (opportunisticWorkGate ??= Deferred.makeUnsafe<void>());
+      if (yield* shouldRunOpportunisticWork) return;
+      yield* Deferred.await(gate);
+    }
+  });
 
   return BackgroundPolicy.of({
     reportClientActivity,
@@ -298,6 +446,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     snapshot,
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
+    waitForOpportunisticWork,
     shouldRunHostWork,
   });
 });

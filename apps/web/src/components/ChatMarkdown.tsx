@@ -130,7 +130,7 @@ import {
   usePreferredEditor,
 } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
-import { useDiffThemeName } from "../lib/diffRendering";
+import { useDiffThemeName } from "../lib/diffThemeName";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
@@ -505,88 +505,186 @@ const markdownServerConfigFieldsAtom = Atom.family((environmentId: EnvironmentId
   }).pipe(Atom.withLabel("markdown-server-config-fields")),
 );
 
-interface BlockFileLinkSources {
-  readonly hrefs: ReadonlyArray<string>;
-  readonly spans: ReadonlyArray<string>;
-}
+const EMPTY_FILE_LINK_PATHS: ReadonlyArray<string> = [];
+const EMPTY_FILE_LINK_PARENT_SUFFIX_BY_PATH: ReadonlyMap<string, string> = new Map();
 
-function blockFileLinkSources(
+function blockFileLinkPaths(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
-): BlockFileLinkSources {
-  const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
-    .filter((href) => !parseComposerContextHref(href))
-    .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
-    .map(normalizeMarkdownLinkHrefKey)
-    .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
-  const spans = extractInlineCodeSpans(text).filter((span) =>
-    resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),
-  );
-  return { hrefs, spans };
+): ReadonlyArray<string> {
+  const baseDir = imageBaseDir ?? cwd;
+  const paths: string[] = [];
+  for (const href of extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))) {
+    if (parseComposerContextHref(href)) continue;
+    const normalized = normalizeMarkdownLinkHrefKey(
+      encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false),
+    );
+    const meta = resolveMarkdownFileLinkMeta(normalized, cwd, baseDir);
+    if (meta) paths.push(meta.filePath);
+  }
+  for (const span of extractInlineCodeSpans(text)) {
+    const meta = resolveInlineCodeFileLinkMeta(span, cwd, baseDir);
+    if (meta) paths.push(meta.filePath);
+  }
+  return paths.length === 0 ? EMPTY_FILE_LINK_PATHS : paths;
 }
 
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
-const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
+const MAX_CACHED_BLOCK_CHARS = 256_000;
+const finishedBlockFileLinkPathsByConfig = new Map<string, Map<string, ReadonlyArray<string>>>();
 let cachedBlockChars = 0;
 
-function fileLinkSourcesKey(
+interface ClosedPrefixFilePathsEntry {
+  readonly config: string;
+  readonly closedBlocks: ReadonlyArray<string>;
+  readonly filePaths: ReadonlyArray<string>;
+}
+
+const MAX_CLOSED_PREFIX_FILE_PATHS_CACHE = 8;
+const closedPrefixFilePathsCache: ClosedPrefixFilePathsEntry[] = [];
+
+const MAX_FILE_LINK_SUFFIX_MAP_CACHE = 32;
+const fileLinkParentSuffixMapCache = new Map<string, ReadonlyMap<string, string>>();
+
+interface InsightTextCacheEntry {
+  readonly text: string;
+  readonly found: boolean;
+}
+
+const MAX_INSIGHT_TEXT_CACHE = 8;
+const INSIGHT_MARKER = "★ Insight";
+const INSIGHT_MARKER_OVERLAP = INSIGHT_MARKER.length + 3;
+const insightTextCache: InsightTextCacheEntry[] = [];
+
+function hasInsightText(text: string): boolean {
+  for (let index = insightTextCache.length - 1; index >= 0; index -= 1) {
+    const entry = insightTextCache[index]!;
+    if (entry.text === text) return entry.found;
+    if (text.length > entry.text.length && text.startsWith(entry.text)) {
+      const found =
+        entry.found ||
+        text.indexOf(INSIGHT_MARKER, Math.max(0, entry.text.length - INSIGHT_MARKER_OVERLAP)) !==
+          -1;
+      insightTextCache[index] = { text, found };
+      return found;
+    }
+  }
+  const found = text.includes(INSIGHT_MARKER);
+  if (insightTextCache.length >= MAX_INSIGHT_TEXT_CACHE) {
+    insightTextCache.shift();
+  }
+  insightTextCache.push({ text, found });
+  return found;
+}
+
+function cachedBlockPaths(
+  config: string,
+  block: string,
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+): ReadonlyArray<string> {
+  let byBlock = finishedBlockFileLinkPathsByConfig.get(config);
+  const existing = byBlock?.get(block);
+  if (existing !== undefined) return existing;
+  const paths = blockFileLinkPaths(block, cwd, imageBaseDir);
+  if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
+    finishedBlockFileLinkPathsByConfig.clear();
+    cachedBlockChars = 0;
+    byBlock = undefined;
+  }
+  if (byBlock === undefined) {
+    byBlock = new Map();
+    finishedBlockFileLinkPathsByConfig.set(config, byBlock);
+  }
+  byBlock.set(block, paths);
+  cachedBlockChars += block.length;
+  return paths;
+}
+
+function closedPrefixFilePaths(
+  config: string,
+  streamingBlocks: ReadonlyArray<string>,
+  closedCount: number,
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+): ReadonlyArray<string> {
+  if (closedCount <= 0) return EMPTY_FILE_LINK_PATHS;
+  for (let index = closedPrefixFilePathsCache.length - 1; index >= 0; index -= 1) {
+    const entry = closedPrefixFilePathsCache[index]!;
+    if (entry.config !== config || entry.closedBlocks.length !== closedCount) continue;
+    let matches = true;
+    for (let blockIndex = 0; blockIndex < closedCount; blockIndex += 1) {
+      if (entry.closedBlocks[blockIndex] !== streamingBlocks[blockIndex]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return entry.filePaths;
+  }
+  const collected = new Set<string>();
+  const closedBlocks: string[] = [];
+  for (let index = 0; index < closedCount; index += 1) {
+    const block = streamingBlocks[index]!;
+    closedBlocks.push(block);
+    for (const filePath of cachedBlockPaths(config, block, cwd, imageBaseDir)) {
+      collected.add(filePath);
+    }
+  }
+  const filePaths = collected.size === 0 ? EMPTY_FILE_LINK_PATHS : [...collected];
+  if (closedPrefixFilePathsCache.length >= MAX_CLOSED_PREFIX_FILE_PATHS_CACHE) {
+    closedPrefixFilePathsCache.shift();
+  }
+  closedPrefixFilePathsCache.push({ config, closedBlocks, filePaths });
+  return filePaths;
+}
+
+function resolveFileLinkParentSuffixByPath(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   streamingBlocks: ReadonlyArray<string> | null,
-): string {
+): ReadonlyMap<string, string> {
+  let filePaths: ReadonlyArray<string>;
   if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir);
-    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
-  }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
-  const hrefs = new Set<string>();
-  const spans = new Set<string>();
-  const last = streamingBlocks.length - 1;
-  for (const [index, block] of streamingBlocks.entries()) {
-    // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
-      }
+    filePaths = blockFileLinkPaths(text, cwd, imageBaseDir);
+  } else {
+    const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}`;
+    const lastIndex = streamingBlocks.length - 1;
+    const closedPaths = closedPrefixFilePaths(
+      config,
+      streamingBlocks,
+      lastIndex,
+      cwd,
+      imageBaseDir,
+    );
+    const tailPaths =
+      lastIndex >= 0
+        ? blockFileLinkPaths(streamingBlocks[lastIndex]!, cwd, imageBaseDir)
+        : EMPTY_FILE_LINK_PATHS;
+    if (closedPaths.length === 0) {
+      filePaths = tailPaths;
+    } else if (tailPaths.length === 0) {
+      filePaths = closedPaths;
+    } else {
+      filePaths = [...closedPaths, ...tailPaths];
     }
-    for (const href of sources.hrefs) hrefs.add(href);
-    for (const span of sources.spans) spans.add(span);
   }
-  return JSON.stringify([[...hrefs], [...spans]]);
-}
-
-function resolveFileLinkSources(
-  key: string,
-  cwd: string | undefined,
-  imageBaseDir: string | undefined,
-) {
-  const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
-  const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
-  for (const href of hrefs) {
-    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd);
-    if (meta) markdownFileLinkMetaByHref.set(href, meta);
+  if (filePaths.length <= 1) return EMPTY_FILE_LINK_PARENT_SUFFIX_BY_PATH;
+  const suffixMap = buildFileLinkParentSuffixByPath(filePaths);
+  if (suffixMap.size === 0) return EMPTY_FILE_LINK_PARENT_SUFFIX_BY_PATH;
+  let canonicalKey = "";
+  for (const [filePath, suffix] of suffixMap) {
+    canonicalKey += `${filePath}\u0000${suffix}\u0001`;
   }
-  const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
-  for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd);
-    if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
+  const existing = fileLinkParentSuffixMapCache.get(canonicalKey);
+  if (existing !== undefined) return existing;
+  if (fileLinkParentSuffixMapCache.size >= MAX_FILE_LINK_SUFFIX_MAP_CACHE) {
+    const oldest = fileLinkParentSuffixMapCache.keys().next().value;
+    if (oldest !== undefined) fileLinkParentSuffixMapCache.delete(oldest);
   }
-  const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
-    ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
-    ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
-  ]);
-  return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
+  fileLinkParentSuffixMapCache.set(canonicalKey, suffixMap);
+  return suffixMap;
 }
 
 function useChatMarkdownState(
@@ -830,12 +928,14 @@ function useChatMarkdownState(
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
-  // Keyed by the file links found, not the text, so streamed text that adds none keeps the
-  // renderer context, and every block reading it, unchanged.
-  // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
-  const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
+  // Keep parent-suffix disambiguation out of ChatMarkdownRendererContext so streamed file links
+  // never invalidate already-finished MarkdownSource blocks.
+  const fileLinkParentSuffixByPath = resolveFileLinkParentSuffixByPath(
+    text,
+    cwd,
+    imageBaseDir,
+    isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null,
+  );
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1056,7 +1156,8 @@ function useChatMarkdownState(
       (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
 
     return (
-      <MarkdownFileLink
+      <MarkdownFileLinkWithSuffix
+        fileLinkMeta={fileLinkMeta}
         environmentId={environmentId}
         href={fileLinkMeta.targetPath}
         targetPath={fileLinkMeta.targetPath}
@@ -1069,15 +1170,6 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={fileLinkLabel(
-          {
-            path: fileLinkMeta.filePath,
-            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-          },
-          fileLinkParentSuffixByPath,
-        )}
         spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
@@ -1131,7 +1223,7 @@ function useChatMarkdownState(
         }
       >
         {linkLabel}
-      </MarkdownFileLink>
+      </MarkdownFileLinkWithSuffix>
     );
   };
 
@@ -1150,13 +1242,11 @@ function useChatMarkdownState(
     headingLevelOffset,
     imageBaseDir,
     workspaceMutationId,
-    inlineCodeFileLinkMetaByText,
     inline,
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
-    markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1181,6 +1271,7 @@ function useChatMarkdownState(
   };
   return {
     componentState,
+    fileLinkParentSuffixByPath,
     handleCopy,
     markdownRef,
     localMediaPreview,
@@ -1191,6 +1282,33 @@ function useChatMarkdownState(
 const ChatMarkdownRendererContext = React.createContext<
   ReturnType<typeof useChatMarkdownState>["componentState"]
 >(null!);
+
+const ChatMarkdownFileLinkSuffixesContext = React.createContext<ReadonlyMap<string, string>>(
+  EMPTY_FILE_LINK_PARENT_SUFFIX_BY_PATH,
+);
+
+function MarkdownFileLinkWithSuffix({
+  fileLinkMeta,
+  ...props
+}: Omit<ComponentProps<typeof MarkdownFileLink>, "label"> & {
+  readonly fileLinkMeta: MarkdownFileLinkMeta;
+}) {
+  const fileLinkParentSuffixByPath = use(ChatMarkdownFileLinkSuffixesContext);
+  return (
+    <MarkdownFileLink
+      {...props}
+      label={fileLinkLabel(
+        {
+          path: fileLinkMeta.filePath,
+          ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+          ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+          ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+        },
+        fileLinkParentSuffixByPath,
+      )}
+    />
+  );
+}
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
@@ -1226,14 +1344,10 @@ function MarkdownCode({
   className,
   ...props
 }: ComponentProps<"code"> & { node?: HastElement | undefined }) {
-  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = use(
-    ChatMarkdownRendererContext,
-  );
+  const { cwd, imageBaseDir, fileLinkChip } = use(ChatMarkdownRendererContext);
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
-    const fileLinkMeta =
-      inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd);
+    const fileLinkMeta = resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd);
     if (fileLinkMeta) {
       return fileLinkChip(
         fileLinkMeta,
@@ -1377,7 +1491,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       cwd,
       environmentId,
       imageBaseDir,
-      markdownFileLinkMetaByHref,
       threadRef,
       openMarkdownMedia,
       openChangeRequestLink,
@@ -1434,8 +1547,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
-      ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
-        resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd))
+      ? resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd)
       : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
@@ -1971,9 +2083,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
+    const fenceClosed = isClosedCodeFence(node, text, codeBlock.code);
+    const fenceStreaming = isStreaming && !fenceClosed;
     const highlightedCode = (
       <RenderErrorBoundary
-        resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
+        resetKeys={[codeBlock.code, language, diffThemeName, fenceStreaming]}
         fallback={<pre {...props}>{children}</pre>}
       >
         <Suspense
@@ -1987,7 +2101,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             className={codeBlock.className}
             code={codeBlock.code}
             themeName={diffThemeName}
-            isStreaming={isStreaming}
+            isStreaming={fenceStreaming}
           />
         </Suspense>
       </RenderErrorBoundary>
@@ -1998,7 +2112,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           code={codeBlock.code}
           fenceTitle={fenceTitle}
           theme={resolvedTheme}
-          isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
+          isStreaming={fenceStreaming}
           onExpand={(src) =>
             expandMedia({
               images: [{ src, name: gt`Mermaid diagram`, mimeType: "image/svg+xml" }],
@@ -2029,11 +2143,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         fenceTitle={fenceTitle}
         theme={resolvedTheme}
         onRunShellCommand={
-          onRunShellCommand && !isStreaming && isClosedCodeFence(node, text, codeBlock.code)
-            ? onRunShellCommand
-            : undefined
+          onRunShellCommand && !isStreaming && fenceClosed ? onRunShellCommand : undefined
         }
-        isStreaming={isStreaming}
+        isStreaming={fenceStreaming}
       >
         {highlightedCode}
       </MarkdownCodeBlock>
@@ -2172,14 +2284,7 @@ const markdownIslandOptionsByState = new WeakMap<
 function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslandOptions {
   const cached = markdownIslandOptionsByState.get(state);
   if (cached) return cached;
-  const {
-    cwd,
-    headingLevelOffset,
-    imageBaseDir,
-    inlineCodeFileLinkMetaByText,
-    onTaskListChange,
-    skills,
-  } = state;
+  const { cwd, headingLevelOffset, imageBaseDir, onTaskListChange, skills } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
@@ -2200,10 +2305,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "code": {
           if (node.properties.dataInlineCode == null) return false;
           const codeText = hastPlainTextDeep(node);
-          return (
-            (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd)) != null
-          );
+          return resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd) != null;
         }
         case "p":
         case "li":
@@ -2299,8 +2401,14 @@ function ChatMarkdown({
     props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
-  const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+  const {
+    componentState,
+    fileLinkParentSuffixByPath,
+    handleCopy,
+    markdownRef,
+    localMediaPreview,
+    closeLocalMediaPreview,
+  } = useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
@@ -2309,7 +2417,7 @@ function ChatMarkdown({
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
-    insights: renderInsights && text.includes("★ Insight"),
+    insights: renderInsights && hasInsightText(text),
   });
   const blocks = streamingBlocks ?? [text];
 
@@ -2328,16 +2436,18 @@ function ChatMarkdown({
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
-          <MarkdownSource
-            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-            key={index}
-            text={source}
-            markdown={markdown}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!props.isStreaming || index < blocks.length - 1}
-          />
-        ))}
+        <ChatMarkdownFileLinkSuffixesContext value={fileLinkParentSuffixByPath}>
+          {blocks.map((source, index) => (
+            <MarkdownSource
+              // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
+              key={index}
+              text={source}
+              markdown={markdown}
+              // Every block before the last is finished, so its parse can be reused.
+              cache={!props.isStreaming || index < blocks.length - 1}
+            />
+          ))}
+        </ChatMarkdownFileLinkSuffixesContext>
       </ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />

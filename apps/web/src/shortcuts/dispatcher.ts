@@ -1,7 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
-import { isEditableFocused } from "../lib/editableFocus";
+import { isEditableFocused, isPlainEditableKeyDown } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -123,11 +123,13 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: 
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
+  if (isPlainEditableKeyDown(event)) return;
   if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event, view);
 }
 
 function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
+  if (isPlainEditableKeyDown(event)) return;
   const consumed = runScopes(globalScopes, event, view) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) {
     if (hears(scope, view)) scope.options.observe?.(event, consumed);

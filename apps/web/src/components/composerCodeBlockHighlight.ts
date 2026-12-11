@@ -3,9 +3,10 @@ import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
-import type { DiffThemeName } from "~/lib/diffRendering";
+import type { DiffsHighlighter } from "@pierre/diffs";
+import type { DiffThemeName } from "~/lib/diffThemeName";
+import { registerRendererPreCompactCleanupListener } from "~/lib/rendererIdleHeapCompaction";
 import { languageOfInfoString } from "~/composer-code-languages";
-import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "~/themePalette";
 import { highlighterLanguageOf } from "./chat/MarkdownCodeBlock.logic";
 
@@ -128,7 +129,11 @@ export function composerCodeBlockHighlight(options: {
                   );
                   const signature = blockSignature(node, theme);
                   // Cache failure as plain text to clear retained colors.
-                  const highlighter = await getSyntaxHighlighterPromise(language).catch(() => null);
+                  const highlighter = await import("~/lib/syntaxHighlighting")
+                    .then(({ getSyntaxHighlighterPromise }) =>
+                      getSyntaxHighlighterPromise(language),
+                    )
+                    .catch(() => null);
                   // An older request must not bypass the debounce if its text returns.
                   if (disposed || live !== signatures || cache.has(signature)) return;
                   cache.set(signature, {
@@ -152,6 +157,12 @@ export function composerCodeBlockHighlight(options: {
               attributeFilter: ["class"],
             });
             const unsubscribeSyntax = subscribeToThemeSyntax(() => refresh(false));
+            const unregisterPreCompact = registerRendererPreCompactCleanupListener(() => {
+              // Prune only stale signatures so active code blocks in the draft keep their highlights.
+              for (const signature of cache.keys()) {
+                if (!live.has(signature)) cache.delete(signature);
+              }
+            });
 
             return {
               update: () => refresh(true),
@@ -160,6 +171,8 @@ export function composerCodeBlockHighlight(options: {
                 clearTimeout(deferredRefresh);
                 themeObserver.disconnect();
                 unsubscribeSyntax();
+                unregisterPreCompact();
+                cache.clear();
               },
             };
           },
@@ -169,10 +182,8 @@ export function composerCodeBlockHighlight(options: {
   });
 }
 
-type Highlighter = Awaited<ReturnType<typeof getSyntaxHighlighterPromise>>;
-
 function tokenizeBlock(
-  highlighter: Highlighter,
+  highlighter: DiffsHighlighter,
   code: string,
   language: string,
   theme: DiffThemeName,

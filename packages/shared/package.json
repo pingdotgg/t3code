@@ -751,6 +751,14 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./linuxMallocEnv": {
+      "types": "./src/linuxMallocEnv.ts",
+      "import": "./src/linuxMallocEnv.ts"
+    },
+    "./exposedGc": {
+      "types": "./src/exposedGc.ts",
+      "import": "./src/exposedGc.ts"
     }
   },
   "scripts": {

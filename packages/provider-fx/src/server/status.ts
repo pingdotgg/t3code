@@ -4,7 +4,6 @@ import {
   type ServerProviderSubProvider,
 } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
-import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,9 +16,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
-  FX_DEFAULT_MODEL_SLUG,
   FX_DRIVER_KIND,
-  FX_EFFORT_OPTION_DESCRIPTOR,
   FX_FULL_ACCESS_MODE_ID,
   FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
@@ -39,6 +36,11 @@ import {
   resolveProviderProbeTimeoutMs,
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import {
+  FX_DEFAULT_MODEL_SLUG,
+  FX_MODEL_CAPABILITIES,
+  fxDefaultModel,
+} from "./disabledInstance.ts";
 
 const fxPresentation = (fullAccess: boolean) => ({
   displayName: "fx",
@@ -46,9 +48,6 @@ const fxPresentation = (fullAccess: boolean) => ({
   supportedRuntimeModes: fullAccess
     ? [...FX_SUPPORTED_RUNTIME_MODES, "full-access" as const]
     : FX_SUPPORTED_RUNTIME_MODES,
-});
-const FX_MODEL_CAPABILITIES = createModelCapabilities({
-  optionDescriptors: [FX_EFFORT_OPTION_DESCRIPTOR],
 });
 
 /** fx's built-in backends, in the order its `provider` option lists them. */
@@ -81,13 +80,7 @@ const fxModels = (
 ): ReadonlyArray<ServerProviderModel> =>
   providerModelsFromSettings(
     [
-      {
-        slug: FX_DEFAULT_MODEL_SLUG,
-        name: defaultModel === undefined ? "Default" : `Default (${defaultModel})`,
-        isCustom: false,
-        isDefault: true,
-        capabilities: FX_MODEL_CAPABILITIES,
-      },
+      fxDefaultModel(defaultModel),
       ...backends.flatMap((backend) =>
         backend.signedIn === false
           ? []

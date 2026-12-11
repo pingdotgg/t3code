@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -22,12 +25,11 @@ import {
   type ReactNode,
   memo,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 
-import { useAtomValue } from "@effect/atom-react";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import {
   handleHighlightedPinKeyDown,
@@ -35,11 +37,13 @@ import {
   useSetEnvironmentPinned,
 } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
-import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useProject } from "../state/entities";
+import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
@@ -57,7 +61,7 @@ import {
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
-import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
+import { openAddProjectToMachine } from "./addProjectToMachineStore";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
@@ -94,6 +98,27 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
+const EMPTY_QUIET_PROJECT_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
+const EMPTY_QUIET_PROJECT_THREADS_ATOM = Atom.make(EMPTY_QUIET_PROJECT_THREADS);
+const quietProjectThreadShellsAtom = Atom.family((projectKey: string) => {
+  const separator = projectKey.indexOf("\u0000");
+  const envId = projectKey.slice(0, separator);
+  const projId = projectKey.slice(separator + 1);
+  let previous: ReadonlyArray<EnvironmentThreadShell> = EMPTY_QUIET_PROJECT_THREADS;
+  return Atom.make((get) => {
+    get.addFinalizer(() => {
+      previous = EMPTY_QUIET_PROJECT_THREADS;
+    });
+    const next = get(environmentThreadShells.quietThreadShellsAtom).filter(
+      (thread) => thread.environmentId === envId && thread.projectId === projId,
+    );
+    if (next.length === previous.length && next.every((item, index) => item === previous[index])) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-branch-toolbar-project-threads:${projectKey}`));
+});
 
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
@@ -584,12 +609,26 @@ function useLabelsOverflow(): readonly [
   overflows: boolean,
 ] {
   const [overflows, setOverflows] = useState(false);
+  const labelAnimationsRef = useRef<Map<HTMLElement, Animation>>(new Map());
+  const pendingAnimationRef = useRef<{
+    readonly nextOverflows: boolean;
+    readonly previousRects: Map<HTMLElement, DOMRect>;
+  } | null>(null);
 
-  const attach = (current: HTMLDivElement | null) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates label widths right after React commits data-compact, before paint
+  useLayoutEffect(() => {
+    const pending = pendingAnimationRef.current;
+    if (!pending || pending.nextOverflows !== overflows) return;
+    pendingAnimationRef.current = null;
+    animateLabelWidths(pending.previousRects, labelAnimationsRef.current);
+  }, [overflows]);
+
+  const attach = useStableCallback((current: HTMLDivElement | null) => {
     if (!current) return;
-    const labelAnimations = new Map<HTMLElement, Animation>();
+    const labelAnimations = labelAnimationsRef.current;
 
     const measure = () => {
+      if (!current.isConnected) return;
       // The committed attribute, not render state, so a stale closure cannot misread it.
       const compact = current.hasAttribute("data-compact");
       const stripWidth = current.clientWidth;
@@ -638,13 +677,24 @@ function useLabelsOverflow(): readonly [
         availableWidth: available,
       });
       if (nextOverflows === compact) return;
-      const previousRects = new Map(
-        Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)).map(
-          (label) => [label, label.getBoundingClientRect()] as const,
+      pendingAnimationRef.current = {
+        nextOverflows,
+        previousRects: new Map(
+          Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)).map(
+            (label) => [label, label.getBoundingClientRect()] as const,
+          ),
         ),
-      );
-      flushSync(() => setOverflows(nextOverflows));
-      animateLabelWidths(previousRects, labelAnimations);
+      };
+      setOverflows(nextOverflows);
+    };
+
+    let pendingMeasureFrame: number | null = null;
+    const scheduleMeasure = () => {
+      if (pendingMeasureFrame !== null) return;
+      pendingMeasureFrame = requestAnimationFrame(() => {
+        pendingMeasureFrame = null;
+        measure();
+      });
     };
 
     let stopResize = () => {};
@@ -656,7 +706,8 @@ function useLabelsOverflow(): readonly [
           ...Array.from(current.children),
           ...Array.from(current.querySelectorAll(COMPOSER_CONTEXT_LABEL_SELECTOR)),
         ],
-        measure,
+        scheduleMeasure,
+        { flush: false },
       );
     };
     observeSizes();
@@ -668,17 +719,23 @@ function useLabelsOverflow(): readonly [
         [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element),
       );
       if (elementsChanged) observeSizes();
-      else measure();
+      else scheduleMeasure();
     });
     mutations.observe(current, { childList: true, characterData: true, subtree: true });
-    document.fonts.addEventListener("loadingdone", measure);
+    document.fonts.addEventListener("loadingdone", scheduleMeasure);
     return () => {
+      if (pendingMeasureFrame !== null) {
+        cancelAnimationFrame(pendingMeasureFrame);
+        pendingMeasureFrame = null;
+      }
       stopResize();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      document.fonts.removeEventListener("loadingdone", scheduleMeasure);
+      pendingAnimationRef.current = null;
       for (const animation of labelAnimations.values()) animation.cancel();
+      labelAnimations.clear();
     };
-  };
+  });
 
   return [attach, overflows] as const;
 }
@@ -722,9 +779,13 @@ export const BranchToolbar = memo(function BranchToolbar({
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
-  const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
-  const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
+  const canUsePreviousWorktree =
+    showGitControls && !isServerThread && !envModeLocked && !forceNewWorktree;
+  const projectThreads = useAtomValue(
+    canUsePreviousWorktree
+      ? quietProjectThreadShellsAtom(`${environmentId}\u0000${projectId}`)
+      : EMPTY_QUIET_PROJECT_THREADS_ATOM,
+  );
   const previousWorktreeSeed = canUsePreviousWorktree
     ? resolvePreviousWorktreeSeed({
         threads: projectThreads,

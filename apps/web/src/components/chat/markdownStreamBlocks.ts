@@ -45,28 +45,70 @@ function stripCodeSpans(line: string): string {
   return kept + line.slice(from);
 }
 
-/**
- * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
- * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
- * headings with the same slug, whose ids are numbered across the whole text.
- */
-export function splitMarkdownBlocks(text: string): string[] | null {
-  // remark-parse strips a leading BOM before recognizing the first heading.
-  if (
-    text.startsWith("\ufeff") ||
-    text.includes("\r") ||
-    DOCUMENT_WIDE_SYNTAX.test(text) ||
-    REFERENCE_DEFINITION_PATTERN.test(text)
-  )
-    return null;
-  const blocks: string[] = [];
+interface IncrementalSplitCacheEntry {
+  readonly closedPrefix: string;
+  readonly closedBlocks: ReadonlyArray<string>;
+  readonly closedHeadingKeys: ReadonlySet<string>;
+}
+
+const MAX_INCREMENTAL_SPLIT_CACHE = 8;
+const incrementalSplitCache: IncrementalSplitCacheEntry[] = [];
+
+interface ExactSplitCacheEntry {
+  readonly text: string;
+  readonly blocks: string[] | null;
+}
+
+const MAX_EXACT_SPLIT_CACHE = 8;
+const exactSplitCache: ExactSplitCacheEntry[] = [];
+
+function recordExactSplit(text: string, blocks: string[] | null): string[] | null {
+  if (exactSplitCache.length >= MAX_EXACT_SPLIT_CACHE) {
+    exactSplitCache.shift();
+  }
+  exactSplitCache.push({ text, blocks });
+  return blocks;
+}
+
+function recordIncrementalSplit(
+  closedPrefix: string,
+  closedBlocks: ReadonlyArray<string>,
+  closedHeadingKeys: ReadonlySet<string>,
+): void {
+  const nextEntry: IncrementalSplitCacheEntry = {
+    closedPrefix,
+    closedBlocks,
+    closedHeadingKeys,
+  };
+  for (let index = incrementalSplitCache.length - 1; index >= 0; index -= 1) {
+    const entry = incrementalSplitCache[index]!;
+    if (entry.closedPrefix === closedPrefix || closedPrefix.startsWith(entry.closedPrefix)) {
+      incrementalSplitCache[index] = nextEntry;
+      return;
+    }
+  }
+  incrementalSplitCache.push(nextEntry);
+  if (incrementalSplitCache.length > MAX_INCREMENTAL_SPLIT_CACHE) {
+    incrementalSplitCache.shift();
+  }
+}
+
+function splitMarkdownRegion(
+  region: string,
+  headingKeys: Set<string>,
+  prefixBlocks: ReadonlyArray<string>,
+  fullText: string,
+  regionOffset: number,
+): string[] | null {
+  const blocks: string[] = prefixBlocks.length > 0 ? [...prefixBlocks] : [];
   let blockStart = 0;
   let lineStart = 0;
   let fence: string | null = null;
   let fenceIndent = 0;
   let afterBlankLine = false;
   let insightIndent: string | null = null;
-  const headingKeys = new Set<string>();
+  // Track heading keys up to the last closed block boundary so incremental resumes stay exact.
+  let closedHeadingKeysSnapshot: ReadonlySet<string> | null = null;
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
     // Inline syntax and path/directive colons need the renderer before their slug is known.
@@ -82,14 +124,14 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
-  for (const line of text.split("\n")) {
+  for (const line of region.split("\n")) {
     const opener = FENCE_PATTERN.exec(line)?.[1];
     const mayUnderline = afterContentLine;
     afterContentLine = false;
     if (fence !== null) {
       // A line left of an indented fence may end the list item holding it, which isn't tracked.
       if (/\S/.test(line.slice(0, fenceIndent))) {
-        const rest = text.slice(lineStart).split("\n");
+        const rest = region.slice(lineStart).split("\n");
         for (const restLine of rest) {
           if (headingNeedsWholeDocument(restLine)) return null;
         }
@@ -109,20 +151,24 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else if (BLANK_LINE_PATTERN.test(line)) {
       afterBlankLine = true;
     } else {
-      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
-      if (UNCLOSED_HTML_PATTERN.test(line) && UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
-        return null;
-      afterContentLine = opener === undefined;
-      if (
+      const canCloseBeforeLine =
         afterBlankLine &&
         insightIndent === null &&
         lineStart > blockStart &&
         !CONTINUATION_PATTERN.test(line) &&
         // A block starting with a BOM would treat it as the document's leading one.
-        !line.startsWith("\ufeff")
-      ) {
-        blocks.push(text.slice(blockStart, lineStart));
+        !line.startsWith("\ufeff");
+      // Snapshot heading keys BEFORE adding a heading on the new block's first line so
+      // incremental re-scans of the tail won't treat that same heading as a duplicate.
+      const headingSnapshotBeforeLine = canCloseBeforeLine ? new Set(headingKeys) : null;
+      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      if (UNCLOSED_HTML_PATTERN.test(line) && UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
+        return null;
+      afterContentLine = opener === undefined;
+      if (canCloseBeforeLine) {
+        blocks.push(region.slice(blockStart, lineStart));
         blockStart = lineStart;
+        closedHeadingKeysSnapshot = headingSnapshotBeforeLine;
       }
       afterBlankLine = false;
       const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
@@ -134,6 +180,70 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     }
     lineStart += line.length + 1;
   }
-  blocks.push(text.slice(blockStart));
+  blocks.push(region.slice(blockStart));
+  if (blockStart > 0 && closedHeadingKeysSnapshot !== null) {
+    recordIncrementalSplit(
+      fullText.slice(0, regionOffset + blockStart),
+      blocks.slice(0, -1),
+      closedHeadingKeysSnapshot,
+    );
+  }
   return blocks;
+}
+
+/**
+ * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
+ * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
+ * headings with the same slug, whose ids are numbered across the whole text.
+ */
+export function splitMarkdownBlocks(text: string): string[] | null {
+  for (let index = exactSplitCache.length - 1; index >= 0; index -= 1) {
+    const cached = exactSplitCache[index]!;
+    if (cached.text === text) return cached.blocks;
+  }
+
+  // Fast incremental path for growing streaming messages: reuse already-closed leading blocks.
+  for (let index = incrementalSplitCache.length - 1; index >= 0; index -= 1) {
+    const cached = incrementalSplitCache[index]!;
+    const prefixLength = cached.closedPrefix.length;
+    if (text.length <= prefixLength || !text.startsWith(cached.closedPrefix)) continue;
+    const tail = text.slice(prefixLength);
+    const firstNewline = tail.indexOf("\n");
+    const firstLine = firstNewline === -1 ? tail : tail.slice(0, firstNewline);
+    if (
+      BLANK_LINE_PATTERN.test(firstLine) ||
+      CONTINUATION_PATTERN.test(firstLine) ||
+      firstLine.startsWith("\ufeff") ||
+      tail.includes("]:")
+    ) {
+      break;
+    }
+    if (
+      tail.includes("\r") ||
+      DOCUMENT_WIDE_SYNTAX.test(tail) ||
+      REFERENCE_DEFINITION_PATTERN.test(tail)
+    ) {
+      return recordExactSplit(text, null);
+    }
+    return recordExactSplit(
+      text,
+      splitMarkdownRegion(
+        tail,
+        new Set(cached.closedHeadingKeys),
+        cached.closedBlocks,
+        text,
+        prefixLength,
+      ),
+    );
+  }
+
+  // remark-parse strips a leading BOM before recognizing the first heading.
+  if (
+    text.startsWith("\ufeff") ||
+    text.includes("\r") ||
+    DOCUMENT_WIDE_SYNTAX.test(text) ||
+    REFERENCE_DEFINITION_PATTERN.test(text)
+  )
+    return recordExactSplit(text, null);
+  return recordExactSplit(text, splitMarkdownRegion(text, new Set<string>(), [], text, 0));
 }

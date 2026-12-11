@@ -601,10 +601,35 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/** Focused subagents receive these updates through their thread subscription. */
+const MAX_SEEN_STREAMING_ITEM_IDS = 1_024;
+
+function shouldPublishStreamingItem(
+  seenStreamingItemSeqs: Map<string, number>,
+  itemId: string,
+  sequence: number,
+): boolean {
+  const firstSeq = seenStreamingItemSeqs.get(itemId);
+  if (firstSeq !== undefined) {
+    // Allow replay/live overlap at or before the initial sighting so it is never dropped.
+    if (sequence <= firstSeq) {
+      seenStreamingItemSeqs.set(itemId, sequence);
+      return true;
+    }
+    return false;
+  }
+  if (seenStreamingItemSeqs.size >= MAX_SEEN_STREAMING_ITEM_IDS) {
+    const oldest = seenStreamingItemSeqs.keys().next().value;
+    if (oldest !== undefined) seenStreamingItemSeqs.delete(oldest);
+  }
+  seenStreamingItemSeqs.set(itemId, sequence);
+  return true;
+}
+
+/** Focused threads and subagents receive streaming transcript updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
+  seenStreamingItemSeqs?: Map<string, number>,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
@@ -618,7 +643,31 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
-  return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
+  if (subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event)) {
+    return false;
+  }
+  if (seenStreamingItemSeqs === undefined) {
+    return true;
+  }
+  if (event.type === "node.updated") {
+    return false;
+  }
+  if (event.type === "turn-item.updated") {
+    if (turnItemCanChangeUserWait(event.payload)) {
+      return true;
+    }
+    if ("streaming" in event.payload) {
+      if (event.payload.streaming === true) {
+        return shouldPublishStreamingItem(seenStreamingItemSeqs, event.payload.id, stored.sequence);
+      }
+      seenStreamingItemSeqs.delete(event.payload.id);
+    }
+    return true;
+  }
+  if (event.type === "message.updated") {
+    return !(event.payload.role !== "user" && event.payload.streaming === true);
+  }
+  return true;
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
@@ -841,7 +890,6 @@ export function shellStreamItemsFromResumeSnapshot(input: {
 }
 
 const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);
-
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 const MAX_SHELL_PATCH_FIELDS = 12;
 const MAX_TRACKED_SHELL_THREADS = 2_048;
@@ -1038,46 +1086,64 @@ export function applyShellStreamWireOptions<E, R>(
   );
 }
 
-/** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
+function threadShellDigestWithoutUpdatedAt(shell: OrchestrationV2ThreadShell): string {
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify({ ...shell, updatedAt: null }))
+    .digest("base64url");
+}
+
+/** Skip thread.updated pushes whose shell-visible fields did not change (ignoring updatedAt). */
 export function skipUnchangedThreadShells<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
-  return Stream.suspend(() => {
-    const lastSent = new Map<
-      OrchestrationV2ThreadShell["id"],
-      { readonly thread: OrchestrationV2ThreadShell; readonly sentAt: number }
-    >();
-    return stream.pipe(
-      Stream.filterEffect((item) =>
-        Effect.map(Clock.currentTimeMillis, (now) => {
-          if (item.kind === "snapshot") {
-            // The client now holds the snapshot's rows, not the ones sent before it.
-            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
-            return true;
+  return stream.pipe(
+    Stream.mapAccumArrayEffect(
+      () =>
+        new Map<
+          OrchestrationV2ThreadShell["id"],
+          { readonly digest: string; readonly sentAtMs: number }
+        >(),
+      (lastSentDigest, items) =>
+        Effect.map(Clock.currentTimeMillis, (nowMs) => {
+          const sent: Array<OrchestrationV2ShellStreamItem> = [];
+          for (const item of items) {
+            if (item.kind === "snapshot") {
+              // The client now holds the snapshot's rows, not the ones sent before it.
+              if (item.resolvedRepositoryIdentityRoots === undefined) lastSentDigest.clear();
+              sent.push(item);
+              continue;
+            }
+            if (item.kind === "thread.removed") {
+              lastSentDigest.delete(item.threadId);
+              sent.push(item);
+              continue;
+            }
+            if (item.kind !== "thread.updated") {
+              sent.push(item);
+              continue;
+            }
+            const digest = threadShellDigestWithoutUpdatedAt(item.thread);
+            const previous = lastSentDigest.get(item.thread.id);
+            if (
+              previous !== undefined &&
+              !("acknowledgesCommand" in item) &&
+              previous.digest === digest &&
+              nowMs - previous.sentAtMs < UNCHANGED_THREAD_SHELL_RESEND_MS
+            ) {
+              continue;
+            }
+            lastSentDigest.delete(item.thread.id);
+            lastSentDigest.set(item.thread.id, { digest, sentAtMs: nowMs });
+            if (lastSentDigest.size > MAX_TRACKED_SHELL_THREADS) {
+              const oldest = lastSentDigest.keys().next().value;
+              if (oldest !== undefined) lastSentDigest.delete(oldest);
+            }
+            sent.push(item);
           }
-          if (item.kind === "thread.removed") {
-            lastSent.delete(item.threadId);
-            return true;
-          }
-          if (item.kind !== "thread.updated") return true;
-          const previous = lastSent.get(item.thread.id);
-          if (
-            previous !== undefined &&
-            !("acknowledgesCommand" in item) &&
-            now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-            sameThreadShell(
-              { ...item.thread, updatedAt: previous.thread.updatedAt },
-              previous.thread,
-            )
-          ) {
-            return false;
-          }
-          lastSent.set(item.thread.id, { thread: item.thread, sentAt: now });
-          return true;
+          return [lastSentDigest, sent] as const;
         }),
-      ),
-    );
-  });
+    ),
+  );
 }
 
 export function shellStreamItemFromThreadShell(input: {

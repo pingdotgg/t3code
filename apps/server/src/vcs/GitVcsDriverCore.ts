@@ -1281,6 +1281,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
   const serviceScope = yield* Effect.scope;
+  const worktreeAddReasonSupportByBinary = new Map<string, boolean>();
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
@@ -2684,7 +2685,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* resolvePrimaryDefaultBranchName(fetchCwd, ["--git-dir", gitCommonDir]);
       }),
     {
-      capacity: 2_048,
+      capacity: 128,
       timeToLive: Exit.match({
         onSuccess: () => STATUS_DEFAULT_BRANCH_CACHE_TTL,
         onFailure: () => Duration.zero,
@@ -2705,7 +2706,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0));
       }),
     {
-      capacity: 2_048,
+      capacity: 128,
       // A remote added outside T3 Code must show on the next status read, so only a hit is kept.
       timeToLive: Exit.match({
         onSuccess: (exists) => (exists ? STATUS_ORIGIN_EXISTS_CACHE_TTL : Duration.zero),
@@ -3397,7 +3398,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           hash: yield* sha256Hex(names.join("\0")),
           names: new Set(names),
         };
+        packedRefNames.delete(gitCommonDir);
         packedRefNames.set(gitCommonDir, packed);
+        if (packedRefNames.size > 16) {
+          const oldest = packedRefNames.keys().next().value;
+          if (oldest !== undefined) packedRefNames.delete(oldest);
+        }
       }
       const remotesDirectory = path.join(gitCommonDir, "refs", "remotes");
       const directories = [path.join(gitCommonDir, "refs", "heads"), remotesDirectory];
@@ -3467,7 +3473,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { base, inputsStamp, ...trace };
     }),
     {
-      capacity: 2_048,
+      capacity: 128,
       timeToLive: Exit.match({
         onSuccess: () => BASE_BRANCH_CACHE_TTL,
         onFailure: () => Duration.zero,
@@ -8927,27 +8933,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const newRefName = input.newRefName;
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
-    const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
+    // Cache the `git worktree add -h` capability per git binary to avoid a subprocess per launch.
+    const resolveSupportsLockReason = Effect.gen(function* () {
+      if (!newRefName) return false;
+      const hostEnv = yield* HostProcess.Environment;
+      const resolvedGit = yield* resolveSpawnCommand("git", [], { env: hostEnv });
+      const binaryKey = `${resolvedGit.shell ? "git" : resolvedGit.command}\u0000${hostEnv.PATH ?? hostEnv.Path ?? ""}`;
+      const cached = worktreeAddReasonSupportByBinary.get(binaryKey);
+      if (cached !== undefined) return cached;
+      const addHelp = yield* executeGit(
+        "GitVcsDriver.createWorktree.capabilities",
+        input.cwd,
+        ["worktree", "add", "-h"],
+        { allowNonZeroExit: true },
+      );
+      const supported = `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason");
+      worktreeAddReasonSupportByBinary.delete(binaryKey);
+      worktreeAddReasonSupportByBinary.set(binaryKey, supported);
+      if (worktreeAddReasonSupportByBinary.size > 32) {
+        const oldest = worktreeAddReasonSupportByBinary.keys().next().value;
+        if (oldest !== undefined) worktreeAddReasonSupportByBinary.delete(oldest);
+      }
+      return supported;
+    });
+    const { rawWorktreePath, sparsePatterns, supportsLockReason } = yield* Effect.all(
       {
         rawWorktreePath: resolveWorktreePath,
         sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
-        addHelp: newRefName
-          ? executeGit(
-              "GitVcsDriver.createWorktree.capabilities",
-              input.cwd,
-              ["worktree", "add", "-h"],
-              { allowNonZeroExit: true },
-            )
-          : Effect.succeed(null),
+        supportsLockReason: resolveSupportsLockReason,
       },
       { concurrency: "unbounded" },
     );
     // Later steps run git inside the worktree, so resolve a relative path the way worktree add does.
     const worktreePath = path.resolve(input.cwd, rawWorktreePath);
-    const lockReason =
-      addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
-        ? `t3-create-${yield* random.uuidV4()}`
-        : undefined;
+    const lockReason = supportsLockReason ? `t3-create-${yield* random.uuidV4()}` : undefined;
 
     if (newRefName) {
       // Kept apart from the checkout so the shared-config lock only covers the tracking write.

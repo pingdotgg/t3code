@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -8,16 +8,16 @@ import { useFocusComposerOnThreadOpen } from "./useFocusComposerOnThreadOpen";
 
 function ThreadProbe(props: { threadId: string }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   useFocusComposerOnThreadOpen(
     scopeThreadRef(EnvironmentId.make("rename"), ThreadId.make(props.threadId)),
-    root,
+    rootRef,
     true,
     false,
     () => composerRef.current?.focus(),
   );
   return (
-    <div ref={setRoot}>
+    <div ref={rootRef}>
       <div data-sidebar-row="thread:beta">
         <input aria-label="Thread title" />
       </div>

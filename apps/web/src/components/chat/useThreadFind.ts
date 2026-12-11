@@ -45,20 +45,20 @@ export function useThreadFind({
   providerInstanceId?: ProviderInstanceId | null;
   skills?: readonly InlineSkill[];
 }) {
-  // Read here rather than passed in: a streamed delta re-renders only the find
-  // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
-  const skillsKey = serverSkills
-    ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
-    : "";
+  const threadKey = thread ? scopedThreadKey(thread) : null;
+  const isOpen = useThreadFindOpen(thread, enabled);
+  // Subscribe to the live thread projection only while find is open so streaming deltas
+  // do not re-render ThreadFindProvider when find is closed.
+  const content = useThreadProjection(isOpen ? thread : null)?.projection;
+  const skillsKey =
+    isOpen && serverSkills
+      ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
+      : "";
   const lastContentRef = useRef(content);
   const lastSkillsKeyRef = useRef(skillsKey);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshAfterSearchRef = useRef(false);
-  const threadKey = thread ? scopedThreadKey(thread) : null;
-  const isOpen = useThreadFindOpen(thread, enabled);
-  const stored = useThreadFindStore();
-  const state = isOpen ? stored : CLOSED_THREAD_FIND;
+  const state = useThreadFindStore((current) => (isOpen ? current : CLOSED_THREAD_FIND));
   const theme = useRenderedAppearance();
   const requestId =
     state.localSelection && state.localSelection.theme !== theme
@@ -323,9 +323,8 @@ function useServerResults(
   progressive: boolean,
   theme: ThemeAppearance,
 ) {
-  const skillLabels = serverSkills
-    ? null
-    : skills.map(({ name, displayName }) => ({ name, displayName }));
+  const skillLabels =
+    serverSkills || !thread ? null : skills.map(({ name, displayName }) => ({ name, displayName }));
   const normalizedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, 100);
   const environmentId = thread?.environmentId;

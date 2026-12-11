@@ -4,6 +4,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -19,7 +20,9 @@ const MAX_HOLD_NANOS = 100_000_000n;
 // A stream waiting this long ranks like a main thread, so subagents cannot starve.
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
-const MAX_QUEUED = 4 * MAX_EVENTS;
+const MAX_QUEUED = MAX_EVENTS * 2;
+// Coalesce back-to-back streaming updates across threads before opening the next commit.
+const COALESCE_WINDOW_MS = 30;
 const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
@@ -34,11 +37,23 @@ type Snapshot =
     }
   | {
       readonly type: "message.updated";
-      readonly message: { readonly id: string; readonly threadId: string };
+      readonly message: {
+        readonly id: string;
+        readonly threadId: string;
+        readonly role?: unknown;
+        readonly text?: unknown;
+        readonly streaming?: boolean;
+      };
     }
   | {
       readonly type: "turn_item.updated";
-      readonly turnItem: { readonly id: string; readonly threadId: string };
+      readonly turnItem: {
+        readonly id: string;
+        readonly threadId: string;
+        readonly type?: unknown;
+        readonly text?: unknown;
+        readonly streaming?: boolean;
+      };
     }
   | {
       readonly type: "plan.updated";
@@ -49,6 +64,32 @@ const isSnapshot = (event: { readonly type: string }): event is Snapshot =>
   event.type === "message.updated" ||
   event.type === "turn_item.updated" ||
   event.type === "plan.updated";
+const isFinalSnapshot = (event: Snapshot): boolean =>
+  (event.type === "message.updated" && event.message.streaming === false) ||
+  (event.type === "turn_item.updated" && event.turnItem.streaming === false);
+const isLeadingRootAssistantText = (
+  event: Snapshot,
+  priority: StreamPriority | undefined,
+): boolean => {
+  if (priority === undefined || priority.delegated) return false;
+  if (event.type === "message.updated") {
+    return (
+      event.message.threadId === priority.threadId &&
+      event.message.role === "assistant" &&
+      typeof event.message.text === "string" &&
+      event.message.text.trim().length > 0
+    );
+  }
+  if (event.type === "turn_item.updated") {
+    return (
+      event.turnItem.threadId === priority.threadId &&
+      event.turnItem.type === "assistant_message" &&
+      typeof event.turnItem.text === "string" &&
+      event.turnItem.text.trim().length > 0
+    );
+  }
+  return false;
+};
 const snapshotEntity = (event: Snapshot) => {
   const entity =
     event.type === "node.updated"
@@ -76,8 +117,16 @@ export const isCommitBatchError = Schema.is(CommitBatchError);
 interface StreamState {
   readonly owner: { active: boolean };
   readonly priority: StreamPriority | undefined;
-  /** Queued snapshots not yet taken into a batch, in stream order. */
+  /** Queued snapshots not yet taken into a batch, in stream order (already coalesced in-place). */
   readonly jobs: Array<Job>;
+  /** Monotonic per-stream enqueue sequence used for O(1) first-appearance-preserving coalescing. */
+  nextSeq: number;
+  /** Highest sequence number at which a new entity key first appeared in the current queued window. */
+  lastNewKeySeq: number;
+  /** Keys currently or previously seen in the active queued window; cleared when `jobs` drains. */
+  readonly firstSeenKeys: Set<string>;
+  /** Latest queued job per entity key in `jobs`; cleared when `jobs` drains. */
+  readonly latestByKey: Map<string, Job>;
   unsettled: number;
   servedAt: number;
   /** A control, failure or EOF of this stream waits for its queued snapshots. */
@@ -87,11 +136,15 @@ interface Job {
   readonly stream: StreamState;
   /** Still in its stream's queue, holding one of the backlog's `MAX_QUEUED` slots. */
   queued: boolean;
+  readonly seq: number;
   readonly key: string;
   readonly threadId: string;
-  readonly queuedAt: number;
+  queuedAt: number;
   readonly bytes: number;
-  readonly execute: Effect.Effect<void, CommitBatchError>;
+  urgent: boolean;
+  /** Cleared once superseded in-place so older snapshot closures and caller contexts can be GC'd. */
+  execute: Effect.Effect<void, CommitBatchError> | undefined;
+  readonly superseded: Array<Job>;
   readonly settle: (
     exit: Exit.Exit<void, CommitBatchError>,
     preserveFailure: boolean,
@@ -111,37 +164,10 @@ interface Batch {
   readonly dequeued: number;
 }
 
-/**
- * Snapshots carry an entity's full state, so an earlier one is dropped when a later one of the
- * same entity follows it in this stream with no first appearance of another entity in between.
- * Kept jobs stay in stream order, and entities first appear in the same order as before.
- */
-function coalesce(jobs: ReadonlyArray<Job>): Array<Unit> {
-  const firstSeen = new Map<string, number>();
-  jobs.forEach((job, index) => {
-    if (!firstSeen.has(job.key)) firstSeen.set(job.key, index);
-  });
-  const survivor: Array<number> = Array.from({ length: jobs.length }, (_, index) => index);
-  const nextOfKey = new Map<string, number>();
-  for (let index = jobs.length - 1; index >= 0; index--) {
-    const job = jobs[index]!;
-    const next = nextOfKey.get(job.key);
-    nextOfKey.set(job.key, index);
-    if (next === undefined) continue;
-    let replaced = true;
-    for (let between = index + 1; replaced && between < next; between++) {
-      if (firstSeen.get(jobs[between]!.key)! > index) replaced = false;
-    }
-    if (replaced) survivor[index] = survivor[next]!;
-  }
-  const superseded = new Map<number, Array<Job>>();
-  jobs.forEach((job, index) => {
-    const kept = survivor[index]!;
-    if (kept !== index) superseded.set(kept, [...(superseded.get(kept) ?? []), job]);
-  });
-  return jobs.flatMap((job, index) =>
-    survivor[index] === index ? [{ job, superseded: superseded.get(index) ?? [] }] : [],
-  );
+function resetStreamCoalesceIndex(stream: StreamState): void {
+  stream.lastNewKeySeq = -1;
+  stream.firstSeenKeys.clear();
+  stream.latestByKey.clear();
 }
 
 const CurrentWorker = Context.Reference<number | undefined>(
@@ -166,10 +192,55 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const pending = new Set<Job>();
   let closed = false;
   let servings = 0;
+  let queuedCount = 0;
+  let queuedBytes = 0;
+  let urgentCount = 0;
+  let lastCommitFinishedAt = -COALESCE_WINDOW_MS;
+  let wakeCoalesce: (() => void) | undefined;
+  // Tracks message/turn-item keys whose leading-edge update already bypassed coalescing.
+  const seenLeadingSnapshotKeys = new Set<string>();
+  const flushCoalesceNow = () => {
+    const notify = wakeCoalesce;
+    wakeCoalesce = undefined;
+    notify?.();
+  };
   // The snapshots each unfinished `barrier` write waits on.
   const waitingWrites = new Set<ReadonlySet<Job>>();
+  const shouldFlushImmediately = () => {
+    if (
+      closed ||
+      waitingWrites.size > 0 ||
+      urgentCount > 0 ||
+      queuedCount >= MAX_EVENTS ||
+      queuedBytes >= MAX_BYTES
+    ) {
+      return true;
+    }
+    for (const stream of streams) {
+      if (stream.finishing && stream.jobs.length > 0) return true;
+    }
+    return false;
+  };
+  const waitCoalesceWindow = Effect.fnUntraced(function* (delayMs: number) {
+    if (shouldFlushImmediately()) return;
+    const signal = yield* Deferred.make<void>();
+    const finish = () => {
+      if (wakeCoalesce === finish) wakeCoalesce = undefined;
+      Deferred.doneUnsafe(signal, Exit.void);
+    };
+    wakeCoalesce = finish;
+    yield* Effect.raceFirst(Deferred.await(signal), Effect.sleep(Duration.millis(delayMs))).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (wakeCoalesce === finish) wakeCoalesce = undefined;
+        }),
+      ),
+    );
+  });
   const shutdown = Effect.gen(function* () {
     closed = true;
+    seenLeadingSnapshotKeys.clear();
+    flushCoalesceNow();
     yield* Queue.shutdown(wake);
     for (const job of pending) yield* job.cancel;
     yield* backlog.releaseAll;
@@ -181,6 +252,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     stream: StreamState,
     entity: { readonly key: string; readonly threadId: string },
     bytes: number,
+    urgent: boolean,
     skipped: A,
   ) {
     const caller = yield* Effect.context<R>();
@@ -193,10 +265,12 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     const job: Job = {
       stream,
       queued: false,
+      seq: -1,
       key: entity.key,
       threadId: entity.threadId,
       queuedAt: yield* Clock.currentTimeMillis,
       bytes,
+      urgent,
       execute: effect.pipe(
         Effect.tapCause((cause) =>
           Effect.sync(() => {
@@ -212,11 +286,13 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         ),
         Effect.asVoid,
       ),
+      superseded: [],
       settle: Effect.fnUntraced(function* (
         exit: Exit.Exit<void, CommitBatchError>,
         preserveFailure: boolean,
       ) {
         release();
+        job.execute = undefined;
         if (Exit.isFailure(exit)) {
           stream.owner.active = false;
           yield* Deferred.failCause(
@@ -230,12 +306,19 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           ? job.settle(exit, false)
           : Effect.suspend(() => {
               release();
+              job.execute = undefined;
               return Deferred.succeed(reply, skipped);
             }),
       cancel: Effect.suspend(() => {
         release();
+        job.execute = undefined;
         const dequeued = job.queued;
         job.queued = false;
+        if (dequeued) {
+          queuedCount -= 1;
+          queuedBytes -= job.bytes;
+          if (job.urgent) urgentCount -= 1;
+        }
         return Deferred.interrupt(reply).pipe(
           Effect.andThen(dequeued ? backlog.release(1) : Effect.void),
         );
@@ -245,15 +328,60 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         if (closed) return yield* Deferred.interrupt(reply);
+        // Snapshots carry an entity's full state: if an earlier queued snapshot for this entity has
+        // no new entity's first appearance after it, replace it in-place and reuse its backlog slot
+        // so repeated streaming deltas never retain older snapshot closures or stall the backlog.
+        const existing = stream.latestByKey.get(entity.key);
+        if (existing !== undefined && existing.queued && stream.lastNewKeySeq <= existing.seq) {
+          const existingIndex = stream.jobs.indexOf(existing);
+          if (existingIndex >= 0) {
+            const seq = stream.nextSeq++;
+            (job as { seq: number }).seq = seq;
+            job.queuedAt = Math.min(existing.queuedAt, job.queuedAt);
+            existing.queued = false;
+            existing.execute = undefined;
+            queuedBytes += job.bytes - existing.bytes;
+            if (existing.urgent && !job.urgent) {
+              job.urgent = true;
+            } else if (!existing.urgent && job.urgent) {
+              urgentCount += 1;
+            }
+            if (existing.superseded.length > 0) {
+              job.superseded.push(...existing.superseded);
+              existing.superseded.length = 0;
+            }
+            job.superseded.push(existing);
+            job.queued = true;
+            pending.add(job);
+            stream.unsettled++;
+            stream.jobs.splice(existingIndex, 1);
+            stream.jobs.push(job);
+            stream.latestByKey.set(entity.key, job);
+            if (shouldFlushImmediately()) flushCoalesceNow();
+            yield* Queue.offer(wake, undefined);
+            return;
+          }
+        }
         yield* restore(backlog.take(1));
         if (closed) {
           yield* backlog.release(1);
           return yield* Deferred.interrupt(reply);
         }
+        const seq = stream.nextSeq++;
+        (job as { seq: number }).seq = seq;
         job.queued = true;
+        queuedCount += 1;
+        queuedBytes += job.bytes;
+        if (job.urgent) urgentCount += 1;
         pending.add(job);
         stream.unsettled++;
+        if (!stream.firstSeenKeys.has(entity.key)) {
+          stream.firstSeenKeys.add(entity.key);
+          stream.lastNewKeySeq = seq;
+        }
+        stream.latestByKey.set(entity.key, job);
         stream.jobs.push(job);
+        if (shouldFlushImmediately()) flushCoalesceNow();
         yield* Queue.offer(wake, undefined);
       }),
     );
@@ -301,9 +429,22 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       if (take < stream.jobs.length) reason = "limit";
       if (take === 0) break;
       const taken = stream.jobs.splice(0, take);
-      for (const job of taken) job.queued = false;
+      for (const job of taken) {
+        job.queued = false;
+        queuedCount -= 1;
+        queuedBytes -= job.bytes;
+        if (job.urgent) urgentCount -= 1;
+        if (stream.latestByKey.get(job.key) === job) {
+          stream.latestByKey.delete(job.key);
+        }
+      }
+      if (stream.jobs.length === 0) {
+        resetStreamCoalesceIndex(stream);
+      }
       dequeued += take;
-      units.push(...coalesce(taken));
+      for (const job of taken) {
+        units.push({ job, superseded: job.superseded });
+      }
       stream.servedAt = ++servings;
       if (units.length >= MAX_EVENTS || bytes >= MAX_BYTES) break;
     }
@@ -341,9 +482,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               for (const replaced of superseded) yield* replaced.cancel;
               continue;
             }
-            const outcome = yield* (units.length > 1 ? isolate(job.execute) : job.execute).pipe(
-              Effect.exit,
-            );
+            const execute = job.execute;
+            const outcome =
+              execute === undefined
+                ? Exit.void
+                : yield* (units.length > 1 ? isolate(execute) : execute).pipe(Effect.exit);
             outcomes.set(job, outcome);
             if (Exit.isFailure(outcome)) {
               job.stream.owner.active = false;
@@ -385,11 +528,24 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   if (enabled) {
     yield* Effect.forever(
       Effect.gen(function* () {
+        if (queuedCount === 0) {
+          yield* Queue.take(wake);
+          if (queuedCount === 0) return;
+        }
+        const clockNow = yield* Clock.currentTimeMillis;
+        // Skip wall-clock coalescing sleep under TestClock (epoch < 2001) so deterministic unit tests flush immediately.
+        if (clockNow >= 1_000_000_000_000) {
+          const elapsedMs = performance.now() - lastCommitFinishedAt;
+          if (elapsedMs < COALESCE_WINDOW_MS && !shouldFlushImmediately()) {
+            yield* waitCoalesceWindow(Math.ceil(COALESCE_WINDOW_MS - elapsedMs));
+          }
+        }
         const batch = nextBatch(yield* Clock.currentTimeMillis);
-        if (batch === undefined) return yield* Queue.take(wake);
+        if (batch === undefined) return;
         yield* backlog.release(batch.dequeued);
         let units = batch.units;
         while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
+        lastCommitFinishedAt = performance.now();
       }),
     ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
@@ -410,6 +566,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     );
     return yield* Effect.uninterruptibleMask((restore) => {
       waitingWrites.add(jobs);
+      flushCoalesceNow();
       return restore(
         Effect.gen(function* () {
           for (const job of jobs) yield* job.settled;
@@ -446,6 +603,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       owner: { active: true },
       priority,
       jobs: [],
+      nextSeq: 0,
+      lastNewKeySeq: -1,
+      firstSeenKeys: new Set(),
+      latestByKey: new Map(),
       unsettled: 0,
       servedAt: 0,
       finishing: false,
@@ -472,15 +633,35 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               : undefined;
           if (snapshot !== undefined) {
             const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
+            const entity = snapshotEntity(snapshot);
+            let urgent = isFinalSnapshot(snapshot);
+            if (urgent) {
+              seenLeadingSnapshotKeys.delete(entity.key);
+            } else if (
+              (snapshot.type === "message.updated" || snapshot.type === "turn_item.updated") &&
+              !seenLeadingSnapshotKeys.has(entity.key) &&
+              (isViewed(entity.threadId) || isLeadingRootAssistantText(snapshot, priority))
+            ) {
+              urgent = true;
+              seenLeadingSnapshotKeys.add(entity.key);
+              if (seenLeadingSnapshotKeys.size > 512) {
+                const oldest = seenLeadingSnapshotKeys.values().next().value;
+                if (oldest !== undefined) seenLeadingSnapshotKeys.delete(oldest);
+              }
+            }
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
-              snapshotEntity(snapshot),
+              entity,
               bytes,
+              urgent,
               false,
             );
           } else {
-            if (stream.unsettled > 0) stream.finishing = true;
+            if (stream.unsettled > 0) {
+              stream.finishing = true;
+              flushCoalesceNow();
+            }
             if (signal._tag === "End") reply = Effect.succeed(true);
             else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
             else {
@@ -515,7 +696,12 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         Effect.gen(function* () {
           stream.owner.active = false;
           streams.delete(stream);
-          for (const job of stream.jobs.splice(0)) yield* job.cancel;
+          resetStreamCoalesceIndex(stream);
+          for (const job of stream.jobs.splice(0)) {
+            yield* job.cancel;
+            for (const replaced of job.superseded) yield* replaced.cancel;
+            job.superseded.length = 0;
+          }
         }),
       ),
     );

@@ -154,33 +154,43 @@ const runFriendlyLabelCommand = Effect.fn("runFriendlyLabelCommand")(function* (
   return normalizeLabel(result.value.stdout);
 });
 
-const resolveFriendlyHostLabel = Effect.fn("resolveFriendlyHostLabel")(function* () {
-  const platform = yield* HostProcess.Platform;
-  if (platform === "darwin") {
-    return yield* runFriendlyLabelCommand({
-      probe: "macos-computer-name",
-      command: "scutil",
-      args: ["--get", "ComputerName"],
-    });
-  }
-
-  if (platform === "linux") {
-    const machineInfo = normalizeLabel(yield* readLinuxMachineInfo());
-    if (machineInfo) {
-      const prettyHostname = parseMachineInfoValue(machineInfo, "PRETTY_HOSTNAME");
-      if (prettyHostname) {
-        return prettyHostname;
-      }
+export const resolveFriendlyHostLabelCommand = Effect.fn("resolveFriendlyHostLabelCommand")(
+  function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform === "darwin") {
+      return yield* runFriendlyLabelCommand({
+        probe: "macos-computer-name",
+        command: "scutil",
+        args: ["--get", "ComputerName"],
+      });
     }
 
-    return yield* runFriendlyLabelCommand({
-      probe: "linux-pretty-hostname",
-      command: "hostnamectl",
-      args: ["--pretty"],
-    });
-  }
+    if (platform === "linux") {
+      return yield* runFriendlyLabelCommand({
+        probe: "linux-pretty-hostname",
+        command: "hostnamectl",
+        args: ["--pretty"],
+      });
+    }
 
-  return null;
+    return null;
+  },
+);
+
+const readLinuxPrettyHostnameFromFile = Effect.fn("readLinuxPrettyHostnameFromFile")(function* () {
+  if ((yield* HostProcess.Platform) !== "linux") {
+    return null;
+  }
+  const machineInfo = normalizeLabel(yield* readLinuxMachineInfo());
+  return machineInfo ? parseMachineInfoValue(machineInfo, "PRETTY_HOSTNAME") : null;
+});
+
+const resolveFriendlyHostLabel = Effect.fn("resolveFriendlyHostLabel")(function* () {
+  const fromFile = yield* readLinuxPrettyHostnameFromFile();
+  if (fromFile) {
+    return fromFile;
+  }
+  return yield* resolveFriendlyHostLabelCommand();
 });
 
 const isWsl = Effect.fn("isWsl")(function* () {
@@ -200,6 +210,44 @@ const labelOverride = Config.String("T3CODE_ENVIRONMENT_LABEL").pipe(
   Config.map(Option.flatMap((label) => Option.fromNullishOr(normalizeLabel(label)))),
 );
 
+const resolveHostnameFallbackLabel = Effect.fn("resolveHostnameFallbackLabel")(function* (
+  input: ResolveServerEnvironmentLabelInput,
+) {
+  const hostname = normalizeLabel(yield* HostProcess.Hostname);
+  if (hostname) {
+    // WSL inherits the Windows hostname, so qualify it to tell the two environments apart.
+    if (yield* isWsl()) {
+      const distro = normalizeLabel((yield* HostProcess.Environment).WSL_DISTRO_NAME);
+      return distro ? `${hostname} WSL (${distro})` : `${hostname} WSL`;
+    }
+    return hostname;
+  }
+
+  return normalizeLabel(input.cwdBaseName) ?? "T3 environment";
+});
+
+/** Resolves an immediate non-blocking label without spawning hostnamectl/scutil on server boot. */
+export const resolveFastServerEnvironmentLabel = Effect.fn("resolveFastServerEnvironmentLabel")(
+  function* (input: ResolveServerEnvironmentLabelInput) {
+    const override = yield* labelOverride.pipe(Effect.orElseSucceed(() => Option.none<string>()));
+    if (Option.isSome(override)) {
+      return { label: override.value, needsFriendlyProbe: false } as const;
+    }
+
+    const fromFile = yield* readLinuxPrettyHostnameFromFile();
+    if (fromFile) {
+      return { label: fromFile, needsFriendlyProbe: false } as const;
+    }
+
+    const platform = yield* HostProcess.Platform;
+    const label = yield* resolveHostnameFallbackLabel(input);
+    return {
+      label,
+      needsFriendlyProbe: platform === "darwin" || platform === "linux",
+    } as const;
+  },
+);
+
 export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironmentLabel")(function* (
   input: ResolveServerEnvironmentLabelInput,
 ) {
@@ -213,15 +261,5 @@ export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironment
     return friendlyHostLabel;
   }
 
-  const hostname = normalizeLabel(yield* HostProcess.Hostname);
-  if (hostname) {
-    // WSL inherits the Windows hostname, so qualify it to tell the two environments apart.
-    if (yield* isWsl()) {
-      const distro = normalizeLabel((yield* HostProcess.Environment).WSL_DISTRO_NAME);
-      return distro ? `${hostname} WSL (${distro})` : `${hostname} WSL`;
-    }
-    return hostname;
-  }
-
-  return normalizeLabel(input.cwdBaseName) ?? "T3 environment";
+  return yield* resolveHostnameFallbackLabel(input);
 });

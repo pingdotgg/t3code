@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { RunId } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
@@ -39,39 +39,66 @@ export function useThreadFindPositionReader({
   readonly rows: MessagesTimelineRow[];
   readonly contentInsetEndAdjustment: number;
 }) {
+  const latestRef = useRef({
+    findFoldRunIds,
+    timelineEntries,
+    latestRun,
+    runningRunId,
+    isWorking,
+    runlessWorkActive,
+    toolCallVisibility,
+    rows,
+    contentInsetEndAdjustment,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the latest timeline data to a ref read lazily when find opens
+  useLayoutEffect(() => {
+    latestRef.current = {
+      findFoldRunIds,
+      timelineEntries,
+      latestRun,
+      runningRunId,
+      isWorking,
+      runlessWorkActive,
+      toolCallVisibility,
+      rows,
+      contentInsetEndAdjustment,
+    };
+  });
+
   // Layout effect so a find opened right after a thread switch reads this viewport.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the timeline viewport's position reader to the thread find registry
   useLayoutEffect(() => {
     if (!timelineViewportElement) return;
     const read: ThreadFindPositionReader = (query) => {
+      const current = latestRef.current;
       const foldRunIds =
-        findFoldRunIds ??
+        current.findFoldRunIds ??
         timelineTurnFoldRunIdsByEntryId({
-          timelineEntries,
-          latestRun,
-          runningRunId,
-          isWorking,
-          runlessWorkActive,
-          toolCallVisibility,
+          timelineEntries: current.timelineEntries,
+          latestRun: current.latestRun,
+          runningRunId: current.runningRunId,
+          isWorking: current.isWorking,
+          runlessWorkActive: current.runlessWorkActive,
+          toolCallVisibility: current.toolCallVisibility,
         });
-      const entryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
+      const entryById = new Map(current.timelineEntries.map((entry) => [entry.id, entry]));
       return readThreadFindPosition(
         timelineViewportElement,
         query,
         (rowId) => {
-          const rowIndex = rows.findIndex((row) => row.id === rowId);
+          const rowIndex = current.rows.findIndex((row) => row.id === rowId);
           // Folds keep some plans and replies visible below them, so the earliest entry wins.
           const earlier = (a: TimelineEntry | undefined, b: TimelineEntry) =>
-            a && timelineEntries.indexOf(a) < timelineEntries.indexOf(b) ? a : b;
+            a && current.timelineEntries.indexOf(a) < current.timelineEntries.indexOf(b) ? a : b;
           let folded: TimelineEntry | undefined;
-          for (const row of rows.slice(Math.max(0, rowIndex))) {
+          for (const row of current.rows.slice(Math.max(0, rowIndex))) {
             if (row.kind !== "turn-fold" && row.kind !== "attempt-fold") {
               const entry = entryById.get(row.id);
               if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
                 return earlier(folded, entry).id;
               continue;
             }
-            const entry = timelineEntries.find((entry) => {
+            const entry = current.timelineEntries.find((entry) => {
               const runId =
                 row.kind === "turn-fold"
                   ? foldRunIds.get(entry.id)
@@ -91,22 +118,9 @@ export function useThreadFindPositionReader({
           }
           return folded?.id;
         },
-        contentInsetEndAdjustment,
+        current.contentInsetEndAdjustment,
       );
     };
     return attachThreadFindTimeline({ threadKey, readPosition: read, navigate });
-  }, [
-    contentInsetEndAdjustment,
-    findFoldRunIds,
-    isWorking,
-    navigate,
-    threadKey,
-    latestRun,
-    rows,
-    runlessWorkActive,
-    runningRunId,
-    timelineEntries,
-    timelineViewportElement,
-    toolCallVisibility,
-  ]);
+  }, [navigate, threadKey, timelineViewportElement]);
 }

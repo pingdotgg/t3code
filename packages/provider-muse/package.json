@@ -15,6 +15,14 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./server/disabledInstance": {
+      "types": "./src/server/disabledInstance.ts",
+      "import": "./src/server/disabledInstance.ts"
+    },
+    "./server/MuseUsageHome": {
+      "types": "./src/server/MuseUsageHome.ts",
+      "import": "./src/server/MuseUsageHome.ts"
+    },
     "./server/usage": {
       "types": "./src/server/usage.ts",
       "import": "./src/server/usage.ts"

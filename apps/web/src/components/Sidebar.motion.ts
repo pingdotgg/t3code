@@ -16,6 +16,31 @@ type RowPosition = {
 const crossesWorking = (from: RowPosition, to: RowPosition) =>
   from.section !== to.section && (from.section === "working" || to.section === "working");
 
+function collectMotionChildren(
+  parent: HTMLUListElement,
+  exiting: ReadonlyMap<HTMLElement, Animation>,
+): HTMLElement[] {
+  const children: HTMLElement[] = [];
+  for (let index = 0; index < parent.children.length; index += 1) {
+    const node = parent.children[index];
+    if (node instanceof HTMLElement && !exiting.has(node)) {
+      children.push(node);
+    }
+  }
+  return children;
+}
+
+function sameElementOrder(
+  previous: readonly HTMLElement[] | null,
+  next: readonly HTMLElement[],
+): boolean {
+  if (previous === null || previous.length !== next.length) return false;
+  for (let index = 0; index < next.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
+  }
+  return true;
+}
+
 function progress(animation: Animation) {
   return animation.playState === "finished"
     ? 1
@@ -25,6 +50,8 @@ function progress(animation: Animation) {
 /** Position the list so all direct children's offsetTop share an origin. */
 export function createSidebarListMotion(parent: HTMLUListElement) {
   let positions: Map<HTMLElement, RowPosition> | null = null;
+  let prevChildren: HTMLElement[] | null = null;
+  let baselineFrame: number | null = null;
   let disposed = false;
   const reducedMotion = parent.ownerDocument.defaultView?.matchMedia(
     "(prefers-reduced-motion: reduce)",
@@ -125,15 +152,56 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     );
   };
 
+  const cancelBaselineFrame = () => {
+    if (baselineFrame !== null) {
+      cancelAnimationFrame(baselineFrame);
+      baselineFrame = null;
+    }
+  };
   const cancel = (node: HTMLElement) => {
     running.get(node)?.animation.cancel();
     running.delete(node);
   };
   const suspend = () => {
+    cancelBaselineFrame();
     for (const node of running.keys()) cancel(node);
     clearFades();
     positions = null;
+    prevChildren = null;
     released = null;
+  };
+  const captureBaseline = () => {
+    if (disposed) return;
+    if (parent.getClientRects().length === 0) {
+      suspend();
+      return;
+    }
+    trimReleasePadding();
+    const children = collectMotionChildren(parent, exiting);
+    const next = new Map<HTMLElement, RowPosition>();
+    for (const node of children) {
+      next.set(node, {
+        top: node.offsetTop,
+        left: node.offsetLeft,
+        width: node.offsetWidth,
+        height: node.offsetHeight,
+        section: node.dataset.sidebarSection,
+      });
+    }
+    positions = next;
+    prevChildren = children;
+    if (scroller !== null) scrollTop = scroller.scrollTop;
+  };
+  const scheduleBaseline = () => {
+    if (disposed || baselineFrame !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      baselineFrame = requestAnimationFrame(() => {
+        baselineFrame = null;
+        captureBaseline();
+      });
+    } else {
+      captureBaseline();
+    }
   };
   const move = (node: HTMLElement, offset: number) => {
     cancel(node);
@@ -157,6 +225,37 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   return {
     update(animate: boolean) {
       if (disposed) return;
+      const children = collectMotionChildren(parent, exiting);
+      // Skip layout reads when no drag release is pending and direct children + order are unchanged.
+      if (
+        released === null &&
+        sameElementOrder(prevChildren, children) &&
+        children.every((node) => positions?.get(node)?.section === node.dataset.sidebarSection)
+      ) {
+        if (!animate) {
+          for (const node of running.keys()) cancel(node);
+          clearFades();
+        }
+        if (positions === null && !reducedMotion?.matches) {
+          scheduleBaseline();
+        }
+        return;
+      }
+      // Defer initial or non-animated baseline reads to the next frame to avoid forced sync reflow.
+      if (released === null && (!animate || positions === null || reducedMotion?.matches)) {
+        for (const node of running.keys()) cancel(node);
+        clearFades();
+        trimReleasePadding();
+        positions = null;
+        prevChildren = children;
+        if (!reducedMotion?.matches) {
+          scheduleBaseline();
+        } else {
+          cancelBaselineFrame();
+        }
+        return;
+      }
+      cancelBaselineFrame();
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
       if (parent.getClientRects().length === 0) {
@@ -171,20 +270,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         scroller.scrollTop = released.scrollTop;
       }
       trimReleasePadding();
-      const next = new Map(
-        Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
-          .map((node) => [
-            node,
-            {
-              top: node.offsetTop,
-              left: node.offsetLeft,
-              width: node.offsetWidth,
-              height: node.offsetHeight,
-              section: node.dataset.sidebarSection,
-            },
-          ]),
-      );
+      const next = new Map<HTMLElement, RowPosition>();
+      for (const node of children) {
+        next.set(node, {
+          top: node.offsetTop,
+          left: node.offsetLeft,
+          width: node.offsetWidth,
+          height: node.offsetHeight,
+          section: node.dataset.sidebarSection,
+        });
+      }
       // Rows that fade out and back in instead of moving.
       const crossed = new Set<HTMLElement>();
       let fadeCount = 0;
@@ -304,6 +399,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         released = null;
       }
       positions = next;
+      prevChildren = children;
       if (scroller !== null) scrollTop = scroller.scrollTop;
     },
     release(labelHeight: number) {

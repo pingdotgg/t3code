@@ -155,13 +155,25 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   const files = NodeFS.readdirSync(dist);
   const cli = files.find((file) => /^binCli-.*\.mjs$/.test(file));
   if (!cli) throw new Error("Missing bundled server CLI");
+  const desktopBootstraps = files.filter((file) => /^desktopBootstrap-.*\.mjs$/.test(file));
   const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
-  if (servers.length > 1) throw new Error("Ambiguous bundled server entry");
-  const server = servers[0];
+  const referencedServers =
+    servers.length > 1
+      ? servers.filter((candidate) =>
+          [cli, ...desktopBootstraps].some((entry) =>
+            NodeFS.readFileSync(NodePath.join(dist, entry), "utf8").includes(candidate),
+          ),
+        )
+      : servers;
+  if (referencedServers.length > 1) throw new Error("Ambiguous bundled server entry");
+  const server = referencedServers[0];
   if (!server) throw new Error("Missing bundled server entry");
   await import(NodeURL.pathToFileURL(NodePath.join(dist, cli)).href);
   // The CLI loads the server dynamically; importing its declarative layers does not launch them.
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
+  for (const desktopBootstrap of desktopBootstraps) {
+    await import(NodeURL.pathToFileURL(NodePath.join(dist, desktopBootstrap)).href);
+  }
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
   const entries = files
