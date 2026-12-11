@@ -38,6 +38,8 @@ export interface TabStripTab<M> {
   readonly tooltip?: View.Content<M> | undefined;
   /** A preview tab, which the next one opened replaces: its title shows in italics. */
   readonly italic?: boolean | undefined;
+  /** The title's reading direction, for titles the user wrote such as a side chat's. */
+  readonly dir?: "ltr" | "rtl" | undefined;
   /** Part of a Shift-click selection, which apps/web's right panel closes together. */
   readonly selected?: boolean | undefined;
 }
@@ -366,6 +368,7 @@ export const TabStrip = <M>(
                             panel ? null : icon,
                             h.span
                               .class("truncate", tab.italic === true ? "italic" : "")
+                              .attr("dir", tab.dir)
                               .children(tab.title),
                           ),
                     }),

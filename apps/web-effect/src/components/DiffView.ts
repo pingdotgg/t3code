@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   chatShortcutContext,
@@ -2762,6 +2763,10 @@ export const DiffViewNoDeps = Html.component({
                       : undefined,
                   dirty: model.pendingSaves.includes(surface.id),
                   italic: isPreviewFile(surface),
+                  dir:
+                    surface.kind === "thread" && model.sideChatTabs[surface.id] !== undefined
+                      ? textDirection(tabTitle(surface))
+                      : undefined,
                   selected: selectedIds.includes(surface.id),
                 })),
                 activeId: active?.id ?? null,
