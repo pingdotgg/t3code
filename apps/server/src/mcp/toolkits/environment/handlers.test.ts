@@ -270,3 +270,23 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
+
+it("preferences cuts writing-style instructions at a whole grapheme", () => {
+  const view = (customInstructions: string) =>
+    EnvironmentHandlers.preferences({
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        customInstructions,
+      },
+    }).sourceControlWritingStyle;
+
+  expect(view(`${"a".repeat(3999)}🇺🇸`)).toMatchObject({
+    customInstructions: "a".repeat(3999),
+    truncated: true,
+  });
+  expect(view(`${"a".repeat(3999)}ကါ`)).toMatchObject({
+    customInstructions: "a".repeat(3999),
+    truncated: true,
+  });
+});

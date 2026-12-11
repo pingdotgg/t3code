@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /\.(test|spec|story)\.[cm]?[jt]sx?$/;
 
 /**
  * Repo-relative paths of the test files a `vitest run` command line names, or undefined

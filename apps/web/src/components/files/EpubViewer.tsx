@@ -197,9 +197,8 @@ export default function EpubViewer(props: {
       named.has(i) ? [] : [{ index: i, title: chapterLabel(i) }],
     ),
   ].sort((a, b) => a.index - b.index);
-  const selected = options.findIndex(
-    (option) => option.index === index && option.anchor === anchor,
-  );
+  const exact = options.findIndex((option) => option.index === index && option.anchor === anchor);
+  const selected = exact < 0 ? options.findIndex((option) => option.index === index) : exact;
   const previous = props.book.chapters.findLastIndex((chapter, i) => i < index && chapter.linear);
   const next = props.book.chapters.findIndex((chapter, i) => i > index && chapter.linear);
   const reader = useRef<HTMLDivElement>(null);
