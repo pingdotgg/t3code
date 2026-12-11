@@ -1379,7 +1379,7 @@ function ThreadListRowView(props: ThreadRowData) {
       style={{
         cornerRadius: 11,
         background: multiSelected ? theme.primary : undefined,
-        borderColor: multiSelected ? theme.primary : theme.muted,
+        borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
       }}
     >
       {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}

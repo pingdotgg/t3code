@@ -85,6 +85,9 @@ jobs:
           APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
           FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
           T3CHAT_LINK_SECRET: ${{ secrets.T3CHAT_LINK_SECRET }}
+          # Read-only PlanetScale token (read_metrics_endpoints) for the primary CPU alert. Expires every 90 days.
+          PLANETSCALE_METRICS_TOKEN_ID: ${{ secrets.PLANETSCALE_METRICS_TOKEN_ID }}
+          PLANETSCALE_METRICS_TOKEN: ${{ secrets.PLANETSCALE_METRICS_TOKEN }}
 
       - name: Publish relay deploy commit status
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
