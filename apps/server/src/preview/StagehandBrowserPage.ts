@@ -4,15 +4,14 @@ import {
   ServerBrowserOperationError,
   invalidateRefs,
   pngSize,
-  resolveTarget,
+  resolveSnapshotRef,
   stagehandTree,
 } from "./ServerBrowserPage.ts";
 import { runStagehandCode } from "./StagehandCode.ts";
-import { connectStagehandMcp } from "./StagehandMcp.ts";
+import { connectStagehand } from "./StagehandConnection.ts";
 import { clearActionSnapshot } from "./StagehandSnapshotActions.ts";
 
-const quoted = JSON.stringify;
-type Connection = Awaited<ReturnType<typeof connectStagehandMcp>>;
+type Connection = Awaited<ReturnType<typeof connectStagehand>>;
 interface Lease {
   readonly page: Page;
   readonly connection: Promise<Connection>;
@@ -85,13 +84,7 @@ export class StagehandBrowserPage {
             page,
             lifetime,
             observing,
-            connection: connectStagehandMcp(
-              this.artifactRoot,
-              page,
-              cdp,
-              lifetime.signal,
-              observing,
-            ),
+            connection: connectStagehand(this.artifactRoot, page, cdp, lifetime.signal, observing),
           };
           this.leases.set(context, lease);
           const pending = lease;
@@ -100,7 +93,9 @@ export class StagehandBrowserPage {
               if (lifetime.signal.aborted) return connection.close().catch(() => undefined);
               pending.ready = connection;
             },
-            () => undefined,
+            () => {
+              if (this.leases.get(context) === pending) this.leases.delete(context);
+            },
           );
         }
         const started = lease;
@@ -136,13 +131,9 @@ export class StagehandBrowserPage {
             expired.promise,
           ]);
         } catch (error) {
-          if (signal.aborted) {
-            // A timed-out MCP reply cannot leave the extension issuing more commands.
+          if (signal.aborted || started.ready?.lost) {
+            // The facade rejects every subsequent command after session loss. Never replay an action.
             await release();
-          } else if (this.leases.get(context) === started) {
-            void started.connection.catch(() => {
-              if (this.leases.get(context) === started) this.leases.delete(context);
-            });
           }
           throw error;
         } finally {
@@ -154,37 +145,8 @@ export class StagehandBrowserPage {
     return work;
   }
 
-  private async text(
-    connection: Connection,
-    signal: AbortSignal,
-    name: "run" | "snapshot",
-    args = {},
-  ) {
-    const result = await connection.call(name, args, signal);
-    if (result.type !== "text") throw new Error("Stagehand returned a non-text result.");
-    return result.text;
-  }
-
-  private run<A>(connection: Connection, signal: AbortSignal, code: string): Promise<A> {
-    return this.text(connection, signal, "run", { code }).then((result) => JSON.parse(result) as A);
-  }
-
   prepare(page: Page, cdp: CDPSession, deadline: number) {
     return this.withTab(page, cdp, deadline, () => Promise.resolve());
-  }
-
-  navigate(page: Page, cdp: CDPSession, url: string, deadline: number) {
-    // The trusted goto can finish its readiness checks after the user dismisses a dialog.
-    return this.withTab(page, cdp, deadline, (connection, signal) =>
-      this.run(
-        connection,
-        signal,
-        `await page.goto(${quoted(url)}, {
-          waitUntil: "domcontentloaded",
-          timeout: ${Math.max(1, Math.floor(deadline - performance.now()))}
-        });`,
-      ),
-    );
   }
 
   snapshot(
@@ -199,9 +161,7 @@ export class StagehandBrowserPage {
       cdp,
       deadline,
       (connection, signal) =>
-        stagehandTree(page, cdp, includeIframes, (frames) =>
-          this.text(connection, signal, "snapshot", { includeIframes: frames }),
-        ),
+        stagehandTree(page, cdp, includeIframes, (frames) => connection.snapshot(frames, signal)),
       observing,
     );
   }
@@ -211,9 +171,9 @@ export class StagehandBrowserPage {
       page,
       cdp,
       deadline,
-      async (connection, signal) => {
-        const result = await connection.call("screenshot", { fullPage }, signal);
-        if (result.type !== "image" || result.mimeType !== "image/png") {
+      async (connection) => {
+        const result = await connection.screenshot(fullPage);
+        if (result.mimeType !== "image/png") {
           throw new Error("Stagehand returned an unexpected screenshot format.");
         }
         return { data: result.data, mimeType: "image/png" as const, ...pngSize(result.data) };
@@ -231,22 +191,21 @@ export class StagehandBrowserPage {
   ) {
     return this.withTab(page, cdp, deadline, (connection, signal) =>
       connection.duringRun(dialog, async () => {
+        const runSignal = AbortSignal.any([signal, dialog]);
         const value =
           input.code !== undefined
             ? await runStagehandCode(input.code, {
-                signal: AbortSignal.any([signal, dialog]),
+                signal: runSignal,
                 url: page.url(),
-                dispatch: (trustedCode) => this.run(connection, signal, trustedCode),
+                dispatch: connection.run,
               })
-            : (JSON.parse(
-                await this.text(connection, signal, "run", {
-                  actions: input.actions?.map((action) => {
-                    const target = resolveTarget(page, `aria-ref=${action.id}`);
-                    if (!("ref" in target)) throw new Error("Use a browser_snapshot ID.");
-                    return { ...action, id: target.ref };
-                  }),
-                }),
-              ) as unknown);
+            : await connection.actions(
+                input.actions.map((action) => ({
+                  ...action,
+                  id: resolveSnapshotRef(page, action.id),
+                })),
+                runSignal,
+              );
         const json = JSON.stringify(value ?? null);
         if (Buffer.byteLength(json) > 64_000)
           throw new ServerBrowserOperationError({

@@ -694,7 +694,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const stagehandMode = env(STAGEHAND_BROWSER_ENV) !== undefined;
+    const stagehandMode = env(STAGEHAND_BROWSER_ENV) === "1";
     const browserInstructions = stagehandMode ? STAGEHAND_BROWSER_INSTRUCTIONS : BROWSER_INSTRUCTIONS;
     const instructions = [
       stagehandMode ? STAGEHAND_ORCHESTRATION_INSTRUCTIONS : ORCHESTRATION_INSTRUCTIONS,

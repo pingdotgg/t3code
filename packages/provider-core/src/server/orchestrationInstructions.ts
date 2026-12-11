@@ -32,7 +32,7 @@ Ordinary coding tasks need no T3 tools.
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
 - ${
     stagehandBrowser
-      ? "Use the shared Browser panel when the current request asks for browser work, including recordings, or names a page or tab. Do not use it unasked to verify or show your edits. For public pages, use web fetch or search unless the request calls for browser work. Use the Browser panel for requested browser work."
+      ? "Use the shared Browser panel when the current request asks for browser work, including recordings, or names a page or tab. Do not use it unasked to verify or show your edits. For other public pages, use web fetch or search."
       : "Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it."
   }`,
 ];
@@ -58,7 +58,7 @@ export const T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS = `
 Start with \`browser_run\` for requested browser work. Pass \`url\` and \`code\` together to navigate and work on a shared Browser panel tab. Batch steps using Playwright-style \`page\` and return just the evidence you need. Use \`browser_snapshot\` to discover IDs for \`actions\` with \`op\` and \`id\`. Use \`browser_screenshot\` for pixels. Add \`close: true\` to the last run for a tab you opened, unless the user wants it kept or is using it.
 `;
 
-const browserToolInstructions = (stagehandBrowser = false) =>
+export const browserToolInstructions = (stagehandBrowser = false) =>
   stagehandBrowser
     ? T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS
     : T3_CODE_BROWSER_TOOL_INSTRUCTIONS;

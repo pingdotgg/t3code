@@ -23474,5 +23474,50 @@
   "c9250a6e7445b595": "Google Chrome installé",
   "f9b7b236c57e5733": "Choisissez un environnement pour configurer l’automatisation du navigateur.",
   "b43620d5c6fc232e": "installé Google Chrome Chromium Dia navigateur exécutable chemin personnalisé aperçu automatisation",
-  "cb548bad2164d201": "Saisissez le chemin absolu de l’exécutable du navigateur sur l’hôte T3."
+  "cb548bad2164d201": "Saisissez le chemin absolu de l’exécutable du navigateur sur l’hôte T3.",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Actions exécutées dans le navigateur",
+        "declined": "Refus d’exécuter des actions dans le navigateur",
+        "failed": "Impossible d’exécuter des actions dans le navigateur",
+        "inProgress": "Exécution d’actions dans le navigateur",
+        "other": "Exécution d’actions dans le navigateur",
+        "stopped": "Arrêt de l’exécution des actions dans le navigateur"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Page du navigateur inspectée",
+        "declined": "Refus d’inspecter la page du navigateur",
+        "failed": "Impossible d’inspecter la page du navigateur",
+        "inProgress": "Inspection de la page du navigateur",
+        "other": "Inspection de la page du navigateur",
+        "stopped": "Arrêt de l’inspection de la page du navigateur"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Capture d’écran du navigateur prise",
+        "declined": "Refus de prendre une capture d’écran du navigateur",
+        "failed": "Impossible de prendre une capture d’écran du navigateur",
+        "inProgress": "Capture d’écran du navigateur en cours",
+        "other": "Capture d’écran du navigateur en cours",
+        "stopped": "Arrêt de la capture d’écran du navigateur"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Exécuter des actions dans le navigateur",
+  "657b60ec85ac4c98": "Inspecter la page du navigateur",
+  "8d498e6ce073dda8": "Prendre une capture d’écran du navigateur"
 }

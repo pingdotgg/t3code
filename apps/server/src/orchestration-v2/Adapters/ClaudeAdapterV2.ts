@@ -240,9 +240,8 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  browserToolInstructions,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -2775,9 +2774,7 @@ Text you write before a tool call may reach the user only as a one-line summary.
 
 // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
 const claudeBrowserInstructions = (stagehandBrowser = false) => {
-  const instructions = stagehandBrowser
-    ? T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS
-    : T3_CODE_BROWSER_TOOL_INSTRUCTIONS;
+  const instructions = browserToolInstructions(stagehandBrowser);
   const browser = stagehandBrowser ? "the Browser panel" : "preview";
   return `${instructions.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use ${browser}, and do not install it.`;
 };

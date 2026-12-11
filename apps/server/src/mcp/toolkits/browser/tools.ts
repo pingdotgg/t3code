@@ -15,6 +15,7 @@ import {
   PreviewAutomationUploadInput,
   PreviewAutomationWaitForInput,
   PreviewTabId,
+  StagehandBrowserAction,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -36,29 +37,6 @@ const dependencies = [
 ];
 const failure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
 const tab = PreviewAutomationTabTargetInput.fields;
-const actionId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100));
-const actions = Schema.Union([
-  Schema.Struct({ op: Schema.Literal("click"), id: actionId }),
-  Schema.Struct({ op: Schema.Literal("hover"), id: actionId }),
-  Schema.Struct({ op: Schema.Literal("fill"), id: actionId, value: Schema.String }),
-  Schema.Struct({
-    op: Schema.Literal("type"),
-    id: actionId,
-    text: Schema.String,
-    delay: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
-  }),
-  Schema.Struct({
-    op: Schema.Literal("press"),
-    id: actionId,
-    key: Schema.String.check(Schema.isNonEmpty()),
-  }),
-  Schema.Struct({
-    op: Schema.Literal("select"),
-    id: actionId,
-    values: Schema.Union([Schema.String, Schema.Array(Schema.String).check(Schema.isMinLength(1))]),
-  }),
-]);
-
 const controls = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("help") }),
   Schema.Struct({ kind: Schema.Literal("status") }),
@@ -123,9 +101,10 @@ const BrowserRunInput = Schema.Struct({
     }),
   ),
   actions: Schema.optional(
-    Schema.Array(actions).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+    Schema.Array(StagehandBrowserAction).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   ).annotate({
-    description: "Run a batch on bracketed IDs from the latest browser_snapshot.",
+    description:
+      "Use IDs from browser_snapshot, e.g. [{op:'fill',id,value:'query'},{op:'press',id,key:'Enter'}].",
   }),
   control: Schema.optional(ControlInput).annotate({
     description:
@@ -182,7 +161,7 @@ export type BrowserRunInput = typeof BrowserRunInput.Type;
 
 const BrowserRunTool = Tool.make("browser_run", {
   description:
-    "Run code or snapshot actions in the Browser panel. Pass one of code, actions, or control. A first run opens a tab. Batch navigation, actions and extraction in one call, for example await page.goto(url, {waitUntil:'domcontentloaded'}); return await page.title(). Use control for tab status/list, viewport, appearance, dialogs, uploads, drag, or recording. With no code or actions, opens or shows the tab. Use close:true to close after returning evidence.",
+    "Open or reuse a Browser tab. Pass code, actions, or control. Batch steps and return evidence in code. Use control for status, tabs, viewport, appearance, dialogs, uploads, drag, or recording.",
   parameters: BrowserRunInput,
   success: Schema.Struct({
     tabId: Schema.optional(PreviewTabId),
@@ -202,7 +181,7 @@ const BrowserRunTool = Tool.make("browser_run", {
   .annotate(Tool.Title, "Run browser workflow")
   .annotate(Tool.OpenWorld, true)
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutPreview);
 
 const BrowserSnapshotTool = Tool.make("browser_snapshot", {
   description:
@@ -220,7 +199,7 @@ const BrowserSnapshotTool = Tool.make("browser_snapshot", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutPreview);
 
 const BrowserScreenshotTool = Tool.make("browser_screenshot", {
   description:
@@ -261,7 +240,7 @@ const BrowserScreenshotTool = Tool.make("browser_screenshot", {
   .annotate(Tool.Title, "Capture browser screenshot")
   .annotate(Tool.OpenWorld, true)
   .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutPreview);
 
 export const BrowserToolkit = Toolkit.make(
   BrowserRunTool,

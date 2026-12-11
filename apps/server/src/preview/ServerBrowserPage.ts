@@ -104,7 +104,10 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 const MAX_TARGET_CHARS = 200;
 
-const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
+const pageRefs = new WeakMap<
+  Page,
+  { generation: string; refs: Map<string, string>; includeIframes: boolean }
+>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -119,39 +122,38 @@ export const invalidateRefs = (page: Page) => {
   }
 };
 
-const refsFor = (page: Page) => {
-  let state = pageRefs.get(page);
-  if (!state) {
-    state = { generation: nextRefGeneration(), refs: new Map<string, string>() };
-    pageRefs.set(page, state);
-    page.on("framenavigated", () => invalidateRefs(page));
-    page.on("framedetached", () => invalidateRefs(page));
+const beginSnapshot = (page: Page, includeIframes = true) => {
+  const existing = pageRefs.get(page);
+  if (existing) {
+    invalidateRefs(page);
+    existing.includeIframes = includeIframes;
+    return existing;
   }
+  const state = {
+    generation: nextRefGeneration(),
+    refs: new Map<string, string>(),
+    includeIframes,
+  };
+  pageRefs.set(page, state);
+  const frameChanged = (frame: Frame) => {
+    if (state.includeIframes || frame === page.mainFrame()) invalidateRefs(page);
+  };
+  page.on("framenavigated", frameChanged);
+  page.on("framedetached", frameChanged);
   return state;
 };
 
-export const resolveTarget = (
-  page: Page,
-  selector: string,
-): { readonly selector: string } | { readonly ref: string } => {
-  const engines = selector.replace(
-    /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g,
-    " ",
-  );
-  if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
-    const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
-    const nativeRef = ref === undefined ? undefined : pageRefs.get(page)?.refs.get(ref);
-    if (nativeRef === undefined) {
-      throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationInvalidSelectorError",
-        message:
-          "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
-        detail: { staleRef: true },
-      });
-    }
-    return { ref: nativeRef };
+export const resolveSnapshotRef = (page: Page, ref: string | undefined) => {
+  const nativeRef = ref === undefined ? undefined : pageRefs.get(page)?.refs.get(ref);
+  if (nativeRef === undefined) {
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationInvalidSelectorError",
+      message:
+        "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
+      detail: { staleRef: true },
+    });
   }
-  return { selector };
+  return nativeRef;
 };
 
 const targetLocator = (
@@ -160,8 +162,16 @@ const targetLocator = (
 ): Locator | null => {
   const selector = input.locator ?? input.selector;
   if (selector === undefined) return null;
-  const target = resolveTarget(page, selector);
-  return page.locator("ref" in target ? `aria-ref=${target.ref}` : target.selector);
+  const engines = selector.replace(
+    /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g,
+    " ",
+  );
+  if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
+    const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
+    return page.locator(`aria-ref=${resolveSnapshotRef(page, ref)}`);
+  }
+  // Playwright's strict locators reject ambiguous controls rather than acting on row one.
+  return page.locator(selector);
 };
 
 export type PointerReporter = (
@@ -772,8 +782,7 @@ const capture = async (
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
-  const state = refsFor(input.page);
-  invalidateRefs(input.page);
+  const state = beginSnapshot(input.page);
   const generation = state.generation;
   const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
   const before = await track("frames", () => read());
@@ -865,8 +874,7 @@ export const stagehandTree = async (
   includeIframes: boolean,
   captureTree: (includeIframes: boolean) => Promise<string>,
 ) => {
-  const state = refsFor(page);
-  invalidateRefs(page);
+  const state = beginSnapshot(page, includeIframes);
   const generation = state.generation;
   const { read } = await openReaders(page, cdp);
   const before = await read();

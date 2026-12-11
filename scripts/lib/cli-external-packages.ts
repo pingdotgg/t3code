@@ -45,7 +45,6 @@ const CURSOR_RUNTIME_DEPENDENCIES = [
 const STAGEHAND_RUNTIME_PACKAGES = [
   "@browserbasehq/stagehand",
   "@jitl/quickjs-wasmfile-release-sync",
-  "@modelcontextprotocol/sdk",
   "quickjs-emscripten-core",
   "stagehand-middleware",
 ] as const;

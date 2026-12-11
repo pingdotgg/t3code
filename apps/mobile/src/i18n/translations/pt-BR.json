@@ -14124,5 +14124,50 @@
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Executou ações no navegador",
+        "declined": "Recusou-se a executar ações no navegador",
+        "failed": "Falha ao executar ações no navegador",
+        "inProgress": "Executando ações no navegador",
+        "other": "Executando ações no navegador",
+        "stopped": "Parou de executar ações no navegador"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Inspecionou a página do navegador",
+        "declined": "Recusou-se a inspecionar a página do navegador",
+        "failed": "Falha ao inspecionar a página do navegador",
+        "inProgress": "Inspecionando a página do navegador",
+        "other": "Inspecionando a página do navegador",
+        "stopped": "Parou de inspecionar a página do navegador"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fez uma captura de tela do navegador",
+        "declined": "Recusou-se a fazer uma captura de tela do navegador",
+        "failed": "Falha ao fazer uma captura de tela do navegador",
+        "inProgress": "Fazendo uma captura de tela do navegador",
+        "other": "Fazendo uma captura de tela do navegador",
+        "stopped": "Parou de fazer uma captura de tela do navegador"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Executar ações no navegador",
+  "657b60ec85ac4c98": "Inspecionar a página do navegador",
+  "8d498e6ce073dda8": "Fazer uma captura de tela do navegador"
 }

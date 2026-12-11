@@ -23208,5 +23208,50 @@
   "c9250a6e7445b595": "Installerat Google Chrome",
   "f9b7b236c57e5733": "Välj en miljö för att ställa in webbläsarautomatisering.",
   "b43620d5c6fc232e": "installerat Google Chrome Chromium Dia webbläsare körbar fil anpassad sökväg förhandsvisning automatisering",
-  "cb548bad2164d201": "Ange den absoluta sökvägen till webbläsarens körbara fil på T3-värden."
+  "cb548bad2164d201": "Ange den absoluta sökvägen till webbläsarens körbara fil på T3-värden.",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Utförde åtgärder i webbläsaren",
+        "declined": "Avböjde att utföra åtgärder i webbläsaren",
+        "failed": "Kunde inte utföra åtgärder i webbläsaren",
+        "inProgress": "Utför åtgärder i webbläsaren",
+        "other": "Utför åtgärder i webbläsaren",
+        "stopped": "Slutade utföra åtgärder i webbläsaren"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Granskade sidan i webbläsaren",
+        "declined": "Avböjde att granska sidan i webbläsaren",
+        "failed": "Kunde inte granska sidan i webbläsaren",
+        "inProgress": "Granskar sidan i webbläsaren",
+        "other": "Granskar sidan i webbläsaren",
+        "stopped": "Slutade granska sidan i webbläsaren"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog en skärmbild av webbläsaren",
+        "declined": "Avböjde att ta en skärmbild av webbläsaren",
+        "failed": "Kunde inte ta en skärmbild av webbläsaren",
+        "inProgress": "Tar en skärmbild av webbläsaren",
+        "other": "Tar en skärmbild av webbläsaren",
+        "stopped": "Slutade ta en skärmbild av webbläsaren"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Utför åtgärder i webbläsaren",
+  "657b60ec85ac4c98": "Granska sidan i webbläsaren",
+  "8d498e6ce073dda8": "Ta en skärmbild av webbläsaren"
 }

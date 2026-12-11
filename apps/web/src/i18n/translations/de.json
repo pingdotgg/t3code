@@ -23437,5 +23437,50 @@
   "c9250a6e7445b595": "Installiertes Google Chrome",
   "f9b7b236c57e5733": "Wähle eine Umgebung aus, um die Browser-Automatisierung zu konfigurieren.",
   "b43620d5c6fc232e": "installiert Google Chrome Chromium Dia Browser Programmdatei eigener Pfad Vorschau Automatisierung",
-  "cb548bad2164d201": "Gib den absoluten Pfad zur ausführbaren Browserdatei auf dem T3-Host ein."
+  "cb548bad2164d201": "Gib den absoluten Pfad zur ausführbaren Browserdatei auf dem T3-Host ein.",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Browseraktionen ausgeführt",
+        "declined": "Ausführen von Browseraktionen abgelehnt",
+        "failed": "Browseraktionen konnten nicht ausgeführt werden",
+        "inProgress": "Browseraktionen werden ausgeführt",
+        "other": "Browseraktionen werden ausgeführt",
+        "stopped": "Ausführen von Browseraktionen abgebrochen"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Browserseite untersucht",
+        "declined": "Untersuchung der Browserseite abgelehnt",
+        "failed": "Browserseite konnte nicht untersucht werden",
+        "inProgress": "Browserseite wird untersucht",
+        "other": "Browserseite wird untersucht",
+        "stopped": "Untersuchung der Browserseite abgebrochen"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Bildschirmfoto des Browsers erstellt",
+        "declined": "Erstellen eines Bildschirmfotos des Browsers abgelehnt",
+        "failed": "Bildschirmfoto des Browsers konnte nicht erstellt werden",
+        "inProgress": "Bildschirmfoto des Browsers wird erstellt",
+        "other": "Bildschirmfoto des Browsers wird erstellt",
+        "stopped": "Erstellen eines Bildschirmfotos des Browsers abgebrochen"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Browseraktionen ausführen",
+  "657b60ec85ac4c98": "Browserseite untersuchen",
+  "8d498e6ce073dda8": "Bildschirmfoto des Browsers erstellen"
 }

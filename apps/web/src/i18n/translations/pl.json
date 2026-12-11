@@ -25009,5 +25009,50 @@
   "c9250a6e7445b595": "Zainstalowana przeglądarka Google Chrome",
   "f9b7b236c57e5733": "Wybierz środowisko, aby skonfigurować automatyzację przeglądarki.",
   "b43620d5c6fc232e": "zainstalowana przeglądarka Google Chrome Chromium Dia plik wykonywalny własna ścieżka podgląd automatyzacja",
-  "cb548bad2164d201": "Wpisz bezwzględną ścieżkę do pliku wykonywalnego przeglądarki na hoście T3."
+  "cb548bad2164d201": "Wpisz bezwzględną ścieżkę do pliku wykonywalnego przeglądarki na hoście T3.",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wykonano czynności w przeglądarce",
+        "declined": "Odrzucono wykonanie czynności w przeglądarce",
+        "failed": "Nie udało się wykonać czynności w przeglądarce",
+        "inProgress": "Wykonywanie czynności w przeglądarce",
+        "other": "Wykonywanie czynności w przeglądarce",
+        "stopped": "Zatrzymano wykonywanie czynności w przeglądarce"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono stronę w przeglądarce",
+        "declined": "Odrzucono sprawdzenie strony w przeglądarce",
+        "failed": "Nie udało się sprawdzić strony w przeglądarce",
+        "inProgress": "Sprawdzanie strony w przeglądarce",
+        "other": "Sprawdzanie strony w przeglądarce",
+        "stopped": "Zatrzymano sprawdzanie strony w przeglądarce"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wykonano zrzut ekranu przeglądarki",
+        "declined": "Odrzucono wykonanie zrzutu ekranu przeglądarki",
+        "failed": "Nie udało się wykonać zrzutu ekranu przeglądarki",
+        "inProgress": "Wykonywanie zrzutu ekranu przeglądarki",
+        "other": "Wykonywanie zrzutu ekranu przeglądarki",
+        "stopped": "Zatrzymano wykonywanie zrzutu ekranu przeglądarki"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Wykonaj czynności w przeglądarce",
+  "657b60ec85ac4c98": "Sprawdź stronę w przeglądarce",
+  "8d498e6ce073dda8": "Wykonaj zrzut ekranu przeglądarki"
 }

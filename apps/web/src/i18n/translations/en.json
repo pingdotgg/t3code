@@ -23067,5 +23067,50 @@
   "c9250a6e7445b595": "Installed Google Chrome",
   "f9b7b236c57e5733": "Choose one environment to configure browser automation.",
   "b43620d5c6fc232e": "installed google chrome chromium dia browser executable custom path preview automation",
-  "cb548bad2164d201": "Enter an absolute browser executable path on the T3 host."
+  "cb548bad2164d201": "Enter an absolute browser executable path on the T3 host.",
+  "166e5bb1461d6a52": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran browser actions",
+        "declined": "Declined to run browser actions",
+        "failed": "Failed to run browser actions",
+        "inProgress": "Running browser actions",
+        "other": "Running browser actions",
+        "stopped": "Stopped running browser actions"
+      }
+    ]
+  ],
+  "967dc9535be1f012": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Inspected the browser page",
+        "declined": "Declined to inspect the browser page",
+        "failed": "Failed to inspect the browser page",
+        "inProgress": "Inspecting the browser page",
+        "other": "Inspecting the browser page",
+        "stopped": "Stopped inspecting the browser page"
+      }
+    ]
+  ],
+  "a3f0762e856d55cb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Captured a browser screenshot",
+        "declined": "Declined to capture a browser screenshot",
+        "failed": "Failed to capture a browser screenshot",
+        "inProgress": "Capturing a browser screenshot",
+        "other": "Capturing a browser screenshot",
+        "stopped": "Stopped capturing a browser screenshot"
+      }
+    ]
+  ],
+  "30e60b3fc2ed23cb": "Run browser actions",
+  "657b60ec85ac4c98": "Inspect the browser page",
+  "8d498e6ce073dda8": "Capture a browser screenshot"
 }

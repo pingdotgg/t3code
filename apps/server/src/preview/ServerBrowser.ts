@@ -295,7 +295,6 @@ export class ServerBrowserTabNotFoundError extends Schema.TaggedError<ServerBrow
 }
 
 const isTabNotFound = Schema.is(ServerBrowserTabNotFoundError);
-const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 const isHostSetupError = Schema.is(
   Schema.Union([
     PreviewBrowserHost.PreviewBrowserSandboxError,
@@ -2599,11 +2598,22 @@ const make = Effect.gen(function* () {
     url: string,
     readiness: "load" | "domContentLoaded" | "none",
     timeout: number,
+    dialog?: AbortSignal,
   ) => {
     tab.pendingInitialRequestUrl = null;
-    const startedAt = performance.now();
-    const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
+    const deadline = performance.now() + timeout;
+    const remaining = () => Math.max(1, deadline - performance.now());
+    const generation = tab.control.generation;
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
+    if (dialog) {
+      const checkControl = () => {
+        if (dialog.aborted || generation !== tab.control.generation)
+          throw new BrowserControlInterrupted();
+      };
+      checkControl();
+      await prepareStagehandTab(tab, deadline);
+      checkControl();
+    }
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
     );
@@ -3159,8 +3169,17 @@ const make = Effect.gen(function* () {
                   deadlineMs,
                   performance.now() + navigationTimeout,
                 );
-                if (url) await navigateAgent(tab, url, "load", navigationDeadline);
-                else await prepareStagehandTab(tab, navigationDeadline);
+                if (url) {
+                  await settleOnBrowserDialog(tab, (dialog) =>
+                    navigate(
+                      tab,
+                      url,
+                      "load",
+                      Math.max(1, navigationDeadline - performance.now()),
+                      dialog,
+                    ),
+                  );
+                } else await prepareStagehandTab(tab, navigationDeadline);
               } catch (cause) {
                 if (generation !== tab.control.generation) throw new BrowserControlInterrupted();
                 const pendingDownload = tab.abortedNavigation !== null || tab.downloads.length > 0;
@@ -3373,53 +3392,6 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const navigateAgent = async (
-    tab: ServerTab,
-    url: string,
-    readiness: "load" | "domContentLoaded" | "none",
-    deadline: number,
-  ) => {
-    if (!stagehand) throw new Error("Stagehand browser is disabled.");
-    const generation = tab.control.generation;
-    const navigation = settleOnBrowserDialog(tab, async (dialog) => {
-      await leaveBusyPage(tab, tab.cdp, Math.max(1, (deadline - performance.now()) / 2));
-      if (dialog.aborted || generation !== tab.control.generation)
-        throw new BrowserControlInterrupted();
-      return settleOnAuth(tab, () => stagehand.navigate(tab.page, tab.cdp, url, deadline));
-    }).catch((cause: unknown) => {
-      if (isBrowserControlInterrupted(cause)) throw cause;
-      const message = cause instanceof Error ? cause.message : String(cause);
-      if (message.includes("Download is starting")) {
-        throw new ServerBrowserPage.ServerBrowserOperationError({
-          tag: "PreviewAutomationExecutionError",
-          message: `${url} downloaded. Check browser_run control status for the download.`,
-        });
-      }
-      if (/ERR_[A-Z_]+/.test(message)) {
-        throw new ServerBrowserPage.ServerBrowserOperationError({
-          tag: "PreviewAutomationExecutionError",
-          message: `Navigation to ${url} failed: ${ServerBrowserPage.parseNetError(message).description}`,
-        });
-      }
-      throw cause;
-    });
-    if (readiness === "none") {
-      tab.control.track(navigation);
-      return;
-    }
-    await navigation;
-    if (tab.dialog?.type !== "auth") {
-      await settleOnAuth(tab, () =>
-        tab.page.waitForLoadState(readiness === "domContentLoaded" ? "domcontentloaded" : "load", {
-          timeout: Math.max(1, deadline - performance.now()),
-        }),
-      ).catch((cause: unknown) => {
-        if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
-      });
-    }
-    assertNavigationSucceeded(tab);
-  };
-
   const executeTabOperation = async (
     tab: ServerTab,
     request: PreviewAutomationRequest,
@@ -3434,7 +3406,15 @@ const make = Effect.gen(function* () {
         const timeout = navigateInput.timeoutMs ?? request.timeoutMs;
         await recordAction(tab, "navigate", () =>
           stagehand
-            ? navigateAgent(tab, url, readiness, Math.min(deadlineMs, performance.now() + timeout))
+            ? settleOnBrowserDialog(tab, (dialog) =>
+                navigate(
+                  tab,
+                  url,
+                  readiness,
+                  Math.min(timeout, Math.max(1, deadlineMs - performance.now())),
+                  dialog,
+                ),
+              )
             : navigate(tab, url, readiness, timeout),
         );
         return statusWithTitle(tab, request.agentSessionId);
