@@ -63,7 +63,7 @@ Restart `vp run dev --share` and open its printed pairing URL once per browser p
 
 ### Browser extension
 
-`vp run --filter @t3tools/browser-extension build` writes `apps/browser-extension/dist` (Chromium), `dist-firefox` and `dist-safari`; load `dist` with **Load unpacked** on `chrome://extensions`. A server run from source hands out that build. The extension calls the environment from its own origin (`chrome-extension://…`), which a built server answers and `vp run dev` does not: its server and Vite only answer the web app's origin.
+`vp run --filter @t3tools/browser-extension build` writes `apps/browser-extension/dist` (Chromium), `dist-firefox` and `dist-safari`; load `dist` with **Load unpacked** on `chrome://extensions`. A server run from source hands out that build. Pair it with `vp run dev` like any environment; the dev server answers extension origins without credentials.
 
 ## Checks
 
