@@ -2829,7 +2829,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // to a turn that still runs, and it answers an interrupt before that turn ends.
         const orphanTurns = new Map<
           string,
-          { readonly nativeTurnId: string; readonly ended: Deferred.Deferred<void> }
+          {
+            readonly nativeTurnId: string;
+            readonly ended: Deferred.Deferred<void>;
+            onStart?: Effect.Effect<void>;
+          }
         >();
         const endOrphanTurn = (nativeThreadId: string, nativeTurnId?: string) =>
           Effect.suspend(() => {
@@ -6028,6 +6032,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               return;
             }
+            const orphan = orphanTurns.get(payload.threadId);
+            if (orphan?.nativeTurnId === payload.turn.id && orphan.onStart !== undefined) {
+              const interrupt = orphan.onStart;
+              delete orphan.onStart;
+              yield* interrupt.pipe(Effect.forkIn(scope));
+              return;
+            }
             const pendingRootTurn = (yield* Ref.get(pendingRootTurns)).get(payload.threadId);
             // A turn that starts before the run's turn/start is sent is not the run's turn.
             if (pendingRootTurn !== undefined && pendingRootTurn.startSent !== false) {
@@ -7819,6 +7830,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
+        const interruptStalledRetry = Effect.fn("CodexAdapterV2.interruptStalledRetry")(function* (
+          nativeThreadId: string,
+          nativeTurnId: string,
+        ) {
+          yield* client
+            .request("turn/interrupt", { threadId: nativeThreadId, turnId: nativeTurnId })
+            .pipe(
+              Effect.timeout("10 seconds"),
+              Effect.catch((cause) =>
+                Effect.logWarning("orchestration-v2.codex-stalled-retry-interrupt-failed", {
+                  nativeThreadId,
+                  nativeTurnId,
+                  cause,
+                }),
+              ),
+            );
+        });
+
         const finalizeCodexTurn = (input: {
           readonly context: ActiveCodexTurnContext;
           readonly nativeTurnId: string;
@@ -7839,8 +7868,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.gen(function* () {
               const current = (yield* Ref.get(activeTurns)).get(input.nativeTurnId);
               if (current !== input.context) {
-                return false;
+                return;
               }
+              const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
+              let interruptAfterFinalize: Effect.Effect<void> | undefined;
               if (input.stalledRetry !== undefined) {
                 // Checked under the permit so item/started cannot clear the retry mid-finalize.
                 const retries = yield* Ref.get(providerRetries);
@@ -7848,7 +7879,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   retries.get(input.context.providerTurnId) !== input.stalledRetry.state ||
                   (yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId)
                 )
-                  return false;
+                  return;
+                if (nativeThreadId != null) {
+                  const interrupt = interruptStalledRetry(nativeThreadId, input.nativeTurnId);
+                  // A queued turn cannot be interrupted until turn/started. Keep it out of the next run.
+                  if (
+                    input.context.nativeStartReady !== undefined &&
+                    !(yield* Deferred.isDone(input.context.nativeStartReady))
+                  ) {
+                    orphanTurns.set(nativeThreadId, {
+                      nativeTurnId: input.nativeTurnId,
+                      ended: yield* Deferred.make<void>(),
+                      onStart: interrupt,
+                    });
+                  } else {
+                    interruptAfterFinalize = interrupt;
+                  }
+                }
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
               input.context.fileChangeKindsByItem.clear();
@@ -7923,7 +7970,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   yield* emitImageWorkState(input.context, images.running.size > 0);
                 }
               }
-              const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
               const activation =
                 nativeThreadId == null ? undefined : goalActivations.get(nativeThreadId);
               const holdsForGoal =
@@ -8199,7 +8245,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   return updated;
                 });
               }
-              return true;
+              return interruptAfterFinalize;
             }),
           );
 
@@ -8207,7 +8253,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           function* (context: ActiveCodexTurnContext, state: ActiveCodexProviderRetry) {
             // Both retry notices and replacement turns keep the original deadline.
             yield* Effect.sleep(retryRemainingMs(state, yield* DateTime.now));
-            const finalized = yield* finalizeCodexTurn({
+            const interrupt = yield* finalizeCodexTurn({
               context,
               nativeTurnId: context.nativeTurnId,
               status: "failed",
@@ -8227,20 +8273,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               },
             });
-            if (!finalized) return;
-            const nativeThreadId = yield* getNativeThreadId(context.providerThread);
-            yield* client
-              .request("turn/interrupt", { threadId: nativeThreadId, turnId: context.nativeTurnId })
-              .pipe(
-                Effect.timeout("10 seconds"),
-                Effect.catch((cause) =>
-                  Effect.logWarning("orchestration-v2.codex-stalled-retry-interrupt-failed", {
-                    nativeThreadId,
-                    nativeTurnId: context.nativeTurnId,
-                    cause,
-                  }),
-                ),
-              );
+            if (interrupt !== undefined) yield* interrupt;
           },
           Effect.forkIn(scope, { startImmediately: true }),
         );
