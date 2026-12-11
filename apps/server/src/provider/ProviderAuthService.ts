@@ -242,6 +242,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
             input.methodId,
             input.returnUrl,
             input.callbackMode,
+            stopSessions(input.instanceId, undefined),
           );
         }),
       );
@@ -285,7 +286,10 @@ export const makeProviderAuthService = Effect.gen(function* () {
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
-          return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+          return yield* auth.logout(
+            stopSessions(input.instanceId, auth.credentialBinding),
+            stopSessions(input.instanceId, undefined),
+          );
         }),
       );
     }),
@@ -323,7 +327,10 @@ export const makeProviderAuthService = Effect.gen(function* () {
             const auth = yield* getController(input.instanceId, "logout");
             if (!auth.isLogoutPrompt?.(input.text, input.hasAttachments)) return false;
             yield* checkSharedBinding(input.instanceId, "logout", auth);
-            yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+            yield* auth.logout(
+              stopSessions(input.instanceId, auth.credentialBinding),
+              stopSessions(input.instanceId, undefined),
+            );
             return true;
           }),
         );

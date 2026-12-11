@@ -28,6 +28,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
+import { makeProtectedReleases } from "./providerBinaryPaths.ts";
 import * as ServerConfig from "../config.ts";
 import {
   isLauncherExecutable,
@@ -174,12 +175,16 @@ export class CodexInstallation extends Context.Service<
     CodexInstallation,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      return yield* makeCodexInstallation({ baseDir: config.baseDir });
+      return yield* makeCodexInstallation({
+        baseDir: config.baseDir,
+        protectedReleases: yield* makeProtectedReleases,
+      });
     }),
   );
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
+  readonly protectedReleases?: Effect.Success<typeof makeProtectedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
   readonly validate?: (
     executable: CodexExecutable,
@@ -587,6 +592,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // resolving, so the next start or update finishes the cleanup.
   const pruneInactiveReleases = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
+    const protectedVersions = options.protectedReleases
+      ? yield* options.protectedReleases(managedDirectory)
+      : undefined;
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
       if (
         entry === active.version ||
@@ -594,7 +602,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       )
         continue;
       const directory = path.join(managedDirectory, entry);
-      if (leases.has(directory)) continue;
+      if (leases.has(directory) || protectedVersions?.has(entry)) continue;
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
   }).pipe(
@@ -995,7 +1003,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           source: "managed",
         }) satisfies ProviderInstallState,
     );
-    // A supported older runtime still resolves, so a raised pin needs its own update.
+    // A raised bundled pin is a startup upgrade, independent of optional background update checks.
     if (asset && compareSemverVersions(installed.version, asset.version) < 0)
       yield* start.pipe(Effect.ignore);
   }).pipe(

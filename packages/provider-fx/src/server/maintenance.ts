@@ -31,16 +31,16 @@ export const fetchLatestFxVersion = Effect.fn("fetchLatestFxVersion")(function* 
 });
 
 // fx after 0.0.13 needs Darwin 24, but its updater does not check the host version.
+export const supportsLatestFx = (platform: NodeJS.Platform, kernelRelease: string) =>
+  platform !== "darwin" || Number.parseInt(kernelRelease, 10) >= 24;
+
 export const makeFxMaintenance = (
   lookupLatestVersion: Effect.Effect<string | null>,
 ): ProviderMaintenanceCapabilitiesResolver => ({
   resolve: Effect.fn("FxMaintenance.resolve")(function* (context) {
     const input = { provider: FX_DRIVER_KIND, packageName: null };
     const manualOnly = makeManualOnlyProviderMaintenanceCapabilities(input);
-    if (
-      context === null ||
-      (context.platform === "darwin" && Number.parseInt(yield* HostProcess.KernelRelease, 10) < 24)
-    ) {
+    if (context === null || !supportsLatestFx(context.platform, yield* HostProcess.KernelRelease)) {
       return manualOnly;
     }
     // fx has no mise registry tool, so a mise-owned install stays manual-only.

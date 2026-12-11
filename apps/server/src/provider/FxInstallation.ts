@@ -2,10 +2,9 @@
 import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
 import { ProviderLatestVersions } from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
-import { fetchLatestFxVersion } from "@t3tools/provider-fx/server";
+import { fetchLatestFxVersion, supportsLatestFx } from "@t3tools/provider-fx/server";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { providerBinaryPaths } from "./providerBinaryPaths.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import { makeProtectedReleases } from "./providerBinaryPaths.ts";
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -113,7 +112,7 @@ function isRunning(state: ProviderInstallState): boolean {
 
 const makeFxInstallation = Effect.fn("makeFxInstallation")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
-  const settings = yield* ServerSettings.ServerSettingsService;
+  const protectedReleases = yield* makeProtectedReleases;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -126,7 +125,8 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* () {
 
   const os = platform === "darwin" ? "macos" : platform === "linux" ? "linux" : null;
   const cpu = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : null;
-  const target = os && cpu ? `${os}-${cpu}` : null;
+  const compatible = supportsLatestFx(platform, yield* HostProcess.KernelRelease);
+  const target = compatible && os && cpu ? `${os}-${cpu}` : null;
   const managedDirectory = path.join(baseDir, "tools", "fx");
   const activePath = path.join(managedDirectory, "active.json");
   const localProbePath = path.join(baseDir, "caches", "fx-local-probe.json");
@@ -274,6 +274,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* () {
       : installed;
 
   const checkForUpdate = Effect.gen(function* () {
+    if (target === null) return;
     latestVersion = yield* lookupLatestVersion;
     yield* SubscriptionRef.update(state, (current) =>
       isRunning(current) ? current : { ...current, version: offer(current.installedVersion) },
@@ -378,21 +379,11 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* () {
   });
 
   const prune = Effect.fn("FxInstallation.prune")(function* (active: string) {
-    const entries = (yield* settings.getSettings).providerInstances;
-    const paths = yield* providerBinaryPaths(entries).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.flatMap(protectedPaths),
-    );
-    const root = yield* fs.realPath(managedDirectory);
+    const protectedVersions = yield* protectedReleases(managedDirectory);
     for (const version of yield* fs.readDirectory(managedDirectory)) {
       if (version === active || !isVersion(version)) continue;
       const directory = path.join(managedDirectory, version);
-      if (
-        leases.has(directory) ||
-        paths.some((binary) => binary.startsWith(path.join(root, version) + path.sep))
-      )
-        continue;
+      if (leases.has(directory) || protectedVersions.has(version)) continue;
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
   }, Effect.ignore());
@@ -642,7 +633,9 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* () {
     if (target === null) {
       return yield* installationError(
         "start",
-        `fx does not publish a managed binary for ${platform}-${arch}.`,
+        !compatible
+          ? "Managed fx requires macOS 15 or later."
+          : `fx does not publish a managed binary for ${platform}-${arch}.`,
       );
     }
     latestVersion = yield* lookupLatestVersion;

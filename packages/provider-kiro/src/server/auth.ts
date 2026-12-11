@@ -91,7 +91,7 @@ export interface KiroAuthOptions {
   readonly credentialBinding?: NonNullable<ProviderAuthController["credentialBinding"]>;
   readonly onCredentialsChanged: (stored: StoredKiroCredentials | null) => Effect.Effect<void>;
   readonly onAuthenticated: Effect.Effect<void>;
-  readonly onNativeAuthenticated?: Effect.Effect<void>;
+  readonly onNativeAuthChanged?: Effect.Effect<void>;
   readonly onSignedOut: Effect.Effect<void>;
 }
 
@@ -322,7 +322,7 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
       ),
     );
     yield* options.onCredentialsChanged(null);
-    yield* options.onNativeAuthenticated ?? options.onAuthenticated;
+    yield* options.onNativeAuthChanged ?? options.onAuthenticated;
     yield* lock.withPermit(
       Effect.gen(function* () {
         if (activeFlow !== flow) return;
@@ -341,6 +341,9 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
     ownerSessionId,
     stopSessions = Effect.void,
     methodId,
+    _returnUrl,
+    _callbackMode,
+    stopInstanceSessions = stopSessions,
   ) {
     const { expiredFiber, state } = yield* lock.withPermit(
       Effect.gen(function* () {
@@ -377,7 +380,7 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
           methodId: selectedMethod,
           interactionId: yield* random.uuidV4(),
           expiresAtMillis: now + AUTH_TIMEOUT_MS,
-          stopSessions,
+          stopSessions: selectedMethod === API_KEY_METHOD_ID ? stopInstanceSessions : stopSessions,
         };
         activeFlow = flow;
         operation = "auth";
@@ -605,91 +608,106 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
     },
   );
 
-  const logout: ProviderAuthController["logout"] = Effect.fn("KiroAuth.logout")(
-    function* (stopSessions) {
-      const interruptedFiber = yield* lock.withPermit(
-        Effect.gen(function* () {
-          if (operation === "closed") {
-            return yield* setupError("logout", "This Kiro instance was reconfigured. Try again.");
-          }
-          if (yield* hasConfiguredApiKey) {
-            return yield* setupError(
-              "logout",
-              "Kiro is authenticated via KIRO_API_KEY in the environment. Remove KIRO_API_KEY to sign out.",
-            );
-          }
-          if (operation === "logout") {
-            return yield* setupError("logout", "Kiro sign-out is already in progress.");
-          }
-          const retiredFlow = activeFlow;
-          const fiber = retiredFlow?.fiber;
-          activeFlow = undefined;
-          operation = "logout";
-          if (retiredFlow !== undefined) {
-            yield* publish(retiredFlow.ownerSessionId, {
-              ...baseState,
-              phase: "cancelled",
-              message: "Kiro sign-in was cancelled.",
-            });
-          } else if ((yield* SubscriptionRef.get(snapshot)).state.phase === "verifying") {
-            yield* publish(null, baseState);
-          }
-          return fiber;
-        }),
-      );
-      return yield* Effect.gen(function* () {
-        if (interruptedFiber) {
-          yield* Fiber.interrupt(interruptedFiber);
+  const logout: ProviderAuthController["logout"] = Effect.fn("KiroAuth.logout")(function* (
+    stopSessions,
+    stopInstanceSessions = stopSessions,
+  ) {
+    const { interruptedFiber, hasSavedKey } = yield* lock.withPermit(
+      Effect.gen(function* () {
+        if (operation === "closed") {
+          return yield* setupError("logout", "This Kiro instance was reconfigured. Try again.");
         }
-        yield* stopSessions;
-        yield* options.credentials.remove.pipe(
-          Effect.mapError(() =>
-            setupError("logout", "Could not remove saved Kiro credentials. Try again."),
-          ),
-        );
-        yield* options.onCredentialsChanged(null);
-        const logoutResult = yield* runNativeCommand(["logout"]).pipe(
-          Effect.mapError(() =>
-            setupError(
-              "logout",
-              "Could not run `kiro-cli logout`. Check `kiro-cli` and try again.",
+        const hasSavedKey = Option.isSome(
+          yield* options.credentials.get.pipe(
+            Effect.mapError(() =>
+              setupError("logout", "Could not read saved Kiro credentials. Try again."),
             ),
           ),
         );
-        if (
-          logoutResult.code !== 0 &&
-          !isAlreadySignedOutOutput(`${logoutResult.stdout}\n${logoutResult.stderr}`)
-        ) {
+        if (!hasSavedKey && (yield* hasConfiguredApiKey)) {
           return yield* setupError(
             "logout",
-            "Could not sign out of Kiro. Check `kiro-cli` and try again.",
+            "Kiro is authenticated via KIRO_API_KEY in the environment. Remove KIRO_API_KEY to sign out.",
           );
         }
-        yield* options.onSignedOut;
-        const nextState: ProviderAuthState = {
-          ...baseState,
-          phase: "idle",
-          message: "Signed out of Kiro.",
-        };
-        yield* lock.withPermit(
-          Effect.gen(function* () {
-            if (operation === "logout") {
-              yield* publish(null, nextState);
+        if (operation === "logout") {
+          return yield* setupError("logout", "Kiro sign-out is already in progress.");
+        }
+        const retiredFlow = activeFlow;
+        const fiber = retiredFlow?.fiber;
+        activeFlow = undefined;
+        operation = "logout";
+        if (retiredFlow !== undefined) {
+          yield* publish(retiredFlow.ownerSessionId, {
+            ...baseState,
+            phase: "cancelled",
+            message: "Kiro sign-in was cancelled.",
+          });
+        } else if ((yield* SubscriptionRef.get(snapshot)).state.phase === "verifying") {
+          yield* publish(null, baseState);
+        }
+        return { interruptedFiber: fiber, hasSavedKey };
+      }),
+    );
+    return yield* Effect.gen(function* () {
+      if (interruptedFiber) {
+        yield* Fiber.interrupt(interruptedFiber);
+      }
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          if (operation !== "logout") {
+            return yield* setupError("logout", "This Kiro instance was reconfigured. Try again.");
+          }
+          if (hasSavedKey) {
+            yield* stopInstanceSessions;
+            yield* options.credentials.remove.pipe(
+              Effect.mapError(() =>
+                setupError("logout", "Could not remove saved Kiro credentials. Try again."),
+              ),
+              Effect.andThen(options.onCredentialsChanged(null)),
+              Effect.uninterruptible,
+            );
+            yield* options.onSignedOut;
+          } else {
+            yield* stopSessions;
+            const logoutResult = yield* runNativeCommand(["logout"]).pipe(
+              Effect.mapError(() =>
+                setupError(
+                  "logout",
+                  "Could not run `kiro-cli logout`. Check `kiro-cli` and try again.",
+                ),
+              ),
+            );
+            if (
+              logoutResult.code !== 0 &&
+              !isAlreadySignedOutOutput(`${logoutResult.stdout}\n${logoutResult.stderr}`)
+            ) {
+              return yield* setupError(
+                "logout",
+                "Could not sign out of Kiro. Check `kiro-cli` and try again.",
+              );
             }
-          }),
-        );
-        return nextState;
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (operation === "logout") {
-              operation = "idle";
-            }
-          }),
-        ),
+            yield* options.onNativeAuthChanged ?? options.onSignedOut;
+          }
+          const nextState: ProviderAuthState = {
+            ...baseState,
+            phase: "idle",
+            message: hasSavedKey ? "Removed the saved Kiro API key." : "Signed out of Kiro.",
+          };
+          yield* publish(null, nextState);
+          return nextState;
+        }),
       );
-    },
-  );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (operation === "logout") {
+            operation = "idle";
+          }
+        }),
+      ),
+    );
+  });
 
   const invalidate = lock.withPermit(
     Effect.gen(function* () {

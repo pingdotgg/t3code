@@ -127,11 +127,9 @@ export function providerInstallAction(
   if (!installation) return null;
   if (isProviderInstallActive(installation)) return installation.operationId ? "cancel" : null;
   if (!provider.setup?.canInstall) return null;
+  if (provider.driver === "fx" && installation.source === "local") return null;
   // Vendor installers stop if the CLI already exists. An old install result can outlive a local CLI.
-  const managed =
-    installation.source === "managed" ||
-    provider.driver === "antigravity" ||
-    provider.driver === "fx";
+  const managed = installation.source === "managed" || provider.driver === "antigravity";
   if (managed && installation.installedVersion) {
     return installation.version && installation.version !== installation.installedVersion
       ? "update"
