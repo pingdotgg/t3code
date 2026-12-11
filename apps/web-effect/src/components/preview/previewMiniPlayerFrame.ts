@@ -160,6 +160,14 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
             "--chat-lane-preview-right",
             `${result.chat.left + result.chat.width}px`,
           );
+          // apps/web: past a resized player on the left the chat moves to its right instead.
+          if (result.chat.insetStart > 0) {
+            canvas()?.style.setProperty("--chat-lane-inset-start", `${result.chat.insetStart}px`);
+            canvas()?.style.setProperty("--chat-lane-inset-end", `${result.chat.insetEnd}px`);
+          } else {
+            canvas()?.style.removeProperty("--chat-lane-inset-start");
+            canvas()?.style.removeProperty("--chat-lane-inset-end");
+          }
         };
 
         yield* Stream.runForEach(changes, (next) =>
@@ -301,6 +309,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               });
             return () => {
               lane?.style.removeProperty("--chat-lane-preview-right");
+              lane?.style.removeProperty("--chat-lane-inset-start");
+              lane?.style.removeProperty("--chat-lane-inset-end");
               lane?.style.removeProperty("--details-card-pip-top");
               resizes.disconnect();
               mutations.disconnect();

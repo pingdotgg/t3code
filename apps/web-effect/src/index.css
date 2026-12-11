@@ -1730,6 +1730,8 @@ code {
       0px,
       var(--chat-canvas) - 2 * var(--chat-lane-left) - var(--chat-lane-width)
     );
+    /* A preview on the left sets both insets inline (FloatPreviewMiniPlayer). */
+    --chat-lane-inset-start: 0px;
   }
   @media (min-width: 640px) {
     [data-chat-canvas] {

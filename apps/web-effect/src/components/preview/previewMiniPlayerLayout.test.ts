@@ -57,6 +57,44 @@ describe("chat canvas layout", () => {
     expect(result.chat).toEqual({ left: 424, width: 736, insetStart: 0, insetEnd: 0 });
   });
 
+  it("moves chat right of a resized player on the left, as apps/web (#51879)", () => {
+    const at = (
+      width: number,
+      x: number,
+      detailsCard?: { left: number; right: number; bottom: number },
+    ) =>
+      resolveChatCanvasLayout({
+        container: { width, height: 900 },
+        composerHeight: 180,
+        preview: {
+          ...player,
+          width: 240,
+          source: { width: 1_600, height: 1_000 },
+          position: { x, y: 200 },
+        },
+        ...(detailsCard === undefined ? {} : { detailsCard }),
+      });
+    expect(at(953, 12).chat).toEqual({ left: 264, width: 641, insetStart: 216, insetEnd: 0 });
+    expect(at(953, 300).chat).toEqual({ left: 265, width: 640, insetStart: 217, insetEnd: 0 });
+    expect(at(1_600, 12).chat).toEqual(resolve(1_600, null).chat);
+    expect(
+      at(1_228, 12, { left: 1_228 - 12 - 264, right: 1_228 - 12, bottom: 300 }).chat,
+    ).toMatchObject({ left: 264, insetStart: 216 });
+  });
+
+  it("widens inline HTML after a player on the left of chat, as apps/web (#52107)", () => {
+    const result = resolveChatCanvasLayout({
+      container: { width: 1_600, height: 900 },
+      composerHeight: 180,
+      maxHtmlPreviewWidth: 1_152,
+      preview: { ...player, width: 240, position: { x: 12, y: 200 } },
+    });
+    const frame = result.frame!;
+    expect(frame.x + frame.width).toBeLessThan(result.chat.left);
+    expect(result.htmlPreview.width).toBeGreaterThan(result.chat.width);
+    expect(result.htmlPreview.left).toBeGreaterThanOrEqual(frame.x + frame.width + 12);
+  });
+
   it("moves the chat left only as far as a details card it would crowd requires", () => {
     const { chat } = resolveChatCanvasLayout({
       container: { width: 1_344, height: 988 },

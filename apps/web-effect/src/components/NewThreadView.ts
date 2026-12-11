@@ -4616,7 +4616,7 @@ export const NewThreadViewNoDeps = Html.component({
             // apps/web's draft hero: the composer starts 5rem above the canvas middle (less the
             // composer's own pt-2), lower in short windows, in the chat lane beside the details
             // card. The lane's padding holds the composer's own inset (1.25rem, 0.75rem on phones).
-            "flex min-h-0 flex-1 flex-col items-center ps-[max(0px,var(--chat-lane-pad)-1.25rem)] pe-[max(0px,var(--chat-lane-pad)-1.25rem+var(--chat-lane-inset-end))] before:basis-[max(0px,calc(50%-5.5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12.5rem))]",
+            "flex min-h-0 flex-1 flex-col items-center ps-[max(0px,var(--chat-lane-pad)-1.25rem+var(--chat-lane-inset-start))] pe-[max(0px,var(--chat-lane-pad)-1.25rem+var(--chat-lane-inset-end))] before:basis-[max(0px,calc(50%-5.5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12.5rem))]",
           )
           .children(
             model.fileDragActive && FileDropOverlay(h, m),

@@ -3744,7 +3744,7 @@ const ThreadViewBase = Html.component({
                       .attr("data-thread-timeline", h.props.threadId)
                       .class(
                         // apps/web's lane padding, less the scrollbar gutter both edges keep.
-                        "scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto ps-[calc(var(--chat-lane-pad)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
+                        "scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto ps-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-start)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
                         // The timeline's last item pads its end, so following it keeps that in view.
                         hasRows ? "pt-6" : "py-6",
                       )
@@ -3918,7 +3918,7 @@ const ThreadViewBase = Html.component({
                       snapshot.rows.length > 0 &&
                       h.div
                         .class(
-                          "pointer-events-none absolute start-0 end-(--chat-lane-inset-end) bottom-1.5 z-30 flex justify-center py-1.5",
+                          "pointer-events-none absolute start-(--chat-lane-inset-start) end-(--chat-lane-inset-end) bottom-1.5 z-30 flex justify-center py-1.5",
                         )
                         .children(
                           Button(h, {
@@ -3956,7 +3956,7 @@ const ThreadViewBase = Html.component({
                   .class(
                     // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift;
                     // its bottom spacer clears the home indicator.
-                    "pe-(--chat-lane-inset-end) pb-[env(safe-area-inset-bottom)] sm:ps-7 sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
+                    "ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end) pb-[env(safe-area-inset-bottom)] sm:ps-[calc(1.75rem+var(--chat-lane-inset-start))] sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
                   )
                   .children(
                     meta?.providerSubagent != null
@@ -4499,7 +4499,7 @@ function runtimeErrorBanner(
       .key("runtime-error")
       // apps/web's chat-banner-lane: centred on the chat lane, which ends before the details card.
       .class(
-        "pointer-events-none absolute start-0 end-(--chat-lane-inset-end) top-0 z-30 flex justify-center px-4",
+        "pointer-events-none absolute start-(--chat-lane-inset-start) end-(--chat-lane-inset-end) top-0 z-30 flex justify-center px-4",
       )
       .children(
         Alert(h, { variant: error.usageLimit ? "warning" : "error" })
