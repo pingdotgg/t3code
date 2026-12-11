@@ -160,6 +160,7 @@ import {
   startDictation,
   voiceErrorOf,
 } from "./desktop/speech/dictation.ts";
+import type { AppleSpeechError } from "./desktop/speech/appleSpeech.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
   ListMentionablePullRequests,
@@ -304,6 +305,7 @@ import {
   type QuestionImport,
   type SetAsideAnswer,
   type VoiceSetupModel,
+  type VoiceTarget,
 } from "./composer/composerState.ts";
 import {
   DictationControl,
@@ -1112,17 +1114,26 @@ class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", 
   );
 }
 
+/**
+ * A dictation's transcription or cleanup for the draft `key`, run apart from this composer so it
+ * still lands when the composer leaves first, as apps/web's session outlives its editor.
+ */
+const transcribeFor = <E extends ComposerApi.VoiceCaptureError | AppleSpeechError>(
+  key: string | null,
+  work: Effect.Effect<string, E>,
+) => (key === null ? work : Effect.flatMap(VoiceOwners, (owners) => owners.transcribe(key, work)));
+
 /** Transcribes the recording a failed transcription kept, as finishing it did. */
 class RetryVoice extends Command.Service<RetryVoice>()("t3/ComposerRetryVoice", {
-  args: { recording: Schema.String },
+  args: { key: Schema.NullOr(Schema.String), recording: Schema.String },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ recording }) =>
-        retryDictation(api, core, recording).pipe(
+      return ({ key, recording }) =>
+        transcribeFor(key, retryDictation(api, core, recording)).pipe(
           Effect.flatMap((text) =>
             Effect.map(cleansUp(core, text), (cleanUp) =>
               ComposerMessage.SucceededStopVoice({ text, cleanUp }),
@@ -1137,15 +1148,15 @@ class RetryVoice extends Command.Service<RetryVoice>()("t3/ComposerRetryVoice", 
 }
 
 class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
-  args: {},
+  args: { key: Schema.NullOr(Schema.String) },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return () =>
-        finishDictation(api, core).pipe(
+      return ({ key }) =>
+        transcribeFor(key, finishDictation(api, core)).pipe(
           Effect.flatMap((text) =>
             Effect.map(cleansUp(core, text), (cleanUp) =>
               ComposerMessage.SucceededStopVoice({ text, cleanUp }),
@@ -1161,19 +1172,39 @@ class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
 
 /** Cancel: drops the recording, or abandons its transcription. */
 class CancelVoice extends Command.Service<CancelVoice>()("t3/ComposerCancelVoice", {
-  args: {},
+  args: { key: Schema.NullOr(Schema.String) },
   success: Component.Noop,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return () => api.voice.cancel.pipe(Effect.as(Component.noop));
+      const owners = yield* VoiceOwners;
+      return ({ key }) =>
+        Effect.andThen(key === null ? Effect.void : owners.dropJob(key), api.voice.cancel).pipe(
+          Effect.as(Component.noop),
+        );
     }),
+  );
+}
+
+/** Skip: the cleanup under way is no longer wanted. */
+class DropVoiceJob extends Command.Service<DropVoiceJob>()("t3/ComposerDropVoiceJob", {
+  args: { key: Schema.String },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      VoiceOwners,
+      (owners) =>
+        ({ key }) =>
+          Effect.as(owners.dropJob(key), Component.noop),
+    ),
   );
 }
 
 class CleanUpVoice extends Command.Service<CleanUpVoice>()("t3/ComposerCleanUpVoice", {
   args: {
+    key: Schema.NullOr(Schema.String),
     transcript: Schema.String,
     draft: Schema.String,
     start: Schema.Number,
@@ -1186,8 +1217,11 @@ class CleanUpVoice extends Command.Service<CleanUpVoice>()("t3/ComposerCleanUpVo
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ transcript, draft, start, end }) =>
-        cleanUpTranscript(api, core, transcript, { text: draft, selection: { start, end } }).pipe(
+      return ({ key, transcript, draft, start, end }) =>
+        transcribeFor(
+          key,
+          cleanUpTranscript(api, core, transcript, { text: draft, selection: { start, end } }),
+        ).pipe(
           Effect.match({
             onSuccess: (text) => ComposerMessage.SucceededCleanUpVoice({ text }),
             onFailure: () => ComposerMessage.FailedCleanUpVoice(),
@@ -7295,7 +7329,7 @@ const voiceQuestionOf = (
 
 const finishVoice = ($: ComposerStep) =>
   $.evolve({ voice: "transcribing", voicePress: null, voiceStopQueued: false }).run(
-    StopVoice.make({}),
+    StopVoice.make({ key: storageKeyOf($.props) }),
   );
 
 /** A recording still starting finishes as soon as it starts, as apps/web waits on its start. */
@@ -7329,7 +7363,7 @@ const retryVoice = ($: ComposerStep) => {
         voiceTranscript: null,
         voicePress: null,
         voiceStopQueued: false,
-      }).run(RetryVoice.make({ recording }));
+      }).run(RetryVoice.make({ key: storageKeyOf($.props), recording }));
 };
 
 const voiceOwnerRequestMessage = (request: VoiceOwnerRequest) => {
@@ -7345,10 +7379,21 @@ const voiceOwnerRequestMessage = (request: VoiceOwnerRequest) => {
   }
 };
 
+/** The field this composer's dictation fills, for the indicator to land it in once it has left. */
+const voiceTargetOf = (
+  model: Pick<ComposerModel, "voiceTarget" | "voiceQuestion" | "citationComment">,
+): VoiceTarget =>
+  model.voiceTarget === "comment" && model.citationComment !== null
+    ? { _tag: "Comment", start: model.citationComment.start }
+    : model.voiceQuestion !== null
+      ? { _tag: "Question", ...model.voiceQuestion }
+      : { _tag: "Prompt" };
+
 /** Names this draft as the dictation's while it runs, and takes the indicator's requests. */
 const voiceOwnerSubscription = (model: ComposerView, props: ComposerProps) => {
   const key = storageKeyOf(props);
   if (key === null) return null;
+  const target = voiceTargetOf(model);
   const owner: VoiceOwner = {
     key,
     thread:
@@ -7358,14 +7403,21 @@ const voiceOwnerSubscription = (model: ComposerView, props: ComposerProps) => {
     label: props.threadTitle ?? null,
     voice: model.voice,
     error: model.voiceError,
+    target,
+    transcript: model.voice === "cleaning" ? model.voiceTranscript : null,
     presented: props.onScreen !== false,
     detached: false,
   };
   return Subscription.make(
     "voice-owner",
-    [key, owner.voice, owner.error?.code ?? "", owner.label ?? "", String(owner.presented)].join(
-      "\u0000",
-    ),
+    [
+      key,
+      owner.voice,
+      owner.error?.code ?? "",
+      owner.label ?? "",
+      String(owner.presented),
+      JSON.stringify(target),
+    ].join("\u0000"),
     () =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -7402,7 +7454,10 @@ const voiceDraftMessages = (key: string) =>
         Stream.mapEffect((delivery) =>
           delivery._tag === "Transcript"
             ? Effect.succeed<ComposerMessage>(
-                ComposerMessage.ReceivedVoiceTranscript({ text: delivery.text }),
+                ComposerMessage.ReceivedVoiceTranscript({
+                  text: delivery.text,
+                  target: delivery.target,
+                }),
               )
             : Effect.map(api.loadDraft(key), (draft) =>
                 ComposerMessage.AdoptedVoice({
@@ -7437,8 +7492,33 @@ const cancelVoice = ($: ComposerStep) =>
     Command.interrupt(StopVoice),
     Command.interrupt(RetryVoice),
     Command.interrupt(CleanUpVoice),
-    CancelVoice.make({}),
+    CancelVoice.make({ key: storageKeyOf($.props) }),
   );
+
+/**
+ * apps/web: while a question is open the prompt holds its answer, so dictation fills the answer
+ * it started on; once that question is answered, the transcript has nowhere to go.
+ */
+const insertAnswerTranscript = (
+  $: ComposerStep,
+  target: NonNullable<ComposerModel["voiceQuestion"]>,
+  text: string,
+) => {
+  const question = voiceQuestionOf({ ...$.model, voiceQuestion: target }, $.props);
+  if (question === null || !answerTyping(question, $.props)) return $.evolve({});
+  const shown = $.model.questionDraft;
+  const answer = question.customAnswer;
+  const at = Math.min(question.draft.cursor ?? answer.length, answer.length);
+  const spacer = at > 0 && !/\s$/.test(answer.slice(0, at)) ? " " : "";
+  const next = replaceRange(answer, at, at, `${spacer}${text}`);
+  const step = withdrawRestoredAnswer($, question, next.text, next.cursor);
+  return shown === null || shown.index === question.draft.index
+    ? step
+    : step.evolve({
+        questionDraft: (draft) =>
+          draft === null ? draft : { ...draft, index: shown.index, cursor: shown.cursor },
+      });
+};
 
 /** Adds a transcript at the caret, after a space when the caret sits against a word. */
 const insertTranscript = ($: ComposerStep, text: string) => {
@@ -7459,29 +7539,49 @@ const insertTranscript = ($: ComposerStep, text: string) => {
       citationComment: { ...comment, draft: `${comment.draft}${spacer}${text}` },
     });
   }
-  // apps/web: while a question is open the prompt holds its answer, so dictation fills the
-  // answer it started on; once that question is answered, the transcript has nowhere to go.
   if ($.model.voiceQuestion !== null) {
-    const question = voiceQuestionOf($.model, $.props);
-    if (question === null || !answerTyping(question, $.props)) return $.evolve(VOICE_IDLE);
-    const shown = $.model.questionDraft;
-    const answer = question.customAnswer;
-    const at = Math.min(question.draft.cursor ?? answer.length, answer.length);
-    const spacer = at > 0 && !/\s$/.test(answer.slice(0, at)) ? " " : "";
-    const next = replaceRange(answer, at, at, `${spacer}${text}`);
-    const step = withdrawRestoredAnswer($, question, next.text, next.cursor).evolve(VOICE_IDLE);
-    return shown === null || shown.index === question.draft.index
-      ? step
-      : step.evolve({
-          questionDraft: (draft) =>
-            draft === null ? draft : { ...draft, index: shown.index, cursor: shown.cursor },
-        });
+    return insertAnswerTranscript($, $.model.voiceQuestion, text).evolve(VOICE_IDLE);
   }
   const cursor = $.model.cursor ?? $.model.draft.length;
   const before = $.model.draft.slice(0, cursor);
   const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
   const next = replaceRange($.model.draft, cursor, cursor, `${spacer}${text}`);
   return editPrompt($, next.text, next.cursor).evolve(VOICE_IDLE);
+};
+
+/**
+ * A transcript the indicator finished after this draft's composer left, landing in the field it
+ * was for as apps/web's session commits it: the prompt's end, the quote's comment, or the answer.
+ */
+const receiveVoiceTranscript = ($: ComposerStep, text: string, target: VoiceTarget) => {
+  const after = (field: string) => (field.length > 0 && !/\s$/.test(field) ? " " : "");
+  switch (target._tag) {
+    case "Prompt": {
+      const next = `${$.model.draft}${after($.model.draft)}${text}`;
+      return editPrompt($, next, next.length);
+    }
+    case "Comment": {
+      const open = $.model.citationComment;
+      if (open?.start === target.start) {
+        return $.evolve({
+          citationComment: { ...open, draft: `${open.draft}${after(open.draft)}${text}` },
+        });
+      }
+      const comment = citationAt($.model.draft, target.start)?.citation.comment ?? "";
+      const next = withCitationComment(
+        $.model.draft,
+        target.start,
+        `${comment}${after(comment)}${text}`,
+      );
+      return next === null ? $.model : editPrompt($, next.text, next.cursor);
+    }
+    case "Question":
+      return insertAnswerTranscript(
+        $,
+        { requestId: target.requestId, questionId: target.questionId },
+        text,
+      );
+  }
 };
 
 /** apps/web's dictationDisabled: a choice-only or answered question has nowhere to put words. */
@@ -9319,7 +9419,7 @@ export const ComposerNoDeps = ComposerDef.make({
     CancelledVoice: ($) => cancelVoice($),
     StartedVoice: ($) =>
       $.model.voice !== "starting"
-        ? $.run(CancelVoice.make({}))
+        ? $.run(CancelVoice.make({ key: null }))
         : $.model.voiceStopQueued
           ? finishVoice($)
           : $.evolve({ voice: "recording", voiceNoDestination: false }),
@@ -9351,12 +9451,7 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "idle" || $.model.voice === "unavailable"
         ? $.evolve({ ...VOICE_IDLE, voice: "recording", voiceDraftHadText: draftHadText })
         : $.model,
-    ReceivedVoiceTranscript: ($, { text }) => {
-      const draft = $.model.draft;
-      const spacer = draft.length > 0 && !/\s$/.test(draft) ? " " : "";
-      const next = `${draft}${spacer}${text}`;
-      return editPrompt($, next, next.length);
-    },
+    ReceivedVoiceTranscript: ($, { text, target }) => receiveVoiceTranscript($, text, target),
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
     ChangedVoiceDestination: ($, { available, noDestination }) =>
@@ -9393,7 +9488,13 @@ export const ComposerNoDeps = ComposerDef.make({
               draft.length,
             );
       return $.evolve({ voice: "cleaning", voiceTranscript: text }).run(
-        CleanUpVoice.make({ transcript: text, draft, start: cursor, end: cursor }),
+        CleanUpVoice.make({
+          key: storageKeyOf($.props),
+          transcript: text,
+          draft,
+          start: cursor,
+          end: cursor,
+        }),
       );
     },
     SucceededCleanUpVoice: ($, { text }) =>
@@ -9411,10 +9512,14 @@ export const ComposerNoDeps = ComposerDef.make({
         }),
       );
     },
-    PressedSkipCleanup: ($) =>
-      $.model.voice === "cleaning"
-        ? insertTranscript($, $.model.voiceTranscript ?? "").run(Command.interrupt(CleanUpVoice))
-        : $.model,
+    PressedSkipCleanup: ($) => {
+      if ($.model.voice !== "cleaning") return $.model;
+      const key = storageKeyOf($.props);
+      return insertTranscript($, $.model.voiceTranscript ?? "").run(
+        Command.interrupt(CleanUpVoice),
+        ...(key === null ? [] : [DropVoiceJob.make({ key })]),
+      );
+    },
     // A failure after Cancel has nothing to report.
     FailedVoice: ($, { error }) =>
       dictating($.model)
@@ -10305,10 +10410,9 @@ export const ComposerNoDeps = ComposerDef.make({
       // apps/web: a dictation keeps recording into its draft when the thread is switched away
       // from; the only hidden composer with work here is the one that owns it.
       voiceShown(model) && voiceOwnerSubscription(model, props),
-      // apps/web: a draft with no thread keeps its recording when its page is left, and takes
-      // it back on return.
-      props.threadId === undefined &&
-        storageKeyOf(props) !== null &&
+      // apps/web: a draft keeps its recording and transcription when its composer leaves, takes
+      // the recording back on return, and receives a transcript that lands meanwhile.
+      storageKeyOf(props) !== null &&
         Subscription.make("voice-draft", storageKeyOf(props) ?? "", voiceDraftMessages),
       // apps/web's useQuietNoSpeech: silence is not a failure, so its note clears itself.
       model.voice === "failed" &&
@@ -10963,6 +11067,7 @@ export const Composer = ComposerNoDeps.pipe(
       StopVoice.layer,
       RetryVoice.layer,
       CancelVoice.layer,
+      DropVoiceJob.layer,
       CleanUpVoice.layer,
       LoadVoiceSetup.layer,
       DownloadVoiceModel.layer,

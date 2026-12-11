@@ -15,6 +15,8 @@ import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, Spinner, Tooltip } from "../../ui/index.ts";
 import { Toaster } from "../../ui/Toaster.ts";
+import { citationAt, withCitationComment } from "../../domain/composer/composerLogic.ts";
+import type { AppleSpeechError } from "../desktop/speech/appleSpeech.ts";
 import {
   cleansUp,
   cleanUpTranscript,
@@ -29,6 +31,7 @@ import {
   VoiceErrorPill,
   voiceStatus,
 } from "./ComposerVoice.ts";
+import { VoiceTarget } from "./composerState.ts";
 import { VoiceOwner, VoiceOwners, type VoiceOwnersService } from "./voiceOwners.ts";
 
 const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
@@ -38,8 +41,26 @@ const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
   PressedSkip: {},
   PressedRetry: {},
   PressedDismiss: {},
-  StartedDetachedCleanUp: { key: Schema.String, transcript: Schema.String },
+  StartedDetachedCleanUp: { key: Schema.String, transcript: Schema.String, target: VoiceTarget },
 });
+
+/** A transcript added to a field of a stored draft; null when that field is gone. */
+const withTranscript = (draft: string, target: VoiceTarget, text: string) => {
+  const after = (field: string) => (field.length > 0 && !/\s$/.test(field) ? " " : "");
+  switch (target._tag) {
+    case "Prompt":
+      return `${draft}${after(draft)}${text}`;
+    case "Comment": {
+      const comment = citationAt(draft, target.start)?.citation.comment ?? "";
+      return (
+        withCitationComment(draft, target.start, `${comment}${after(comment)}${text}`)?.text ?? null
+      );
+    }
+    // A question's answer lives only in its composer, as web-effect keeps no answer drafts.
+    case "Question":
+      return null;
+  }
+};
 
 /**
  * A detached dictation's transcript joins its draft: through the draft's composer when it is
@@ -49,25 +70,86 @@ const deliverDetached = Effect.fn("VoiceOwnerIndicator.deliverDetached")(functio
   owners: VoiceOwnersService,
   api: ComposerApi.ComposerApi["Service"],
   key: string,
+  target: VoiceTarget,
   text: string,
 ) {
-  if (!(yield* owners.deliver(key, text))) {
+  if (!(yield* owners.deliver(key, text, target))) {
     const saved = Option.getOrNull(yield* api.loadDraft(key));
-    const draft = saved?.text ?? "";
-    const spacer = draft.length > 0 && !/\s$/.test(draft) ? " " : "";
-    yield* api.saveDraft(key, {
-      ...(saved ?? { attachments: [] }),
-      text: `${draft}${spacer}${text}`,
-    });
+    const next = withTranscript(saved?.text ?? "", target, text);
+    if (next !== null) yield* api.saveDraft(key, { ...(saved ?? { attachments: [] }), text: next });
   }
   yield* owners.endDetached(key);
 });
+
+/** What follows a detached dictation's transcription, as in its composer: silence, cleanup or the draft. */
+const afterTranscription = Effect.fn("VoiceOwnerIndicator.afterTranscription")(function* (
+  owners: VoiceOwnersService,
+  api: ComposerApi.ComposerApi["Service"],
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+  key: string,
+  target: VoiceTarget,
+  transcribed: Effect.Effect<string, ComposerApi.VoiceCaptureError | AppleSpeechError>,
+) {
+  const text = yield* transcribed.pipe(
+    Effect.catch((error) =>
+      Effect.as(owners.updateDetached(key, { voice: "failed", error: voiceErrorOf(error) }), null),
+    ),
+  );
+  if (text === null) return Component.noop;
+  // Silence is not a failure: its note clears itself, as the composer's does.
+  if (text.trim().length === 0) {
+    yield* owners.updateDetached(key, {
+      voice: "failed",
+      error: { message: msg("No speech was detected."), code: "no-speech", recording: null },
+    });
+    yield* Effect.sleep(QUIET_NO_SPEECH_MS);
+    yield* owners.endDetached(key);
+    return Component.noop;
+  }
+  if (yield* cleansUp(core, text)) {
+    yield* owners.updateDetached(key, { voice: "cleaning", error: null, transcript: text });
+    return VoiceOwnerIndicatorMessage.StartedDetachedCleanUp({ key, transcript: text, target });
+  }
+  yield* deliverDetached(owners, api, key, target, text);
+  return Component.noop;
+});
+
+/** A failed cleanup adds the transcript as it was and says so, as the composer's does. */
+const afterCleanUp = Effect.fn("VoiceOwnerIndicator.afterCleanUp")(function* (
+  owners: VoiceOwnersService,
+  api: ComposerApi.ComposerApi["Service"],
+  toaster: Toaster["Service"],
+  args: { readonly key: string; readonly target: VoiceTarget; readonly transcript: string },
+  locale: string,
+  cleaned: Effect.Effect<string, ComposerApi.VoiceCaptureError | AppleSpeechError>,
+) {
+  const text = yield* Effect.option(cleaned);
+  yield* deliverDetached(
+    owners,
+    api,
+    args.key,
+    args.target,
+    Option.getOrElse(text, () => args.transcript),
+  );
+  if (Option.isNone(text)) {
+    const m = messagesFor(locale);
+    yield* toaster.add({
+      id: "composer-voice-cleanup",
+      type: "warning",
+      title: m(msg("Transcript cleanup failed")),
+      description: m(msg("The original transcript was added.")),
+    });
+  }
+  return Component.noop;
+});
+
+const DetachedArgs = { key: Schema.String, target: VoiceTarget };
 
 /** Stops, or retries, the detached dictation of `key`, as its composer's Stop would. */
 class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
   "t3/VoiceOwnerIndicator/FinishDetachedVoice",
   {
-    args: { key: Schema.String, recording: Schema.NullOr(Schema.String) },
+    args: { ...DetachedArgs, recording: Schema.NullOr(Schema.String) },
     success: Schema.Union([VoiceOwnerIndicatorMessage, Component.Noop]),
   },
 ) {
@@ -76,50 +158,26 @@ class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
       const owners = yield* VoiceOwners;
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ key, recording }) =>
-        Effect.gen(function* () {
-          yield* owners.updateDetached(key, { voice: "transcribing", error: null });
-          const text = yield* (
-            recording === null ? finishDictation(api, core) : retryDictation(api, core, recording)
-          ).pipe(
-            Effect.catch((error) =>
-              Effect.as(
-                owners.updateDetached(key, { voice: "failed", error: voiceErrorOf(error) }),
-                null,
-              ),
-            ),
-          );
-          if (text === null) return Component.noop;
-          // Silence is not a failure: its note clears itself, as the composer's does.
-          if (text.trim().length === 0) {
-            yield* owners.updateDetached(key, {
-              voice: "failed",
-              error: {
-                message: msg("No speech was detected."),
-                code: "no-speech",
-                recording: null,
-              },
-            });
-            yield* Effect.sleep(QUIET_NO_SPEECH_MS);
-            yield* owners.endDetached(key);
-            return Component.noop;
-          }
-          if (yield* cleansUp(core, text)) {
-            yield* owners.updateDetached(key, { voice: "cleaning", error: null });
-            return VoiceOwnerIndicatorMessage.StartedDetachedCleanUp({ key, transcript: text });
-          }
-          yield* deliverDetached(owners, api, key, text);
-          return Component.noop;
-        });
+      return ({ key, target, recording }) =>
+        Effect.andThen(
+          owners.updateDetached(key, { voice: "transcribing", error: null }),
+          afterTranscription(
+            owners,
+            api,
+            core,
+            key,
+            target,
+            recording === null ? finishDictation(api, core) : retryDictation(api, core, recording),
+          ),
+        );
     }),
   );
 }
 
-/** A failed cleanup adds the transcript as it was and says so, as the composer's does. */
 class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
   "t3/VoiceOwnerIndicator/CleanUpDetachedVoice",
   {
-    args: { key: Schema.String, transcript: Schema.String, locale: Schema.String },
+    args: { ...DetachedArgs, transcript: Schema.String, locale: Schema.String },
     success: Component.Noop,
   },
 ) {
@@ -129,32 +187,53 @@ class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const toaster = yield* Toaster;
-      return ({ key, transcript, locale }) =>
+      return ({ locale, ...args }) =>
         Effect.gen(function* () {
-          const saved = Option.getOrNull(yield* api.loadDraft(key));
-          const draft = saved?.text ?? "";
-          const cleaned = yield* Effect.option(
-            cleanUpTranscript(api, core, transcript, {
+          const draft = Option.getOrNull(yield* api.loadDraft(args.key))?.text ?? "";
+          return yield* afterCleanUp(
+            owners,
+            api,
+            toaster,
+            args,
+            locale,
+            cleanUpTranscript(api, core, args.transcript, {
               text: draft,
               selection: { start: draft.length, end: draft.length },
             }),
           );
-          yield* deliverDetached(
-            owners,
-            api,
-            key,
-            Option.getOrElse(cleaned, () => transcript),
-          );
-          if (Option.isNone(cleaned)) {
-            const m = messagesFor(locale);
-            yield* toaster.add({
-              id: "composer-voice-cleanup",
-              type: "warning",
-              title: m(msg("Transcript cleanup failed")),
-              description: m(msg("The original transcript was added.")),
-            });
-          }
-          return Component.noop;
+        });
+    }),
+  );
+}
+
+/**
+ * apps/web keeps transcription apart from the editor: a transcription or cleanup still under way
+ * when its composer left finishes here, into the field it was for.
+ */
+class AdoptDetachedJob extends Command.Service<AdoptDetachedJob>()(
+  "t3/VoiceOwnerIndicator/AdoptDetachedJob",
+  {
+    args: {
+      ...DetachedArgs,
+      transcript: Schema.NullOr(Schema.String),
+      locale: Schema.String,
+    },
+    success: Schema.Union([VoiceOwnerIndicatorMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const toaster = yield* Toaster;
+      return ({ key, target, transcript, locale }) =>
+        Effect.gen(function* () {
+          const job = yield* owners.takeJob(key);
+          if (job === null) return Component.noop;
+          return transcript === null
+            ? yield* afterTranscription(owners, api, core, key, target, job)
+            : yield* afterCleanUp(owners, api, toaster, { key, target, transcript }, locale, job);
         });
     }),
   );
@@ -162,13 +241,14 @@ class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
 
 class DeliverDetachedVoice extends Command.Service<DeliverDetachedVoice>()(
   "t3/VoiceOwnerIndicator/DeliverDetachedVoice",
-  { args: { key: Schema.String, text: Schema.String }, success: Component.Noop },
+  { args: { ...DetachedArgs, text: Schema.String }, success: Component.Noop },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const owners = yield* VoiceOwners;
       const api = yield* ComposerApi.ComposerApi;
-      return ({ key, text }) => Effect.as(deliverDetached(owners, api, key, text), Component.noop);
+      return ({ key, target, text }) =>
+        Effect.as(deliverDetached(owners, api, key, target, text), Component.noop);
     }),
   );
 }
@@ -233,18 +313,33 @@ const AskOwner = Command.make(
 const VoiceOwnerIndicatorNoDeps = Html.component({
   name: "VoiceOwnerIndicator",
   props: Schema.Struct({}),
-  model: Schema.Struct({
-    owner: Schema.NullOr(VoiceOwner),
-    /** A detached dictation's transcript while it is cleaned up, which Skip adds as it is. */
-    transcript: Schema.NullOr(Schema.String),
-  }),
+  model: Schema.Struct({ owner: Schema.NullOr(VoiceOwner) }),
   message: VoiceOwnerIndicatorMessage,
   events: VoiceOwnerIndicatorEvents,
   reads: { i18n: I18n },
 }).make({
-  init: () => ({ owner: null, transcript: null }),
+  init: () => ({ owner: null }),
   update: {
-    ChangedOwner: ($, { owner }) => $.evolve({ owner: () => owner }),
+    ChangedOwner: ($, { owner }) => {
+      const previous = $.model.owner;
+      const step = $.evolve({ owner: () => owner });
+      // The composer left while its transcription or cleanup ran: that work finishes here.
+      const left =
+        owner !== null &&
+        owner.detached &&
+        (owner.voice === "transcribing" || owner.voice === "cleaning") &&
+        !(previous?.detached === true && previous.key === owner.key);
+      return left
+        ? step.run(
+            AdoptDetachedJob.make({
+              key: owner.key,
+              target: owner.target,
+              transcript: owner.voice === "cleaning" ? owner.transcript : null,
+              locale: $.reads.i18n.locale,
+            }),
+          )
+        : step;
+    },
     PressedOpen: ($) => {
       const owner = $.model.owner;
       if (owner === null) return $.model;
@@ -254,24 +349,28 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
       const route = draftRouteOf(owner.key);
       return route === null ? $.model : $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
     },
-    PressedStop: ($) =>
-      $.model.owner === null
-        ? $.model
-        : $.model.owner.detached
-          ? $.run(FinishDetachedVoice.make({ key: $.model.owner.key, recording: null }))
-          : $.run(AskOwner.make({ key: $.model.owner.key, request: "stop" })),
-    PressedSkip: ($) =>
-      $.model.owner === null
-        ? $.model
-        : $.model.owner.detached
-          ? $.evolve({ transcript: null }).run(
-              Command.interrupt(CleanUpDetachedVoice),
-              DeliverDetachedVoice.make({
-                key: $.model.owner.key,
-                text: $.model.transcript ?? "",
-              }),
-            )
-          : $.run(AskOwner.make({ key: $.model.owner.key, request: "skip" })),
+    PressedStop: ($) => {
+      const owner = $.model.owner;
+      if (owner === null) return $.model;
+      return owner.detached
+        ? $.run(FinishDetachedVoice.make({ key: owner.key, target: owner.target, recording: null }))
+        : $.run(AskOwner.make({ key: owner.key, request: "stop" }));
+    },
+    PressedSkip: ($) => {
+      const owner = $.model.owner;
+      if (owner === null) return $.model;
+      return owner.detached
+        ? $.run(
+            Command.interrupt(CleanUpDetachedVoice),
+            Command.interrupt(AdoptDetachedJob),
+            DeliverDetachedVoice.make({
+              key: owner.key,
+              target: owner.target,
+              text: owner.transcript ?? "",
+            }),
+          )
+        : $.run(AskOwner.make({ key: owner.key, request: "skip" }));
+    },
     PressedRetry: ($) => {
       const owner = $.model.owner;
       if (owner === null) return $.model;
@@ -280,7 +379,7 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
       const recording = owner.error?.recording ?? null;
       return recording === null
         ? $.run(CancelDetachedVoice.make({ key: owner.key }))
-        : $.run(FinishDetachedVoice.make({ key: owner.key, recording }));
+        : $.run(FinishDetachedVoice.make({ key: owner.key, target: owner.target, recording }));
     },
     PressedDismiss: ($) =>
       $.model.owner === null
@@ -288,10 +387,8 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
         : $.model.owner.detached
           ? $.run(CancelDetachedVoice.make({ key: $.model.owner.key }))
           : $.run(AskOwner.make({ key: $.model.owner.key, request: "cancel" })),
-    StartedDetachedCleanUp: ($, { key, transcript }) =>
-      $.evolve({ transcript }).run(
-        CleanUpDetachedVoice.make({ key, transcript, locale: $.reads.i18n.locale }),
-      ),
+    StartedDetachedCleanUp: ($, args) =>
+      $.run(CleanUpDetachedVoice.make({ ...args, locale: $.reads.i18n.locale })),
   },
   subscriptions: () => [
     Subscription.make(
@@ -415,6 +512,7 @@ export const VoiceOwnerIndicator = VoiceOwnerIndicatorNoDeps.pipe(
     Layer.mergeAll(
       FinishDetachedVoice.layer,
       CleanUpDetachedVoice.layer,
+      AdoptDetachedJob.layer,
       DeliverDetachedVoice.layer,
       CancelDetachedVoice.layer,
     ),

@@ -18,6 +18,7 @@ import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/ht
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -626,6 +627,28 @@ it.effect(
 );
 
 it.effect(
+  "leaving a new-thread draft while it transcribes still lands the transcript in it",
+  () => {
+    const heard = Deferred.makeUnsafe<string>();
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const api = yield* ComposerApi.ComposerApi;
+      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Transcribing…" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toExist();
+      yield* Deferred.succeed(heard, "hello world");
+      yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toBeAbsent();
+      const stored = yield* api.loadDraft("draft:draft-1");
+      assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
+    }).pipe(Effect.provide(composerLayers({ voice: { stop: Deferred.await(heard) } })));
+  },
+);
+
+it.effect(
   "a detached recording whose cleanup fails adds the raw transcript and says so in a toast",
   () =>
     Effect.gen(function* () {
@@ -750,6 +773,8 @@ it.effect("a microphone that failed to open offers Record again, which records a
     yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
     assert.strictEqual(starts, 2);
     yield* play.expect(Locator.text("Mic blocked")).toBeAbsent();
+    // A thread's recording outlives its composer, so stop it before this one unmounts.
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
   }).pipe(
     Effect.provide(
       composerLayers({

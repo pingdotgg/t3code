@@ -398,6 +398,14 @@ export const VoiceError = Schema.Struct({
 });
 export type VoiceError = typeof VoiceError.Type;
 
+/** The field of the draft a dictation fills: its prompt, a quote's comment, or a question's answer. */
+export const VoiceTarget = Schema.Union([
+  Schema.TaggedStruct("Prompt", {}),
+  Schema.TaggedStruct("Comment", { start: Schema.Number }),
+  Schema.TaggedStruct("Question", { requestId: RuntimeRequestId, questionId: Schema.String }),
+]);
+export type VoiceTarget = typeof VoiceTarget.Type;
+
 /** The model apps/web's first-run voice setup offers to download. */
 export const VoiceSetupModel = Schema.Struct({
   id: Schema.String,
@@ -1176,7 +1184,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** This draft's composer came back while its detached recording still runs, and takes it. */
   AdoptedVoice: { draftHadText: Schema.Boolean },
   /** The transcript of this draft's detached dictation, finished while its composer is here. */
-  ReceivedVoiceTranscript: { text: Schema.String },
+  ReceivedVoiceTranscript: { text: Schema.String, target: VoiceTarget },
   ElapsedQuietNoSpeech: {},
   /** Voice input is off on this device, so nothing recorded. */
   FoundVoiceOff: {},
