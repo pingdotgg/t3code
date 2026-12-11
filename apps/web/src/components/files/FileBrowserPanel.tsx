@@ -702,7 +702,7 @@ export default function FileBrowserPanel({
                 : gt`Expand all folders`
             }
           >
-            {allDirectoriesExpanded ? (
+            {expandAll || allDirectoriesExpanded ? (
               <ChevronsDownUpIcon className="size-3.5" />
             ) : (
               <ChevronsUpDownIcon className="size-3.5" />
