@@ -1533,6 +1533,173 @@ describe("SSH launch during desktop update", () => {
   );
 });
 
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("SSH launch lock recovery", () => {
+  const deadPid = () => {
+    const child = NodeChildProcess.spawnSync("/bin/sh", ["-c", "exit 0"]);
+    if (!child.pid) throw new Error("failed to obtain an exited PID");
+    return child.pid;
+  };
+
+  const assertNoLockArtifacts = (entries: ReadonlyArray<string>) => {
+    assert.isFalse(
+      entries.includes(".launch.lock"),
+      `left .launch.lock behind: ${entries.join(", ")}`,
+    );
+    assert.isFalse(
+      entries.includes(".launch.lock.break"),
+      `left .launch.lock.break behind: ${entries.join(", ")}`,
+    );
+    assert.isFalse(
+      entries.some((entry) => entry.startsWith(".launch.lock.tmp.")),
+      `left temp lock file behind: ${entries.join(", ")}`,
+    );
+    assert.isFalse(
+      entries.some((entry) => entry.startsWith(".launch.lock.probe.")),
+      `left probe lock file behind: ${entries.join(", ")}`,
+    );
+  };
+
+  it.effect("does not leave 0-byte lock files behind when writing the lock PID fails", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        allowFailure: true,
+        // Trigger an OS-level write failure (EFBIG, same empty-file hazard as ENOSPC/EDQUOT)
+        // right after the runner script is written and before lock acquisition begins.
+        preScript: `chmod() {
+  command chmod "$@"
+  case "\${2:-}" in
+    */run-t3.next.*)
+      trap '' XFSZ 2>/dev/null || trap '' 25 2>/dev/null || true
+      ulimit -f 0
+      ;;
+  esac
+}`,
+      });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.now, 0);
+      assert.notEqual(result.stderr.trim(), "");
+      assertNoLockArtifacts(result.sshLaunchEntries);
+    }),
+  );
+
+  it.effect("does not leave 0-byte .launch.lock.break when writing the recovery lock fails", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        allowFailure: true,
+        seedFiles: {
+          ".t3/ssh-launch/.launch.lock": `${deadPid()}\n`,
+        },
+        // Let the initial .launch.lock probe observe EEXIST, then fail writes when acquiring .launch.lock.break.
+        preScript: `ln() {
+  command ln "$@"
+  status=$?
+  case "\${2:-}" in
+    *.launch.lock.probe.*)
+      trap '' XFSZ 2>/dev/null || trap '' 25 2>/dev/null || true
+      ulimit -f 0
+      ;;
+  esac
+  return "$status"
+}`,
+      });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.now, 0);
+      assert.isFalse(
+        result.sshLaunchEntries.includes(".launch.lock.break"),
+        `left .launch.lock.break behind: ${result.sshLaunchEntries.join(", ")}`,
+      );
+      assert.isFalse(
+        result.sshLaunchEntries.some((entry) => entry.startsWith(".launch.lock.tmp.")),
+        `left temp lock file behind: ${result.sshLaunchEntries.join(", ")}`,
+      );
+      assert.isFalse(
+        result.sshLaunchEntries.some((entry) => entry.startsWith(".launch.lock.probe.")),
+        `left probe lock file behind: ${result.sshLaunchEntries.join(", ")}`,
+      );
+    }),
+  );
+
+  it.effect("noclobber fallback when ln is unsupported", () =>
+    Effect.gen(function* () {
+      const script = yield* captureLauncher;
+      const ok = runLauncher(script, {
+        preScript: "ln() { return 1; }",
+      });
+      assert.deepEqual(ok.output, { remotePort: 5999, serverKind: "managed" });
+      assert.equal(ok.now, 0);
+      assertNoLockArtifacts(ok.sshLaunchEntries);
+
+      const failed = runLauncher(script, {
+        allowFailure: true,
+        // Trigger write failure right before the noclobber fallback writes the PID.
+        preScript: `ln() {
+  case "\${2:-}" in
+    *.launch.lock.probe.*)
+      trap '' XFSZ 2>/dev/null || trap '' 25 2>/dev/null || true
+      ulimit -f 0
+      ;;
+  esac
+  return 1
+}`,
+      });
+      assert.notEqual(failed.status, 0);
+      assert.equal(failed.now, 0);
+      assertNoLockArtifacts(failed.sshLaunchEntries);
+    }),
+  );
+
+  it.effect.each([
+    { label: "empty", breakLockContent: () => "" },
+    { label: "owned by a dead PID", breakLockContent: () => `${deadPid()}\n` },
+  ])("fails fast when .launch.lock.break is $label", ({ breakLockContent }) =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        allowFailure: true,
+        seedFiles: {
+          ".t3/ssh-launch/.launch.lock": `${deadPid()}\n`,
+          ".t3/ssh-launch/.launch.lock.break": breakLockContent(),
+        },
+      });
+      assert.notEqual(result.status, 0);
+      assert.include(result.stderr, "A T3 server launch stopped while recovering");
+      assert.include(result.stderr, ".launch.lock.break");
+      assert.isAtMost(result.now, 5_000);
+      assert.isTrue(result.sshLaunchEntries.includes(".launch.lock.break"));
+    }),
+  );
+
+  it.effect("does not fail fast or remove .launch.lock.break while a live process holds it", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        allowFailure: true,
+        seedFiles: {
+          ".t3/ssh-launch/.launch.lock": `${deadPid()}\n`,
+          ".t3/ssh-launch/.launch.lock.break": `${process.pid}\n`,
+        },
+      });
+      assert.notEqual(result.status, 0);
+      assert.include(result.stderr, "A T3 server launch stopped while recovering");
+      assert.isAbove(result.now, 5_000);
+      assert.isTrue(result.sshLaunchEntries.includes(".launch.lock.break"));
+    }),
+  );
+
+  it.effect.each(["0\n", "-1\n"] as const)(
+    "treats %j in .launch.lock as stale, not alive",
+    (staleOwner) =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* captureLauncher, {
+          seedFiles: {
+            ".t3/ssh-launch/.launch.lock": staleOwner,
+          },
+        });
+        assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+        assert.equal(result.now, 0);
+        assertNoLockArtifacts(result.sshLaunchEntries);
+      }),
+  );
+});
+
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop script", () => {
   // In a container whose PID 1 never reaps orphans (`sshd && exec sleep infinity`),
   // a stopped server stays a zombie, and kill -0 still accepts its PID.

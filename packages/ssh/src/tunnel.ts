@@ -659,12 +659,14 @@ RUNNER_FILE="$STATE_DIR/run-t3.sh"
 RUNNER_NEXT="$STATE_DIR/run-t3.next.$$"
 LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"
 LAUNCH_BREAK_LOCK="$LAUNCH_LOCK.break"
+LAUNCH_LOCK_TMP="$LAUNCH_LOCK.tmp.$$"
+LAUNCH_LOCK_PROBE="$LAUNCH_LOCK.probe.$$"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
 # The state directory and log are for their owner only. A umask set here would reach the server.
 chmod 700 "$STATE_DIR"
 cleanup_launch() {
-  rm -f "$RUNNER_NEXT"
+  rm -f "$RUNNER_NEXT" "$LAUNCH_LOCK_TMP" "$LAUNCH_LOCK_PROBE"
   for OWNED_LOCK in "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK"; do
     if [ "$(cat "$OWNED_LOCK" 2>/dev/null || true)" = "$$" ]; then
       rm -f "$OWNED_LOCK"
@@ -691,16 +693,87 @@ elif ! ensure_remote_node_path; then
   fi
   exit 1
 fi
+pid_alive() {
+  case "$1" in
+    "" | 0* | *[!0-9]*) return 1 ;;
+  esac
+  kill -0 "$1" 2>/dev/null
+}
+# Write the PID to a private temp file and hard-link it into place so a write
+# failure (e.g. ENOSPC/EDQUOT) or kill mid-write never leaves a 0-byte lock.
+# Fall back to single-fd noclobber only when hard links are unsupported.
+acquire_launch_lock() {
+  if [ -d "$1" ]; then
+    return 1
+  fi
+  if ! printf '%s\\n' "$$" >"$LAUNCH_LOCK_TMP"; then
+    rm -f "$LAUNCH_LOCK_TMP"
+    exit 1
+  fi
+  if ln "$LAUNCH_LOCK_TMP" "$1" 2>/dev/null; then
+    rm -f "$LAUNCH_LOCK_TMP"
+    return 0
+  fi
+  if ln "$LAUNCH_LOCK_TMP" "$LAUNCH_LOCK_PROBE" 2>/dev/null; then
+    rm -f "$LAUNCH_LOCK_TMP" "$LAUNCH_LOCK_PROBE"
+    return 1
+  fi
+  rm -f "$LAUNCH_LOCK_TMP" "$LAUNCH_LOCK_PROBE"
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    return 1
+  fi
+  LAUNCH_FALLBACK_STATUS=0
+  (
+    set -C
+    exec 3>&2
+    exec 2>/dev/null >"$1" || exit 1
+    exec 2>&3 3>&-
+    if ! printf '%s\\n' "$$"; then
+      if [ ! -s "$1" ]; then
+        rm -f "$1"
+      fi
+      exit 66
+    fi
+  ) || LAUNCH_FALLBACK_STATUS=$?
+  if [ "$LAUNCH_FALLBACK_STATUS" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$LAUNCH_FALLBACK_STATUS" -eq 66 ]; then
+    exit 1
+  fi
+  return 1
+}
 # Recovery runs under its own lock and re-reads the owner there, so a waiter
 # that judged an earlier lock stale cannot remove its successor's lock. No
-# launch removes another's recovery lock: only SIGKILL inside these lines
-# leaves one behind, and the wait below then fails naming it.
+# launch removes another's recovery lock: if a previous breaker stopped while
+# holding it (dead PID or stuck empty), fail fast naming it.
 discard_stale_launch_lock() {
-  (set -C; printf '%s\\n' "$$" >"$LAUNCH_BREAK_LOCK") 2>/dev/null || return 1
+  if ! acquire_launch_lock "$LAUNCH_BREAK_LOCK"; then
+    LAUNCH_BREAK_OWNER="$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null || true)"
+    if [ -n "$LAUNCH_BREAK_OWNER" ]; then
+      LAUNCH_BREAK_UNOWNED=0
+      if ! pid_alive "$LAUNCH_BREAK_OWNER"; then
+        printf 'A T3 server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
+        exit 1
+      fi
+    elif [ -e "$LAUNCH_BREAK_LOCK" ]; then
+      LAUNCH_BREAK_UNOWNED=$((LAUNCH_BREAK_UNOWNED + 1))
+      if [ "$LAUNCH_BREAK_UNOWNED" -ge 5 ]; then
+        printf 'A T3 server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
+        exit 1
+      fi
+    else
+      LAUNCH_BREAK_UNOWNED=0
+    fi
+    return 1
+  fi
+  LAUNCH_BREAK_UNOWNED=0
   if [ "$(cat "$LAUNCH_LOCK" 2>/dev/null || true)" = "$1" ]; then
     rm -f "$LAUNCH_LOCK"
   fi
-  rm -f "$LAUNCH_BREAK_LOCK"
+  if [ "$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null || true)" = "$$" ]; then
+    rm -f "$LAUNCH_BREAK_LOCK"
+  fi
 }
 # Concurrent launches share this home's owner lock and may share this record.
 # Hold the lock from comparing the runner until the server is recorded and
@@ -708,11 +781,14 @@ discard_stale_launch_lock() {
 # replacing one.
 LAUNCH_LOCK_WAITED=0
 LAUNCH_LOCK_UNOWNED=0
-while ! (set -C; printf '%s\\n' "$$" >"$LAUNCH_LOCK") 2>/dev/null; do
+LAUNCH_BREAK_UNOWNED=0
+while ! acquire_launch_lock "$LAUNCH_LOCK"; do
   LAUNCH_LOCK_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null || true)"
   if [ -n "$LAUNCH_LOCK_OWNER" ]; then
     LAUNCH_LOCK_UNOWNED=0
-    if ! kill -0 "$LAUNCH_LOCK_OWNER" 2>/dev/null && discard_stale_launch_lock "$LAUNCH_LOCK_OWNER"; then
+    if pid_alive "$LAUNCH_LOCK_OWNER"; then
+      LAUNCH_BREAK_UNOWNED=0
+    elif discard_stale_launch_lock "$LAUNCH_LOCK_OWNER"; then
       continue
     fi
   else

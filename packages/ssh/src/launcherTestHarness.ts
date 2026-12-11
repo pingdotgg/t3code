@@ -89,6 +89,10 @@ export function runLauncher(
     readonly allowFailure?: boolean;
     // The desktop publishes runtime and removes the marker right after the first runtime read.
     readonly publishAfterFirstRuntimeRead?: boolean;
+    // Files to seed relative to the fake HOME before the launch script runs.
+    readonly seedFiles?: Readonly<Record<string, string>>;
+    // Optional shell snippet prepended before the launch script (e.g. to inject write failures).
+    readonly preScript?: string;
   },
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -230,6 +234,13 @@ esac
         { mode: 0o755 },
       );
     }
+    if (options.seedFiles) {
+      for (const [relativePath, content] of Object.entries(options.seedFiles)) {
+        const fullPath = NodePath.join(home, relativePath);
+        NodeFS.mkdirSync(NodePath.dirname(fullPath), { recursive: true });
+        NodeFS.writeFileSync(fullPath, content);
+      }
+    }
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
@@ -240,7 +251,7 @@ esac
     return 1
   fi
 }
-${script}`,
+${options.preScript ? `${options.preScript}\n` : ""}${script}`,
       encoding: "utf8",
       timeout: 30_000,
       env: {
@@ -266,6 +277,10 @@ ${script}`,
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
+    const sshLaunchDir = NodePath.join(home, ".t3/ssh-launch");
+    const sshLaunchEntries = NodeFS.existsSync(sshLaunchDir)
+      ? NodeFS.readdirSync(sshLaunchDir)
+      : [];
     return {
       status: result.status,
       stderr: result.stderr,
@@ -273,6 +288,7 @@ ${script}`,
       events: NodeFS.readFileSync(NodePath.join(home, "events"), "utf8").trim().split("\n"),
       now: Number(NodeFS.readFileSync(NodePath.join(home, "clock"), "utf8")),
       markerExists: NodeFS.existsSync(markerPath),
+      sshLaunchEntries,
     };
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });
