@@ -1,5 +1,6 @@
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { lock } from "proper-lockfile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -46,6 +47,8 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "thread-writer-locks",
   ".sqlite-maintenance.lock",
 ]);
+
+const SQLITE_SIDECAR = /^(.+\.sqlite)-(?:wal|shm|journal)$/;
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
@@ -103,7 +106,14 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "remove",
+      "symlink",
+      "lock",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -415,7 +425,11 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (
+      !isPrivateEntryName(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+      !SQLITE_SIDECAR.test(entryName)
+    ) {
       entries.add(entryName);
     }
   }
@@ -449,6 +463,82 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     },
     { discard: true },
   );
+
+  const context = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  const linkedToShared = (entryName: string) =>
+    readLinkState({
+      ...context,
+      entryName,
+      linkPath: path.join(effectiveHomePath, entryName),
+    }).pipe(
+      Effect.map(
+        (state) =>
+          state._tag === "Symlink" &&
+          path.resolve(effectiveHomePath, state.target) ===
+            path.join(layout.sharedHomePath, entryName),
+      ),
+    );
+  const sharedNames = new Set(sharedEntryNames);
+  const staleLinks: Array<{ entryName: string; database: string }> = [];
+  for (const entryName of new Set([...sharedEntryNames, ...shadowEntryNames])) {
+    const database = SQLITE_SIDECAR.exec(entryName)?.[1];
+    if (!database) continue;
+    if (yield* linkedToShared(database)) {
+      if (sharedNames.has(entryName)) yield* ensureSymlink({ ...context, entryName });
+    } else if (yield* linkedToShared(entryName)) {
+      staleLinks.push({ entryName, database });
+    }
+  }
+  if (staleLinks.length > 0) {
+    // Serialize the recheck and unlink: another setup may already have repaired the link
+    // and a running Codex may have created a real WAL in its place.
+    const lockPath = path.join(effectiveHomePath, ".t3-sqlite-journals.lock");
+    const lockError = (cause: unknown) =>
+      new CodexShadowHomeFileSystemError({
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        operation: "lock",
+        path: lockPath,
+        cause,
+      });
+    let lostLock: Error | undefined;
+    yield* Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () =>
+          lock(effectiveHomePath, {
+            lockfilePath: lockPath,
+            retries: { retries: 20, minTimeout: 25, maxTimeout: 1000 },
+            onCompromised: (error) => {
+              lostLock = error;
+            },
+          }),
+        catch: lockError,
+      }),
+      () =>
+        Effect.gen(function* () {
+          for (const { entryName, database } of staleLinks) {
+            if (yield* linkedToShared(database)) continue;
+            if (!(yield* linkedToShared(entryName))) continue;
+            if (lostLock) return yield* lockError(lostLock);
+            const linkPath = path.join(effectiveHomePath, entryName);
+            yield* fileSystem.remove(linkPath, { force: true }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new CodexShadowHomeFileSystemError({
+                    sharedHomePath: layout.sharedHomePath,
+                    effectiveHomePath,
+                    operation: "remove",
+                    path: linkPath,
+                    entryName,
+                    cause,
+                  }),
+              ),
+            );
+          }
+        }),
+      (release) => Effect.promise(() => release().catch(() => undefined)),
+    );
+  }
 
   yield* ensureShadowAuthIsPrivate({
     fileSystem,

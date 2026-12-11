@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Exercise real SQLite WAL behavior.
+import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -64,6 +66,59 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
   });
 
   describe("materializeCodexShadowHome", () => {
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps SQLite journals with the database that owns them across repeated setup",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3-codex-shared-");
+          const shadowHome = yield* makeTempDir("t3-codex-shadow-");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(layout);
+          const sharedPath = path.join(sharedHome, "state_5.sqlite");
+          const localPath = path.join(shadowHome, "state_5.sqlite");
+          using shared = new NodeSqlite.DatabaseSync(sharedPath);
+          shared.exec("PRAGMA journal_mode=WAL; CREATE TABLE shared_state (id INTEGER)");
+          {
+            using local = new NodeSqlite.DatabaseSync(localPath);
+            local.exec("PRAGMA journal_mode=WAL; CREATE TABLE local_state (id INTEGER)");
+          }
+          yield* fs.symlink(sharedPath + "-wal", localPath + "-wal");
+          yield* fs.symlink(sharedPath + "-shm", localPath + "-shm");
+          yield* fs.symlink(sharedPath + "-journal", localPath + "-journal");
+
+          yield* Effect.all(
+            [materializeCodexShadowHome(layout), materializeCodexShadowHome(layout)],
+            {
+              concurrency: 2,
+            },
+          );
+          using reopened = new NodeSqlite.DatabaseSync(localPath);
+          reopened.exec("INSERT INTO local_state VALUES (1)");
+          yield* materializeCodexShadowHome(layout);
+          using reader = new NodeSqlite.DatabaseSync(localPath, { readOnly: true });
+          expect(reader.prepare("SELECT id FROM local_state").get()).toEqual({ id: 1 });
+          expect(shared.prepare("SELECT COUNT(*) AS n FROM shared_state").get()).toEqual({
+            n: 0,
+          });
+          expect(yield* fs.readDirectory(shadowHome)).not.toContain("state_5.sqlite-journal");
+
+          using history = new NodeSqlite.DatabaseSync(
+            path.join(sharedHome, "thread_history_1.sqlite"),
+          );
+          history.exec("PRAGMA journal_mode=WAL; CREATE TABLE threads (id INTEGER)");
+          yield* materializeCodexShadowHome(layout);
+          using alias = new NodeSqlite.DatabaseSync(
+            path.join(shadowHome, "thread_history_1.sqlite"),
+          );
+          alias.exec("INSERT INTO threads VALUES (2)");
+          expect(history.prepare("SELECT id FROM threads").get()).toEqual({ id: 2 });
+        }),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "materializes a shadow home with shared state links and private auth",
       () =>
