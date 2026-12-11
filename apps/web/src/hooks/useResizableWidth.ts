@@ -50,7 +50,10 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   const currentStorageKey = useStableCallback(() => storageKey);
 
   const commitWidth = (nextStorageKey: string, nextWidth: number) =>
-    writeLocalStorageValue(nextStorageKey, nextWidth, null, StoredWidthSchema);
+    // A width storage rejects still applies for this session.
+    writeLocalStorageValue(nextStorageKey, nextWidth, null, StoredWidthSchema, {
+      keepRejected: true,
+    });
 
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
