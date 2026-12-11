@@ -569,7 +569,7 @@ it("records from the first connected microphone in the saved order", async () =>
     </SettingsScopeProvider>,
   );
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
-  await expect.poll(saved).toEqual(["Blue Yeti", "System default"]);
+  await vi.waitFor(() => expect(saved()).toEqual(["Blue Yeti", "System default"]));
   const row = (index: number) => list.getByRole("listitem").nth(index);
   await expect.element(row(0)).toHaveTextContent("1Blue YetiIn use");
   const discovery = deferred<MediaDeviceInfo[]>();
@@ -579,7 +579,7 @@ it("records from the first connected microphone in the saved order", async () =>
   } finally {
     discovery.resolve([yeti, airpods]);
   }
-  await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
+  await vi.waitFor(() => expect(saved()).toEqual(["Blue Yeti", "System default", "AirPods Pro"]));
 
   devices.mockResolvedValue([airpods]);
   await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
