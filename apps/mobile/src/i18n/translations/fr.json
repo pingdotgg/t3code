@@ -14168,6 +14168,15 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
   ],
+  "bbf04c5214fca9bb": "Envoi",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
+  "59d9c903ef654530": "Réorienter uniquement",
+  "ed02c575209bfd0a": "Réoriente le tour en cours, comme une réorientation depuis la zone de saisie. Si le fil est inactif, rien n’est envoyé et l’exécution échoue. Si le tour se termine juste à l’arrivée du prompt, le prompt démarre un nouveau tour. Une tâche qui n’a pas encore de fil en démarre un.",
+  "0b6bdf8ad971a35b": "Redémarrer",
+  "8a3b95a046dadcd0": "Arrête le tour en cours et recommence avec ce prompt, comme un redémarrage depuis la zone de saisie. Si le fil est inactif, rien n’est envoyé et l’exécution échoue. Si le tour se termine juste à l’arrivée du prompt, le prompt démarre un nouveau tour. Une tâche qui n’a pas encore de fil en démarre un.",
   "ed38905fcb789a13": [
     "Votre session sur ",
     ["targetName"],

@@ -99,6 +99,7 @@ interface SendOptions {
   readonly creationSource?: "web" | "mcp" | "provider";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly deliveryIntent?: "auto" | "steer" | "restart";
 }
 
 const dispatchMessage = (
@@ -121,6 +122,7 @@ const dispatchMessage = (
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+  ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -284,7 +286,11 @@ export const Thread = {
     }),
   }),
 
-  promoteQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+  promoteQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    options: { readonly unattended?: boolean } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-message.promote-to-steer (${String(indexOrRunId)})`,
     threadId,
@@ -304,6 +310,7 @@ export const Thread = {
         threadId: tid,
         queuedRunId: queued,
         targetRunId,
+        ...(options.unattended === undefined ? {} : { unattended: options.unattended }),
       };
     }),
   }),

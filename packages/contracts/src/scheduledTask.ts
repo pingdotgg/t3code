@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -37,7 +38,7 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
   weekdays: Schema.optional(
     Schema.Array(
       Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })).annotate({
-        description: "Weekday. 0 is Sunday, 6 is Saturday.",
+        description: "0 is Sunday.",
       }),
     ).annotate({
       description: "Default: every day.",
@@ -79,7 +80,7 @@ const ScheduledTaskWebhookSignatureFields = {
   }),
   encoding: Schema.Literals(["hex", "base64"]),
   prefix: Schema.String.annotate({
-    description: "Text before the digest, such as 'sha256='. Empty for none.",
+    description: "Text before the digest, e.g. 'sha256='. Empty for none.",
   }),
 };
 
@@ -94,7 +95,7 @@ export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
 const WebhookMaxDeliveryAgeMinutes = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }),
 ).annotate({
-  description: "Skip requests held offline over this many minutes. Omit to run all.",
+  description: "Skip requests held offline longer than this. Omit to run all.",
 });
 
 export function isWebhookDedupeTemplate(template: string): boolean {
@@ -230,6 +231,9 @@ export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Typ
 export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
+export const ScheduledTaskSendMode = Schema.Literals(["queue", "auto", "steer", "restart"]);
+export type ScheduledTaskSendMode = typeof ScheduledTaskSendMode.Type;
+
 export const ScheduledTaskWebhookEndpoint = Schema.Struct({
   path: TrimmedNonEmptyString,
   url: Schema.NullOr(TrimmedNonEmptyString),
@@ -251,6 +255,13 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+/** The mode a run sends with. Only a continuing conversation has a turn to join; the rest queue. */
+export function scheduledTaskEffectiveSendMode(
+  task: Pick<ScheduledTask, "threadId" | "threadMode" | "sendMode">,
+): ScheduledTaskSendMode {
+  return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
+}
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -260,6 +271,10 @@ export const ScheduledTask = Schema.Struct({
   projectId: ProjectId,
   threadId: Schema.NullOr(ThreadId),
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  // Older servers omit it; they always queue.
+  sendMode: ScheduledTaskSendMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("queue" as const)),
+  ),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -272,6 +287,8 @@ export const ScheduledTask = Schema.Struct({
   lastRunAt: Schema.NullOr(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
   lastRunError: Schema.NullOr(Schema.String),
+  /** The last run's message still waits in the thread queue, so the agent has not read it. */
+  lastRunQueued: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
@@ -280,6 +297,12 @@ export const ScheduledTask = Schema.Struct({
   blockedByPolicy: Schema.optionalKey(Schema.String),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
+
+/** The last run's status, or `queued` while its accepted message still waits behind a turn. */
+export const reportedScheduledRunStatus = (
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued">,
+): ScheduledTaskRunStatus | "queued" =>
+  task.lastRunStatus === "succeeded" && task.lastRunQueued === true ? "queued" : task.lastRunStatus;
 
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;
@@ -309,6 +332,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   unbindThread: Schema.optional(Schema.Boolean),
   /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  sendMode: Schema.optional(ScheduledTaskSendMode),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,

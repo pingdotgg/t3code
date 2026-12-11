@@ -13900,6 +13900,15 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
   ],
+  "bbf04c5214fca9bb": "Delivery",
+  "cb6e80b32c4159b4": "Queue",
+  "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
+  "db00c929f2ff47c0": "Steer or start",
+  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+  "59d9c903ef654530": "Steer only",
+  "ed02c575209bfd0a": "Steers the current turn, like steering from the composer. If the thread is idle, nothing is sent and the run fails. If the turn ends just as the prompt arrives, the prompt starts a new turn. A task with no thread yet starts one.",
+  "0b6bdf8ad971a35b": "Restart",
+  "8a3b95a046dadcd0": "Stops the current turn and starts over with this prompt, like restarting from the composer. If the thread is idle, nothing is sent and the run fails. If the turn ends just as the prompt arrives, the prompt starts a new turn. A task with no thread yet starts one.",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],

@@ -5,12 +5,15 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type ModelSelection,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -188,7 +191,7 @@ export function providerSwitchWaitsForTurn(
 }
 
 export function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(
@@ -201,6 +204,45 @@ export function providerTurnCapabilities(
           (candidate) => candidate.id === providerThread.providerSessionId,
         );
   return providerSession?.capabilities.turns;
+}
+
+/**
+ * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
+ * turn that takes it as is: never one that waits on a request, compacts, would restart or
+ * interrupt tools for it (attachments included), would switch model, or runs while the user
+ * holds the queue.
+ */
+export function unattendedSteerAllowed(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    | "runs"
+    | "messages"
+    | "providerTurns"
+    | "providerThreads"
+    | "providerSessions"
+    | "runtimeRequests"
+  >,
+  targetRunId: RunId,
+  modelSelection: ModelSelection,
+  hasAttachments: boolean,
+): boolean {
+  const target = projection.runs.find((run) => run.id === targetRunId);
+  if (target?.status !== "running") return false;
+  const targetMessage = projection.messages.find((message) => message.id === target.userMessageId);
+  const turns = providerTurnCapabilities(projection, target);
+  return (
+    targetMessage !== undefined &&
+    !isNativeMaintenanceCommand(targetMessage) &&
+    projection.providerTurns.some(
+      (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
+    ) &&
+    !projection.runtimeRequests.some((request) => request.status === "pending") &&
+    !projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+    turns?.supportsActiveSteering === true &&
+    turns.activeSteeringInterruptsTools !== true &&
+    !(hasAttachments && turns.activeSteeringAcceptsAttachments === false) &&
+    modelSelectionsEqual(target.modelSelection, modelSelection)
+  );
 }
 
 function resolveDeliveryIntent(

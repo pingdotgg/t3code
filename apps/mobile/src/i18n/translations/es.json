@@ -14131,6 +14131,15 @@
       { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
   ],
+  "bbf04c5214fca9bb": "Entrega",
+  "cb6e80b32c4159b4": "En cola",
+  "a49146194dd37d55": "Espera a que termine el turno actual y luego inicia un turno nuevo.",
+  "db00c929f2ff47c0": "Redirigir o iniciar",
+  "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo.",
+  "59d9c903ef654530": "Solo redirigir",
+  "ed02c575209bfd0a": "Redirige el turno actual, como al redirigir desde el cuadro de mensaje. Si el hilo está inactivo, no se envía nada y la ejecución falla. Si el turno termina justo cuando llega el prompt, el prompt inicia un turno nuevo. Una tarea que aún no tiene hilo inicia uno.",
+  "0b6bdf8ad971a35b": "Reiniciar",
+  "8a3b95a046dadcd0": "Detiene el turno actual y empieza de nuevo con este prompt, como al reiniciar desde el cuadro de mensaje. Si el hilo está inactivo, no se envía nada y la ejecución falla. Si el turno termina justo cuando llega el prompt, el prompt inicia un turno nuevo. Una tarea que aún no tiene hilo inicia uno.",
   "ed38905fcb789a13": [
     "Tu sesión en ",
     ["targetName"],

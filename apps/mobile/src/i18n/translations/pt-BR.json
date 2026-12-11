@@ -14111,6 +14111,15 @@
       { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
   ],
+  "bbf04c5214fca9bb": "Entrega",
+  "cb6e80b32c4159b4": "Enfileirar",
+  "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
+  "db00c929f2ff47c0": "Direcionar ou iniciar",
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
+  "59d9c903ef654530": "Apenas direcionar",
+  "ed02c575209bfd0a": "Direciona o turno atual, como ao direcionar pelo editor de mensagens. Se a thread estiver ociosa, nada é enviado e a execução falha. Se o turno terminar bem quando o prompt chegar, o prompt inicia um novo turno. Uma tarefa que ainda não tem thread inicia uma.",
+  "0b6bdf8ad971a35b": "Reiniciar",
+  "8a3b95a046dadcd0": "Para o turno atual e recomeça com este prompt, como ao reiniciar pelo editor de mensagens. Se a thread estiver ociosa, nada é enviado e a execução falha. Se o turno terminar bem quando o prompt chegar, o prompt inicia um novo turno. Uma tarefa que ainda não tem thread inicia uma.",
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
   "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
   "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],

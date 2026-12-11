@@ -1,4 +1,5 @@
 import { describe, it } from "@effect/vitest";
+import { ScheduledTaskId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -84,6 +85,37 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "held-first"),
         Story.runs(t1, ["interrupted", "completed", "running"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#49789] keeps a scheduled steer queued behind a request that lands after the scheduler's check",
+    () => {
+      const t1 = Thread.ref("scheduled-steer-waits-on-request");
+      return story(
+        Story.runningTurn(t1, "coordinate"),
+        Story.emit(Provider.approvalRequest(t1, { id: "approval" })),
+
+        // The scheduler read an idle turn, but the request now counts under the thread lock.
+        Story.when(
+          Thread.steer(t1, "check on the subagents", {
+            scheduledTaskId: ScheduledTaskId.make("task:watchdog"),
+            deliveryIntent: "auto",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.runs(t1, ["running", "queued"]),
+
+        // The next occurrence's retry leaves the copy queued, in place.
+        Story.when(Thread.promoteQueued(t1, 0, { unattended: true })),
+        Story.rejected("OrchestratorDispatchError", /stays queued/),
+        Story.runs(t1, ["running", "queued"]),
+
+        // Send now from a person still steers it.
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.succeed(Provider.steerTurn),
       );
     },
   );

@@ -13969,6 +13969,15 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
   ],
+  "bbf04c5214fca9bb": "Leverans",
+  "cb6e80b32c4159b4": "Köa",
+  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
+  "db00c929f2ff47c0": "Styr om eller starta",
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "59d9c903ef654530": "Endast styra om",
+  "ed02c575209bfd0a": "Styr om den aktuella omgången, som när du styr om från inmatningsfältet. Är tråden inaktiv skickas inget och körningen misslyckas. Slutar omgången precis när prompten kommer fram startar prompten en ny omgång. En uppgift utan tråd startar en.",
+  "0b6bdf8ad971a35b": "Starta om",
+  "8a3b95a046dadcd0": "Stoppar den aktuella omgången och börjar om med den här prompten, som när du startar om från inmatningsfältet. Är tråden inaktiv skickas inget och körningen misslyckas. Slutar omgången precis när prompten kommer fram startar prompten en ny omgång. En uppgift utan tråd startar en.",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
