@@ -50,14 +50,21 @@ struct ReviewSource: Sendable {
         var list = existing
         do {
             guard await rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
-            let page = append ? list.next : nil
+            var page = append ? list.next : nil
             if refresh && kind == .pullRequest { _ = try await rpc.call("pullRequests.invalidate", [:]) }
-            var input = filters.request(kind, projectID: projectID, next: page, refresh: refresh)
-            scope(&input, for: kind)
-            let result = try await rpc.call(kind.rawValue + ".list", input)
-            try Task.checkCancellation()
-            list.receive(result, kind: kind, projectIDs: projectIDs, filters: filters, page: page)
+            // Rebuild an open list from the new first page. Old cursors can skip rows after a write.
+            let pages = append || kind == .issue ? 1 : max(existing.pagesLoaded, 1)
+            for _ in 0..<pages {
+                var input = filters.request(kind, projectID: projectID, next: page, refresh: refresh)
+                scope(&input, for: kind)
+                let result = try await rpc.call(kind.rawValue + ".list", input)
+                try Task.checkCancellation()
+                list.receive(result, kind: kind, projectIDs: projectIDs, filters: filters, page: page)
+                guard let next = list.next, list.notice == nil else { break }
+                page = next
+            }
         } catch {
+            list = existing
             list.notice = error.localizedDescription
         }
         return list
@@ -90,6 +97,9 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private var pendingRows = false
     private let bar = ReviewListBar()
     private var loadTask: Task<Void, Never>?
+    private var updates: [String: ReviewUpdates] = [:]
+    private var changedMachines = Set<String>()
+    private var visible = false
     private let search = UISearchController(searchResultsController: nil)
     private let filter = UIBarButtonItem(image: UIImage(systemName: "line.3.horizontal.decrease.circle"))
     private let more = UIButton(type: .system)
@@ -117,6 +127,47 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         saved = scoped ? .load(storageKey) :
             .inbox(kind: kind, machines: Set(available.map(\.id)), paired: pairedMachines)
         saved.enter(initialProject)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        visible = true
+        observe()
+        refreshChanges()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        visible = false
+        for feed in updates.values { feed.stop() }
+    }
+
+    private func observe() {
+        let active = kind == .pullRequest ? sources : []
+        let ids = Set(active.map(\.id))
+        updates = updates.filter { ids.contains($0.key) }
+        changedMachines.formIntersection(ids)
+        guard visible else { return }
+        for source in active where source.environment.permissions.contains("orchestration:read") {
+            let id = source.id
+            let feed = updates[id] ?? ReviewUpdates()
+            updates[id] = feed
+            feed.start(source.rpc) { [weak self] event in
+                guard let current = self?.sources.first(where: { $0.id == id }) else { return false }
+                return event.matchesList(current.projectIDs)
+            } refresh: { [weak self] in self?.changed(on: id) }
+        }
+    }
+
+    private func changed(on id: String) {
+        guard kind == .pullRequest, sources.contains(where: { $0.id == id }) else { return }
+        changedMachines.insert(id)
+        refreshChanges()
+    }
+
+    private func refreshChanges() {
+        guard visible, !changedMachines.isEmpty, !loading, !tableView.isDragging, !tableView.isDecelerating else { return }
+        reload(refresh: .afterWrite, machines: changedMachines)
     }
 
     override func viewDidLoad() {
@@ -415,12 +466,13 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
 
     private enum Refresh { case manual, afterWrite }
 
-    private func reload(appending: Bool = false, refresh reason: Refresh? = nil, debounce: Bool = false) {
+    private func reload(appending: Bool = false, refresh reason: Refresh? = nil, debounce: Bool = false,
+                        machines: Set<String>? = nil) {
         let refresh = reason != nil
         // A PR write already invalidates the host and routed readers. Keep the rows while fetching the new list.
         let force = reason == .manual || (refresh && kind == .issue)
         loadTask?.cancel()
-        if !appending && (refresh || sources.isEmpty || displayedScope != saved.current.scope) {
+        if !appending && machines == nil && (refresh || sources.isEmpty || displayedScope != saved.current.scope) {
             if let projects {
                 for i in available.indices {
                     let rows = projects(available[i].id)
@@ -439,6 +491,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             }
             sources = next
         }
+        observe()
         if !appending && !refresh {
             lists.removeAll()
             entries.removeAll()
@@ -453,8 +506,19 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             render(loading: false)
             return
         }
-        render(loading: true)
-        let targets = sources.filter { !appending || lists[$0.id]?.next != nil }
+        let targets = sources.filter { source in
+            if let machines { return machines.contains(source.id) }
+            return !appending || lists[source.id]?.next != nil
+        }
+        guard !targets.isEmpty else { render(loading: false); return }
+        if !appending {
+            for source in targets {
+                changedMachines.remove(source.id)
+                updates[source.id]?.willRead()
+            }
+        }
+        if machines == nil { render(loading: true) }
+        else { loading = true; more.isEnabled = false }
         loadTask = Task { [weak self, lists, kind, filters = saved.current] in
             if debounce { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled else { return }
@@ -481,23 +545,37 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
                     if self.tableView.isDragging || self.tableView.isDecelerating {
                         self.pendingRows = true
                     } else { self.applyRows() }
+                    if waiting == 0 { self.refreshChanges() }
                 }
             }
         }
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate && pendingRows { applyRows() }
+        if !decelerate {
+            if pendingRows { applyRows() }
+            refreshChanges()
+        }
     }
 
     override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         if pendingRows { applyRows() }
+        refreshChanges()
     }
 
     private func applyRows() {
         pendingRows = false
+        let anchor = tableView.readingRow.flatMap { index, y -> (ReviewList.Entry, CGFloat)? in
+            guard entries.indices.contains(index.row) else { return nil }
+            return (entries[index.row], y)
+        }
         entries = ReviewList.combined(lists, oldestFirst: saved.current.sort == "oldest")
         render(loading: loading)
+        if let (old, y) = anchor, let row = entries.firstIndex(where: {
+            $0.machine == old.machine && $0.item.reference == old.item.reference
+        }) {
+            tableView.restoreReadingRow(IndexPath(row: row, section: 0), at: y)
+        }
     }
 
     private func render(loading: Bool) {
@@ -579,7 +657,10 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private func open(_ item: ReviewItem, source: ReviewSource) {
         let detail = ReviewDetailViewController(rpc: source.rpc, environment: source.environment, item: item)
         if #available(iOS 26.0, *), !scoped { detail.navigationItem.subtitle = source.label(for: item.reference) }
-        detail.onChange = { [weak self] in self?.reload(refresh: .afterWrite) }
+        detail.onChange = { [weak self] in
+            if item.kind == .pullRequest { self?.changed(on: source.id) }
+            else { self?.reload(refresh: .afterWrite) }
+        }
         navigationController?.pushViewController(detail, animated: true)
     }
 

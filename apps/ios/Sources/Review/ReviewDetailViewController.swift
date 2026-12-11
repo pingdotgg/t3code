@@ -12,6 +12,7 @@ final class ReviewDetailViewController: UITableViewController {
 
     private struct Row {
         let title: String
+        var readingID: String?
         var detail: String?
         var markdown: String?
         var reactions: ReviewReactions?
@@ -31,7 +32,14 @@ final class ReviewDetailViewController: UITableViewController {
     private var loading = false
     private var showsChecks = false
     private var stack: JSON?
-    private var writing = false
+    private var writing = false {
+        didSet { if !writing { refreshIfNeeded() } }
+    }
+    private let updates = ReviewUpdates()
+    private var needsRefresh = false
+    private var needsRender = false
+    private var visible = false
+    private var expandedReplies: [String: Int] = [:]
     // Keep paged comments in place after reacting. The next fresh read replaces these counts.
     private var savedReactions: [String?: ReviewReactions] = [:]
     private let drafts: ReviewDrafts
@@ -64,14 +72,36 @@ final class ReviewDetailViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        visible = true
+        if item.kind == .pullRequest, environment.permissions.contains("orchestration:read") {
+            updates.start(rpc) { [reference = item.reference] in $0.matches(reference) } refresh: { [weak self] in
+                self?.needsRefresh = true
+                self?.refreshIfNeeded()
+            }
+        }
         loadThreads()
         render()
+        refreshIfNeeded()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        visible = false
+        updates.stop()
         linksTask?.cancel()
     }
+
+    private func refreshIfNeeded() {
+        guard visible, !tableView.isDragging, !tableView.isDecelerating else { return }
+        if needsRender { render() }
+        if needsRefresh, !writing, !loading { load(automatic: true) }
+    }
+
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { refreshIfNeeded() }
+    }
+
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { refreshIfNeeded() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -102,10 +132,12 @@ final class ReviewDetailViewController: UITableViewController {
         }
     }
 
-    private func load(refresh: Bool = false) {
+    private func load(refresh: Bool = false, automatic: Bool = false) {
         task?.cancel()
+        updates.willRead()
+        needsRefresh = false
         if refresh { loadThreads() }
-        if item.kind == .pullRequest, environment.permissions.contains("orchestration:read") {
+        if !automatic, item.kind == .pullRequest, environment.permissions.contains("orchestration:read") {
             settingsTask?.cancel()
             settingsTask = Task { [weak self, rpc] in
                 let settings = try? await rpc.call("server.getSettings")
@@ -118,14 +150,16 @@ final class ReviewDetailViewController: UITableViewController {
             }
         }
         failure = nil
-        stack = nil
         loading = true
-        render()
-        task = Task { [weak self, rpc, item] in
+        if !automatic { render() }
+        task = Task { [weak self, rpc, item, expandedReplies] in
             do {
                 var reference = item.reference
                 if refresh && item.kind == .pullRequest {
                     _ = try await rpc.call("pullRequests.invalidate", ["reference": reference])
+                    guard !Task.isCancelled else { return }
+                    self?.updates.willRead()
+                    self?.needsRefresh = false
                 } else if refresh {
                     reference["refresh"] = true
                 }
@@ -143,8 +177,9 @@ final class ReviewDetailViewController: UITableViewController {
                     if updated.url != item.url { self?.configureLinks() }
                 }
                 if item.kind == .pullRequest {
-                    self?.render()
-                    async let activity = rpc.call("pullRequests.activity", item.reference)
+                    self?.stack = nil
+                    if !automatic { self?.render() }
+                    async let activity = Self.readActivity(rpc: rpc, reference: item.reference, expanded: expandedReplies)
                     if detail["capabilities"]["stacks"].bool == true {
                         let stack = try? await rpc.call("pullRequests.stack", reference)
                         guard !Task.isCancelled else { return }
@@ -161,7 +196,36 @@ final class ReviewDetailViewController: UITableViewController {
             self?.loading = false
             self?.refreshControl?.endRefreshing()
             self?.render()
+            self?.refreshIfNeeded()
         }
+    }
+
+    private nonisolated static func readActivity(rpc: RPCClient, reference: JSON, expanded: [String: Int]) async throws -> JSON {
+        var result = try await rpc.call("pullRequests.activity", reference)
+        guard !expanded.isEmpty else { return result }
+        for key in ["overviewThreads", "reviewThreads"] {
+            guard var threads = result[key].array else { continue }
+            for i in threads.indices {
+                guard let id = threads[i]["id"].string, let count = expanded[id] else { continue }
+                for _ in 0..<count {
+                    guard let cursor = threads[i]["nextCommentsCursor"].string else { break }
+                    try Task.checkCancellation()
+                    var payload = reference
+                    payload["threadId"] = .string(id)
+                    payload["cursor"] = .string(cursor)
+                    let page = try await rpc.call("pullRequests.threadComments", payload)
+                    appendReplies(page, to: &threads[i])
+                    if threads[i]["nextCommentsCursor"].string == cursor { break }
+                }
+            }
+            result[key] = .array(threads)
+        }
+        return result
+    }
+
+    private nonisolated static func appendReplies(_ page: JSON, to thread: inout JSON) {
+        thread["comments"] = .array((thread["comments"].array ?? []) + (page["comments"].array ?? []))
+        thread["nextCommentsCursor"] = page["nextCursor"]
     }
 
     private var writable: Bool {
@@ -194,6 +258,13 @@ final class ReviewDetailViewController: UITableViewController {
     }
 
     private func render() {
+        if tableView.isDragging || tableView.isDecelerating { needsRender = true; return }
+        needsRender = false
+        let anchor = tableView.readingRow.flatMap { index, y -> (String, CGFloat)? in
+            guard sections.indices.contains(index.section), sections[index.section].rows.indices.contains(index.row),
+                  let id = sections[index.section].rows[index.row].readingID else { return nil }
+            return (id, y)
+        }
         let isPR = item.kind == .pullRequest
         let labels = (detail["labels"].array ?? []).compactMap { $0["name"].string }
         let author = detail["author"]["login"].string ?? item.author
@@ -251,7 +322,7 @@ final class ReviewDetailViewController: UITableViewController {
         let reactions = ReviewReactions(item: item, access: access, source: source)
         let body = detail["body"].string ?? ""
         if !body.isEmpty || reactions != nil {
-            sections.append((nil, [Row(title: "", markdown: body, reactions: reactions)]))
+            sections.append((nil, [Row(title: "", readingID: "body", markdown: body, reactions: reactions)]))
         }
         if isPR {
             if let layers = stack?["layers"].array, !layers.isEmpty {
@@ -359,7 +430,7 @@ final class ReviewDetailViewController: UITableViewController {
         }
         let commits = (activity["commits"].array ?? []).compactMap { commit -> Row? in
             guard let sha = commit["oid"].string else { return nil }
-            return Row(title: commit["messageHeadline"].string ?? "", detail: String(sha.prefix(8)),
+            return Row(title: commit["messageHeadline"].string ?? "", readingID: "commit:" + sha, detail: String(sha.prefix(8)),
                        action: detail["capabilities"]["diff"].bool == true ? .diff(sha) : nil)
         }
         if !commits.isEmpty { sections.append((String(localized: "Commits"), commits)) }
@@ -369,6 +440,14 @@ final class ReviewDetailViewController: UITableViewController {
             sections.append((nil, [Row(title: String(localized: "Loading…"))]))
         }
         tableView.reloadData()
+        if let (id, y) = anchor {
+            for (section, block) in sections.enumerated() {
+                if let row = block.rows.firstIndex(where: { $0.readingID == id }) {
+                    tableView.restoreReadingRow(IndexPath(row: row, section: section), at: y)
+                    break
+                }
+            }
+        }
     }
 
     private func replyRow(_ reply: ReviewReply) -> Row {
@@ -380,7 +459,8 @@ final class ReviewDetailViewController: UITableViewController {
         if comment["internal"].bool == true { labels.append(String(localized: "Internal note")) }
         if let state = comment["reviewState"].string { labels.append(state.capitalized) }
         if let date = comment["createdAt"].string { labels.append(String(date.prefix(10))) }
-        return Row(title: labels.joined(separator: " · "), markdown: comment["body"].string ?? "",
+        return Row(title: labels.joined(separator: " · "), readingID: comment["id"].string.map { "comment:" + $0 },
+                   markdown: comment["body"].string ?? "",
                    reactions: ReviewReactions(item: item, access: access, source: comment, isComment: true),
                    editableComment: item.kind == .pullRequest && access.canEditComment(comment) ? comment : nil)
     }
@@ -399,17 +479,17 @@ final class ReviewDetailViewController: UITableViewController {
             do {
                 let page = try await rpc.call(thread == nil ? "issues.comments" : "pullRequests.threadComments", payload)
                 guard let self, !Task.isCancelled else { return }
-                let additional = page["comments"].array ?? []
                 if let thread {
                     let key = thread["path"].string == nil ? "overviewThreads" : "reviewThreads"
                     activity[key] = .array((activity[key].array ?? []).map { current in
                         guard current["id"] == thread["id"] else { return current }
                         var next = current
-                        next["comments"] = .array((current["comments"].array ?? []) + additional)
-                        next["nextCommentsCursor"] = page["nextCursor"]
+                        Self.appendReplies(page, to: &next)
                         return next
                     })
+                    if let id = thread["id"].string { expandedReplies[id, default: 0] += 1 }
                 } else {
+                    let additional = page["comments"].array ?? []
                     detail["comments"] = .array(additional + (detail["comments"].array ?? []))
                     detail["commentsCursor"] = page["nextCursor"]
                 }
@@ -420,6 +500,7 @@ final class ReviewDetailViewController: UITableViewController {
             }
             self?.loading = false
             self?.render()
+            self?.refreshIfNeeded()
         }
     }
 

@@ -172,11 +172,9 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     private func filter(keepingPosition: Bool = false) {
         let query = navigationItem.searchController?.searchBar.text ?? ""
-        let first = tableView.indexPathsForVisibleRows?.first
-        let anchor: (String, CGFloat)? = first.flatMap { index in
-            guard keepingPosition, tableView.contentOffset.y > -tableView.adjustedContentInset.top,
-                  rows.indices.contains(index.row), case .file(let file) = rows[index.row] else { return nil }
-            return (file.path, tableView.rectForRow(at: index).minY - tableView.contentOffset.y)
+        let anchor = tableView.readingRow.flatMap { index, y -> (String, CGFloat)? in
+            guard keepingPosition, rows.indices.contains(index.row), case .file(let file) = rows[index.row] else { return nil }
+            return (file.path, y)
         }
         rows = query.isEmpty ? allRows : allRows.filter { $0.matches(query) }
         tableView.reloadData()
@@ -184,10 +182,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             if case .file(let file) = $0 { return file.path.utf8.elementsEqual(path.utf8) }
             return false
         }) {
-            tableView.layoutIfNeeded()
-            let offset = tableView.rectForRow(at: IndexPath(row: index, section: 0)).minY - y
-            let bottom = tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom
-            tableView.contentOffset.y = max(-tableView.adjustedContentInset.top, min(offset, bottom))
+            tableView.restoreReadingRow(IndexPath(row: index, section: 0), at: y)
         }
         var empty = UIContentUnavailableConfiguration.empty()
         empty.text = query.isEmpty ? String(localized: "No changes to show") : String(localized: "No matches")

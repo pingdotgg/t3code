@@ -80,6 +80,7 @@ struct ReviewList {
 
     private var rows: [Row] = []
     private var visible: [Row] = []
+    private(set) var pagesLoaded = 0
     var items: [ReviewItem] { visible.map(\.item) }
     private(set) var next: Page?
     private(set) var scopes: [JSON] = []
@@ -118,6 +119,7 @@ struct ReviewList {
             self = Self()
             firstNotice = failure
         }
+        pagesLoaded += 1
         notice = failure ?? firstNotice
         for host in providers where !hosts.contains(host) { hosts.append(host) }
         for (host, viewer) in result["viewers"].object ?? [:] { viewers[host] = viewer }
