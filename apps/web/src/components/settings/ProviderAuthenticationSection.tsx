@@ -108,7 +108,7 @@ export function ProviderAuthenticationSection({
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | { id: string; message: string } | null>(null);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"start" | "cancel" | "other" | null>(null);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
@@ -160,7 +160,7 @@ export function ProviderAuthenticationSection({
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
-  const disabled = readOnly || pending || query.error !== null || isDiscovering;
+  const disabled = readOnly || pending !== null || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
   const selectedMethodId = auth?.methods?.some((method) => method.id === methodId) ? methodId : "";
   const canStart =
@@ -205,10 +205,13 @@ export function ProviderAuthenticationSection({
     setError({ id: draftId, message });
   }
 
-  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
+  async function run(
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    action: NonNullable<typeof pending> = "other",
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
-    setPending(true);
+    setPending(action);
     setError(null);
     let succeeded = false;
     try {
@@ -226,26 +229,31 @@ export function ProviderAuthenticationSection({
       setError(gt`Provider sign-in failed. Try again.`);
     }
     pendingRef.current = false;
-    setPending(false);
+    setPending(null);
     return succeeded;
   }
 
   function startSignIn() {
-    return run(() =>
-      start({
-        environmentId,
-        input: {
-          instanceId,
-          callbackMode: readProviderAuthCallbackMode(environmentId),
-          ...(selectedMethodId ? { methodId: selectedMethodId } : {}),
-        },
-      }),
+    return run(
+      () =>
+        start({
+          environmentId,
+          input: {
+            instanceId,
+            callbackMode: readProviderAuthCallbackMode(environmentId),
+            ...(selectedMethodId ? { methodId: selectedMethodId } : {}),
+          },
+        }),
+      "start",
     );
   }
 
   function cancelSignIn() {
     if (!auth?.flowId) return Promise.resolve(false);
-    return run(() => cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }));
+    return run(
+      () => cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+      "cancel",
+    );
   }
 
   // With one way to sign in the dialog starts it at once, as the row's button did.
@@ -344,6 +352,19 @@ export function ProviderAuthenticationSection({
     </div>
   ) : null;
 
+  function progressLabel() {
+    if (pending === "cancel") return gt`Stopping…`;
+    if (auth?.phase === "verifying") {
+      return usesCredentials
+        ? gt`Checking credentials and loading models…`
+        : gt`Checking your account…`;
+    }
+    if (auth?.phase === "starting" || pending === "start") {
+      return usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`;
+    }
+    return gt`Working…`;
+  }
+
   const step = showSignedIn ? (
     <div className="flex items-start gap-3">
       <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-success-foreground" />
@@ -360,15 +381,7 @@ export function ProviderAuthenticationSection({
     <div role="status" className="flex items-start gap-3">
       <Spinner size="md" tone="muted" className="mt-0.5 shrink-0" />
       <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground">
-          {auth?.phase === "verifying"
-            ? usesCredentials
-              ? gt`Checking credentials and loading models…`
-              : gt`Checking your account…`
-            : usesCredentials
-              ? gt`Connecting…`
-              : gt`Starting sign-in…`}
-        </p>
+        <p className="text-sm font-medium text-foreground">{progressLabel()}</p>
         {auth?.message &&
         active &&
         auth.message !== "Starting sign-in." &&
