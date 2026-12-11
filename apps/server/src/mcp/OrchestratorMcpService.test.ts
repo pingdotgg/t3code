@@ -3827,11 +3827,27 @@ describe("OrchestratorMcpService provider resolution", () => {
             name: "change provider without a model skips hidden models and follows the user's order",
             settings: {
               providerModelPreferences: {
-                [peerId]: { hiddenModels: [inherited.model], modelOrder: ["peer-third"] },
+                [peerId]: {
+                  hiddenModels: [inherited.model],
+                  modelOrder: ["removed", "removed", "peer-third"],
+                },
               },
             },
             target: { providerInstanceId: peerId },
             expected: { instanceId: peerId, model: "peer-third" },
+          },
+          {
+            name: "change provider without a model keeps the first listed model when all are hidden",
+            settings: {
+              providerModelPreferences: {
+                [peerId]: {
+                  hiddenModels: [inherited.model, "peer-second", "peer-third"],
+                  modelOrder: [],
+                },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: inherited.model },
           },
           {
             name: "change provider without a model prefers the user's top starred model",

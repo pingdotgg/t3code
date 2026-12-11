@@ -361,10 +361,12 @@ type ModelPreferences =
 
 /** The models the user has not hidden, in their chosen order. */
 function visibleModels(provider: ServerProvider, preferences: ModelPreferences) {
-  const rank = new Map(preferences?.modelOrder?.map((slug, index) => [slug, index]));
+  const order = preferences?.modelOrder ?? [];
+  const rank = new Map(order.map((slug, index) => [slug, index]));
+  const rankOf = (model: ServerProviderModel) => rank.get(model.slug) ?? order.length;
   return provider.models
     .filter((model) => model.isCustom || !preferences?.hiddenModels?.includes(model.slug))
-    .toSorted((a, b) => (rank.get(a.slug) ?? rank.size) - (rank.get(b.slug) ?? rank.size));
+    .toSorted((a, b) => rankOf(a) - rankOf(b));
 }
 
 /**
@@ -1855,23 +1857,26 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** The user's top starred model on this instance, else their top visible model. */
+  /**
+   * The user's top starred model on this instance, else their top visible model.
+   * Falls back to the provider's first model, as before preferences applied here, so an
+   * unreadable or all-hidden setting never refuses a retry of an accepted request.
+   */
   const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
     provider: ServerProvider,
   ) {
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-    );
+    const settings = Option.getOrUndefined(yield* serverSettings.getSettings.pipe(Effect.option));
     const starred = new Set(
-      (settings.favorites ?? [])
+      (settings?.favorites ?? [])
         .filter((favorite) => favorite.provider === provider.instanceId)
         .map((favorite) => resolveModelFavoriteSlug([provider], favorite)),
     );
     const models = visibleModels(
       provider,
-      settings.providerModelPreferences?.[provider.instanceId],
+      settings?.providerModelPreferences?.[provider.instanceId],
     );
-    return (models.find((model) => starred.has(model.slug)) ?? models[0])?.slug;
+    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
+      ?.slug;
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
