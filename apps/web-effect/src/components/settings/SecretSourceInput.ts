@@ -358,6 +358,7 @@ export const SecretSourceInput = Html.component({
         m,
       );
       const disabled = props.disabled === true;
+      const rejectedErrorId = `${props.id ?? `secret-${props.label.replace(/\W+/g, "-")}`}-reference-error`;
       const source: View.Content<Msg> | null =
         props.showSource === false || (props.sources.length === 0 && provider === null)
           ? null
@@ -403,6 +404,7 @@ export const SecretSourceInput = Html.component({
                   .attr("spellcheck", "false")
                   .attr("placeholder", definition?.referencePlaceholder)
                   .attr("aria-label", m(msg`${{ label: props.label }} reference`))
+                  .attr("aria-describedby", model.rejected === null ? undefined : rejectedErrorId)
                   // `change` fires on blur and on Enter, apps/web's DraftInput commits.
                   .on("change", ({ value }) =>
                     SecretSourceInputMessage.CommittedReference({ value }),
@@ -423,6 +425,8 @@ export const SecretSourceInput = Html.component({
               model.rejected === null
                 ? null
                 : h.p
+                    .attr("id", rejectedErrorId)
+                    .attr("role", "alert")
                     .class("text-2xs text-destructive")
                     .children(
                       definition?.invalidReferenceMessage ??
