@@ -25,6 +25,7 @@ import { msg } from "gt-i18n";
 
 import * as Environments from "../Environments.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
+import { openInNewTab } from "../../lib/openInNewTab.ts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as ServerConfig from "../ServerConfig.ts";
 import * as T3Rpc from "../T3Rpc.ts";
@@ -389,7 +390,7 @@ export const make = Effect.gen(function* () {
     openSignInPage: (url) => {
       const bridge = desktopBridge;
       return bridge === undefined
-        ? Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer") !== null)
+        ? Effect.sync(() => openInNewTab(url))
         : Effect.promise(() => bridge.openExternal(url).catch(() => false));
     },
     signInRouting: Effect.gen(function* () {

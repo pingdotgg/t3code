@@ -52,6 +52,7 @@ import * as Stream from "effect/Stream";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { desktopBridge } from "../lib/desktop.ts";
+import { openInNewTab } from "../lib/openInNewTab.ts";
 import * as Environments from "./Environments.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as ServerConfig from "./ServerConfig.ts";
@@ -874,7 +875,7 @@ const make = Effect.gen(function* () {
       const bridge = desktopBridge;
       if (!/^https?:\/\//i.test(url)) return Effect.succeed(false);
       return bridge === undefined
-        ? Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer") !== null)
+        ? Effect.sync(() => openInNewTab(url))
         : Effect.promise(() => bridge.openExternal(url).catch(() => false));
     },
     importThreads: Effect.fn("OnboardingApi.importThreads")(function* (input: {
