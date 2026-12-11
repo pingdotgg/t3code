@@ -95,6 +95,10 @@ const INLINE_PARENTS = new Set([
   "samp",
   "tt",
   "var",
+  // Raw HTML blocks that hold one run of text, like a paragraph.
+  "summary",
+  "dt",
+  "dd",
   // Inline raw HTML the chat unwraps to its text.
   "u",
   "mark",
