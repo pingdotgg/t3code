@@ -5292,6 +5292,93 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "does not move a reused PR worktree onto the same PR number from the primary remote's repository",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const otherRemoteDir = yield* createBareRemote();
+        const pullRequestRemoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", otherRemoteDir]);
+        yield* runGit(repoDir, ["remote", "add", "upstream", pullRequestRemoteDir]);
+        yield* runGit(repoDir, ["push", "origin", "main"]);
+        yield* runGit(repoDir, ["push", "upstream", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-same-number"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "same-number.txt"), "base\n");
+        yield* runGit(repoDir, ["add", "same-number.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Reused PR branch"]);
+        yield* runGit(repoDir, ["push", "-u", "upstream", "feature/pr-same-number"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        const worktreePath = NodePath.join(
+          repoDir,
+          "..",
+          `pr-same-number-${NodePath.basename(repoDir)}`,
+        );
+        yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-same-number"]);
+        const staleHead = (yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
+
+        const pushHead = Effect.fn("pushHead")(function* (
+          branch: string,
+          remote: string,
+          refs: ReadonlyArray<string>,
+        ) {
+          yield* runGit(repoDir, ["checkout", "-b", branch, staleHead]);
+          NodeFS.writeFileSync(NodePath.join(repoDir, `${branch}.txt`), `${branch}\n`);
+          yield* runGit(repoDir, ["add", `${branch}.txt`]);
+          yield* runGit(repoDir, ["commit", "-m", branch]);
+          for (const ref of refs) {
+            yield* runGit(repoDir, ["push", remote, `${branch}:${ref}`]);
+          }
+          yield* runGit(repoDir, ["checkout", "main"]);
+          return (yield* runGit(repoDir, ["rev-parse", branch])).stdout.trim();
+        });
+        const pullRequestHead = yield* pushHead("intended-head", "upstream", [
+          "refs/heads/feature/pr-same-number",
+          "refs/pull/88/head",
+        ]);
+        const otherRepositoryHead = yield* pushHead("other-head", "origin", ["refs/pull/88/head"]);
+
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 88,
+              title: "Same number in another repository",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/88",
+              baseRefName: "main",
+              headRefName: "feature/pr-same-number",
+              state: "open",
+              headSha: pullRequestHead,
+              isCrossRepository: false,
+              headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
+              headRepositoryOwnerLogin: "pingdotgg",
+            },
+            repositoryCloneUrls: {
+              "pingdotgg/codething-mvp": {
+                url: pullRequestRemoteDir,
+                sshUrl: pullRequestRemoteDir,
+              },
+            },
+          },
+        });
+
+        const result = yield* preparePullRequestThread(manager, {
+          cwd: repoDir,
+          reference: "https://github.com/pingdotgg/codething-mvp/pull/88",
+          mode: "worktree",
+        });
+
+        const worktreeHead = (yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
+        expect({
+          onOtherRepositoryHead: worktreeHead === otherRepositoryHead,
+          isOnPullRequestHead: result.isOnPullRequestHead,
+        }).toEqual({
+          onOtherRepositoryHead: false,
+          isOnPullRequestHead: worktreeHead === pullRequestHead,
+        });
+      }),
+  );
+
   it.effect("resets a clean reused PR worktree onto a force-pushed pull request head", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
