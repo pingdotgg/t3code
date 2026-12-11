@@ -766,7 +766,8 @@ export interface ProviderAdapterV2McpSignIn {
   readonly complete: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
-    readonly callbackUrl: string;
+    /** Absent when the user says the browser already finished the sign-in. */
+    readonly callbackUrl?: string;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
   /**
    * Connects a server again in the live session, after T3 signed it in for the gateway. A

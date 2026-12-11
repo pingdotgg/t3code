@@ -196,6 +196,22 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
   }),
 );
 
+it.effect("keeps T3's sign-in open for the address when Finish comes without one", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true });
+    const service = yield* signIn;
+    yield* service.start(input);
+    // T3 takes the code from the address, so it can't finish without it.
+    const error = yield* Effect.flip(service.complete(input));
+    assert.include(error.detail, "Paste the address your browser opened");
+    assert.deepStrictEqual(calls.t3Completed, []);
+    // The same attempt still finishes with the address, without starting again.
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+    assert.deepStrictEqual(calls.native, []);
+  }),
+);
+
 it.effect("never falls back to the agent when T3 refused to trust the sign-in server", () =>
   Effect.gen(function* () {
     const { calls, signIn } = harness({ enabled: true, untrusted: true });

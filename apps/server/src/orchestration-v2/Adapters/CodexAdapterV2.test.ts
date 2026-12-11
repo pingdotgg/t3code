@@ -3685,10 +3685,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const input = { providerThread: harness.providerThread, server: "linear" };
       assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl: null });
       assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl });
-      yield* mcpSignIn.complete({
-        ...input,
-        callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
-      });
+      // Nothing to paste: the browser already finished it on Codex's own page.
+      yield* mcpSignIn.complete(input);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

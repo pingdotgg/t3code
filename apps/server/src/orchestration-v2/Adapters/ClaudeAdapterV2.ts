@@ -16921,6 +16921,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
               // A browser on this machine may already have finished it on Claude's own page.
               if (statuses.find((status) => status.name === server)?.status === "connected") return;
+              if (callbackUrl === undefined) {
+                return yield* fail(
+                  `${server} isn't signed in yet. Paste the address your browser opened after you approved.`,
+                );
+              }
               const pasted = yield* Effect.try({
                 try: () => pastedUrl(callbackUrl).toString(),
                 catch: () =>

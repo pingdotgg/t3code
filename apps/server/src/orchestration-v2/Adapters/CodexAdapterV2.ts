@@ -10349,7 +10349,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (signIn === undefined) return yield* fail(`Start the sign-in to ${server} again.`);
               // A browser on this machine may already have opened Codex's callback page.
               let delivered = true;
-              if (!(yield* Deferred.isDone(signIn.succeeded))) {
+              const done = yield* Deferred.isDone(signIn.succeeded);
+              if (!done && callbackUrl === undefined) {
+                // With no address, the browser's visit may still be on its way to Codex.
+                const settled = yield* Deferred.await(signIn.succeeded).pipe(
+                  Effect.as(true),
+                  Effect.timeoutOrElse({
+                    duration: "2 seconds",
+                    orElse: () => Effect.succeed(false),
+                  }),
+                );
+                if (!settled) {
+                  return yield* fail(
+                    `${server} isn't signed in yet. Paste the address your browser opened after you approved.`,
+                  );
+                }
+              }
+              if (!done && callbackUrl !== undefined) {
                 const callback = yield* Effect.try({
                   try: () => oauthCallbackUrl(callbackUrl, signIn.redirectUri, signIn.state),
                   catch: () =>

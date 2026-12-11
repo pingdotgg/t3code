@@ -16,7 +16,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
-import { useMcpSignInDialog } from "./McpSignInDialog";
+import { type McpSignInStep, useMcpSignInDialog } from "./McpSignInDialog";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
@@ -55,6 +55,14 @@ export function McpSignInAction({
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };
+  const finish = async (
+    completeInput: typeof input & { readonly callbackUrl?: string },
+  ): Promise<McpSignInStep<unknown>> => {
+    const result = await complete({ environmentId, input: completeInput });
+    return result._tag === "Failure"
+      ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+      : { ok: true, value: result.value };
+  };
   const { begin, dialog } = useMcpSignInDialog({
     server,
     start: async () => {
@@ -63,12 +71,8 @@ export function McpSignInAction({
         ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
         : { ok: true, value: result.value.authorizationUrl };
     },
-    complete: async (callbackUrl) => {
-      const result = await complete({ environmentId, input: { ...input, callbackUrl } });
-      return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
-        : { ok: true, value: result.value };
-    },
+    complete: (callbackUrl) => finish({ ...input, callbackUrl }),
+    completeFinishedInBrowser: () => finish(input),
   });
   if (!allowed) return null;
 

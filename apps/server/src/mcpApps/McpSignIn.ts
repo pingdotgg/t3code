@@ -409,6 +409,13 @@ const make = Effect.gen(function* () {
           forget();
           return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
         }
+        // T3 takes the code from the address; this attempt stays open for the paste.
+        if (input.callbackUrl === undefined) {
+          return yield* fail(
+            input.server,
+            `${input.server} isn't signed in yet. Paste the address your browser opened after you approved.`,
+          );
+        }
         yield* target.oauth
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
@@ -421,7 +428,7 @@ const make = Effect.gen(function* () {
       yield* mcpSignIn.complete({
         providerThread,
         server: input.server,
-        callbackUrl: input.callbackUrl,
+        ...(input.callbackUrl === undefined ? {} : { callbackUrl: input.callbackUrl }),
       });
       yield* restoreNotice(input.server);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };

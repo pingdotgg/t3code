@@ -58,8 +58,12 @@ export type ProviderMcpSignInStartResult = typeof ProviderMcpSignInStartResult.T
 
 export const ProviderMcpSignInCompleteInput = Schema.Struct({
   ...ProviderMcpSignInStartInput.fields,
-  /** The address the browser was sent to after approving, usually a localhost page. */
-  callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+  /**
+   * The address the browser was sent to after approving, usually a localhost page. Left out
+   * when the browser finished the sign-in itself, on the agent's own page: the agent then only
+   * has to report the server signed in.
+   */
+  callbackUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(16_384))),
 });
 export type ProviderMcpSignInCompleteInput = typeof ProviderMcpSignInCompleteInput.Type;
 
