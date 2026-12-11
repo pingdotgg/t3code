@@ -40,6 +40,7 @@ it.each([
   'See <img src="missing.png" alt="Shot" title="one&#13;&#10;&#13;&#10;two"> now.',
   String.raw`See ![C:\Users\alice\shot_1.png](missing.png) now.`,
   'See ![Shot](<> "my caption") now.',
+  "See ![costs \\$a\\$ or \\$b\\$](missing.png) now.",
 ])("copies an image that pastes back as it read, as apps/web: %s", (source) => {
   const paragraph = paragraphOf(source);
   const pasted = paragraphOf(copied(paragraph));
