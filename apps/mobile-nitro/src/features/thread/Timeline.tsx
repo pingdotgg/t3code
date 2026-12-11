@@ -761,7 +761,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       }}
     >
       <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1} iosRenderer="label">
+      <Text fontSize={14} color={theme.muted} numberOfLines={1} iosRenderer="label">
         {label}
       </Text>
     </View>
@@ -800,7 +800,7 @@ const WorkToggle = memo(function WorkToggle(props: {
         </View>
         <Text
           fontSize={14}
-          color={entry.shimmer ? theme.working : theme.secondary}
+          color={theme.muted}
           numberOfLines={1}
           iosRenderer="label"
           layout={FLEX_ONE}
@@ -1092,7 +1092,7 @@ const WorkRow = memo(function WorkRow(props: {
   const failed = row.status === "failure";
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
-  const tone = usageLimit ? theme.warningForeground : destructive ? theme.danger : undefined;
+  const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
@@ -1149,14 +1149,14 @@ const WorkRow = memo(function WorkRow(props: {
       </View>
       <Text
         fontSize={14}
-        color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
+        color={tone ?? theme.muted}
         numberOfLines={expanded ? 0 : 1}
         layout={FLEX_ONE}
       >
         {label}
       </Text>
       {copied ? (
-        <Text fontSize={10} fontWeight="medium" color={theme.done}>
+        <Text fontSize={10} fontWeight="medium" color={theme.online}>
           {m(msg("Copied"))}
         </Text>
       ) : mcpSignIn !== null ? (
@@ -1164,7 +1164,7 @@ const WorkRow = memo(function WorkRow(props: {
           fontSize={14}
           fontWeight="medium"
           color={
-            mcpSignIn.signedIn ? theme.done : mcpSignIn.turnedOff ? theme.muted : theme.primary
+            mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
           }
         >
           {mcpSignIn.signedIn
@@ -1336,7 +1336,9 @@ function Subagents(props: {
               color={
                 agents.some((agent) => isActiveSubagentStatus(agent.status))
                   ? theme.working
-                  : theme.muted
+                  : agents.some((agent) => agent.status === "failed")
+                    ? theme.closed
+                    : theme.muted
               }
               numberOfLines={1}
               iosRenderer="label"
@@ -1383,9 +1385,9 @@ function Subagents(props: {
                     background: live
                       ? theme.working
                       : agent.status === "failed"
-                        ? theme.danger
+                        ? theme.closed
                         : agent.status === "completed"
-                          ? theme.done
+                          ? theme.online
                           : theme.muted,
                     cornerRadius: 4,
                   }}
@@ -1402,7 +1404,15 @@ function Subagents(props: {
                 </Text>
                 <Text
                   fontSize={12}
-                  color={live ? theme.working : theme.muted}
+                  color={
+                    live
+                      ? theme.working
+                      : agent.status === "failed"
+                        ? theme.closed
+                        : agent.status === "completed"
+                          ? theme.online
+                          : theme.muted
+                  }
                   layout={{ flex: 1 }}
                   numberOfLines={1}
                   iosRenderer="label"
@@ -1427,7 +1437,7 @@ function ContextDivider(props: {
   readonly active: boolean;
 }) {
   const theme = useTheme();
-  const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
+  const color = props.failed ? theme.danger : theme.muted;
   return (
     <View
       layout={{
@@ -1440,16 +1450,16 @@ function ContextDivider(props: {
         paddingBottom: 8,
       }}
     >
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
       <Icon
         name={props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
         size={12}
-        color={color}
+        color={theme.iconSubtle}
       />
       <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
         {props.label}
       </Text>
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
     </View>
   );
 }

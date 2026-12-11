@@ -65,7 +65,7 @@ export function ThreadContextDivider(props: {
   readonly children?: ReactNode;
 }) {
   const theme = useTheme();
-  const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
+  const color = props.failed ? theme.danger : theme.muted;
   return (
     <View
       layout={{
@@ -77,12 +77,14 @@ export function ThreadContextDivider(props: {
       }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
-        {props.icon === undefined ? null : <Icon name={props.icon} size={12} color={color} />}
+        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
+        {props.icon === undefined ? null : (
+          <Icon name={props.icon} size={12} color={theme.iconSubtle} />
+        )}
         <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
           {props.label}
         </Text>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
       </View>
       {props.children === undefined ? null : (
         <View layout={{ alignItems: "center" }}>{props.children}</View>

@@ -229,7 +229,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
       >
         <Text
           fontSize={14}
-          color={failed ? theme.danger : running ? theme.working : theme.secondary}
+          color={failed ? theme.danger : running ? theme.muted : theme.secondary}
           numberOfLines={1}
           iosRenderer="label"
           layout={{ flex: 1 }}
@@ -382,7 +382,7 @@ export function WorktreePreparingHeader() {
       >
         <Text
           fontSize={14}
-          color={theme.working}
+          color={theme.muted}
           numberOfLines={1}
           iosRenderer="label"
           layout={{ flex: 1 }}
@@ -521,7 +521,7 @@ function StageRow(props: {
           stage.status === "failed"
             ? theme.danger
             : stage.status === "running"
-              ? theme.working
+              ? theme.muted
               : theme.secondary
         }
         numberOfLines={1}
