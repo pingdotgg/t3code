@@ -54,8 +54,8 @@ function loopbackRedirect(authUrl: string) {
  * Delivers a pasted redirect to the CLI's callback listener. Codex answers with a redirect to its
  * own /success page, which finishes the login, so follow redirects that stay on that listener.
  */
-const forwardLoopbackCallback = (callback: URL, failed: () => ProviderSetupError) =>
-  Effect.gen(function* () {
+const forwardLoopbackCallback = Effect.fn("CodexCliAuth.forwardLoopbackCallback")(
+  function* (callback: URL, failed: () => ProviderSetupError) {
     let current = callback;
     for (let hop = 0; hop < 4; hop++) {
       const target = current;
@@ -73,7 +73,12 @@ const forwardLoopbackCallback = (callback: URL, failed: () => ProviderSetupError
       if (current.hostname !== "127.0.0.1" && current.hostname !== "localhost") break;
     }
     return yield* failed();
-  }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(failed()) }));
+  },
+  (effect, _callback, failed) =>
+    effect.pipe(
+      Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(failed()) }),
+    ),
+);
 
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
