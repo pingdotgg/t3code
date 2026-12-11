@@ -191,9 +191,10 @@ export function ThreadDetailsMachineLoad({
       showHeading={false}
       data-thread-details-compact-rows
     >
-      <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-xs">
+      <div className="grid grid-cols-[auto_minmax(0.375rem,1fr)_auto] gap-x-1 text-xs">
         <UsageRow
           label={gt({ context: "machine load row label" })`CPU`}
+          compact
           fill={snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization)}
           tone={cpuTone}
           muted
@@ -218,6 +219,7 @@ export function ThreadDetailsMachineLoad({
         />
         <UsageRow
           label={gt({ context: "machine load row label" })`Memory`}
+          compact
           fill={
             snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null
           }
@@ -235,6 +237,7 @@ export function ThreadDetailsMachineLoad({
         {storage !== null ? (
           <UsageRow
             label={gt({ context: "machine load row label" })`Disk`}
+            compact
             fill={storage.primary.usedPercent}
             tone={toneOf(pressure?.disk)}
             muted
