@@ -347,6 +347,27 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }),
   );
 
+  it.effect("leaves out the git dependencies Mix clones into deps/ without a t3.json", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeTempDir;
+      yield* fileSystem.writeFileString(path.join(workspaceRoot, "mix.exs"), "");
+      yield* fileSystem.writeFileString(path.join(workspaceRoot, ".gitignore"), "/deps/\n");
+      // `mix deps.get` clones `{:heroicons, github: ...}` here, with its own history.
+      for (const folder of [".git", "deps/heroicons/.git", "code/.git"]) {
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
+      }
+
+      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+
+      assert.deepEqual(
+        found.map((folder) => folder.path),
+        [path.join(workspaceRoot, "code")],
+      );
+    }),
+  );
+
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
