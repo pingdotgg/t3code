@@ -1157,8 +1157,11 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     truncated: false,
     /** Loses each reply as the JSON-RPC internal error a defect in the box answers with. */
     internalError: false,
-    /** Answers each launch as an older box answers one it once refused: with a bare tool error. */
-    erroring: false,
+    /**
+     * Answers each launch as an older box answers one it once refused: with a bare tool error.
+     * When "late" the box runs the launch first, as a launch that fails behind its thread does.
+     */
+    erroring: false as boolean | "late",
     arriving: true,
     keys: [] as Array<string>,
     /** The `T3-Mode-Limit` each launch request left under, in order. */
@@ -1184,6 +1187,7 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     state.keys.push(rpc.params.arguments?.clientRequestId ?? "");
     state.limits.push(new Headers(init?.headers).get(McpInvocationContext.MODE_LIMIT_HEADER));
     if (state.erroring) {
+      if (state.erroring === "late") await (await nativeFetch(input, init)).text();
       const failure = { code: "orchestration_error", message: BOX_ERROR_DETAIL };
       return Response.json({
         jsonrpc: "2.0",
@@ -1857,6 +1861,64 @@ it.effect.each([
       ).pipe(
         Effect.provide(NodeHttpServer.layerTest),
         Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
+);
+
+it.effect.each(["found", "missing", "not answered"] as const)(
+  "a first send answered with a bare error is not sent again, and its thread is looked for (%s)",
+  (look) =>
+    Effect.gen(function* () {
+      let unanswered = look === "not answered";
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      // The box can fail a launch behind the thread it started, with the bare error of a refusal.
+      launches.state.erroring = look === "missing" ? true : "late";
+      const { fetch } = captureThreadReads(launches.fetch, () => unanswered);
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const retries = yield* steppedRetries;
+          const a = yield* makeLaptop(database, offers).pipe(
+            Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          );
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const delegated = yield* a.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: { environmentId: box.environmentId },
+          });
+          if (look === "missing") {
+            // Nothing started there, so the caller hears the refusal and nothing is kept.
+            expect(delegated.isError).toBe(true);
+            expect(
+              (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents,
+            ).toHaveLength(0);
+            expect(yield* a.unsettledLaunches).toBe(0);
+          } else {
+            expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+            const { taskId } = delegated.structuredContent as { taskId: NodeId };
+            if (look === "not answered") {
+              // The task stays open, and its launch is kept as one that is only looked for.
+              yield* Queue.take(retries.failed);
+              expect(yield* a.unsettledLaunches).toBe(1);
+              unanswered = false;
+              yield* Queue.offer(retries.retry, undefined);
+            }
+            expect(yield* attachedTask(a, taskId)).toMatchObject({
+              result: null,
+              remoteChild: { threadId: yield* Ref.get(thread.launched) },
+            });
+          }
+          expect(launches.state.keys).toHaveLength(1);
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
       );
     }),
 );
@@ -3174,9 +3236,12 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
   return { thread, a, b, started, queued, remoteThreadId, send };
 });
 
-it.effect(
-  "cancelling a queued remote task leaves the rest of the queue unheld after a failed read",
-  () =>
+it.effect.each([
+  { lost: "a failed read", stopsSent: 2 },
+  { lost: "the lost answer to its own stop", stopsSent: 4 },
+] as const)(
+  "cancelling a queued remote task leaves the rest of the queue unheld after $lost",
+  ({ lost, stopsSent }) =>
     Effect.gen(function* () {
       let statusUnavailable = false;
       const stops = captureStops(yield* FetchHttpClient.Fetch);
@@ -3210,7 +3275,10 @@ it.effect(
           const localRun = before.runs.find((run) => run.userMessageId === localMessageId);
           expect(localRun?.status).toBe("queued");
           expect(localRun?.queueHeld ?? false).toBe(false);
-          statusUnavailable = true;
+          // Either the cancel cannot read the run, so it sends no stop, or the box cancels the
+          // run for it and the answer is lost. Both leave the stop to the follower.
+          if (lost === "a failed read") statusUnavailable = true;
+          else stops.state.losing = true;
           const cancel = yield* a.call("task_cancel", { taskId: queued });
           expect(cancel.structuredContent).toEqual({ taskId: queued, status: "cancel_requested" });
 
@@ -3228,10 +3296,9 @@ it.effect(
           stops.state.losing = false;
           yield* Queue.offer(retries.retry, undefined);
           yield* stoppedThere(a, queued!, null);
-          expect(stops.state.sent.map((stop) => [stop.runId, stop.stop])).toEqual([
-            [targetRunId, undefined],
-            [targetRunId, undefined],
-          ]);
+          expect(stops.state.sent.map((stop) => [stop.runId, stop.stop])).toEqual(
+            Array.from({ length: stopsSent }, () => [targetRunId, undefined]),
+          );
           const ended = yield* a.orchestrator.getThreadProjection(remoteThreadId);
           expect(ended.runs.find((run) => run.id === localRun?.id)?.queueHeld ?? false).toBe(false);
         }),
