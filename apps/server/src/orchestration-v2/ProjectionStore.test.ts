@@ -11312,6 +11312,59 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.equal(state?.phase, "completed");
       assert.equal(state?.updatedAt, DateTime.formatIso(releasedAt));
 
+      // A native subagent still running after its run completed is background work even with an
+      // empty roster; an app-owned delegation continues through a restart, so it is not.
+      const backgroundWork = Effect.map(store.getRecoveryThreadIds("background-work"), (ids) =>
+        ids.includes(threadId),
+      );
+      assert.isFalse(yield* backgroundWork);
+      const subagentItem = (
+        origin: "provider_native" | "app_owned",
+        status: "running" | "completed",
+      ) => {
+        const id = NodeId.make(`node:held-completion:${origin}`);
+        return store.apply({
+          id: EventId.make(`event:held-completion:${origin}:${status}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: id,
+          driver,
+          occurredAt: releasedAt,
+          payload: {
+            id: TurnItemId.make(`item:held-completion:${origin}`),
+            type: "subagent",
+            threadId,
+            runId,
+            nodeId: id,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: origin === "app_owned" ? 101 : 100,
+            status,
+            title: "Explore",
+            startedAt: releasedAt,
+            completedAt: status === "running" ? null : releasedAt,
+            updatedAt: releasedAt,
+            subagentId: id,
+            origin,
+            driver,
+            providerInstanceId,
+            childThreadId:
+              origin === "app_owned" ? ThreadId.make("thread:held-completion:child") : null,
+            prompt: "Look around",
+            result: null,
+          },
+        });
+      };
+      yield* subagentItem("app_owned", "running");
+      assert.isFalse(yield* backgroundWork);
+      yield* subagentItem("provider_native", "running");
+      assert.isTrue(yield* backgroundWork);
+      yield* subagentItem("provider_native", "completed");
+      assert.isFalse(yield* backgroundWork);
+
       yield* store.apply({
         id: EventId.make("event:held-completion:monitor-restarted"),
         type: "provider-thread.updated",

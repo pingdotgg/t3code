@@ -6260,6 +6260,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE CASE WHEN json_valid(payload_json)
                   THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
                   ELSE 0 END
+                UNION
+                -- The items runtime recovery cancels at boot, so one a crash left open ends there.
+                -- App-owned delegations continue after a restart, and recovery leaves them open.
+                SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
+                WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+                  AND item.status IN ('pending', 'running', 'waiting')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS run
+                    WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+                  )
+                  AND NOT (item.type = 'subagent' AND CASE WHEN json_valid(item.payload_json)
+                    THEN json_extract(item.payload_json, '$.origin') = 'app_owned'
+                      AND (json_extract(item.payload_json, '$.childThreadId') IS NOT NULL
+                        OR json_type(item.payload_json, '$.remoteChild') IS NOT NULL)
+                    ELSE 0 END)
               `;
             case "waiting-work":
               return sql`
