@@ -171,7 +171,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ),
         ["company-plugins:lint", "disabled:hidden"],
       );
-      assert.deepEqual(yield* namesWithRemote("{}"), ["company-plugins:lint"]);
+      for (const controlOnly of ["{}", '{"managedSourcesBehavior":"first-wins"}']) {
+        assert.deepEqual(yield* namesWithRemote(controlOnly), ["company-plugins:lint"]);
+      }
     }),
   );
 

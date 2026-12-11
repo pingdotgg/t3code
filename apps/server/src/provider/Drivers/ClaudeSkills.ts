@@ -122,6 +122,11 @@ function claudeManagedDirectory(
   return "/etc/claude-code";
 }
 
+const CLAUDE_MANAGED_CONTROL_KEYS = new Set([
+  "managedSourcesBehavior",
+  "wslInheritsWindowsSettings",
+]);
+
 const decodeRemoteManagedSettings = Schema.decodeUnknownOption(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
@@ -152,11 +157,18 @@ const claudeManagedSettingsPaths = Effect.fn("claudeManagedSettingsPaths")(funct
   // Claude Code caches the organization's claude.ai-managed settings here.
   const remotePath = path.join(configDirPath, "remote-settings.json");
   const remote = yield* fileSystem.readFileString(remotePath).pipe(
-    Effect.map(decodeRemoteManagedSettings),
+    // Control keys and null values don't make a source present, so file policy still applies.
+    Effect.map((contents) =>
+      Option.filter(decodeRemoteManagedSettings(contents), (settings) =>
+        Object.entries(settings).some(
+          ([key, value]) => !CLAUDE_MANAGED_CONTROL_KEYS.has(key) && value !== null,
+        ),
+      ),
+    ),
     Effect.orElseSucceed(() => Option.none()),
   );
   const adminPaths = [...filePaths, remotePath];
-  if (Option.isNone(remote) || Object.keys(remote.value).length === 0) {
+  if (Option.isNone(remote)) {
     return { adminPaths, policyPaths: new Set(filePaths) };
   }
   return {
