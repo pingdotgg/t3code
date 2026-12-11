@@ -9,7 +9,11 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
-import { threadContextReference } from "../../lib/composerContextRecords";
+import {
+  reviewCommentContextId,
+  reviewCommentContextReference,
+  threadContextReference,
+} from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { isMacPlatform } from "../../lib/utils";
 import {
@@ -147,7 +151,21 @@ it("stashes the answer typed into an open question and leaves the hidden draft a
   const keptMention = threadMention("kept");
   // Question drafts keep a deleted chip's record for undo; it must not travel with the stash.
   const deletedMention = threadMention("deleted");
-  const typedAnswer = `Next prompt, like ${formatInlineContextReference(threadContextReference(keptMention))} but smaller`;
+  const reviewComment = (id: string) => ({
+    id,
+    sectionId: "section",
+    sectionTitle: "Changes",
+    filePath: "src/app.ts",
+    startIndex: 0,
+    endIndex: 0,
+    rangeLabel: "L1",
+    text: `Comment ${id}`,
+    diff: "+const a = 1;",
+  });
+  // While a question is open, a pasted review comment's record lives on the hidden thread draft.
+  const answerComment = reviewComment("in-answer");
+  const draftComment = reviewComment("draft-only");
+  const typedAnswer = `Next prompt, like ${formatInlineContextReference(threadContextReference(keptMention))} per ${formatInlineContextReference(reviewCommentContextReference(answerComment))} but smaller`;
   let answer = typedAnswer;
   const promptRef = { current: answer };
   await using _screen = await render(
@@ -180,6 +198,7 @@ it("stashes the answer typed into an open question and leaves the hidden draft a
           },
           attachmentTargetKey: answerTarget,
           composerThreadContexts: [keptMention, deletedMention],
+          composerReviewComments: [answerComment, draftComment],
           pendingAnswer: {
             draftTarget: answerTarget,
             clear: () => {
@@ -200,7 +219,7 @@ it("stashes the answer typed into an open question and leaves the hidden draft a
   });
   expect(
     usePromptStashStore.getState().entries[0]?.records?.map((record) => record.contextId),
-  ).toEqual([keptMention.contextId]);
+  ).toEqual([keptMention.contextId, reviewCommentContextId(answerComment.id)]);
   expect(answer).toBe("");
   expect(promptRef.current).toBe("");
   expect(useComposerDraftStore.getState().getComposerDraft(threadTarget)?.prompt).toBe(

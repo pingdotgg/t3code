@@ -28,10 +28,7 @@ import {
   partitionStashAttachments,
   usePromptStashStore,
 } from "../../promptStashStore";
-import {
-  type PendingUserInputProgress,
-  threadContextsReferencedByAnswer,
-} from "../../pendingUserInput";
+import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
@@ -39,6 +36,7 @@ import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens"
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
+  collectInlineContextIds,
   formatInlineContextReference,
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
@@ -131,8 +129,8 @@ export function useComposerStash(input: {
   ) => ReadonlyMap<string, string>;
   readonly expandMobileComposer: () => void;
   /**
-   * Set while an open question takes a typed answer: stashing takes that answer and its
-   * attachments, and leaves the thread's hidden draft alone.
+   * Set while an open question takes a typed answer: stashing takes that answer, its attachments
+   * and the context its chips reference, and leaves the thread's hidden draft alone.
    */
   readonly pendingAnswer: {
     readonly draftTarget: DraftId;
@@ -651,23 +649,30 @@ export function useComposerStash(input: {
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
     const files = [...attachmentDraft.files];
-    // An answer holds only the thread mentions its text still references; every other record
-    // belongs to the hidden draft.
+    const chipRecords: ComposerContextRecord[] = [
+      ...readTerminalContexts().map(terminalContextRecord),
+      ...composerReviewComments.map(reviewCommentContextRecord),
+      ...composerPreviewAnnotations.map((annotation) =>
+        previewAnnotationContextRecord(annotation, {
+          screenshotContextId: images.some((image) => image.id === annotation.id)
+            ? annotation.id
+            : undefined,
+        }),
+      ),
+    ];
+    // An answer's chips can point at records the hidden draft holds (pasted context lands there
+    // during a question, and question drafts keep deleted mentions for undo), so an answer takes
+    // only the records its text references.
+    const answerReferences = new Set(pendingAnswer ? collectInlineContextIds(prompt) : []);
     const stashedRecords: ComposerContextRecord[] = pendingAnswer
-      ? threadContextsReferencedByAnswer(prompt, composerThreadContexts)
+      ? [...composerThreadContexts, ...chipRecords].filter((record) =>
+          answerReferences.has(record.contextId),
+        )
       : [
           ...(replyTo ? [replyTo] : []),
           ...composerThreadContexts,
           ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
-          ...readTerminalContexts().map(terminalContextRecord),
-          ...composerReviewComments.map(reviewCommentContextRecord),
-          ...composerPreviewAnnotations.map((annotation) =>
-            previewAnnotationContextRecord(annotation, {
-              screenshotContextId: images.some((image) => image.id === annotation.id)
-                ? annotation.id
-                : undefined,
-            }),
-          ),
+          ...chipRecords,
         ];
     // The snapshot only holds compressed images; a still-compressing one would land in the
     // emptied composer instead of travelling with this entry.
