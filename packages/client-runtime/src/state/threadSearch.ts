@@ -302,6 +302,7 @@ export type ThreadSearchShell = Pick<
       | "pullRequests"
       | "linkedPullRequest"
       | "branchPullRequest"
+      | "issues"
     >
   >;
 
@@ -376,6 +377,7 @@ function buildThreadSearchSubject(
     projectTitle: projectTitle ?? null,
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
+    ...(thread.issues?.length ? { issues: thread.issues } : {}),
     activityAt: Number.isFinite(activityAt) ? activityAt : null,
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),

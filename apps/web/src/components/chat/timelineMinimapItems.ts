@@ -1,5 +1,6 @@
 import {
   assistantCitationsToPlainText,
+  collectAssistantCitations,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -123,6 +124,23 @@ function markdownMinimapPreview(
   return compact.length > 0 ? compact : null;
 }
 
+// Quote and chip text is literal, so Markdown sees each as a character the message lacks.
+function userMessagePreview(text: string) {
+  const hidden = new Map<string, string>();
+  let code = 0xe000;
+  const hide = (literal: string) => {
+    while (text.includes(String.fromCharCode(code))) code += 1;
+    hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim());
+    return String.fromCharCode(code++);
+  };
+  let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
+  for (const { source } of collectAssistantCitations(markdown))
+    markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
+  const preview = markdownMinimapPreview(markdown, { escapeHtml: true, singleTilde: false });
+  const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
+  return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
+}
+
 export function resolveTimelineMinimapPreview(
   item: TimelineMinimapItem | null,
 ): TimelineMinimapItem | null {
@@ -130,16 +148,7 @@ export function resolveTimelineMinimapPreview(
     ? null
     : {
         ...item,
-        // Before markdown parsing, which would reduce a citation link to "Assistant quote".
-        userText: markdownMinimapPreview(
-          item.userText === null
-            ? null
-            : assistantCitationsToPlainText(
-                replaceComposerContextReferences(item.userText, (reference) => reference.label),
-              ),
-          // As the bubble reads it: a single `~` stays text.
-          { escapeHtml: true, singleTilde: false },
-        ),
+        userText: item.userText === null ? null : userMessagePreview(item.userText),
         assistantText: markdownMinimapPreview(item.assistantText),
       };
 }

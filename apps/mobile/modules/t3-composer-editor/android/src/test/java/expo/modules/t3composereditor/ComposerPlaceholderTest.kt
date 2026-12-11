@@ -51,6 +51,15 @@ class ComposerPlaceholderTest {
   }
 
   @Test
+  fun hintedPlaceholderWrapsWhole() {
+    editor.placeholderHint = "Space to use"
+    measureAt((editor.paint.measureText(placeholder) / 2).toInt())
+
+    assertEquals("$placeholder\u2002Space to use", editor.hint.toString())
+    assertTrue(editor.wrappedHintLayout()!!.lineCount > 1)
+  }
+
+  @Test
   fun placeholderRecoversWhenTheEditorWidens() {
     measureAt((editor.paint.measureText(placeholder) / 2).toInt())
     measureAt(editor.paint.measureText(placeholder).toInt() + 20)
