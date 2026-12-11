@@ -602,6 +602,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     actionLabel: Schema.String,
     /** A worktree preparation that stopped and can run again (apps/web V2LifecycleRow Retry). */
     retryRunId: Schema.optional(RunId),
+    /** apps/web's run_interrupt_result: a line among the work rows, its reason a stop reason. */
+    workRow: Schema.optional(Schema.Boolean),
     /** False when `detail` is stored copy that follows the label without a "·". */
     detailSeparator: Schema.optional(Schema.Boolean),
     /** apps/web's danger tone, for a handoff that failed. */
@@ -3123,6 +3125,7 @@ export function projectThreadSnapshot(
             icon: "stop",
             threadId: null,
             actionLabel: "",
+            workRow: true,
             ...(retryRunId === null ? {} : { retryRunId }),
           }),
         );

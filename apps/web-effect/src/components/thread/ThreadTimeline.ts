@@ -327,6 +327,12 @@ function rowsAwaitUser(rows: ReadonlyArray<ThreadRow>) {
   );
 }
 
+/** apps/web timelineRowIsWorkLog: rows that read as one work log sit close. */
+const continuesWorkLog = (row: ThreadRow | undefined) =>
+  row?._tag === "WorkGroup" ||
+  row?._tag === "Notification" ||
+  (row?._tag === "Divider" && row.workRow === true);
+
 /** apps/web MessagesTimeline spaces rows by kind, not with one gap. */
 function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
   switch (row._tag) {
@@ -344,9 +350,9 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
       return isOwnMessage(row) && isOwnMessage(next) ? "pb-1" : "pb-4";
     case "WorkGroup":
     case "Notification":
-      return next?._tag === "WorkGroup" || next?._tag === "Notification" ? "pb-1" : "pb-2";
+      return continuesWorkLog(next) ? "pb-1" : "pb-2";
     case "Divider":
-      return "pb-2";
+      return row.workRow === true && continuesWorkLog(next) ? "pb-1" : "pb-2";
     case "AssistantMessage":
       // apps/web: pb-4 only above an answer's meta row.
       return assistantShowsMeta(row) ? "pb-4" : "pb-2";

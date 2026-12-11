@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   RuntimeRequestId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
@@ -534,6 +535,31 @@ describe("TimelineRow", () => {
         }),
       });
       s.expect(Locator.text("GPT-5 → GPT-5 mini")).toExist();
+    }),
+  );
+
+  it.effect("a stopped run ends with a line among its work rows, not a ruled divider", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Divider({
+          id: "interrupt-1",
+          foldId: null,
+          label: "Run interrupted",
+          detail: "Worktree setup cancelled.",
+          icon: "stop",
+          threadId: null,
+          actionLabel: "",
+          retryRunId: RunId.make("run-setup"),
+          workRow: true,
+        }),
+      });
+      s.expect(Locator.text("Run interrupted Worktree setup cancelled."))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Retry" }))
+        .toExist()
+        .expect(Locator.className("h-px"))
+        .toBeAbsent();
     }),
   );
 

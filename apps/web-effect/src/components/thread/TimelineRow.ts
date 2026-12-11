@@ -37,6 +37,7 @@ import {
 } from "@t3tools/client-runtime/state/subagent-display";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
+import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
@@ -4299,11 +4300,43 @@ function renderDividerRow(
   row: Extract<ThreadRow, { _tag: "Divider" }>,
   props: TimelineRowProps,
 ) {
+  if (row.workRow === true) return renderInterruptRow(h, m, row, props);
   if (row.retryRunId === undefined || props.readOnly) return renderDivider(h, m, row, props);
   return h.div.children(
     renderDivider(h, m, row, props),
     h.div.class("flex justify-center pb-2").children(retryButton(h, m, row.retryRunId, false)),
   );
+}
+
+// apps/web V2LifecycleRow's run_interrupt_result: a WorkLogRow, its stop reason faded after it.
+function renderInterruptRow(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "Divider" }>,
+  props: TimelineRowProps,
+) {
+  const reason = row.detail.trim() === "" ? "" : runStopReasonLabel(row.detail, m);
+  return h.div
+    .attr("data-timeline-row", "divider")
+    .class(WORK_ROW)
+    .children(
+      h.div
+        .class("flex min-h-6 min-w-0 items-center gap-1.5 text-sm leading-relaxed")
+        .children(
+          h.span
+            .class("flex size-6 shrink-0 items-center justify-center text-icon-muted")
+            .children(LucideIcon(h, CircleStop, { size: 16, strokeWidth: 2 })),
+          h.span
+            .class("min-w-0 flex-1 wrap-anywhere text-secondary-label")
+            .children(
+              m(row.label),
+              reason && h.span.class("whitespace-pre-wrap opacity-70").children(` ${reason}`),
+            ),
+          row.retryRunId !== undefined &&
+            !props.readOnly &&
+            retryButton(h, m, row.retryRunId, false),
+        ),
+    );
 }
 
 /** apps/web BackgroundWorktreeSetupChip: setup still running after the agent started. */
