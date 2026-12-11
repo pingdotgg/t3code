@@ -339,6 +339,7 @@ describe("Regressions: Provider Event Ingestion", () => {
     });
     let queuedAt = -1;
     let answerAt = -1;
+    let startedAt: DateTime.Utc | null = null;
     const steerOf = (p: OrchestrationV2ThreadProjection) =>
       p.turnItems.find((item) => item.type === "user_message" && item.inputIntent === "steer");
     const answerOf = (p: OrchestrationV2ThreadProjection) =>
@@ -351,7 +352,9 @@ describe("Regressions: Provider Event Ingestion", () => {
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.noWait(Provider.steerUpdated(t1, { status: "pending" }))),
       Story.projection(t1, (p) => {
-        queuedAt = steerOf(p)?.ordinal ?? -1;
+        const steer = steerOf(p);
+        queuedAt = steer?.ordinal ?? -1;
+        startedAt = steer?.startedAt ?? null;
       }),
       // The answer to the original prompt lands while the steer waits behind a command.
       Story.emit(
@@ -369,6 +372,7 @@ describe("Regressions: Provider Event Ingestion", () => {
         answerAt = answerOf(p)?.ordinal ?? -1;
         assert.isAbove(answerAt, queuedAt);
       }),
+      Story.advance("10 seconds"),
       Story.emit(
         Provider.steerUpdated(t1, {
           status: "completed",
@@ -379,6 +383,14 @@ describe("Regressions: Provider Event Ingestion", () => {
         const steer = steerOf(p);
         assert.equal(steer?.status, "completed");
         assert.equal(steer?.ordinal, atPromptStart ? answerAt + 1 : queuedAt);
+        assert.isNotNull(startedAt);
+        assert.notDeepEqual(steer?.updatedAt, startedAt);
+        if (atPromptStart) {
+          assert.isNotNull(steer?.completedAt);
+          assert.notDeepEqual(steer?.completedAt, startedAt);
+        } else {
+          assert.deepEqual(steer?.completedAt, startedAt);
+        }
       }),
       // A repeated read report moves nothing.
       Story.emit(
