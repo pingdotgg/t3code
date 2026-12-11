@@ -1272,7 +1272,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
   const wake =
     row.projectedItem.item.type === "notification"
-      ? wakeText(describeWake(row.projectedItem.item, messages))
+      ? wakeText(describeWake(row.projectedItem.item, messages), messages)
       : null;
   const previewText =
     readTitle ??

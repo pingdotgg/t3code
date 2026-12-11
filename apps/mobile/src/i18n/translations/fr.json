@@ -14229,15 +14229,6 @@
   "ae723392915714b5": "Échec de la tâche en arrière-plan",
   "a75c86832c0b4e14": "Tâche en arrière-plan arrêtée",
   "7b3b3f1955015af3": "La tâche en arrière-plan a signalé du nouveau",
-  "31267e9436f284dd": "Échec des vérifications",
-  "f932f388907dace5": "Vérifications réussies",
-  "ecd3484f610328c4": "Vérifications toujours en échec",
-  "3dfb72ea911202f4": "Vérifications en attente d’approbation",
-  "cbba92428e873abf": "Nouveaux commentaires",
-  "b23f85a777e5e54b": "Conflit de fusion",
-  "d03f0261e0fef489": "Rebase requis",
-  "de3f1ddaa50a9b8c": "Retirée de la file de fusion",
-  "b0246e6a66aa33fa": "Surveillance arrêtée",
   "771962ef67527f6f": "Espace pour utiliser",
   "688280f8a1e75025": "Désactiver",
   "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
@@ -14257,5 +14248,130 @@
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage."
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "9632291b725b9bb8": "échec des vérifications",
+  "0fea61175bfe6347": "vérifications réussies",
+  "2cabb35678b1b97f": "vérifications toujours en échec",
+  "e5c3f7d8cca5129b": "vérifications en attente d’approbation",
+  "3e2785452a6cfc85": "nouveaux commentaires",
+  "b78c958d499e42bf": "aucun check signalé",
+  "6be0fca214a2e67e": "conflit de fusion",
+  "56d1fee8cb62d9fd": "rebase requis",
+  "dd43001afe792426": "retirée de la file de fusion",
+  "0c469b341a6b807d": "fusionnée",
+  "9fcc6d453293b931": "fermée",
+  "2bcd5a0cacc88d32": "surveillance arrêtée",
+  "b7699bf8ae4569c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en échec"],
+        "other": [["count"], " en échec"]
+      }
+    ]
+  ],
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en conflit"],
+        "other": [["count"], " en conflit"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hors de la file de fusion"],
+        "other": [["count"], " hors de la file de fusion"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " doit être rebasée"],
+        "other": [["count"], " doivent être rebasées"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en attente d’approbation"],
+        "other": [["count"], " en attente d’approbation"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " avec de nouveaux commentaires"],
+        "other": [["count"], " avec de nouveaux commentaires"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " réussie"],
+        "other": [["count"], " réussies"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sans vérifications"],
+        "other": [["count"], " sans vérifications"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fusionnée"],
+        "other": [["count"], " fusionnées"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fermée"],
+        "other": [["count"], " fermées"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " fusionnée"],
+  "d68f6e461a86d8bc": ["#", ["number"], " fermée"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pull request"],
+        "other": [["count"], " pull requests"]
+      }
+    ]
+  ],
+  "359ba545c57e988e": ["code de sortie ", ["code"]]
 }

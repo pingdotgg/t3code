@@ -24647,15 +24647,6 @@
   "3beca2f01c02fa33": "Hintergrundaufgabe abgeschlossen",
   "a75c86832c0b4e14": "Hintergrundaufgabe gestoppt",
   "7b3b3f1955015af3": "Hintergrundaufgabe meldet Neues",
-  "31267e9436f284dd": "Checks fehlgeschlagen",
-  "f932f388907dace5": "Checks bestanden",
-  "ecd3484f610328c4": "Checks weiterhin fehlgeschlagen",
-  "3dfb72ea911202f4": "Checks brauchen Genehmigung",
-  "cbba92428e873abf": "Neue Kommentare",
-  "b23f85a777e5e54b": "Merge-Konflikt",
-  "d03f0261e0fef489": "Rebase nötig",
-  "de3f1ddaa50a9b8c": "Aus der Merge-Queue entfernt",
-  "b0246e6a66aa33fa": "Beobachtung beendet",
   "359ba545c57e988e": ["Exitcode ", ["code"]],
   "5a7748634bb1d668": "Pull Request",
   "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
@@ -24760,5 +24751,119 @@
   "2354a8fa6832f30f": [["server"], " für Agenten in T3 Code wieder aktivieren"],
   "6e033e6754f40bdd": "Aktivieren",
   "ab997b43212e2afa": "Dieser Geräte-Host existiert nicht mehr.",
-  "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text"
+  "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
+  "9632291b725b9bb8": "Checks fehlgeschlagen",
+  "0fea61175bfe6347": "Checks bestanden",
+  "2cabb35678b1b97f": "Checks weiterhin fehlgeschlagen",
+  "e5c3f7d8cca5129b": "Checks brauchen Genehmigung",
+  "3e2785452a6cfc85": "neue Kommentare",
+  "b78c958d499e42bf": "keine Checks gemeldet",
+  "6be0fca214a2e67e": "Merge-Konflikt",
+  "56d1fee8cb62d9fd": "Rebase nötig",
+  "dd43001afe792426": "aus der Merge-Queue entfernt",
+  "0c469b341a6b807d": "gemergt",
+  "9fcc6d453293b931": "geschlossen",
+  "2bcd5a0cacc88d32": "Beobachtung beendet",
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mit Konflikten"],
+        "other": [["count"], " mit Konflikten"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aus der Merge-Queue"],
+        "other": [["count"], " aus der Merge-Queue"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht einen Rebase"],
+        "other": [["count"], " brauchen einen Rebase"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht Genehmigung"],
+        "other": [["count"], " brauchen Genehmigung"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mit neuen Kommentaren"],
+        "other": [["count"], " mit neuen Kommentaren"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bestanden"],
+        "other": [["count"], " bestanden"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ohne Checks"],
+        "other": [["count"], " ohne Checks"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " gemergt"],
+        "other": [["count"], " gemergt"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " geschlossen"],
+        "other": [["count"], " geschlossen"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " gemergt"],
+  "d68f6e461a86d8bc": ["#", ["number"], " geschlossen"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Pull Request"],
+        "other": [["count"], " Pull Requests"]
+      }
+    ]
+  ]
 }

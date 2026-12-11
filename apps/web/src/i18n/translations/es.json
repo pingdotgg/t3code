@@ -24578,15 +24578,6 @@
   "3beca2f01c02fa33": "Tarea en segundo plano finalizada",
   "a75c86832c0b4e14": "Tarea en segundo plano detenida",
   "7b3b3f1955015af3": "La tarea en segundo plano informó",
-  "31267e9436f284dd": "Las comprobaciones fallaron",
-  "f932f388907dace5": "Comprobaciones superadas",
-  "ecd3484f610328c4": "Las comprobaciones siguen fallando",
-  "3dfb72ea911202f4": "Las comprobaciones necesitan aprobación",
-  "cbba92428e873abf": "Nuevos comentarios",
-  "b23f85a777e5e54b": "Conflicto de fusión",
-  "d03f0261e0fef489": "Hace falta rebase",
-  "de3f1ddaa50a9b8c": "Quitada de la cola de fusión",
-  "b0246e6a66aa33fa": "Dejó de seguirse",
   "359ba545c57e988e": ["código de salida ", ["code"]],
   "5a7748634bb1d668": "pull request",
   "0f383e3376d7de0b": ["Comprobando el acceso en ", ["target"], "…"],
@@ -24696,5 +24687,119 @@
   "2354a8fa6832f30f": ["Volver a activar ", ["server"], " para los agentes en T3 Code"],
   "6e033e6754f40bdd": "Activar",
   "ab997b43212e2afa": "Este host de dispositivos ya no existe.",
-  "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma"
+  "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma",
+  "9632291b725b9bb8": "las comprobaciones fallaron",
+  "0fea61175bfe6347": "comprobaciones superadas",
+  "2cabb35678b1b97f": "las comprobaciones siguen fallando",
+  "e5c3f7d8cca5129b": "las comprobaciones necesitan aprobación",
+  "3e2785452a6cfc85": "nuevos comentarios",
+  "b78c958d499e42bf": "no se informó de ninguna comprobación",
+  "6be0fca214a2e67e": "conflicto de fusión",
+  "56d1fee8cb62d9fd": "hace falta rebase",
+  "dd43001afe792426": "quitada de la cola de fusión",
+  "0c469b341a6b807d": "fusionada",
+  "9fcc6d453293b931": "cerrada",
+  "2bcd5a0cacc88d32": "dejó de seguirse",
+  "320bdfe7ab6eb6a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " con conflictos"],
+        "other": [["count"], " con conflictos"]
+      }
+    ]
+  ],
+  "e0e4f527a986ad43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fuera de la cola de fusión"],
+        "other": [["count"], " fuera de la cola de fusión"]
+      }
+    ]
+  ],
+  "c15dcae87a535c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " necesita rebase"],
+        "other": [["count"], " necesitan rebase"]
+      }
+    ]
+  ],
+  "14863056b2bc1732": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " necesita aprobación"],
+        "other": [["count"], " necesitan aprobación"]
+      }
+    ]
+  ],
+  "de81f5c7984b002a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " con comentarios nuevos"],
+        "other": [["count"], " con comentarios nuevos"]
+      }
+    ]
+  ],
+  "12a90d7e22d49e1a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " superada"],
+        "other": [["count"], " superadas"]
+      }
+    ]
+  ],
+  "9b78833eaed47d70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sin comprobaciones"],
+        "other": [["count"], " sin comprobaciones"]
+      }
+    ]
+  ],
+  "f0fbd934893168da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fusionada"],
+        "other": [["count"], " fusionadas"]
+      }
+    ]
+  ],
+  "fb5c5d93d3f2ea08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cerrada"],
+        "other": [["count"], " cerradas"]
+      }
+    ]
+  ],
+  "861600bdb797a6a6": ["#", ["number"], " fusionada"],
+  "d68f6e461a86d8bc": ["#", ["number"], " cerrada"],
+  "e0bba333d73131a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pull request"],
+        "other": [["count"], " pull requests"]
+      }
+    ]
+  ]
 }
