@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -431,7 +432,14 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          // An internal error can follow a call that ran there, where every other JSON-RPC error
+          // turns the request away before it runs.
+          body.error.code === McpSchema.INTERNAL_ERROR_CODE
+            ? new OutcomeUnknown({
+                code: "orchestration_error",
+                message: `The linked environment answered with an internal error. ${OUTCOME_UNKNOWN}`,
+              })
+            : new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
       }
       if (body.result === undefined) {
