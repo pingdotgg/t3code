@@ -66,9 +66,10 @@ export function createWhatsNew(client: Client) {
 
   async function load(manual: boolean) {
     if (!url) return;
-    loading ??= fetchManifest(url);
+    loading ??= fetchManifest(url).finally(() => {
+      loading = undefined;
+    });
     let manifest = await loading;
-    if (mobile || !manifest) loading = undefined;
     if (!manifest && mobile) manifest = cached;
     if (!manifest && manual) {
       const text = cache?.read();
