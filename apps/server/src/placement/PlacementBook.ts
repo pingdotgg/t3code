@@ -261,6 +261,23 @@ function releaseLimitOnLaterReading(
   book.limitedSinceByAccount.delete(key);
 }
 
+/** Whether one of these selections holds a refusal here that a fresh usage reading could end. */
+export function holdsReleasableLimit(
+  book: PlacementBook,
+  selections: Iterable<ModelSelection>,
+  now: number,
+) {
+  for (const selection of selections) {
+    if (
+      book.limitedSinceByAccount.has(placementCooldownKey(selection)) &&
+      placementLimitedUntil(book, selection, now) !== null
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function placementLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
   const reset = book.limitedUntilByAccount.get(placementCooldownKey(selection)) ?? 0;
   return reset > now ? reset : null;
