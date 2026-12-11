@@ -28,9 +28,18 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -926,6 +935,7 @@ function QuestionAnswerHistory({
         const answerText = getQuestionAnswerText(
           answer.answers[questionId],
           questions?.find((question) => question.id === questionId),
+          { preserveCitations: true },
         );
         return (
           <div key={questionId} className="space-y-1">
@@ -934,9 +944,7 @@ function QuestionAnswerHistory({
                 {answer.questionTextById[questionId]}
               </p>
             ) : null}
-            {answerText ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
-            ) : null}
+            {answerText ? <QuestionAnswerBody text={answerText} /> : null}
             <div className="flex flex-wrap gap-2">
               {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
@@ -965,6 +973,26 @@ function QuestionAnswerHistory({
         );
       })}
     </div>
+  );
+}
+
+function QuestionAnswerBody({ text }: { readonly text: string }) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { citation, start, end } of collectAssistantCitations(text)) {
+    parts.push(
+      text.slice(cursor, start).trim(),
+      <span key={start} className="my-1 block border-s-2 border-border ps-2 italic">
+        {citation.text.trim()}
+      </span>,
+      citation.comment?.trim(),
+    );
+    cursor = end;
+  }
+  return (
+    <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
+      {cursor === 0 ? text : [...parts, text.slice(cursor).trim()]}
+    </p>
   );
 }
 
