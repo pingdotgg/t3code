@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Loopback callback forwarding uses Node HTTP APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback callback forwarding uses Node HTTP APIs.
 import * as NodeHttp from "node:http";
 import {
   ProviderSetupError,

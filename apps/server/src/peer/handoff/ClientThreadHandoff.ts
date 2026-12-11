@@ -186,10 +186,11 @@ const make = Effect.gen(function* () {
       });
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "No temp space for the move.",
+              cause,
             }),
         ),
       );

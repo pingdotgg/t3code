@@ -39,7 +39,7 @@ const failure = (message: string) => new SandboxOperationError({ message });
 function timeoutSignal(ms: number): AbortSignal {
   if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
   const controller = new AbortController();
-  // @effect-diagnostics-next-line globalTimers:off - Plain promises, called outside an Effect runtime.
+  // oxlint-disable-next-line effecttsgo/global-timers -- Plain promises, called outside an Effect runtime.
   setTimeout(() => controller.abort(new Error("The control plane did not answer in time.")), ms);
   return controller.signal;
 }

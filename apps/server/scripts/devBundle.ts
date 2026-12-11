@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Standalone Node dev bundler outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone Node dev bundler outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

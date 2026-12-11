@@ -223,7 +223,7 @@ const sessionFrom = (
 const sleepFor = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(failure("The sign-in was cancelled."));
-    // @effect-diagnostics-next-line globalTimers:off - Plain promises, called outside an Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Plain promises, called outside an Effect runtime.
     const timer = setTimeout(resolve, ms);
     signal?.addEventListener(
       "abort",

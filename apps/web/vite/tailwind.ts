@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite plugin runs in Node outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite plugin runs in Node outside the Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
