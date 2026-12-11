@@ -7884,6 +7884,47 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "a worktree delete that stops partway leaves its files in place",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, ".gitignore", ".env.local\n");
+          yield* writeTextFile(cwd, "zz/keep.txt", "tracked\n");
+          yield* git(cwd, ["add", ".gitignore", "zz/keep.txt"]);
+          yield* git(cwd, ["commit", "-m", "add files"]);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "linked");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/partial",
+          });
+          yield* writeTextFile(worktreePath, ".env.local", "SECRET=1\n");
+          // A folder whose entries cannot be unlinked stops the delete after earlier entries.
+          const stuck = pathService.join(worktreePath, "zz");
+          NodeFS.chmodSync(stuck, 0o555);
+          yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.chmodSync(stuck, 0o755)));
+
+          const result = yield* Effect.result(
+            driver.removeWorktree({ cwd, path: worktreePath, force: true }),
+          );
+
+          assert.isTrue(Result.isFailure(result));
+          assert.equal(
+            NodeFS.readFileSync(pathService.join(worktreePath, ".env.local"), "utf8"),
+            "SECRET=1\n",
+          );
+          assert.equal(
+            NodeFS.readFileSync(pathService.join(worktreePath, ".gitignore"), "utf8"),
+            ".env.local\n",
+          );
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("removes a worktree when called from inside it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
