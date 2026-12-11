@@ -36,3 +36,7 @@ export const focusedClipboard = (): Clipboard =>
 /** The focused element of the window the user is working in. */
 export const focusedActiveElement = (): Element | null =>
   (focusedPopout()?.document ?? document).activeElement;
+
+/** The selection of the window the user is working in, such as text picked in a pop-out. */
+export const focusedSelection = (): Selection | null =>
+  (focusedPopout()?.document ?? document).getSelection();

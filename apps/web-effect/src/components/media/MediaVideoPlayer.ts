@@ -118,15 +118,17 @@ export const AttachVideo = Mount.makeStream(
     Stream.callback<"near">((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
+          // In a thread pop-out, the page that hides is the pop-out's.
+          const page = video.ownerDocument;
           const pauseWhenHidden = () => {
             const fullscreen =
-              document.fullscreenElement?.contains(video) === true ||
+              page.fullscreenElement?.contains(video) === true ||
               ("webkitDisplayingFullscreen" in video && video.webkitDisplayingFullscreen === true);
-            if (document.hidden && !fullscreen) video.pause();
+            if (page.hidden && !fullscreen) video.pause();
           };
           const firstFrame = () => showFirstFrame(video);
-          document.addEventListener("visibilitychange", pauseWhenHidden);
-          document.addEventListener("fullscreenchange", pauseWhenHidden);
+          page.addEventListener("visibilitychange", pauseWhenHidden);
+          page.addEventListener("fullscreenchange", pauseWhenHidden);
           video.addEventListener("webkitendfullscreen", pauseWhenHidden);
           video.addEventListener("loadedmetadata", firstFrame);
           let observer: IntersectionObserver | null = null;
@@ -146,8 +148,8 @@ export const AttachVideo = Mount.makeStream(
           }
           return () => {
             observer?.disconnect();
-            document.removeEventListener("visibilitychange", pauseWhenHidden);
-            document.removeEventListener("fullscreenchange", pauseWhenHidden);
+            page.removeEventListener("visibilitychange", pauseWhenHidden);
+            page.removeEventListener("fullscreenchange", pauseWhenHidden);
             video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
             video.removeEventListener("loadedmetadata", firstFrame);
             video.pause();

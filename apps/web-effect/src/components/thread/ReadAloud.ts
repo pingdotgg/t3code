@@ -268,16 +268,21 @@ const ReadAloudWaveform = Mount.make(
  * Pauses reading when a video or audio on the page starts. Media events do not bubble, so only a
  * capture listener hears every one; the read-aloud audio is never in the document.
  */
-const PauseReadAloudForMedia = Mount.make("PauseReadAloudForMedia", { args: {} }, () =>
-  Effect.gen(function* () {
-    const { controller } = yield* ReadAloud;
-    const pause = () => controller.pause();
-    yield* Effect.acquireRelease(
-      Effect.sync(() => document.addEventListener("play", pause, true)),
-      () => Effect.sync(() => document.removeEventListener("play", pause, true)),
-    );
-    return Component.noop;
-  }),
+const PauseReadAloudForMedia = Mount.make(
+  "PauseReadAloudForMedia",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.gen(function* () {
+      const { controller } = yield* ReadAloud;
+      const pause = () => controller.pause();
+      // The page whose media it hears is the one the bar is drawn in, such as a thread pop-out.
+      const page = node.ownerDocument;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => page.addEventListener("play", pause, true)),
+        () => Effect.sync(() => page.removeEventListener("play", pause, true)),
+      );
+      return Component.noop;
+    }),
 );
 
 const ReadAloudBarMessage = UiSchema.TaggedEnum({

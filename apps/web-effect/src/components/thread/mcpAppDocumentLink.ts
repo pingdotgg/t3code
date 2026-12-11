@@ -9,6 +9,10 @@ export interface McpAppDocumentFrame extends EventTarget {
 
 export type McpAppDocumentStop = "missing" | "navigated";
 
+// A thread pop-out's window makes its own `MessageEvent`s, which `instanceof` would refuse.
+const isMessageEvent = (event: Event): event is MessageEvent =>
+  "data" in event && "ports" in event && "source" in event;
+
 /**
  * apps/web mcpAppDocumentLink: the bridge follows the port the served document hands over with its
  * proof, and acts on a message only once that document confirms it sent it. No bootstrap, a
@@ -45,7 +49,7 @@ export function attachMcpAppDocumentLink(
     onStop(reason);
   };
   const receive = (event: Event) => {
-    if (!(event instanceof MessageEvent)) return;
+    if (!isMessageEvent(event)) return;
     if (disposed || event.source === null || event.source !== frame.contentWindow) return;
     if (port === undefined) {
       const candidate = event.ports[0];

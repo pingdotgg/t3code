@@ -22,6 +22,7 @@ import { MessagesSquare, Quote, Volume2 } from "lucide";
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
+import { focusedSelection } from "../../lib/ownerWindow.ts";
 import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
@@ -466,7 +467,7 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
       const { controller, highlight } = yield* ReadAloud;
       return ({ id, markdown, settings }) =>
         Effect.gen(function* () {
-          const selection = globalThis.getSelection?.() ?? null;
+          const selection = typeof document === "undefined" ? null : focusedSelection();
           const range =
             selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
           const from =
@@ -492,7 +493,7 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
 /** Clears the page's selection once it was cited, which also dismisses the button. */
 const ClearSelection = Command.make("t3/thread/ClearSelection", { args: {} }, () =>
   Effect.sync(() => {
-    globalThis.getSelection?.()?.removeAllRanges();
+    if (typeof document !== "undefined") focusedSelection()?.removeAllRanges();
     return Component.noop;
   }),
 );
@@ -885,15 +886,13 @@ export const FocusOnEnter = Mount.make(
         // stays where the switch left it.
         const attempt = (left: number) => {
           frame = 0;
-          if (!args.onScreen || window.matchMedia("(pointer: coarse)").matches) return;
+          const view = node.ownerDocument.defaultView ?? window;
+          if (!args.onScreen || view.matchMedia("(pointer: coarse)").matches) return;
           const active = node.ownerDocument.activeElement;
           if (active !== from || active?.matches("[data-sidebar-row] input")) return;
           if (active !== null && node.contains(active)) return;
           const next = target();
-          if (
-            next?.matches("[data-composer-prompt]") &&
-            window.matchMedia("(width < 40rem)").matches
-          )
+          if (next?.matches("[data-composer-prompt]") && view.matchMedia("(width < 40rem)").matches)
             return;
           if (next !== null) next.focus({ preventScroll: true });
           else if (left > 0) frame = requestAnimationFrame(() => attempt(left - 1));

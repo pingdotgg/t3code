@@ -109,6 +109,8 @@ export const MountHtmlRender = Mount.makeStream(
         const lightbox = yield* ImageLightbox;
         const runFork = Effect.runForkWith(yield* Effect.context<never>());
         const fullscreen = initial.fullscreen === true;
+        // A thread pop-out draws this into another window, whose frames post to that window.
+        const view = node.ownerDocument.defaultView ?? window;
         node.style.height = `${initial.height}px`;
         const url =
           initial.src.length > 0
@@ -141,7 +143,7 @@ export const MountHtmlRender = Mount.makeStream(
           frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
         frame.addEventListener("load", () => {
           // A navigation can leave the frame element focused while keys still go to the old document.
-          if (fullscreen && document.activeElement === frame) frame.contentWindow?.focus();
+          if (fullscreen && view.document.activeElement === frame) frame.contentWindow?.focus();
           postTheme();
         });
         const onMessage = (event: MessageEvent) => {
@@ -151,16 +153,16 @@ export const MountHtmlRender = Mount.makeStream(
             node.style.height = `${Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(height)))}px`;
             return;
           }
-          if (document.activeElement !== frame) return;
+          if (view.document.activeElement !== frame) return;
           // Escape does not grant transient user activation.
           if (readHtmlRenderKeyDown(event.data)?.key === "Escape") {
             if (fullscreen) Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
             return;
           }
-          if (navigator.userActivation?.isActive === false) return;
+          if (view.navigator.userActivation?.isActive === false) return;
           const link = readHtmlRenderLinkRequest(event.data);
           if (link !== undefined) {
-            window.open(link.url, "_blank", "noopener,noreferrer");
+            view.open(link.url, "_blank", "noopener,noreferrer");
             frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
             return;
           }
@@ -181,8 +183,8 @@ export const MountHtmlRender = Mount.makeStream(
           }
         };
         yield* Effect.acquireRelease(
-          Effect.sync(() => window.addEventListener("message", onMessage)),
-          () => Effect.sync(() => window.removeEventListener("message", onMessage)),
+          Effect.sync(() => view.addEventListener("message", onMessage)),
+          () => Effect.sync(() => view.removeEventListener("message", onMessage)),
         );
         node.replaceChildren(frame);
         if (fullscreen) frame.focus();
@@ -288,6 +290,8 @@ export const MountMcpApp = Mount.makeStream(
       Effect.gen(function* () {
         const api = yield* ThreadApi.ThreadApi;
         const m = messagesFor(initial.locale);
+        // A thread pop-out draws this into another window, whose frames post to that window.
+        const view = node.ownerDocument.defaultView ?? window;
         const emit = (event: McpAppEvent) => Queue.offerUnsafe(queue, event);
         const app = readMcpAppReference(
           yield* decodeJson(initial.appJson).pipe(Effect.orElseSucceed(() => undefined)),
@@ -363,7 +367,7 @@ export const MountMcpApp = Mount.makeStream(
           .pipe(Effect.orElseSucceed(() => null));
 
         // Input inside the frame never reaches this document, so only page input counts here.
-        let lastPageInputAt = navigator.userActivation?.isActive
+        let lastPageInputAt = view.navigator.userActivation?.isActive
           ? performance.now()
           : Number.NEGATIVE_INFINITY;
         const notePageInput = () => {
@@ -372,12 +376,12 @@ export const MountMcpApp = Mount.makeStream(
         const pageInputTypes = ["pointerdown", "pointerup", "touchend", "keydown"] as const;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            for (const type of pageInputTypes) window.addEventListener(type, notePageInput, true);
+            for (const type of pageInputTypes) view.addEventListener(type, notePageInput, true);
           }),
           () =>
             Effect.sync(() => {
               for (const type of pageInputTypes)
-                window.removeEventListener(type, notePageInput, true);
+                view.removeEventListener(type, notePageInput, true);
             }),
         );
 
@@ -558,8 +562,8 @@ export const MountMcpApp = Mount.makeStream(
             containerDimensions:
               displayMode === "fullscreen"
                 ? {
-                    width: appFrame.clientWidth || window.innerWidth,
-                    height: appFrame.clientHeight || window.innerHeight,
+                    width: appFrame.clientWidth || view.innerWidth,
+                    height: appFrame.clientHeight || view.innerHeight,
                   }
                 : { width: node.clientWidth, maxHeight: MCP_APP_MAX_HEIGHT },
             platform: isElectron ? "desktop" : "web",
@@ -567,8 +571,8 @@ export const MountMcpApp = Mount.makeStream(
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             userAgent: "t3-code",
             deviceCapabilities: {
-              touch: window.matchMedia("(pointer: coarse)").matches,
-              hover: window.matchMedia("(hover: hover)").matches,
+              touch: view.matchMedia("(pointer: coarse)").matches,
+              hover: view.matchMedia("(hover: hover)").matches,
             },
             safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
             ...(toolDefinition === undefined ? {} : { toolInfo: { tool: toolDefinition } }),
@@ -592,6 +596,7 @@ export const MountMcpApp = Mount.makeStream(
                   m(msg`The ${{ server: app.server }} app left its page and was stopped`),
                 );
             },
+            view,
           );
           const requireCurrentDocument = () => {
             if (host !== appHost) {
@@ -619,7 +624,10 @@ export const MountMcpApp = Mount.makeStream(
             },
             readResource: ({ uri }) => run(api.mcpReadResource({ ...target, uri })),
             openLink: async (link) => {
-              if (document.activeElement !== appFrame || !navigator.userActivation?.isActive) {
+              if (
+                view.document.activeElement !== appFrame ||
+                !view.navigator.userActivation?.isActive
+              ) {
                 throw new McpAppHostRefusal({
                   message: "Links open only from a click in the app.",
                 });
@@ -638,7 +646,7 @@ export const MountMcpApp = Mount.makeStream(
                 window.dispatchEvent(new PopStateEvent("popstate"));
                 return;
               }
-              window.open(link, "_blank", "noopener,noreferrer");
+              view.open(link, "_blank", "noopener,noreferrer");
             },
             sendMessage: async (text) => {
               await confirm(m(msg`Send this message from ${{ server: app.server }}?`), text);
@@ -658,11 +666,11 @@ export const MountMcpApp = Mount.makeStream(
                 leaveFullscreen();
                 return "inline";
               }
-              const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+              const otherFullscreen = view.document.querySelector("[data-mcp-app-fullscreen]");
               if (
                 !fullscreenSupported ||
-                document.activeElement !== appFrame ||
-                !navigator.userActivation?.isActive ||
+                view.document.activeElement !== appFrame ||
+                !view.navigator.userActivation?.isActive ||
                 performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
                 awaitingUser ||
                 asking > 0 ||

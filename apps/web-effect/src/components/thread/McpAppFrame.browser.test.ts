@@ -84,6 +84,16 @@ const answeredBy = (frame: HTMLIFrameElement) =>
     yield* answered;
   });
 
+const appLayer = (target: string) =>
+  Layer.mergeAll(
+    LayersFixtures.layerMemory,
+    Confirmations.layer,
+    ThreadApiFixtures.makeMemory({
+      assetUrls: { attachment: `data:text/html,${encodeURIComponent(linkingApp(target))}` },
+      mcpAppDocumentProof: DOCUMENT_PROOF,
+    }),
+  );
+
 const openApp = (target: string) =>
   Effect.gen(function* () {
     const open = yield* Effect.acquireRelease(
@@ -97,16 +107,7 @@ const openApp = (target: string) =>
       (container) => Effect.sync(() => container.remove()),
     );
     yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          LayersFixtures.layerMemory,
-          Confirmations.layer,
-          ThreadApiFixtures.makeMemory({
-            assetUrls: { attachment: `data:text/html,${encodeURIComponent(linkingApp(target))}` },
-            mcpAppDocumentProof: DOCUMENT_PROOF,
-          }),
-        ),
-      ),
+      Effect.provide(appLayer(target)),
     );
     const frame = page.getByTitle("Demo app");
     // The app's reported height proves the bridge is up.
@@ -137,5 +138,27 @@ it.live("opens a thread link on another environment in a browser tab", () =>
     const open = yield* openApp(target);
     expect(open).toHaveBeenCalledWith(target, "_blank", "noopener,noreferrer");
     expect(location.pathname).toBe(startPath);
+  }),
+);
+
+it.live("an app in a thread pop-out talks to the window it is drawn in", () =>
+  Effect.gen(function* () {
+    // A same-origin frame stands in for the pop-out window this page draws the thread into.
+    const popout = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("iframe"))),
+      (popout) => Effect.sync(() => popout.remove()),
+    );
+    const body = popout.contentDocument?.body;
+    if (body === undefined) throw new Error("The pop-out has no document.");
+    const container = body.appendChild(document.createElement("div"));
+    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(
+      Effect.provide(appLayer("https://example.com")),
+    );
+    // The app posts to its parent, the pop-out's window; its reported height proves the bridge.
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.firstElementChild?.getBoundingClientRect().height)
+        .toBe(200),
+    );
   }),
 );
