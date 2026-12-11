@@ -3727,6 +3727,20 @@ export const layerWithOptions = (
                   ).pipe(logReleaseFailure(input.providerSessionId)),
                 ),
               );
+              // Read only now that a credential change's stop can see this session: a change
+              // before this read moved the generation, a later one releases the session itself.
+              if (runtime.credentialsChanged !== undefined && (yield* runtime.credentialsChanged)) {
+                yield* releaseEntry({
+                  providerSessionId: input.providerSessionId,
+                  reason: "manual_shutdown",
+                  detail: "Provider sign-in changed.",
+                }).pipe(logReleaseFailure(input.providerSessionId));
+                return yield* new ProviderSessionOpenError({
+                  instanceId: runtime.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: "The provider sign-in changed while the session started. Try again.",
+                });
+              }
               yield* startEventPump(entry, sessionClosed);
               if (adapter.retired !== undefined) {
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);

@@ -521,6 +521,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
+    readonly credentialsChanged?: Effect.Effect<boolean>;
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -646,6 +647,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.canResumeAfterRestart === undefined
             ? {}
             : { canResumeAfterRestart: options.canResumeAfterRestart }),
+          ...(options.credentialsChanged === undefined
+            ? {}
+            : { credentialsChanged: options.credentialsChanged }),
           ...(options.runtimeIdleTimeoutMs === undefined
             ? {}
             : { idleTimeoutMs: options.runtimeIdleTimeoutMs }),
@@ -731,6 +735,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
+  readonly credentialsChanged?: Effect.Effect<boolean>;
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -795,6 +800,9 @@ function layerTest(input: {
       ...(input.canResumeAfterRestart === undefined
         ? {}
         : { canResumeAfterRestart: input.canResumeAfterRestart }),
+      ...(input.credentialsChanged === undefined
+        ? {}
+        : { credentialsChanged: input.credentialsChanged }),
       ...(input.runtimeIdleTimeoutMs === undefined
         ? {}
         : { runtimeIdleTimeoutMs: input.runtimeIdleTimeoutMs }),
@@ -2062,6 +2070,38 @@ it.effect("ProviderSessionManagerV2 releases after the running turn when asked t
       assert.isFalse(yield* manager.isLive(providerSessionId));
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60 * 60_000 })));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 refuses a session whose sign-in changed before it was visible",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const changed = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-sign-in-changed-while-opening");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const refused = yield* open.pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "ProviderSessionOpenError");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+
+        yield* Ref.set(changed, false);
+        yield* open;
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(Effect.provide(layerTest({ state, credentialsChanged: Ref.get(changed) })));
+    }),
 );
 
 it.effect.each(["session metadata", "session status changes", "provider work"] as const)(

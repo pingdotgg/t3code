@@ -457,6 +457,44 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect(
+  "an outside account change while idle stops sessions still starting and moves the credential generation",
+  () =>
+    Effect.gen(function* () {
+      const controller = yield* ProviderAuthFlow.make({
+        instanceId,
+        credentialBinding: { owner: "t3", key: "external-idle" },
+        methods: Effect.succeed([method]),
+        authenticate: () => Effect.void,
+        logout: Effect.void,
+      });
+      let closed = false;
+      yield* controller.withAccess!(
+        Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            closed = true;
+          }),
+        ),
+      );
+      const opening = yield* Deferred.make<void>();
+      const starting = yield* controller.withAccess!(
+        Deferred.succeed(opening, undefined).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(opening);
+      const before = yield* controller.credentialGeneration!;
+      const external = yield* controller.externalChanges!.pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* controller.reportExternalChange!;
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
+      assert.isTrue(Option.isSome(yield* Fiber.join(external)));
+      // A started session is the caller's to release after its turn.
+      assert.isFalse(closed);
+      assert.notStrictEqual(yield* controller.credentialGeneration!, before);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("cancel interrupts a blocked complete callback without holding the flow lock", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();

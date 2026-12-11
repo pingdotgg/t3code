@@ -135,7 +135,20 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                   for (const peer of related) {
                     if (peer.auth?.withAccess) admitted = peer.auth.withAccess(admitted);
                   }
-                  return yield* admitted;
+                  const readGenerations = Effect.forEach(
+                    related,
+                    (peer) => peer.auth?.credentialGeneration ?? Effect.succeed(0),
+                  );
+                  const startedOn = yield* readGenerations;
+                  const runtime = yield* admitted;
+                  // A change after startup returned but before the session was visible to the
+                  // change's stop would otherwise leave it on the old credentials.
+                  const credentialsChanged = readGenerations.pipe(
+                    Effect.map((current) =>
+                      current.some((generation, index) => generation !== startedOn[index]),
+                    ),
+                  );
+                  return { ...runtime, credentialsChanged };
                 });
                 return open.pipe(
                   Effect.mapError((cause) =>

@@ -113,17 +113,23 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       }),
     );
   const stopOwnedSessions = closeAll(sessions);
+  // Bumped before any session is stopped for a credential change, so a session that becomes
+  // visible to the caller after that stop can still tell it started on the old credentials.
+  let credentialGeneration = 0;
   // A startup that began before the change may already hold the old credentials.
   const stopStartingSessions = Effect.suspend(() => {
     externalChangePending = false;
+    credentialGeneration += 1;
     return closeAll(startingSessions);
   });
+  const publishExternalChange = stopStartingSessions.pipe(
+    Effect.andThen(PubSub.publish(externalChanges, undefined)),
+    Effect.asVoid,
+  );
   const settleToIdle = Effect.suspend(() => {
     if (operation !== "stopping") return Effect.void;
     operation = "idle";
-    if (!externalChangePending) return Effect.void;
-    externalChangePending = false;
-    return PubSub.publish(externalChanges, undefined).pipe(Effect.asVoid);
+    return externalChangePending ? publishExternalChange : Effect.void;
   });
   // Sign-in hands sessions to the caller's stopSessions, which lets running turns finish first;
   // closing admitted scopes here would kill them mid-turn.
@@ -307,12 +313,13 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       }),
     ),
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
+    credentialGeneration: Effect.sync(() => credentialGeneration),
     externalChanges: Stream.fromPubSub(externalChanges),
     reportExternalChange: Effect.suspend(() => {
-      if (operation === "idle") return PubSub.publish(externalChanges, undefined);
+      if (operation === "idle") return publishExternalChange;
       if (operation !== "closed") externalChangePending = true;
       return Effect.void;
-    }).pipe(Effect.asVoid),
+    }),
     withAccess: (task) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
