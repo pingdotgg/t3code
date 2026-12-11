@@ -41,6 +41,7 @@ import * as ServerConfig from "./ServerConfig.ts";
 import type * as Environments from "./Environments.ts";
 import { ClientError } from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { focusedClipboard } from "../lib/ownerWindow.ts";
 
 /** What the connected server can do for the sidebar's thread menu. */
 export interface SidebarEnvironmentInfo {
@@ -405,7 +406,7 @@ const newCommandId = Effect.sync(() => CommandId.make(SecureRandom.uuidV4Unsafe(
 
 const copyToClipboard = Effect.fn("SidebarApi.copyText")(function* (text: string) {
   yield* Effect.tryPromise({
-    try: () => navigator.clipboard.writeText(text),
+    try: () => focusedClipboard().writeText(text),
     catch: (cause) => new ClipboardWriteError({ length: text.length, cause }),
   });
 });
@@ -414,13 +415,13 @@ export const copyWithContext = Effect.fn("SidebarApi.copyWithContext")(function*
   text: string,
   fragment: string | null,
 ) {
-  if (fragment === null || typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
+  if (fragment === null || typeof ClipboardItem === "undefined" || !focusedClipboard().write) {
     return yield* copyToClipboard(text);
   }
   const html = encodeComposerContextClipboardHtml(text, fragment);
   yield* Effect.tryPromise({
     try: () =>
-      navigator.clipboard.write([
+      focusedClipboard().write([
         new ClipboardItem({
           "text/plain": new Blob([text], { type: "text/plain" }),
           "text/html": new Blob([html], { type: "text/html" }),
@@ -435,7 +436,7 @@ export const copyWithContext = Effect.fn("SidebarApi.copyWithContext")(function*
     Effect.catch(() =>
       Effect.tryPromise({
         try: () =>
-          navigator.clipboard.write([
+          focusedClipboard().write([
             new ClipboardItem({
               "text/plain": new Blob([text], { type: "text/plain" }),
               "text/html": new Blob([html], { type: "text/html" }),

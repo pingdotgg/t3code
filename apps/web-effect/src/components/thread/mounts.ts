@@ -265,6 +265,9 @@ export const WatchCiteSelection = Mount.makeStream(
         const button = () => node.querySelector<HTMLElement>("[data-cite-selection]");
         const report = (next: CiteSelectionReport) => Queue.offerUnsafe(queue, next);
         // A selection can cross blocks with different clipping ancestors.
+        const document = node.ownerDocument;
+        const getComputedStyle = (element: Element) =>
+          (document.defaultView ?? window).getComputedStyle(element);
         const selectionVisible = (range: Range) => {
           const viewportRect = viewport.getBoundingClientRect();
           const common = range.commonAncestorContainer;
@@ -309,7 +312,7 @@ export const WatchCiteSelection = Mount.makeStream(
           return false;
         };
         const update = () => {
-          const captured = captureAssistantTextSelection(viewport, window.getSelection());
+          const captured = captureAssistantTextSelection(viewport, document.getSelection());
           const messageId = captured?.source.dataset.assistantCitationSource;
           if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
           const rect = captured.range.getBoundingClientRect();
@@ -407,7 +410,8 @@ const PlaceSelectionToolbar = Mount.make(
   (node: HTMLElement, initial, changes) =>
     Effect.gen(function* () {
       const place = ({ placement }: { readonly placement: SelectionPlacement }) => {
-        const viewport = { width: window.innerWidth, height: window.innerHeight };
+        const view = node.ownerDocument.defaultView ?? window;
+        const viewport = { width: view.innerWidth, height: view.innerHeight };
         // Set before measuring: wrapped actions change the height, and an earlier position near
         // the right edge would wrap them sooner.
         node.style.left = "0px";

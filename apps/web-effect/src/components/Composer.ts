@@ -389,6 +389,7 @@ import {
   withSelection,
   withUnavailableSelection,
 } from "./composer/modelOptions.ts";
+import { focusedActiveElement, focusedClipboard } from "../lib/ownerWindow.ts";
 
 export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
 
@@ -1519,7 +1520,7 @@ class CopyFeedbackId extends Command.Service<CopyFeedbackId>()("t3/ComposerCopyF
   static readonly layer = this.toLayer(
     Effect.succeed(({ feedbackId }) =>
       Effect.tryPromise({
-        try: () => navigator.clipboard.writeText(feedbackId),
+        try: () => focusedClipboard().writeText(feedbackId),
         catch: (cause) => (cause instanceof Error ? cause.message : null),
       }).pipe(
         Effect.match({
@@ -2433,7 +2434,7 @@ const promptEditorArgs = (
 });
 
 const activeElementMatches = (selector: string) =>
-  typeof document !== "undefined" && document.activeElement?.closest(selector) != null;
+  typeof document !== "undefined" && focusedActiveElement()?.closest(selector) != null;
 
 /**
  * apps/web: with an open question's options shown, digits 1-9 pick its options, unless the key is
@@ -10350,7 +10351,7 @@ export const ComposerNoDeps = ComposerDef.make({
           "keydown",
           (press) => {
             if (press.defaultPrevented || press.composing) return undefined;
-            const active = typeof document === "undefined" ? null : document.activeElement;
+            const active = typeof document === "undefined" ? null : focusedActiveElement();
             // With a side chat open, only the chat the press belongs to acts on it.
             const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
             if (!composerOwnsPress(sideChat, active)) return undefined;

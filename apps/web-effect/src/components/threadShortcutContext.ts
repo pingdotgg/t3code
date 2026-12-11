@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 
 import type { ShortcutContext } from "../lib/keybindings.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
+import { focusedActiveElement } from "../lib/ownerWindow.ts";
 
 /** Named values a keybinding `when` clause reads, as one part of a thread publishes them. */
 export const ShortcutValues = Schema.Record(Schema.String, Schema.Boolean);
@@ -111,7 +112,7 @@ export const shortcutValuesKey = (values: ShortcutValues) =>
  * (the side chat with thread id `sideChat`, or the main chat when null).
  */
 export const composerFocusIn = (sideChat: string | null): boolean => {
-  const active = typeof document === "undefined" ? null : document.activeElement;
+  const active = typeof document === "undefined" ? null : focusedActiveElement();
   if (typeof Element === "undefined" || !(active instanceof Element)) return false;
   return active.closest("[data-composer-key]") !== null && composerOwnsPress(sideChat, active);
 };

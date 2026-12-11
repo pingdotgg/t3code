@@ -51,6 +51,7 @@ import {
 } from "../../ui/index.ts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { diffCountsLabel } from "../../lib/diffStats.ts";
+import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
 export const MUTED = "text-muted-foreground";
 
@@ -423,7 +424,7 @@ export class CopyToClipboard extends Command.Service<CopyToClipboard>()(
   static readonly layer = this.toLayer(
     Effect.succeed(({ text, label }) =>
       Effect.sync(() => {
-        const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+        const clipboard = typeof navigator === "undefined" ? undefined : focusedClipboard();
         if (clipboard?.writeText === undefined) return { label, copied: false };
         // The write settles after the message; a refused write is rare and only loses the copy.
         void clipboard.writeText(text).catch(() => undefined);

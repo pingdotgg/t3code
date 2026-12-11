@@ -261,11 +261,11 @@ const MountChunkedScroller = Mount.makeStream(
         };
         const onCopy = (event: ClipboardEvent) => {
           const list = node.querySelector('[data-slot="virtual-list"]');
-          const selection = window.getSelection();
+          const selection = node.ownerDocument.getSelection();
           if (!list || !selection?.rangeCount || !event.clipboardData) return;
           // Chromium's containsNode says false for a list selected through its parent's children.
           const range = selection.getRangeAt(0);
-          const listRange = document.createRange();
+          const listRange = node.ownerDocument.createRange();
           listRange.selectNode(list);
           if (
             range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||

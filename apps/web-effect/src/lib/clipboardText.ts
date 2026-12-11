@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { focusedClipboard } from "./ownerWindow.ts";
 
 /**
  * apps/web's writeTextToClipboard: the async clipboard, or on plain http (a LAN or tailnet origin,
@@ -11,7 +12,7 @@ export class ClipboardUnavailableError extends Schema.TaggedError<ClipboardUnava
 ) {}
 
 export const writeClipboardText = (text: string): Promise<void> => {
-  const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  const clipboard = typeof navigator === "undefined" ? undefined : focusedClipboard();
   if (typeof clipboard?.writeText === "function") return clipboard.writeText(text);
   return copyWithCommand(text)
     ? Promise.resolve()

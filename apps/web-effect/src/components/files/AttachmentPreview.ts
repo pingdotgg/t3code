@@ -53,6 +53,7 @@ import { NotebookPreview } from "./NotebookPreview.ts";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 import { FontPreview } from "./richPreview.ts";
 import { LiveClientHostEnvironment } from "./remoteOpen.ts";
+import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
 // apps/web's AttachmentFilePreview: a sent file in the right panel, read through its asset URL.
 
@@ -147,7 +148,7 @@ export const CopyAttachmentText = Command.make(
   { args: { text: Schema.String }, mode: "switch" },
   ({ text }) =>
     Effect.tryPromise({
-      try: () => navigator.clipboard.writeText(text),
+      try: () => focusedClipboard().writeText(text),
       catch: (cause) => (cause instanceof Error ? cause.message : ""),
     }).pipe(
       Effect.match({

@@ -30,6 +30,7 @@ import { readMediaBlob } from "../../lib/mediaContent.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Popover } from "../../ui/index.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
+import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
 // apps/web's SnapShotAttachmentDetails: a sent Snap Shot capture's app and window over its image,
 // with its accessibility data and a copy in a popover.
@@ -90,7 +91,7 @@ async function readPng(url: string): Promise<Blob> {
 
 /** apps/web's copySnapshot: the image, its reference as text, and the record for a T3 paste. */
 async function writeSnapShot(url: string, text: string, fragment: string) {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+  if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
     throw translatableError(msg("Snapshot copying requires a secure browser connection."));
   }
   const formats = {
@@ -102,7 +103,7 @@ async function writeSnapShot(url: string, text: string, fragment: string) {
     }),
   };
   try {
-    await navigator.clipboard.write([
+    await focusedClipboard().write([
       new ClipboardItem({
         ...formats,
         [COMPOSER_CONTEXT_CLIPBOARD_MIME]: new Blob([fragment], {
@@ -112,7 +113,7 @@ async function writeSnapShot(url: string, text: string, fragment: string) {
     ]);
   } catch {
     // HTML carries the same snapshot metadata when custom clipboard formats are unsupported.
-    await navigator.clipboard.write([new ClipboardItem(formats)]);
+    await focusedClipboard().write([new ClipboardItem(formats)]);
   }
 }
 

@@ -25,6 +25,7 @@ import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, Dialog, InlineButton, Input, LucideIcon, Toast } from "../../ui/index.ts";
+import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
 const Phase = Schema.Literals(["idle", "starting", "ready", "finishing", "failed"]);
 
@@ -125,9 +126,11 @@ export const CopyLink = Command.make(
   "t3/thread/McpSignInCopyLink",
   { args: { url: Schema.String } },
   ({ url }) =>
-    Effect.promise(() => navigator.clipboard.writeText(url).catch(() => undefined)).pipe(
-      Effect.as(Component.noop),
-    ),
+    Effect.promise(() =>
+      focusedClipboard()
+        .writeText(url)
+        .catch(() => undefined),
+    ).pipe(Effect.as(Component.noop)),
 );
 
 /** apps/web's "Don't ask again": new threads on the environment stop showing the notice. */
@@ -192,7 +195,7 @@ const CopySignInLink = Command.make(
   { args: { url: Schema.String } },
   ({ url }) =>
     Effect.tryPromise({
-      try: () => navigator.clipboard.writeText(url),
+      try: () => focusedClipboard().writeText(url),
       catch: () => "copy-failed" as const,
     }).pipe(
       Effect.match({

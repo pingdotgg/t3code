@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { desktopBridge } from "../../lib/desktop.ts";
 import { readMediaBlob } from "../../lib/mediaContent.ts";
+import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
 // apps/web's MediaActions and mediaContent for a workspace image: Save image downloads its bytes,
 // Copy image puts a PNG of it on the clipboard.
@@ -148,14 +149,14 @@ export const copyImage = Effect.fn("copyImage")(function* (src: string) {
   }
   if (
     typeof navigator === "undefined" ||
-    !navigator.clipboard?.write ||
+    !focusedClipboard()?.write ||
     typeof ClipboardItem === "undefined"
   ) {
     return yield* fail({ _tag: "ClipboardUnavailable" });
   }
   const png = yield* readImageBlob(src).pipe(Effect.flatMap(toPng));
   yield* Effect.tryPromise({
-    try: () => navigator.clipboard.write([new ClipboardItem({ "image/png": png })]),
+    try: () => focusedClipboard().write([new ClipboardItem({ "image/png": png })]),
     catch: () => fail({ _tag: "ClipboardRefused" }),
   });
 });
@@ -173,5 +174,5 @@ export class CopyImage extends Command.Service<CopyImage>()("t3/files/CopyImage"
 export const canCopyImage = () =>
   desktopBridge !== undefined ||
   (typeof navigator !== "undefined" &&
-    Boolean(navigator.clipboard?.write) &&
+    Boolean(focusedClipboard()?.write) &&
     typeof ClipboardItem !== "undefined");

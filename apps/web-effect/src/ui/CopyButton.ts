@@ -15,6 +15,7 @@ import {
   type ButtonVariant,
 } from "./Button.ts";
 import * as Tooltip from "./Tooltip.ts";
+import { focusedClipboard } from "../lib/ownerWindow.ts";
 
 const COPIED_FOR = "1500 millis";
 
@@ -58,7 +59,7 @@ export const CopyText = Command.make(
   { args: { text: Schema.String }, mode: "switch" },
   ({ text }) =>
     Effect.tryPromise({
-      try: () => navigator.clipboard.writeText(text),
+      try: () => focusedClipboard().writeText(text),
       catch: (cause) => (cause instanceof Error ? cause.message : "Clipboard unavailable"),
     }).pipe(
       Effect.match({
