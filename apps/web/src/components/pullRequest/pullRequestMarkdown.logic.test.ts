@@ -154,6 +154,7 @@ describe("pullRequestCommentPreview", () => {
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
     ],
+    ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });

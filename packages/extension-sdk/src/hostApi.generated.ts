@@ -572,6 +572,7 @@ export type Wire54 = {
   readonly mimeType: string;
   readonly sizeBytes: number;
   readonly source?: { readonly _tag: "pasted-text" } | undefined;
+  readonly fullSizeBytes?: number;
 };
 
 export type Wire51 =
@@ -1644,6 +1645,8 @@ export type Wire127 = {
   readonly handoffStatus: "pending" | "accepted" | "declined" | "cancelled";
   readonly acceptedEnvironmentId?: Wire9;
   readonly acceptedLabel?: Wire33;
+  readonly acceptedHandoffId?: Wire9;
+  readonly failure?: Wire33;
 };
 
 export type Wire128 = {
@@ -3205,6 +3208,8 @@ export type OrchestrationCommand =
       readonly feedback?: Wire33;
       readonly answers?: Wire71;
       readonly attachmentsByQuestionId?: Wire105 | undefined;
+      readonly createdBy?: Wire11 | undefined;
+      readonly creationSource?: Wire12 | undefined;
     }
   | {
       readonly type: "thread.user-input.dismiss";
@@ -3402,13 +3407,13 @@ export type ServerSettings = {
   readonly hiddenThreadTags?: globalThis.ReadonlyArray<unknown> | undefined;
   readonly hideTaggedThreads?: Wire7;
   readonly guestSharingEnabled?: Wire7;
-  readonly linkedEnvironmentsEnabled?: Wire7;
   readonly threadGroupsEnabled?: Wire7;
   readonly workflowsEnabled?: Wire7;
   readonly workflowSkippedRunsKept?: number | undefined;
   readonly promptSuggestionsEnabled?: Wire7;
   readonly mcpGatewayEnabled?: Wire7;
   readonly dismissedMcpSignIns?: globalThis.ReadonlyArray<string> | undefined;
+  readonly disabledAgentMcpServers?: globalThis.ReadonlyArray<string> | undefined;
   readonly sidebarAutoSettleKeepPullRequests?: Wire7;
   readonly sidebarAutoSettleOnMerge?: Wire7;
   readonly backgroundActivity?:
@@ -3605,13 +3610,13 @@ export type ServerSettingsPatch = {
   readonly hiddenThreadTags?: globalThis.ReadonlyArray<string>;
   readonly hideTaggedThreads?: boolean;
   readonly guestSharingEnabled?: boolean;
-  readonly linkedEnvironmentsEnabled?: boolean;
   readonly threadGroupsEnabled?: boolean;
   readonly workflowsEnabled?: boolean;
   readonly workflowSkippedRunsKept?: number;
   readonly promptSuggestionsEnabled?: boolean;
   readonly mcpGatewayEnabled?: boolean;
   readonly dismissedMcpSignIns?: globalThis.ReadonlyArray<string>;
+  readonly disabledAgentMcpServers?: globalThis.ReadonlyArray<string>;
   readonly backgroundActivity?: {
     readonly schemaVersion?: 1;
     readonly profile?: Wire167;
@@ -3669,7 +3674,7 @@ export type ServerSettingsPatch = {
   readonly offeredSourceControlProviders?: { readonly [x: string]: boolean };
   readonly providerInstances?: { readonly [x: string]: Wire172 };
   readonly usageLimitSources?: { readonly [x: string]: Wire174 | null };
-  readonly textGenerators?: { readonly [x: string]: Wire175 | null };
+  readonly textGenerators?: { readonly [x: string]: Wire175 | { readonly update: Wire175 } | null };
   readonly secretProviders?: {
     readonly [x: string]: {
       readonly kind: string;

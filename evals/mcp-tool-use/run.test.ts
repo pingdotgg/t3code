@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the case ndjson files synchronously at module load
 import * as NodeFS from "node:fs";
 import { EXTENSION_DEVELOPMENT_REFERENCE } from "../../packages/provider-core/src/server/extensionDevelopmentSkill.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
