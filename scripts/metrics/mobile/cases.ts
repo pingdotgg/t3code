@@ -15,6 +15,7 @@ import { stepOf, type PerfWindow, type Step } from "./report.ts";
 
 export class CaseFailure extends Schema.TaggedError<CaseFailure>()("CaseFailure", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 /** Threads the seed creates, by the title their Home row shows. */
@@ -277,7 +278,8 @@ const scrollHome = (name: "scroll-home" | "fling-home") =>
       ? (yield* readNativeFrames.pipe(
           Effect.flatMap(decodeNativeFrameSample),
           Effect.mapError(
-            () => new CaseFailure({ message: "Android native frame metrics were unavailable." }),
+            (cause) =>
+              new CaseFailure({ message: "Android native frame metrics were unavailable.", cause }),
           ),
         )).data.metrics.fps
       : undefined;
@@ -343,21 +345,19 @@ export const CASES = {
   /** The tab bar: pull requests, usage, then back to chats. */
   tabs: Effect.fn("metrics.tabs")(function* (ctx: CaseContext) {
     yield* toHome(ctx);
-    const steps: Step[] = [];
-    for (const [step, label] of [
-      ["pulls", "PRs"],
-      ["usage", "Usage"],
-      ["chats", "Chats"],
-    ] as const) {
-      steps.push(
-        yield* measure(
+    return yield* Effect.forEach(
+      [
+        ["pulls", "PRs"],
+        ["usage", "Usage"],
+        ["chats", "Chats"],
+      ] as const,
+      ([step, label]) =>
+        measure(
           ctx,
           { case: "tabs", step, visit: "step" },
           ctx.device.press(`role=button label="${label}"`),
         ),
-      );
-    }
-    return steps;
+    );
   }),
 
   /** The pull request list, then the branch's pull request with its body, files and comments. */
