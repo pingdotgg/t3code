@@ -147,6 +147,19 @@ describe("pi T3 MCP injection", () => {
       shortLived: true,
     });
     assert.deepEqual(alreadyOffline.args, ["--mode", "rpc", "--no-session", "--offline"]);
+    const probeArgs = (piVersion: string | null) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment: {},
+        mcpSession: undefined,
+        extensionPath: undefined,
+        ephemeral: true,
+        shortLived: true,
+        piVersion,
+      }).args;
+    assert.include(probeArgs("1.0.4"), "--no-mcp");
+    assert.notInclude(probeArgs("1.0.3"), "--no-mcp");
+    assert.notInclude(probeArgs(null), "--no-mcp");
     assert.deepInclude(resolvePiLaunchArgs("--mode text"), {
       ok: false,
       message: "Pi launch argument '--mode' is controlled by T3 Code and cannot be overridden.",
