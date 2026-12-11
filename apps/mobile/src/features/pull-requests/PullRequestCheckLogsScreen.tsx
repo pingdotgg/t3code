@@ -102,6 +102,7 @@ export function PullRequestCheckLogsScreen({
     }),
   );
   const rerunChecks = useAtomCommand(composerPullRequests.rerunChecks, { reportFailure: false });
+  const invalidate = useAtomCommand(composerPullRequests.invalidate, { reportFailure: false });
   const [rerunning, setRerunning] = useState(false);
   const rerunningRef = useRef(false);
 
@@ -122,7 +123,12 @@ export function PullRequestCheckLogsScreen({
     logsQuery.refresh();
     if (supportsChecks && detailQuery.data !== null) checksQuery.refresh();
     // Providers without a checks read answer null; their status comes from the detail.
-    if (checksQuery.data === null) detailQuery.refresh();
+    if (checksQuery.data === null) {
+      void invalidate({
+        environmentId: target.environmentId,
+        input: { reference: target.input },
+      }).finally(() => detailQuery.refresh());
+    }
   };
 
   const handleRerun = async () => {

@@ -117,7 +117,14 @@ export function PullRequestCheckLogsScreen() {
     appAtomRegistry.refresh(pullRequests.checkLogs(logsTarget));
     if (liveChecksSupported) appAtomRegistry.refresh(pullRequests.checks(target));
     // Providers without a checks read answer null; their status comes from the detail.
-    if (checks === null) appAtomRegistry.refresh(pullRequests.detail(target));
+    if (checks === null) {
+      void runAtomCommand(
+        appAtomRegistry,
+        pullRequests.invalidate,
+        { environmentId: target.environmentId, input: { reference: target.input } },
+        { reportFailure: false },
+      ).finally(() => appAtomRegistry.refresh(pullRequests.detail(target)));
+    }
   };
 
   const handleRerun = async () => {
