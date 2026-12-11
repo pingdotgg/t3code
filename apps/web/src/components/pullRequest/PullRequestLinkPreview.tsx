@@ -173,7 +173,10 @@ export function PullRequestLinkPreview({
                 ) : subject?.kind === "commit" ? (
                   <LinkedCommit commit={subject.commit} />
                 ) : (
-                  <p className="mt-1 text-label leading-snug text-foreground text-pretty">
+                  <p
+                    dir={textDirection(card.title)}
+                    className="mt-1 text-label leading-snug text-foreground text-pretty"
+                  >
                     {card.title}
                   </p>
                 )}
