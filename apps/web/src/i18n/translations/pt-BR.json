@@ -7729,6 +7729,7 @@
   "b45794e76c7f37f1": ["Painel do workspace: ", ["title"]],
   "d9175a848697d7aa": "Painel do workspace",
   "e11629372e332e53": "Adicionar superfície ao painel",
+  "b7d923328bbaa631": ["Adicionar superfície ao painel (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Rolar as abas do painel",
   "0a4d897ac2f3206b": "Rolar abas para a esquerda",
   "325de97987514769": "Rolar abas para a direita",
@@ -23307,5 +23308,8 @@
     },
     " não pode criar códigos de pareamento."
   ],
-  "906ff163a619191c": "Usar um código de pareamento em vez disso"
+  "906ff163a619191c": "Usar um código de pareamento em vez disso",
+  "fd57ce952a2aa416": "opcional",
+  "22061727f95c9104": "Script de verificação",
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
 }

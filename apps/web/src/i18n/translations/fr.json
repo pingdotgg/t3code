@@ -7776,6 +7776,7 @@
   "b45794e76c7f37f1": ["Panneau de l’espace de travail : ", ["title"]],
   "d9175a848697d7aa": "Panneau de l’espace de travail",
   "e11629372e332e53": "Ajouter une surface au panneau",
+  "b7d923328bbaa631": ["Ajouter une surface au panneau (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Faire défiler les onglets du panneau",
   "0a4d897ac2f3206b": "Faire défiler les onglets vers la gauche",
   "325de97987514769": "Faire défiler les onglets vers la droite",
@@ -23406,5 +23407,8 @@
     },
     " ne peut pas créer de codes d’appairage."
   ],
-  "906ff163a619191c": "Utiliser plutôt un code d’appairage"
+  "906ff163a619191c": "Utiliser plutôt un code d’appairage",
+  "fd57ce952a2aa416": "facultatif",
+  "22061727f95c9104": "Script de contrôle",
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
 }

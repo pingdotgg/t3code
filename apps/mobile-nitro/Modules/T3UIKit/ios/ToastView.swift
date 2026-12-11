@@ -72,7 +72,9 @@ final class ToastView: UIVisualEffectView {
     label.font = .systemFont(ofSize: 14, weight: .semibold)
     label.numberOfLines = 0
 
-    var configuration = UIButton.Configuration.tinted()
+    // apps/mobile's toast action is a secondary Button: neutral fill, label text.
+    var configuration = UIButton.Configuration.gray()
+    configuration.baseForegroundColor = .label
     configuration.title = actionTitle
     configuration.cornerStyle = .capsule
     configuration.buttonSize = .small
