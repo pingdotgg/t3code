@@ -101,13 +101,9 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
-import {
-  CollapsedRightSidebarDivider,
-  PanelLayoutControls,
-  RightPanelMaximizeControl,
-} from "../chat/PanelLayoutControls";
+import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
-import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
+import { SidebarInset, useMobileSidebarSheetMounted, useSidebarSide } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
@@ -1281,23 +1277,26 @@ export function PullRequestsPage() {
       onToggleRightPanel={toggleRightPanel}
     />
   );
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const maximizeControl = rightPanelState.isOpen ? (
+    <RightPanelMaximizeControl
+      maximized={rightPanelMaximized}
+      onToggle={toggleRightPanelMaximized}
+      shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
+    />
+  ) : null;
   const openPanelControls = (
     <div
       className={cn(
         "absolute top-[var(--workspace-controls-top)] right-[var(--workspace-inset-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        "[[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:mr-0 [[data-sidebar-side=right][data-sidebar-drag-state=collapsed]_&]:mr-0 max-md:[[data-sidebar-side=right]_&]:mr-0",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls
     >
-      {rightPanelState.isOpen ? (
-        <RightPanelMaximizeControl
-          maximized={rightPanelMaximized}
-          onToggle={toggleRightPanelMaximized}
-          shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
-        />
-      ) : null}
+      {panelSide === "right" || rightPanelMaximized ? maximizeControl : null}
       {panelToggleControls}
-      <CollapsedRightSidebarDivider />
     </div>
   );
   const listError = listQuery.error
@@ -1498,7 +1497,7 @@ export function PullRequestsPage() {
         aria-hidden
         className={cn(
           "shrink-0",
-          rightPanelState.isOpen ? "-ml-3 w-0" : "w-7 sm:w-5",
+          panelSide === "right" && rightPanelState.isOpen ? "-ml-3 w-0" : "w-7 sm:w-5",
           panelAnimationsActive && "transition-[width,margin] ease-out",
         )}
         style={
@@ -1624,6 +1623,7 @@ export function PullRequestsPage() {
             mode="inline"
             open={rightPanelState.isOpen}
             maximized={rightPanelMaximized}
+            inlineMaximizeControl={maximizeControl}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:pull-request-panel-width"

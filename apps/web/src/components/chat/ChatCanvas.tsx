@@ -10,6 +10,7 @@ import {
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useSidebarSide } from "../ui/sidebar";
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -150,6 +151,8 @@ export function ChatCanvas({
       stopObserving();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
+  const sidebarSide = useSidebarSide();
+  const detailsCardSide = sidebarSide === "right" ? "left" : "right";
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
@@ -161,6 +164,7 @@ export function ChatCanvas({
     threadRef,
     preview,
     detailsCardInlineOpen,
+    detailsCardSide,
   });
   const context = {
     container: model.container,

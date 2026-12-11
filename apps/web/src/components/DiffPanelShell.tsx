@@ -4,6 +4,7 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 
 import { Skeleton } from "./ui/skeleton";
+import { useSidebarSide } from "./ui/sidebar";
 
 export type DiffPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
@@ -23,6 +24,8 @@ export function DiffPanelShell(props: {
   header: ReactNode;
   children: ReactNode;
 }) {
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   const shouldUseDragRegion = isElectron && props.mode !== "sheet" && props.mode !== "embedded";
 
   return (
@@ -30,7 +33,10 @@ export function DiffPanelShell(props: {
       className={cn(
         "flex h-full min-w-0 flex-col bg-background",
         props.mode === "inline"
-          ? "w-[42vw] min-w-[360px] max-w-[560px] shrink-0 border-l border-border"
+          ? cn(
+              "w-[42vw] min-w-[360px] max-w-[560px] shrink-0 border-border",
+              panelSide === "left" ? "order-first border-r" : "border-l",
+            )
           : "w-full",
       )}
     >

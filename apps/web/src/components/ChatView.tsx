@@ -257,6 +257,7 @@ import {
   COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
 } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
+import { useSidebarSide } from "./ui/sidebar";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -2313,6 +2314,8 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
   const threadPanelPresentation = useStore(
@@ -2324,6 +2327,7 @@ export default function ChatView(props: ChatViewProps) {
         threadRef: detailsCardThread,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
+        detailsCardSide: panelSide,
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -3915,7 +3919,9 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={
+        panelSide === "left" ? !rightPanelMaximized : !inlineRightPanelOwnsTitleBar
+      }
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -3980,12 +3986,14 @@ export default function ChatView(props: ChatViewProps) {
                 ? cn(
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
                     reserveTitleBarControlInset &&
-                      !inlineRightPanelOwnsTitleBar &&
+                      (panelSide === "left" || !inlineRightPanelOwnsTitleBar) &&
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-              !inlineRightPanelOwnsTitleBar && COLLAPSED_RIGHT_SIDEBAR_TITLEBAR_INSET_CLASS,
+              (panelSide === "right" || !inlineRightPanelOwnsTitleBar) &&
+                COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              (panelSide === "left" || !inlineRightPanelOwnsTitleBar) &&
+                COLLAPSED_RIGHT_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
@@ -3995,7 +4003,9 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {panelSide === "right" && inlineRightPanelOwnsTitleBar
+              ? threadPanelHeaderControl
+              : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4009,7 +4019,7 @@ export default function ChatView(props: ChatViewProps) {
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
-              rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              rightPanelOpen={panelSide === "right" && inlineRightPanelOwnsTitleBar}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -4678,6 +4688,15 @@ export default function ChatView(props: ChatViewProps) {
           keybindings={keybindings}
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}
+          inlineMaximizeControl={
+            rightPanelOpen && !shouldUsePlanSidebarSheet ? (
+              <RightPanelMaximizeControl
+                maximized={rightPanelMaximized}
+                onToggle={toggleRightPanelMaximizedStable}
+                shortcutLabel={rightPanelMaximizeShortcutLabel}
+              />
+            ) : null
+          }
           layoutControls={
             rightPanelOpen ? (
               <div className="mr-px flex items-center gap-1">

@@ -82,10 +82,7 @@ import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPan
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
-import {
-  CollapsedRightSidebarDivider,
-  PanelLayoutControls,
-} from "~/components/chat/PanelLayoutControls";
+import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -96,7 +93,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
-import { SidebarInset } from "~/components/ui/sidebar";
+import { SidebarInset, useSidebarSide } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
@@ -733,6 +730,8 @@ export function IssuesPage() {
     </div>
   );
 
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   return (
     <SidebarInset
       {...workspaceAreaProps("issues", 1)}
@@ -742,7 +741,8 @@ export function IssuesPage() {
         <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
           <WorkspacePageHeader
             electron={isElectron}
-            reserveNativeControls={!rightPanelState.isOpen}
+            reserveLeadingControls={panelSide === "right" || !rightPanelState.isOpen}
+            reserveNativeControls={panelSide === "left" ? true : !rightPanelState.isOpen}
             className="relative bg-background"
           >
             <WorkspaceBreadcrumb ariaLabel={gt`Issues breadcrumb`}>
@@ -774,7 +774,6 @@ export function IssuesPage() {
                 onToggleTerminal={() => undefined}
                 onToggleRightPanel={toggleRightPanel}
               />
-              <CollapsedRightSidebarDivider />
             </div>
           </WorkspacePageHeader>
 

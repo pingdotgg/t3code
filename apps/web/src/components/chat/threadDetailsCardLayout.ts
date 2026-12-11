@@ -12,6 +12,15 @@ export function resolveThreadDetailsCardDensity(
   return "essential";
 }
 
+export interface ThreadDetailsCardPlacement {
+  readonly x: number;
+  readonly right: number;
+  readonly width: number;
+  readonly y: number;
+  readonly height: number;
+  readonly side?: "left" | "right";
+}
+
 export function resolveThreadDetailsCardLayout({
   container,
   narrowestWidth = container.width,
@@ -20,6 +29,7 @@ export function resolveThreadDetailsCardLayout({
   frame,
   overlapsDetailsCard = false,
   topInset = 0,
+  side = "right",
 }: {
   container: { width: number; height: number };
   // While a panel animates the container, the card fits only if it fits at both ends.
@@ -30,9 +40,10 @@ export function resolveThreadDetailsCardLayout({
   frame: PreviewMiniPlayerFrame | null;
   overlapsDetailsCard?: boolean;
   topInset?: number;
-}) {
+  side?: "left" | "right";
+}): ThreadDetailsCardPlacement | null {
   const gap = THREAD_DETAILS_CARD_GAP;
-  const x = container.width - width - gap;
+  const x = side === "left" ? gap : container.width - width - gap;
   // The transition ends are sampled once, so a resize mid-animation can leave them
   // wider than the container is now.
   const fitWidth = Math.min(narrowestWidth, container.width);
@@ -50,5 +61,6 @@ export function resolveThreadDetailsCardLayout({
     width,
     y,
     height,
-  } as const;
+    side,
+  };
 }

@@ -138,6 +138,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useSidebarSide } from "./ui/sidebar";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -155,6 +156,7 @@ export interface RightPanelTabsProps {
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
+  inlineMaximizeControl?: ReactNode;
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
@@ -1289,6 +1291,8 @@ function RightPanelTab(
 }
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -1740,15 +1744,23 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "relative flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls
+          props.mode === "inline" &&
+            !props.layoutControls &&
+            (panelSide === "right" || props.maximized)
             ? "pr-(--workspace-right-panel-controls-inset)"
             : cn(
                 "pr-3",
-                ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
-                props.mode === "inline" && COLLAPSED_RIGHT_SIDEBAR_TITLEBAR_INSET_CLASS,
+                ownsDesktopTitleBar &&
+                  (panelSide === "right" || props.maximized) &&
+                  "wco:pr-(--workspace-native-controls-inset)",
+                props.mode === "inline" &&
+                  (panelSide === "right" || props.maximized) &&
+                  COLLAPSED_RIGHT_SIDEBAR_TITLEBAR_INSET_CLASS,
               ),
           ownsDesktopTitleBar && "drag-region",
-          props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          props.mode === "inline" &&
+            (panelSide === "left" || props.maximized) &&
+            COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
         data-right-panel-tabbar
       >
@@ -1962,8 +1974,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
+        {panelSide === "left" && props.mode === "inline" && !props.maximized
+          ? props.inlineMaximizeControl
+          : null}
         {props.layoutControls}
-        {ownsDesktopTitleBar ? (
+        {ownsDesktopTitleBar && (panelSide === "right" || props.maximized) ? (
           <span
             aria-hidden
             className="pointer-events-none absolute top-[var(--workspace-controls-top)] right-[var(--workspace-inset-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"

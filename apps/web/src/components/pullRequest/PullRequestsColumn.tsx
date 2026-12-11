@@ -7,6 +7,7 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
+import { useSidebarSide } from "../ui/sidebar";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -122,6 +123,8 @@ export function PullRequestsColumn({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   const contentArea = workspaceAreaProps("pull-requests", 1, gt`Pull requests`);
   const markerRef = useRef<HTMLDivElement | null>(null);
   const [condensed, setCondensed] = useState(false);
@@ -184,7 +187,8 @@ export function PullRequestsColumn({
     >
       <WorkspacePageHeader
         electron={isElectron}
-        reserveNativeControls={!rightPanelOpen}
+        reserveLeadingControls={panelSide === "right" || !rightPanelOpen}
+        reserveNativeControls={panelSide === "left" ? true : !rightPanelOpen}
         className="relative bg-background"
       >
         {titlebarControls}

@@ -1,5 +1,6 @@
 import {
   PanelBottomIcon,
+  PanelLeftIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
@@ -13,7 +14,7 @@ import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
-import { useMobileSidebarSheetMounted } from "../ui/sidebar";
+import { useMobileSidebarSheetMounted, useSidebarSide } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
@@ -61,6 +62,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   const closeFromPanelByPointer = useRef(false);
   const threadPanelToggle = (
     <Toggle
@@ -159,7 +162,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!rightPanelAvailable}
           >
-            <PanelRightIcon className="size-4" />
+            {panelSide === "left" ? (
+              <PanelLeftIcon className="size-4" />
+            ) : (
+              <PanelRightIcon className="size-4" />
+            )}
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -219,15 +226,6 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
   );
 }
 
-export function CollapsedRightSidebarDivider() {
-  return (
-    <span
-      aria-hidden
-      className="pointer-events-none ml-0.5 hidden h-3.5 w-px shrink-0 bg-border [[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:block [[data-sidebar-side=right][data-sidebar-drag-state=collapsed]_&]:block max-md:[[data-sidebar-side=right]_&]:block"
-    />
-  );
-}
-
 /** The window's top-right panel controls, with the maximize toggle while the panel is open. */
 export function WorkspaceTitlebarControls(props: {
   readonly showMaximizeControl: boolean;
@@ -239,13 +237,15 @@ export function WorkspaceTitlebarControls(props: {
   readonly children: ReactNode;
 }) {
   const { rightPanelOpen, maximized } = props;
+  const sidebarSide = useSidebarSide();
+  const panelSide = sidebarSide === "right" ? "left" : "right";
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const previous = useRef({ rightPanelOpen, maximized });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the toggle's slide before the commit that swapped it in paints; the animation is cancelled on change or unmount.
   useLayoutEffect(() => {
     const { rightPanelOpen: wasOpen, maximized: wasMaximized } = previous.current;
     previous.current = { rightPanelOpen, maximized };
-    if (!wasOpen || rightPanelOpen || wasMaximized) return;
+    if (panelSide === "left" || !wasOpen || rightPanelOpen || wasMaximized) return;
     const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
     const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
@@ -258,32 +258,35 @@ export function WorkspaceTitlebarControls(props: {
       { ...timing, easing: getComputedStyle(panel).transitionTimingFunction },
     );
     return () => animation.cancel();
-  }, [rightPanelOpen, maximized]);
+  }, [rightPanelOpen, maximized, panelSide]);
 
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
+  const showFloatingMaximize =
+    props.showMaximizeControl && (panelSide === "right" ? props.rightPanelOpen : props.maximized);
   return (
     <div
       ref={controlsRef}
       className={cn(
         "pointer-events-none absolute top-[var(--workspace-controls-top)] right-[var(--workspace-inset-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        "[[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:mr-0 [[data-sidebar-side=right][data-sidebar-drag-state=collapsed]_&]:mr-0 max-md:[[data-sidebar-side=right]_&]:mr-0",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls
     >
       {props.showMaximizeControl ? (
         <span
-          aria-hidden={!props.rightPanelOpen}
+          aria-hidden={!showFloatingMaximize}
           // Fading out on close would show it beside the thread details toggle that replaces it.
           className={cn(
             "flex shrink-0",
-            props.rightPanelOpen &&
+            showFloatingMaximize &&
               props.animationsActive &&
               "motion-safe:transition-opacity motion-safe:duration-(--panel-animation-duration) motion-safe:ease-out",
-            props.rightPanelOpen
+            showFloatingMaximize
               ? "pointer-events-auto opacity-100"
               : "pointer-events-none absolute right-full mr-1 opacity-0",
           )}
-          inert={!props.rightPanelOpen}
+          inert={!showFloatingMaximize}
         >
           <RightPanelMaximizeControl
             maximized={props.maximized}
@@ -293,7 +296,6 @@ export function WorkspaceTitlebarControls(props: {
         </span>
       ) : null}
       <div className="pointer-events-auto flex h-full items-center">{props.children}</div>
-      <CollapsedRightSidebarDivider />
     </div>
   );
 }

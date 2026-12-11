@@ -39,17 +39,23 @@ export function resolveChatCanvasLayout({
   findBar?: PreviewMiniPlayerObstacles["detailsCard"];
 }) {
   const centeredWidth = Math.max(0, Math.min(maxChatWidth, container.width - padding * 2));
-  const laneRight = detailsCard
-    ? detailsCard.left - DETAILS_CARD_CLEARANCE
-    : container.width - padding;
-  const normalWidth = Math.max(0, Math.min(centeredWidth, laneRight - padding));
+  const detailsCardOnLeft =
+    detailsCard !== null && detailsCard.left + detailsCard.right < container.width;
+  const laneLeft = detailsCardOnLeft ? detailsCard.right + DETAILS_CARD_CLEARANCE : padding;
+  const laneRight =
+    detailsCard && !detailsCardOnLeft
+      ? detailsCard.left - DETAILS_CARD_CLEARANCE
+      : container.width - padding;
+  const normalWidth = Math.max(0, Math.min(centeredWidth, laneRight - laneLeft));
   const canvasCenterLeft = (container.width - normalWidth) / 2;
-  const normalLeft = Math.max(padding, Math.min(canvasCenterLeft, laneRight - normalWidth));
+  const normalLeft = detailsCardOnLeft
+    ? Math.min(laneRight - normalWidth, Math.max(canvasCenterLeft, laneLeft))
+    : Math.max(laneLeft, Math.min(canvasCenterLeft, laneRight - normalWidth));
   let chat = {
     left: normalLeft,
     width: normalWidth,
-    insetStart: 0,
-    insetEnd: Math.max(0, container.width - normalLeft * 2 - normalWidth),
+    insetStart: detailsCardOnLeft ? Math.max(0, normalLeft * 2 + normalWidth - container.width) : 0,
+    insetEnd: detailsCardOnLeft ? 0 : Math.max(0, container.width - normalLeft * 2 - normalWidth),
   };
   let frame: PreviewMiniPlayerFrame | null = null;
   let overlapsChat = false;
@@ -118,16 +124,19 @@ export function resolveChatCanvasLayout({
     });
     const chatBeside = (player: PreviewMiniPlayerFrame) => {
       const normalRight = normalLeft + normalWidth;
-      if (player.x >= normalRight + GAP) return chat;
+      if (player.x >= normalRight + GAP || player.x + player.width + GAP <= normalLeft) return chat;
       if (!canReflowChat) return null;
-      const width = Math.min(maxChatWidth, player.x - GAP - padding);
+      const width = Math.min(maxChatWidth, player.x - GAP - laneLeft);
       if (width < minChatWidth) {
         const start = player.x + player.width + GAP;
         if (start <= normalLeft) return chat;
         const endWidth = Math.min(maxChatWidth, laneRight - start);
         return endWidth >= minChatWidth ? laneAt(start, endWidth) : null;
       }
-      const left = Math.min(normalLeft, player.x - GAP - width);
+      const left = Math.max(laneLeft, Math.min(normalLeft, player.x - GAP - width));
+      if (detailsCardOnLeft) {
+        return laneAt(left, width);
+      }
       return {
         left,
         width,
@@ -144,8 +153,8 @@ export function resolveChatCanvasLayout({
     else overlapsChat = true;
     if (overlapsChat && explicitlySized && canReflowChat) {
       const width = Math.min(normalWidth, minChatWidth);
-      const previewOnLeft = frame.x + frame.width / 2 < (padding + laneRight) / 2;
-      chat = laneAt(previewOnLeft ? laneRight - width : padding, width);
+      const previewOnLeft = frame.x + frame.width / 2 < (laneLeft + laneRight) / 2;
+      chat = laneAt(previewOnLeft ? laneRight - width : laneLeft, width);
     } else if (overlapsChat) {
       const obstacles = {
         detailsCard: cardObstacle,
@@ -190,7 +199,8 @@ export function resolveChatCanvasLayout({
   // A wider HTML preview stays centered on the chat column while that fits, and
   // clear of the details card and a mini player on either side of the chat column.
   const playerOnLeft = frame !== null && frame.x + frame.width + GAP <= chat.left;
-  const laneStart = frame && playerOnLeft ? frame.x + frame.width + GAP : padding;
+  const laneStart =
+    frame && playerOnLeft ? Math.max(laneLeft, frame.x + frame.width + GAP) : laneLeft;
   const laneEnd = frame && !playerOnLeft ? Math.min(laneRight, frame.x - GAP) : laneRight;
   const htmlPreviewWidth = overlapsChat ? 0 : Math.min(maxHtmlPreviewWidth, laneEnd - laneStart);
   const htmlPreview =

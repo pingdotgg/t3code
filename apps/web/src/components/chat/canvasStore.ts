@@ -115,6 +115,7 @@ export function resolveChatCanvasModel({
   threadRef,
   preview,
   detailsCardInlineOpen,
+  detailsCardSide = "right",
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
@@ -122,6 +123,7 @@ export function resolveChatCanvasModel({
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
+  detailsCardSide?: "left" | "right";
 }) {
   const container = { width: measurements.width, height: measurements.height };
   const { findBar } = measurements;
@@ -136,6 +138,7 @@ export function resolveChatCanvasModel({
     lane,
     frame: null,
     topInset: detailsCardTopInset,
+    side: detailsCardSide,
   });
   const measuredHeight =
     threadRef !== null &&
@@ -193,6 +196,7 @@ export function resolveChatCanvasModel({
     frame: openLayout.frame,
     overlapsDetailsCard: openLayout.overlapsDetailsCard,
     topInset: detailsCardTopInset,
+    side: detailsCardSide,
   });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {

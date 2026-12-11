@@ -2,13 +2,17 @@ import { T } from "gt-react";
 import { type ReactNode } from "react";
 
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
+import { useSidebarSide } from "./ui/sidebar";
 
 export function RightPanelSheet(props: {
   animationDurationMs: number;
   children: ReactNode;
   open: boolean;
   onClose: () => void;
+  side?: "left" | "right";
 }) {
+  const sidebarSide = useSidebarSide();
+  const sheetSide = props.side ?? (sidebarSide === "right" ? "left" : "right");
   return (
     <Sheet
       open={props.open}
@@ -23,7 +27,7 @@ export function RightPanelSheet(props: {
     >
       <SheetPopup
         transitionDurationMs={props.animationDurationMs}
-        side="right"
+        side={sheetSide}
         showCloseButton={false}
         keepMounted
         className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(88vw,24rem)] max-[760px]:min-w-0 wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"

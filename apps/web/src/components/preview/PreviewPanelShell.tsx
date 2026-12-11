@@ -15,6 +15,7 @@ import {
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "~/lib/utils";
+import { useSidebarSide } from "../ui/sidebar";
 
 import { RightPanelResizeHandle } from "./RightPanelResizeHandle";
 
@@ -25,6 +26,7 @@ interface PreviewPanelShellProps {
   workspaceFocusKey?: string;
   workspaceLabel?: string;
   mode: PreviewPanelMode;
+  side?: "left" | "right";
   maximized?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
@@ -47,12 +49,15 @@ export function PreviewPanelShell(props: PreviewPanelShellProps) {
 }
 
 function ResizablePreviewPanelShell(props: PreviewPanelShellProps) {
+  const sidebarSide = useSidebarSide();
+  const panelSide = props.side ?? (sidebarSide === "right" ? "left" : "right");
   const inlineSize = usePreviewPanelInlineSize({
     enabled: props.mode === "inline" && !props.maximized,
     widthStorageKey: props.widthStorageKey,
     defaultWidth: props.defaultWidth,
+    side: panelSide,
   });
-  return <PreviewPanelShellFrame {...props} inlineSize={inlineSize} />;
+  return <PreviewPanelShellFrame {...props} side={panelSide} inlineSize={inlineSize} />;
 }
 
 // Prefers the element focus entered the panel from, falling back to the panel toggle.
@@ -82,7 +87,13 @@ function PreviewPanelShellFrame(
   props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
 ) {
   const gt = useGT();
-  const panelArea = workspaceAreaProps("panel", 4, props.workspaceLabel ?? gt`Workspace panel`);
+  const sidebarSide = useSidebarSide();
+  const panelSide = props.side ?? (sidebarSide === "right" ? "left" : "right");
+  const panelArea = workspaceAreaProps(
+    "panel",
+    panelSide === "left" ? 0 : 4,
+    props.workspaceLabel ?? gt`Workspace panel`,
+  );
   const isInline = props.mode === "inline";
   const collapsible = isInline && props.open !== undefined;
   const restoreFocusOnUnmount = props.restoreFocusOnUnmount ?? collapsible;
@@ -190,10 +201,15 @@ function PreviewPanelShellFrame(
       className={cn(
         "relative flex h-full min-h-0 min-w-0 max-w-full flex-col self-stretch bg-background",
         isInline
-          ? maximized
-            ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
-              "flex-1"
-            : "shrink-0 border-l border-border"
+          ? cn(
+              panelSide === "left" && "order-first",
+              maximized
+                ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
+                  "flex-1"
+                : panelSide === "left"
+                  ? "shrink-0 border-r border-border"
+                  : "shrink-0 border-l border-border",
+            )
           : "w-full",
         collapsible &&
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
@@ -214,17 +230,25 @@ function PreviewPanelShellFrame(
           : undefined
       }
       data-preview-panel-mode={props.mode}
+      data-preview-panel-side={panelSide}
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
-      {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
-      {/* Content stays pinned to the right edge, so closing uncovers the chat
+      {isInline && !maximized ? (
+        <RightPanelResizeHandle handlers={handlers} side={panelSide} />
+      ) : null}
+      {/* Content stays pinned to the outer edge, so closing uncovers the chat
           instead of sliding the tab bar under the title bar controls. The width
           is passed through explicitly because the property does not inherit. */}
       <div
         className={cn(
           "h-full min-h-0 w-full",
           collapsible && "overflow-clip",
-          collapsible && !maximized && "flex justify-end [--resizable-width:inherit]",
+          collapsible &&
+            !maximized &&
+            cn(
+              "flex [--resizable-width:inherit]",
+              panelSide === "left" ? "justify-start" : "justify-end",
+            ),
         )}
       >
         <div
