@@ -99,6 +99,15 @@ export function useRefreshAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): () => Promise<string | null> {
+  const refresh = useRefreshAssetUrlSuccess(environmentId, resource);
+  return async () => (await refresh())?.url ?? null;
+}
+
+/** {@link useRefreshAssetUrl} that also returns the server's file revision. */
+export function useRefreshAssetUrlSuccess(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+) {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -111,7 +120,7 @@ export function useRefreshAssetUrl(
       await createUrl({ environmentId, input: { resource } }),
       httpBaseUrl,
     );
-    return state._tag === "Success" ? state.url : null;
+    return state._tag === "Success" ? state : null;
   };
 }
 

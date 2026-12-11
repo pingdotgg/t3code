@@ -14,9 +14,9 @@ const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
 /** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
 const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
-/** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
+/** Text a listener never hears: controls, icons, labels the UI adds, footnote marks, and math markup. */
 const UNSPOKEN_SELECTOR =
-  "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
+  "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex, [data-footnote-ref]";
 /** A file chip. Read aloud says the ones marked spoken, as the name and lines in their label. */
 const FILE_CHIP_SELECTOR = ".chat-markdown-file-link";
 const FILE_LABEL_SELECTOR = "[data-slot=context-chip-label]";
@@ -215,16 +215,15 @@ function paint() {
   // Marks set apart after the last word, as in "Prêt ?", are not in its cue; the tint covers them,
   // but not across a line break, which may start a nested item.
   const tail = last && /^(?:[^\S\n]*[,.;:!?…])+/.exec(text.value.slice(last.end))?.[0].length;
-  const blockRange =
+  let blockRange =
     first && last && first.start < last.end
       ? range(text, first.start, last.end + (tail || 0))
       : null;
-  if (blockRange) addAroundMath(highlights.block, blockRange);
-  else {
-    const whole = document.createRange();
-    whole.selectNodeContents(block);
-    addAroundMath(highlights.block, whole);
+  if (!blockRange) {
+    blockRange = document.createRange();
+    blockRange.selectNodeContents(block);
   }
+  addAroundMath(highlights.block, blockRange);
   const wordRange = word ? range(text, word.start, word.end) : null;
   if (wordRange) highlights.word.add(wordRange);
   const formulaRange = formula && document.createRange();
@@ -238,7 +237,7 @@ function paint() {
   measureAway();
 }
 
-/** The element that renders the block: by its markdown range, else by its text. */
+/** The element that renders the block: by its markdown range, narrowed by text, else by text. */
 function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
   const { block } = highlight;
   let best: { element: HTMLElement; start: number } | null = null;
@@ -249,14 +248,24 @@ function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
     if (start <= block.start && end >= block.end && (!best || start >= best.start))
       best = { element, start };
   }
-  return best ? best.element : blockElementByText(root, highlight);
+  if (!best) return blockElementByText(root, highlight);
+  // Only a loose list item wraps its own words in paragraphs; a tight one shows them bare, on its
+  // first line, and a block on a later line, such as a quote, has its own element.
+  const markdown = readAloudController.getReadingMarkdown(highlight.id);
+  if (
+    !best.element.querySelector(":scope > p") &&
+    !markdown?.slice(best.start, block.start).includes("\n")
+  )
+    return best.element;
+  return blockElementByText(root, highlight, best.element) ?? best.element;
 }
 
 /**
  * Words writes source positions only on list items, so paragraphs, headings and table rows
- * carry no range. Take the innermost block whose text holds the block's first and last words.
+ * carry no range. Take the innermost block in `scope` whose text holds the block's first and
+ * last words; inside a ranged block, only the blocks no nearer range claims.
  */
-function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
+function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight, scope = root) {
   const { block } = highlight;
   if (
     alignedBlock?.root === root &&
@@ -268,8 +277,9 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
   // A block shown only as math has no text to match; its formula is tinted instead.
   const { first: firstCue, last: lastCue } = block;
   if (!firstCue || !lastCue) return null;
-  const candidates = [...root.querySelectorAll<HTMLElement>(SPEECH_BLOCK_SELECTOR)]
+  const candidates = [...scope.querySelectorAll<HTMLElement>(SPEECH_BLOCK_SELECTOR)]
     .filter((element) => !element.querySelector(SPEECH_BLOCK_SELECTOR))
+    .filter((element) => scope === root || element.closest("[data-speech-start]") === scope)
     .map((element) => ({ element, text: spokenText(element) }));
   const matches = candidates.filter(({ text }) => {
     const first = locate(text, firstCue);
@@ -294,7 +304,7 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
     }
   }
   if (matches[0]) return matches[0].element;
-  // A chip, footnote mark, or rendered formula can show an end word differently from how it is
+  // A chip or rendered formula can show an end word differently from how it is
   // spoken; the block still starts or ends with the other one.
   const edge = (text: string) => text.trim().replace(/[^\p{L}\p{N}]+$/u, "");
   return (

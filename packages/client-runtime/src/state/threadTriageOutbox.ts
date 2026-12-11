@@ -152,6 +152,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const forgetPending = (thread: ScopedThreadRef) =>
     pendingFor(thread).pipe(Effect.flatMap((entry) => forget(entry?.commandId)));
 
+  // What the current live replay read first; a change stored after that needs a new replay.
+  const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
   // The live shell is the server's state: it wins over a change made against an older one.
   // Returns true when the shell moved past a read of the host, so the replay runs again.
   // Untraced: it runs on every shell status of every environment, mostly to read an empty store,

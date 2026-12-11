@@ -22,6 +22,7 @@ import {
   type PullRequestTargetError,
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
@@ -135,16 +136,26 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
     const target = yield* resolveTarget(input.target, project);
-    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
+    const visibleLinks = threadPullRequestsOf(thread).filter(
+      (link) => link.source !== "stack-dismissed",
+    );
+    // A link made before a repository rename keeps the old name, while its URL names the new one.
+    const before =
+      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
+      visibleLinks.find((link) => {
+        const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+        return named !== undefined && threadPullRequestKeysEqual(named, target);
+      });
+    const key = before ?? target;
+    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
       );
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
-    const before = watchedLink(thread);
     const wasWatching = before?.watch !== undefined;
     // A watch on an ended PR could only report that it ended, so report it now instead.
     const alreadyEnded = (state: "merged" | "closed") => ({
@@ -205,9 +216,9 @@ const make = Effect.gen(function* () {
         type: "thread.pull-request.watch",
         commandId: CommandId.make(`server:mcp-pr-watch:${thread.id}:${uuid}`),
         threadId: thread.id,
-        host: target.host,
-        repository: target.repository,
-        number: target.number,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),

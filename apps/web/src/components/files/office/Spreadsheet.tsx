@@ -3,6 +3,7 @@ import { observeResize } from "~/lib/observeResize";
 import { msg, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { m } from "~/i18n/messages";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   cellAtPoint,
   normalizeRange,
@@ -22,6 +23,7 @@ import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./s
 import {
   coverMerges,
   contains,
+  extendSelection,
   lastCell,
   selectCell,
   settleMerges,
@@ -312,6 +314,7 @@ function SpreadsheetGrid(props: {
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
     const at = (cell: { row: number; col: number }) =>
       selectCell(cell, layout.merges, layout.hidden);
+    const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
       raf = requestAnimationFrame(() => {
@@ -577,6 +580,13 @@ function SpreadsheetGrid(props: {
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || resizingPending || resizing) return;
+      const rect = target.getBoundingClientRect();
+      // Native scrollbars sit outside the client box; their presses belong to the browser.
+      if (
+        event.clientX >= rect.left + root.clientWidth ||
+        event.clientY >= rect.top + root.clientHeight
+      )
+        return;
       const track = resizeHit(event);
       if (track) {
         event.preventDefault();
@@ -606,7 +616,7 @@ function SpreadsheetGrid(props: {
           anchor: { row: lastCell.row, col: found.cell.col },
           focus: { row: 0, col: found.cell.col },
         });
-      else select(event.shiftKey ? extendTo(selection, found.cell) : at(found.cell));
+      else select(event.shiftKey ? extend(selection, found.cell) : at(found.cell));
     };
     const pointerMove = (event: PointerEvent) => {
       if (resizing) {
@@ -622,7 +632,7 @@ function SpreadsheetGrid(props: {
       const found = hit(event);
       if (found && header !== "all")
         select(
-          extendTo(selection, {
+          (header ? extendTo : extend)(selection, {
             row: header === "column" ? 0 : found.cell.row,
             col: header === "row" ? 0 : found.cell.col,
           }),
@@ -669,9 +679,10 @@ function SpreadsheetGrid(props: {
         return;
       }
       drag = false;
+      const start = pressed;
+      pressed = undefined;
       const found = hit(event);
-      if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
-        return;
+      if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
       const merge = layout.merges.find((item) => contains(item, found.cell));
       const cell = merge ? { row: merge.top, col: merge.left } : found.cell;
       const list = painted?.frame;
@@ -714,7 +725,7 @@ function SpreadsheetGrid(props: {
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then((text) => {
           if (text === undefined) throw new Error("No cells");
-          return navigator.clipboard.writeText(text);
+          return writeTextToClipboard(text);
         })
         .catch(() => {
           if (!controller.signal.aborted)

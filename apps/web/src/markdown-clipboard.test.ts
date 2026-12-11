@@ -42,6 +42,7 @@ class FakeText {
 class FakeElement {
   readonly nodeType = ELEMENT_NODE;
   checked = false;
+  nextSibling: FakeElement | FakeText | null = null;
   readonly childNodes: Array<FakeElement | FakeText> = [];
   readonly classList = {
     contains: (name: string) => this.classNames.includes(name),
@@ -66,6 +67,11 @@ class FakeElement {
   }
 
   append(...children: Array<FakeElement | FakeText>): this {
+    const previous = this.childNodes.at(-1);
+    if (previous instanceof FakeElement) previous.nextSibling = children[0] ?? null;
+    children.forEach((child, index) => {
+      if (child instanceof FakeElement) child.nextSibling = children[index + 1] ?? null;
+    });
     this.childNodes.push(...children);
     return this;
   }
@@ -165,6 +171,20 @@ describe("serializeRenderedMarkdownFragment", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    "Wrap formulas in $...$ to render them",
+    "Expand $HOME/$USER first",
+    "Café 🙂 costs $a$ or $b$",
+    "C:\\work\\file$a$.txt",
+    "$x C:\\a\\b$ and $y$",
+  ])("copies literal dollar signs that do not read back as math: %s", (value) => {
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    for (const math of [true, false]) {
+      expect(readBack(markdown, { math }).children.map(inline)).toEqual([["text", value]]);
+    }
   });
 
   it.each([
@@ -287,11 +307,27 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
+  it("keeps a copied bare URL separate from a following wildcard", () => {
+    const url = "https://example.com/api/";
+    const anchor = new FakeElement("A", [], { href: url }).append(new FakeText(url));
+    const container = new FakeElement("DIV").append(
+      new FakeText("CORS allows "),
+      anchor,
+      new FakeText("* only"),
+    );
+
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(elementsOf(paragraph)[0]?.properties.href).toBe(url);
+    expect(textOf(paragraph)).toBe(`CORS allows ${url}* only`);
+  });
+
   it.each([
     ["array[index]", "https://example.com"],
     [String.raw`C:\work\[id]\page.tsx`, "https://example.com"],
     ["C:/work/a]b", "https://example.com"],
     ["C:]", "https://example.com"],
+    ["Setup", "#setup"],
+    ["#setup", "#setup"],
   ] as const)("keeps the link label and destination: %s", (label, href) => {
     const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
     const container = new FakeElement("DIV").append(anchor);
@@ -461,6 +497,39 @@ describe("copying a table as CSV", () => {
 
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
       'Col A,Col B\nline 1 line 2,para 1 para 2\nvisible,"a, b"',
+    );
+  });
+
+  it("keeps Markdown values under their headers when cells are merged", () => {
+    const text = (value: string) => td(new FakeText(value));
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(
+          new FakeElement("TH", [], { colspan: "2" }).append(new FakeText("AB")),
+          new FakeElement("TH").append(new FakeText("C")),
+        ),
+      ),
+      new FakeElement("TBODY").append(
+        row(new FakeElement("TD", [], { colspan: "2" }).append(new FakeText("wide")), text("c1")),
+        row(
+          new FakeElement("TD", [], { rowspan: "2" }).append(
+            new FakeElement("STRONG").append(new FakeText("tall")),
+          ),
+          text("b2"),
+          text("c2"),
+        ),
+        row(text("b3"), text("c3")),
+      ),
+    );
+
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      [
+        "| AB |  | C |",
+        "| --- | --- | --- |",
+        "| wide |  | c1 |",
+        "| **tall** | b2 | c2 |",
+        "|  | b3 | c3 |",
+      ].join("\n"),
     );
   });
 
