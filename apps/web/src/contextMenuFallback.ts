@@ -297,6 +297,11 @@ export function showContextMenuFallback<T extends string>(
     const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
     let isDisposed = false;
     let canDismissFromPointer = false;
+    // A menu that opens under a parked pointer gets a browser mouseenter that the user did not
+    // make. Hold that hover until the pointer really moves, so keyboard focus stays put.
+    let isPointerParked = true;
+    let parkedHover: { readonly button: HTMLButtonElement; readonly enter: () => void } | null =
+      null;
 
     const stopSafePolygonFromLevel = (minLevel: number) => {
       for (let index = minLevel; index < safePolygonByLevel.length; index += 1) {
@@ -322,8 +327,10 @@ export function showContextMenuFallback<T extends string>(
       doc.removeEventListener("keydown", onKeyDown, true);
       doc.removeEventListener("pointerdown", onPointerDown, true);
       doc.removeEventListener("contextmenu", onContextMenu, true);
+      doc.removeEventListener("pointermove", onPointerMove, true);
       doc.removeEventListener("focusin", onFocusIn);
-      view.removeEventListener("blur", onWindowBlur);
+      view.removeEventListener("blur", onWindowLeave);
+      view.removeEventListener("pagehide", onWindowLeave);
       const shouldRestoreFocus =
         restoreFocus && isNodeWithinMenuStack(doc.activeElement, menuStack);
       for (const menu of menuStack) {
@@ -405,7 +412,16 @@ export function showContextMenuFallback<T extends string>(
     const onFocusIn = (event: FocusEvent) => {
       if (!isNodeWithinMenuStack(event.target, menuStack)) cleanup(null, false);
     };
-    const onWindowBlur = () => cleanup(null, false);
+    // Closing a pop-out can send pagehide without blur.
+    const onWindowLeave = () => cleanup(null, false);
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!isPointerParked || (event.movementX === 0 && event.movementY === 0)) return;
+      isPointerParked = false;
+      const hover = parkedHover;
+      parkedHover = null;
+      if (hover?.button.isConnected) hover.enter();
+    };
 
     const onPointerDown = (event: PointerEvent) => {
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
@@ -445,12 +461,13 @@ export function showContextMenuFallback<T extends string>(
       parentTrigger?: HTMLButtonElement,
     ) => {
       closeMenusFromLevel(level);
+      isPointerParked = true;
 
       const menu = document.createElement("div");
       menu.className =
-        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none";
+        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
       menu.style.cssText =
-        "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
+        "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;-webkit-app-region:no-drag;";
       menu.style.left = `${preferredLeft}px`;
       menu.style.top = `${preferredTop}px`;
       menu.dataset.level = String(level);
@@ -617,7 +634,7 @@ export function showContextMenuFallback<T extends string>(
               closeMenusFromLevel(level + 1);
             }
           };
-          button.addEventListener("mouseenter", () => {
+          const enter = () => {
             const guard = safePolygonByLevel[level];
             if (guard) {
               if (guard.trigger === button) {
@@ -631,8 +648,13 @@ export function showContextMenuFallback<T extends string>(
               return;
             }
             activateHover();
+          };
+          button.addEventListener("mouseenter", () => {
+            if (isPointerParked) parkedHover = { button, enter };
+            else enter();
           });
           button.addEventListener("mouseleave", (event) => {
+            if (parkedHover?.button === button) parkedHover = null;
             isHovered = false;
             updateHighlight();
             const activeGuard = safePolygonByLevel[level];
@@ -763,6 +785,7 @@ export function showContextMenuFallback<T extends string>(
     doc.addEventListener("keydown", onKeyDown, true);
     doc.addEventListener("pointerdown", onPointerDown, true);
     doc.addEventListener("contextmenu", onContextMenu, true);
+    doc.addEventListener("pointermove", onPointerMove, true);
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
     activeContextMenuDismiss = dismiss;
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
@@ -777,7 +800,8 @@ export function showContextMenuFallback<T extends string>(
       : null;
     (firstAction ?? menuStack[0])?.focus({ preventScroll: true });
     doc.addEventListener("focusin", onFocusIn);
-    view.addEventListener("blur", onWindowBlur);
+    view.addEventListener("blur", onWindowLeave);
+    view.addEventListener("pagehide", onWindowLeave);
 
     view.requestAnimationFrame(() => {
       canDismissFromPointer = true;
