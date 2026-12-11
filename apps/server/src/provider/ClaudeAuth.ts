@@ -17,7 +17,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -78,7 +77,6 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
   /** Instances that share one Claude config directory share one sign-in. */
   readonly credentialKey: string;
   readonly binaryPath: string;
-  readonly acquireBinaryPath?: Effect.Effect<string | undefined, never, Scope.Scope> | undefined;
   /** The instance's Claude environment, including CLAUDE_CONFIG_DIR when it has its own home. */
   readonly environment: NodeJS.ProcessEnv;
   /** Re-probes the provider after its sign-in changed. */
@@ -102,10 +100,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     env: NodeJS.ProcessEnv,
     cwd: string,
   ) {
-    const resolvedBinaryPath =
-      (options.acquireBinaryPath ? yield* options.acquireBinaryPath : undefined) ??
-      options.binaryPath;
-    const command = yield* resolveSpawnCommand(resolvedBinaryPath, args, { env });
+    const command = yield* resolveSpawnCommand(options.binaryPath, args, { env });
     return yield* spawner.spawn(
       ChildProcess.make(command.command, command.args, {
         env,

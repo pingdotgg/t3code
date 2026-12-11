@@ -2431,13 +2431,13 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           requiredScope={AuthProvidersManageScope}
           settingKeys={["autoUpdateManagedHarnesses"]}
-          title={gt`Auto-update managed harnesses`}
-          description={gt`Automatically update managed CLI runtimes in the background when idle. Pinned versions stay locked.`}
+          title={gt`Auto-update managed CLIs`}
+          description={gt`Update CLIs that T3 Code installed when no thread is using them.`}
           resetAction={
             settings.autoUpdateManagedHarnesses !==
             DEFAULT_UNIFIED_SETTINGS.autoUpdateManagedHarnesses ? (
               <SettingResetButton
-                ariaLabel={gt`Reset auto-update managed harnesses to default`}
+                ariaLabel={gt`Reset auto-update managed CLIs to default`}
                 onClick={() =>
                   updateSettings({
                     autoUpdateManagedHarnesses: DEFAULT_UNIFIED_SETTINGS.autoUpdateManagedHarnesses,
@@ -2453,7 +2453,7 @@ export function MaintenanceSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ autoUpdateManagedHarnesses: Boolean(checked) })
               }
-              aria-label={gt`Auto-update managed harnesses`}
+              aria-label={gt`Auto-update managed CLIs`}
             />
           }
         />

@@ -62,7 +62,6 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
 } from "./providerInstance.ts";
-import { ManagedHarnessVersion } from "./providerSetup.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
@@ -1478,9 +1477,6 @@ export const ServerSettings = Schema.Struct({
   }).pipe(Schema.withDecodingDefault(Effect.succeed({ mode: "off" as const }))),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateManagedHarnesses: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  managedHarnessVersions: Schema.Record(ProviderDriverKind, ManagedHarnessVersion).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
@@ -2219,10 +2215,6 @@ export const ServerSettingsPatch = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateManagedHarnesses: Schema.optionalKey(Schema.Boolean),
-  // Merge per driver; null removes a pin and returns to following latest automatically.
-  managedHarnessVersions: Schema.optionalKey(
-    Schema.Record(ProviderDriverKind, Schema.NullOr(ManagedHarnessVersion)),
-  ),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
@@ -2409,7 +2401,6 @@ export function requiredScopesForServerSettingsPatch(
       key === "providers" ||
       key === "providerInstances" ||
       key === "autoUpdateManagedHarnesses" ||
-      key === "managedHarnessVersions" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||

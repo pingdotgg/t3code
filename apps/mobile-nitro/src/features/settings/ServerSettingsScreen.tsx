@@ -939,12 +939,8 @@ function MaintenanceSections(props: {
         )}
         {props.toggle(
           "autoUpdateManagedHarnesses",
-          m(msg("Auto-update managed harnesses")),
-          m(
-            msg(
-              "Automatically update managed CLI runtimes in the background when idle. Pinned versions stay locked.",
-            ),
-          ),
+          m(msg("Auto-update managed CLIs")),
+          m(msg("Update CLIs that T3 Code installed when no thread is using them.")),
         )}
         {props.toggle(
           "continueThreadsAfterServerUpdate",
