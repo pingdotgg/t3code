@@ -39,7 +39,6 @@ import {
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2LimitRecoveryUpdate,
-  type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
@@ -105,8 +104,13 @@ import {
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
-import { releasesGoalWait } from "./pendingGoalWake.ts";
+import {
+  combinePullRequestWatchWakes,
+  monitorPullRequestStamps,
+  type MonitorPullRequestStamp,
+  type PullRequestWatchWake,
+} from "./pullRequestWatch.ts";
+import { pullRequestWaitRunId, releasesGoalWait } from "./pendingGoalWake.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -1276,17 +1280,6 @@ function pullRequestSnapshotEndsWatch(
   );
 }
 
-type MonitorPullRequestStamp = NonNullable<
-  Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["pullRequest"]
->;
-
-function monitorPullRequestStamps(
-  source: OrchestrationV2Notification["source"] | undefined,
-): ReadonlyArray<MonitorPullRequestStamp> {
-  if (source?.kind !== "monitor" || source.pullRequest === undefined) return [];
-  return [source.pullRequest, ...(source.otherPullRequests ?? [])];
-}
-
 function isStalePullRequestWatchStamp(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   stamp: MonitorPullRequestStamp,
@@ -1363,6 +1356,9 @@ function currentPullRequestWatchWake(
     text: wake.text,
     notification: {
       ...wake.notification,
+      ...(message.notification?.sourceRunId !== undefined && {
+        sourceRunId: message.notification.sourceRunId,
+      }),
       source: {
         kind: "monitor",
         pullRequest: rest.length === 0 ? withoutSection(first) : first,
@@ -4721,6 +4717,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { section: sections[index] }
           : {}),
       }));
+      const awaited = threadPullRequestsOf(thread).filter(pullRequestWatchHoldsCompletion);
+      // Use the pre-sync watches: this read may have just settled the PR that triggered the wake.
+      const sourceRunId =
+        wake.notification.source.kind === "monitor" && awaited.length > 0
+          ? yield* projectionStore.getThreadRecords(thread.id, ["runs"]).pipe(
+              Effect.flatMap(({ runs }) =>
+                pullRequestWaitRunId(runs, thread, awaited, projectionStore.getRunMessage),
+              ),
+              mapDispatchError(command),
+            )
+          : undefined;
       yield* dispatchMessage(
         {
           type: "message.dispatch",
@@ -4730,6 +4737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: wakeMessage.text,
           notification: {
             ...wakeMessage.notification,
+            ...(sourceRunId !== undefined && { sourceRunId }),
             source:
               wake.notification.source.kind === "monitor"
                 ? {

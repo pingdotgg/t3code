@@ -2526,7 +2526,15 @@ it.effect(
               occurredAt: now,
               payload: {
                 ...(yield* makeThreadCreatedEvent({ idAllocator, threadId, now })).payload,
-                pullRequests: [{ ...link, watch }],
+                pullRequests: [
+                  { ...link, watch },
+                  {
+                    ...link,
+                    number: 41,
+                    url: "https://github.com/acme/app/pull/41",
+                    endedWatch: { ...watch, adoptedByRunId: runId, checksPending: false },
+                  },
+                ],
               },
             },
           ],
@@ -2563,6 +2571,20 @@ it.effect(
         const completedAt = DateTime.add(now, { seconds: 1 });
         const deliveryId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const messageId = MessageId.make("delivery-result");
+        const wakeMessage = {
+          id: messageId,
+          threadId,
+          runId: deliveryId,
+          nodeId: null,
+          role: "user" as const,
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+          text: "Delivery finished",
+          attachments: [],
+          streaming: false,
+          createdAt: deliveredAt,
+          updatedAt: deliveredAt,
+        };
         yield* eventSink.write({
           events: [
             {
@@ -2595,18 +2617,7 @@ it.effect(
               runId: deliveryId,
               occurredAt: deliveredAt,
               payload: {
-                id: messageId,
-                threadId,
-                runId: deliveryId,
-                nodeId: null,
-                role: "user",
-                createdBy: "agent",
-                creationSource: "server",
-                text: "Delivery finished",
-                attachments: [],
-                streaming: false,
-                createdAt: deliveredAt,
-                updatedAt: deliveredAt,
+                ...wakeMessage,
                 delegatedCompletion: {
                   parentRunId: runId,
                   generation: 1,
@@ -2633,6 +2644,53 @@ it.effect(
         );
         yield* updateWatch(undefined);
         assert.isFalse(yield* captured!.hasPendingWake!);
+
+        // A monitor turn for the first PR still owns the second PR's pending checks.
+        yield* updateWatch({ ...watch, adoptedByRunId: runId });
+        for (const origin of ["monitor", "legacy-monitor", "user"] as const) {
+          const monitor = origin !== "user";
+          const firstPr = {
+            host: link.host,
+            repository: link.repository,
+            number: 41,
+            headSha: null,
+            // Only the legacy wake still has its original registration in the thread.
+            watchStartedAt:
+              origin === "legacy-monitor" ? watch.startedAt : DateTime.formatIso(completedAt),
+          };
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "message.updated",
+                threadId,
+                runId: deliveryId,
+                occurredAt: deliveredAt,
+                payload: monitor
+                  ? {
+                      ...wakeMessage,
+                      notification: {
+                        source: { kind: "monitor", pullRequest: firstPr },
+                        ...(origin === "monitor" && { sourceRunId: runId }),
+                        outcome: "completed",
+                        summary: "First PR checks finished",
+                      },
+                    }
+                  : {
+                      ...wakeMessage,
+                      createdBy: "user",
+                      creationSource: "web",
+                      text: "Start another task",
+                    },
+              },
+            ],
+          });
+          assert.equal(
+            yield* captured!.hasPendingWake!,
+            monitor,
+            "only the monitor continues the sibling wait",
+          );
+        }
 
         yield* manager.close(providerSessionId);
         assert.isUndefined(yield* mcpSessions.read(threadId));

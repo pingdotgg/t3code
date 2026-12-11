@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
+import { monitorPullRequestStamps, type MonitorPullRequestStamp } from "./pullRequestWatch.ts";
 import { latestStartedRun } from "./RestartBackgroundNote.ts";
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
@@ -36,15 +37,41 @@ export const delegatedTaskWillWake = (records: {
     );
   });
 
-/** A delivered result continues its originating run's wait, even after the
- * last child has settled. Follow only the server-recorded parent association. */
-export const runAwaitsPullRequest = Effect.fnUntraced(function* (
+/** Older wakes have no source run. A matching registration can still identify the previous run. */
+function legacyMonitorParent(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+  thread: OrchestrationV2AppThread,
+  stamps: ReadonlyArray<MonitorPullRequestStamp>,
+) {
+  const prior = latestStartedRun(
+    runs.filter((candidate) => candidate.ordinal < run.ordinal),
+    run.providerThreadId,
+  );
+  if (!prior) return undefined;
+  for (const stamp of stamps) {
+    const link = thread.pullRequests?.find((candidate) =>
+      threadPullRequestKeysEqual(candidate, stamp),
+    );
+    if (
+      [link?.watch, link?.endedWatch].some(
+        (watch) => watch?.startedAt === stamp.watchStartedAt && watch.adoptedByRunId === prior.id,
+      )
+    )
+      return prior.id;
+  }
+  return undefined;
+}
+
+/** Return the current run if it owns a wait, including one inherited through a server wake. */
+export const pullRequestWaitRunId = Effect.fnUntraced(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
   thread: OrchestrationV2AppThread,
   awaited: NonNullable<OrchestrationV2AppThread["pullRequests"]>,
   getRunMessage: ProjectionStore.ProjectionStoreV2Shape["getRunMessage"],
 ) {
-  let run = latestStartedRun(runs, thread.activeProviderThreadId);
+  const current = latestStartedRun(runs, thread.activeProviderThreadId);
+  let run = current;
   let before = Infinity;
   while (run?.startedAt) {
     const runId = run.id;
@@ -59,24 +86,26 @@ export const runAwaitsPullRequest = Effect.fnUntraced(function* (
         return start <= t && t <= end && t < before;
       })
     )
-      return true;
+      return current?.id;
     const message = yield* getRunMessage(thread.id, run.id);
-    const source = message?.notification?.source;
+    const stamps = monitorPullRequestStamps(message?.notification?.source);
     if (
-      source?.kind === "monitor" &&
-      source.pullRequest &&
-      [source.pullRequest, ...(source.otherPullRequests ?? [])].some((stamp) =>
+      stamps.some((stamp) =>
         awaited.some(
           (link) =>
             threadPullRequestKeysEqual(link, stamp) &&
-            link.watch!.startedAt === stamp.watchStartedAt,
+            link.watch?.startedAt === stamp.watchStartedAt,
         ),
       )
     )
-      return true;
+      return current?.id;
 
-    const parentId = message?.delegatedCompletion?.parentRunId;
-    if (!parentId) return false;
+    const monitorParent =
+      stamps.length > 0 && message?.creationSource === "server" && message.createdBy === "agent"
+        ? (message.notification?.sourceRunId ?? legacyMonitorParent(runs, run, thread, stamps))
+        : undefined;
+    const parentId = message?.delegatedCompletion?.parentRunId ?? monitorParent;
+    if (!parentId) return undefined;
     const parent = runs.find((candidate) => candidate.id === parentId);
     if (
       !parent ||
@@ -84,7 +113,7 @@ export const runAwaitsPullRequest = Effect.fnUntraced(function* (
       parent.status === "rolled_back" ||
       parent.providerThreadId !== run.providerThreadId
     )
-      return false;
+      return undefined;
     // A waiting parent can lack completedAt. Another run's watch must never
     // be attributed to it merely because the delivery arrived later.
     before = runs.reduce(
@@ -98,7 +127,7 @@ export const runAwaitsPullRequest = Effect.fnUntraced(function* (
     );
     run = parent;
   }
-  return false;
+  return undefined;
 });
 
 /** A release without PR news needs a turn only if this goal has no other wake to wait for. */
@@ -118,7 +147,7 @@ export const releasesGoalWait = Effect.fnUntraced(function* (
   if (goal?.status !== "active" && !(goal?.status === "paused" && goal.resumeOnWake)) return false;
   if (delegatedTaskWillWake(records)) return false;
   const awaits = (links: ReadonlyArray<ThreadPullRequestLink>) =>
-    runAwaitsPullRequest(records.runs, thread, links, store.getRunMessage);
+    pullRequestWaitRunId(records.runs, thread, links, store.getRunMessage);
   if (!(yield* awaits([released]))) return false;
   const others = thread.pullRequests?.filter(
     (link) => !threadPullRequestKeysEqual(link, released) && pullRequestWatchHoldsCompletion(link),

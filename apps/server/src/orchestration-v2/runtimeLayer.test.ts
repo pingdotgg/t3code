@@ -5905,6 +5905,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         link: { url: "https://github.com/pingdotgg/t3code/pull/14", source: "agent" },
       });
 
+      let watchOwner: RunId | undefined;
       if (!alwaysReports) {
         const { runs, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
           "runs",
@@ -5912,6 +5913,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ]);
         const now = yield* DateTime.now;
         const run = runs[0]!;
+        watchOwner = run.id;
         const eventSink = yield* EventSink.EventSinkV2;
         yield* eventSink.write({
           events: [
@@ -5988,6 +5990,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* anHourOfSweeps;
       const told = yield* wakes;
       assert.equal(told.length, 1, "one wake for a head with no checks");
+      assert.equal(told[0]!.notification?.sourceRunId, watchOwner);
       assert.match(
         told[0]!.text,
         alwaysReports ? /No checks have reported/ : /wait for checks.*ended/i,

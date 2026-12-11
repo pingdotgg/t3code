@@ -71,7 +71,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { delegatedTaskWillWake, runAwaitsPullRequest } from "./pendingGoalWake.ts";
+import { delegatedTaskWillWake, pullRequestWaitRunId } from "./pendingGoalWake.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -844,11 +844,13 @@ export const layerWithOptions = (
                       if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
                       const awaited = thread.pullRequests?.filter(pullRequestWatchHoldsCompletion);
                       if (!awaited?.length) return false;
-                      return yield* runAwaitsPullRequest(
-                        records.runs,
-                        thread,
-                        awaited,
-                        projectionStore.getRunMessage,
+                      return (
+                        (yield* pullRequestWaitRunId(
+                          records.runs,
+                          thread,
+                          awaited,
+                          projectionStore.getRunMessage,
+                        )) !== undefined
                       );
                     }),
                   ),
