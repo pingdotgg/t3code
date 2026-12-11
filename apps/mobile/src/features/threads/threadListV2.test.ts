@@ -45,6 +45,7 @@ import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
+  groupThreadListV2RowSheetActions,
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
@@ -111,6 +112,24 @@ describe("layoutThreadListV2RowMenuActions", () => {
       nested: true,
     });
     expect(slim.at(-1)?.subactions?.[0]?.id).toBe("arrange");
+  });
+
+  it("groups Android's sheet into state buttons and sections with destructive actions last", () => {
+    const flat = [
+      ...actions("new-thread-on-branch", "copy-thread", "move-workspace", "settle", "snooze"),
+      ...actions("arrange", "unpin", "rename", "auto-settle", "archive"),
+      { id: "delete", title: "delete", attributes: { destructive: true } },
+      ...actions("copy-thread-id", "future-action"),
+    ];
+    const { quick, sections } = groupThreadListV2RowSheetActions(flat);
+
+    expect(quick.map((action) => action.id)).toEqual(["unpin", "settle", "snooze", "archive"]);
+    expect(sections.map((section) => section.map((action) => action.id))).toEqual([
+      ["new-thread-on-branch", "rename"],
+      ["copy-thread", "copy-thread-id"],
+      ["move-workspace", "arrange", "auto-settle", "future-action"],
+      ["delete"],
+    ]);
   });
 });
 
