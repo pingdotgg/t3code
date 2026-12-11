@@ -274,7 +274,7 @@ export function ProviderAuthenticationSection({
       <p role="status" className="text-sm text-muted-foreground">
         {showSignedIn ? (email ?? accountDescription) : accountDescription}
       </p>
-      {!active && hasMethodChoice ? (
+      {!active && !showSignedIn && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
           <Select
@@ -596,7 +596,7 @@ export function ProviderAuthenticationSection({
                 <Button size="sm" onClick={() => setSession(null)}>
                   <T>Done</T>
                 </Button>
-              ) : active ? (
+              ) : active || pending ? (
                 <Button size="sm" variant="outline" onClick={() => setSession(null)}>
                   <T>Close</T>
                 </Button>
