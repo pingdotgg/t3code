@@ -6,6 +6,7 @@ import { isElectron } from "./env";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { useServerConfigs } from "./state/entities";
 import { usePrimaryEnvironmentId } from "./state/environments";
+import { expectsPrimaryEnvironment } from "./state/shell";
 
 const WHATS_NEW_LAST_SEEN_KEY = "t3:whats-new:last-seen:v1";
 export const WHATS_NEW_AFTER_UPDATES_KEY = "t3:whats-new:after-updates:v1";
@@ -38,15 +39,13 @@ function writeStorage(key: string, value: string): void {
   } catch {}
 }
 
-/** An administrator who turns updates off also turns these fetches off. `known` waits for the policy. */
-export function useWhatsNewPolicy(): { readonly known: boolean; readonly off: boolean } {
+export function useWhatsNewAllowed(): boolean {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverConfigs = useServerConfigs();
-  const config = primaryEnvironmentId === null ? null : serverConfigs.get(primaryEnvironmentId);
-  return {
-    known: config !== undefined,
-    off: config?.managedPolicy?.limits?.updates?.mode === "off",
-  };
+  if (WHATS_NEW_URL === null) return false;
+  if (primaryEnvironmentId === null) return !expectsPrimaryEnvironment();
+  const config = serverConfigs.get(primaryEnvironmentId);
+  return config !== undefined && config.managedPolicy?.limits?.updates?.mode !== "off";
 }
 
 export function readWhatsNewLastSeen(): string | null {
@@ -58,9 +57,13 @@ export const whatsNew = createWhatsNew({
   surface: isElectron ? "desktop" : "web",
   registry: appAtomRegistry,
   version: () => APP_VERSION,
-  present: (request, onPresented) =>
-    appAtomRegistry.set(whatsNewDialogAtom, { ...request, onPresented }),
-  record: () => writeStorage(WHATS_NEW_LAST_SEEN_KEY, APP_VERSION),
+  present(request, onPresented) {
+    // About can request the same release while the automatic dialog is still loading.
+    const current = appAtomRegistry.get(whatsNewDialogAtom);
+    if (current && current.entries[0]?.version === request.entries[0]?.version) return;
+    appAtomRegistry.set(whatsNewDialogAtom, { ...request, onPresented });
+  },
+  record: (version) => writeStorage(WHATS_NEW_LAST_SEEN_KEY, version ?? APP_VERSION),
   cache: {
     read: () => readStorage(MANIFEST_CACHE_KEY),
     write: (text) => writeStorage(MANIFEST_CACHE_KEY, text),

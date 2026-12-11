@@ -160,9 +160,12 @@ export function createWhatsNew(client: Client) {
   function presentPending(enabled: boolean, blocked: boolean) {
     const pending = registry.get(pendingAtom);
     if (!pending || (enabled && blocked)) return;
-    registry.set(pendingAtom, null);
-    if (!enabled) return;
-    client.present(pending, () => client.record(newest));
+    if (!enabled) return registry.set(pendingAtom, null);
+    client.present(pending, () => {
+      if (registry.get(pendingAtom) !== pending) return;
+      registry.set(pendingAtom, null);
+      client.record(newest);
+    });
   }
 
   return {

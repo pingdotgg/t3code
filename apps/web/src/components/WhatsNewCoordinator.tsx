@@ -3,14 +3,15 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { lazy, Suspense, useEffect } from "react";
 
-import { APP_VERSION, WHATS_NEW_URL } from "~/branding";
+import { APP_VERSION } from "~/branding";
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
-import { readLocalStorageValue } from "~/hooks/useLocalStorage";
+import { readLocalStorageValue, subscribeLocalStorageKey } from "~/hooks/useLocalStorage";
 import { useQuietThreadShell } from "~/state/entities";
 import { hadPersistedUiState } from "~/uiStateStore";
 import {
+  closeWhatsNewDialog,
   readWhatsNewLastSeen,
-  useWhatsNewPolicy,
+  useWhatsNewAllowed,
   WHATS_NEW_AFTER_UPDATES_KEY,
   whatsNew,
   whatsNewDialogAtom,
@@ -47,7 +48,7 @@ const readAfterUpdates = () =>
  */
 export function WhatsNewCoordinator() {
   const request = useAtomValue(whatsNewDialogAtom);
-  const policy = useWhatsNewPolicy();
+  const allowed = useWhatsNewAllowed();
   const routeThreadRef = useThreadRouteRef();
   const routeThread = useQuietThreadShell(routeThreadRef);
   const busy =
@@ -56,7 +57,7 @@ export function WhatsNewCoordinator() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads stored versions and fetches the manifest once per launch
   useEffect(() => {
-    if (WHATS_NEW_URL === null || !policy.known || policy.off) return;
+    if (!allowed) return;
     const controller = new AbortController();
     void whatsNew.check(
       {
@@ -67,14 +68,16 @@ export function WhatsNewCoordinator() {
       controller.signal,
     );
     return () => controller.abort();
-  }, [policy.known, policy.off]);
+  }, [allowed]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-decides on window focus, page visibility, popups, and other tabs' storage writes
   useEffect(() => {
-    if (pending === null || !policy.known) return;
+    if (pending === null) return;
     const tryOpen = () => {
+      const enabled = allowed && readAfterUpdates();
+      if (!enabled && request?.entries === pending.entries) closeWhatsNewDialog();
       whatsNew.presentPending(
-        !policy.off && readAfterUpdates() && readWhatsNewLastSeen() !== APP_VERSION,
+        enabled && readWhatsNewLastSeen() !== APP_VERSION,
         busy ||
           request !== null ||
           document.visibilityState !== "visible" ||
@@ -83,6 +86,7 @@ export function WhatsNewCoordinator() {
       );
     };
     tryOpen();
+    const unsubscribe = subscribeLocalStorageKey(WHATS_NEW_AFTER_UPDATES_KEY, tryOpen);
     window.addEventListener("focus", tryOpen);
     window.addEventListener("storage", tryOpen);
     document.addEventListener("visibilitychange", tryOpen);
@@ -95,13 +99,14 @@ export function WhatsNewCoordinator() {
       attributeFilter: ["data-open", "data-ending-style"],
     });
     return () => {
+      unsubscribe();
       window.removeEventListener("focus", tryOpen);
       window.removeEventListener("storage", tryOpen);
       document.removeEventListener("visibilitychange", tryOpen);
       portals.disconnect();
       retained.disconnect();
     };
-  }, [pending, request, busy, policy.known, policy.off]);
+  }, [pending, request, busy, allowed]);
 
   if (request === null) return null;
   return (

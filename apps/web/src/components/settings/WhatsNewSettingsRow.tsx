@@ -2,9 +2,8 @@ import { T, useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 
-import { WHATS_NEW_URL } from "~/branding";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { whatsNew, useWhatsNewPolicy, WHATS_NEW_AFTER_UPDATES_KEY } from "~/whatsNew";
+import { whatsNew, useWhatsNewAllowed, WHATS_NEW_AFTER_UPDATES_KEY } from "~/whatsNew";
 
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -21,8 +20,8 @@ export function WhatsNewSettingsRow() {
     Schema.Boolean,
   );
   const [loading, setLoading] = useState(false);
-  const policy = useWhatsNewPolicy();
-  if (WHATS_NEW_URL === null || policy.off) return null;
+  const allowed = useWhatsNewAllowed();
+  if (!allowed) return null;
   const unavailable = gt`Could not load what's new`;
   const open = async () => {
     setLoading(true);
