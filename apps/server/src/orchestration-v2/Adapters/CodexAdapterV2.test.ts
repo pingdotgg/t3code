@@ -5072,6 +5072,34 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         nativeTurnId: nativeTurnId(0),
         prompt,
       });
+      if (outcome === "recover") {
+        for (const frame of [
+          {
+            method: "item/started",
+            params: { item: { type: "agentMessage", id: "partial-reply", text: "" } },
+          },
+          {
+            method: "item/agentMessage/delta",
+            params: { itemId: "partial-reply", delta: "Partial reply" },
+          },
+          {
+            method: "item/reasoning/summaryTextDelta",
+            params: { itemId: "partial-reasoning", summaryIndex: 0, delta: "Partial reasoning" },
+          },
+          {
+            method: "item/plan/delta",
+            params: { itemId: "partial-plan", delta: "Partial plan" },
+          },
+        ]) {
+          entries.push({
+            type: "emit_inbound",
+            frame: {
+              method: frame.method,
+              params: { threadId: nativeThreadId, turnId: nativeTurnId(0), ...frame.params },
+            },
+          });
+        }
+      }
       // A speed picked while the first attempt runs; the retry must not send the old one.
       const changedTier = outcome === "keep-changed-tier" ? "fast" : undefined;
       if (changedTier !== undefined) {
@@ -5485,6 +5513,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           assert.deepEqual(
             projection.providerTurns.map((turn) => turn.status),
             ["failed", "completed"],
+          );
+          assert.deepEqual(
+            projection.turnItems.flatMap((item) =>
+              item.type === "assistant_message" ||
+              item.type === "reasoning" ||
+              item.type === "proposed_plan"
+                ? [
+                    [
+                      item.type,
+                      item.status,
+                      item.type === "proposed_plan" ? item.markdown : item.text,
+                    ],
+                  ]
+                : [],
+            ),
+            [
+              ["assistant_message", "interrupted", "Partial reply"],
+              ["reasoning", "interrupted", "Partial reasoning"],
+              ["proposed_plan", "interrupted", "Partial plan"],
+            ],
           );
           assert.lengthOf(
             projection.messages.filter((message) => message.role === "user"),
