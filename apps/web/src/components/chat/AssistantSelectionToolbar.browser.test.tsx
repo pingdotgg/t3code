@@ -127,6 +127,11 @@ it("keeps Citation mode on assistant messages only", async () => {
   await userEvent.click(citeButton);
   expect(onCite).toHaveBeenCalledOnce();
   expect(onQuoteMarkdown).not.toHaveBeenCalled();
+
+  await selectNodeContents(screen.getByTestId("assistant-paragraph").element());
+  await act(() => vi.advanceTimersByTime(50));
+  await userEvent.click(citeButton, { modifiers: ["Shift"] });
+  expect(onQuoteMarkdown).toHaveBeenCalledWith("Check `**literal**` in the response.");
 });
 
 it("quotes both assistant and user selections as Markdown without the citation length cap", async () => {
@@ -204,4 +209,9 @@ it("preserves inline code wrappers when quoting inside a single code span", asyn
   await expect.element(quoteButton).toBeVisible();
   await userEvent.click(quoteButton);
   expect(onQuoteMarkdown).toHaveBeenCalledWith("`**literal**`");
+
+  await selectNodeContents(screen.getByTestId("assistant-paragraph").element());
+  await expect.element(quoteButton).toBeVisible();
+  await userEvent.click(quoteButton, { modifiers: ["Shift"] });
+  expect(onCite).toHaveBeenCalledOnce();
 });

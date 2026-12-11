@@ -288,7 +288,11 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const citeOrQuote = (event: MouseEvent<HTMLButtonElement>) => {
-    if (quoteAsMarkdown) {
+    const canSwapToCite = selection.kind === "assistant" && !citationTooLong && Boolean(onCite);
+    const useMarkdown = quoteAsMarkdown
+      ? !(event.shiftKey && canSwapToCite)
+      : event.shiftKey && Boolean(onQuoteMarkdown);
+    if (useMarkdown) {
       const range = selection.kind === "assistant" ? selection.sourceAnchor.range : selection.range;
       const markdown = serializeSelectionRangeToMarkdown(range) ?? range.toString().trim();
       if (!markdown || !onQuoteMarkdown?.(markdown)) return false;
