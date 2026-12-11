@@ -7,16 +7,20 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { type EnvironmentRpcInput, subscribe } from "../rpc/client.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
 } from "./runtime.ts";
 
 const idleHtmlPreviewTheme = Atom.make(null);
@@ -61,9 +65,17 @@ export function createPreviewEnvironmentAtoms<R, E>(
     tag: WS_METHODS.subscribeHtmlPreviewTheme,
     idleTtlMs: 0,
   });
-  const externalBrowserEvents = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+  const externalBrowserEvents = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:preview:external-browser-events",
-    tag: WS_METHODS.subscribeExternalBrowserEvents,
+    // A server from before this method answers with a defect. Reporting it parks the
+    // subscription until the next session, so it starts once that server is updated.
+    subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeExternalBrowserEvents>) =>
+      subscribe(WS_METHODS.subscribeExternalBrowserEvents, input, {
+        onDefect: (cause) =>
+          Effect.logWarning("The environment could not report the user's browsers.", {
+            cause: Cause.pretty(cause),
+          }),
+      }),
   });
   const externalBrowserBindThread = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:preview:external-browser-bind-thread",
