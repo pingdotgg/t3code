@@ -53,7 +53,7 @@ class T3NativeControlsModule : Module() {
         putExtra(Intent.EXTRA_HTML_TEXT, html)
         putExtra(Intent.EXTRA_TITLE, title)
       }
-      activity.startActivity(Intent.createChooser(intent, title))
+      activity.startActivity(Intent.createChooser(intent, null))
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
