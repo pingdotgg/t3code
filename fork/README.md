@@ -14,9 +14,9 @@ If any branch cannot be rebased or made green, the run fails, leaves `main` as i
 
 [`fork-release.yml`](../.github/workflows/fork-release.yml) skips the release when `main` has not changed since the last one (`-f force=true` overrides). Otherwise it:
 
-1. Commits [`rebrand.ts source`](rebrand.ts) on top of `main` and pushes it as tag `vX.Y.Z-j4.<date>.<run>`.
+1. Commits [`rebrand.ts source`](rebrand.ts) on top of `main` and pushes it as tag `vX.Y.Z-j4.<date>.<run>`. It also points the CLI's release lookup at this repository, so `t3 update`, `t3 service install` and remote server updates install J4 Code.
 2. Builds the JS bundle and runs `rebrand.ts dist` on it.
-3. Packages macOS arm64 and Linux x64/arm64 with upstream's `release-desktop.yml` on GitHub-hosted runners. The org's free plan never gets a `macos-26` runner, and `macos-15` lacks the Xcode 26 the Apple Speech helper needs, so `rebrand.ts` drops that helper: J4 Code on macOS has no on-device dictation.
+3. Packages macOS arm64 and Linux x64/arm64 with upstream's `release-desktop.yml` on GitHub-hosted runners, plus the Linux `t3` CLI archives (and `SHA256SUMS`) that headless servers run. The org's free plan never gets a `macos-26` runner, and `macos-15` lacks the Xcode 26 the Apple Speech helper needs, so `rebrand.ts` drops that helper: J4 Code on macOS has no on-device dictation.
 4. Re-signs the macOS zip with [`sign-macos.sh`](sign-macos.sh) on Linux (`rcodesign`), because GitHub often never assigns a second macOS runner. The dmg can't be re-signed there, so it is dropped and Mac users install from the zip.
 5. Builds the mobile app (`APP_VARIANT=production`, rebranded too): an arm64 Android APK signed with the fork's key ([`build-android.sh`](build-android.sh)), and an unsigned iOS `.ipa` on `macos-26-intel` ([`build-ios.sh`](build-ios.sh)), the free Personal Team build without widgets, share extension or push.
 6. Publishes the GitHub Release as latest, with a SideStore source ([`sidestore-source.ts`](sidestore-source.ts)). Desktop apps update from it on their own; Android updates through Obtainium (this repo's releases), iOS through SideStore (`releases/latest/download/sidestore-source.json`). A failed mobile build doesn't hold back the desktop release; the run fails and notifies.

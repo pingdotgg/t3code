@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 const OLD_NAME = "T3 Code";
 const NEW_NAME = "J4 Code";
 const NEW_APP_ID = "de.digimondo.j4code";
+const NEW_REPOSITORY = "DIGIMONDO-GmbH/j4code";
 // "Written by T3 Code:" marks files the app may overwrite (e.g. ~/.t3/bin/t3). Renaming it would
 // make J4 Code leave a launcher T3 Code wrote pointing at the old app.
 const PRODUCT_NAME = /(?<!Written by )T3 Code/g;
@@ -108,6 +109,44 @@ function rebrandSource() {
     );
   }
   rebrandMobile();
+  rebrandCli();
+}
+
+// The CLI archive bundles the server again from source, so `dist` never reaches it.
+function rebrandCli() {
+  // `t3 update`, `t3 service install` and remote server updates find and download CLI archives here.
+  edit("packages/shared/src/cliRelease.ts", (text) =>
+    replaceOnce(
+      text,
+      /const CLI_RELEASE_REPOSITORY = "[^"]*";/,
+      `const CLI_RELEASE_REPOSITORY = "${NEW_REPOSITORY}";`,
+      "CLI_RELEASE_REPOSITORY",
+    ),
+  );
+  let matches = 0;
+  const visit = (directory: string) => {
+    for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
+      const entryPath = NodePath.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules" && entry.name !== "test") visit(entryPath);
+      } else if (/\.(ts|json)$/.test(entry.name) && !entry.name.includes(".test.")) {
+        const text = NodeFS.readFileSync(entryPath, "utf8");
+        const count = text.match(PRODUCT_NAME)?.length ?? 0;
+        if (count === 0) continue;
+        NodeFS.writeFileSync(entryPath, text.replace(PRODUCT_NAME, NEW_NAME));
+        matches += count;
+      }
+    }
+  };
+  visit(at("apps/server/src"));
+  // Only the packages the server bundles: client packages hash their messages by English text.
+  const server = JSON.parse(NodeFS.readFileSync(at("apps/server/package.json"), "utf8"));
+  for (const name of Object.keys({ ...server.dependencies, ...server.devDependencies })) {
+    const source = `packages/${name.replace(/^@t3tools\//, "")}/src`;
+    if (name.startsWith("@t3tools/") && NodeFS.existsSync(at(source))) visit(at(source));
+  }
+  if (matches === 0) throw new Error("rebrand: no product name found in the server sources");
+  console.log(`rebrand: replaced ${matches} occurrences of "${OLD_NAME}" in the server sources`);
 }
 
 // The production variant of apps/mobile becomes J4 Code; release builds use APP_VARIANT=production.
