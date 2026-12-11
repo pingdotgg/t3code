@@ -2740,6 +2740,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
                 {
                   ...providerSnapshot({ instanceId: altInstanceId, driver, model: "gpt-5.5" }),
+                  supportedRuntimeModes: ["full-access"],
                   models: [
                     {
                       slug: "gpt-5.5",
@@ -2952,6 +2953,15 @@ describe("OrchestratorMcpService provider resolution", () => {
               clientRequestId: "stale-default",
             });
             assert.equal(stale.threads[0]?.providerInstanceId, codexInstanceId);
+            // And one this thread could not start on, such as a runtime mode its provider doesn't offer.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: altInstanceId, model: "gpt-5.5" },
+            });
+            const unsupportedMode = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Keep my runtime mode.", runtimeMode: "approval-required" }],
+              clientRequestId: "unsupported-mode-default",
+            });
+            assert.equal(unsupportedMode.threads[0]?.providerInstanceId, codexInstanceId);
             // A default is a whole selection: its options replace the caller's instead of merging.
             const callerSelection = {
               instanceId: codexInstanceId,

@@ -1847,51 +1847,25 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /**
-   * Where a thread the user starts in this project would go: the project default, else the global
-   * one, each used only if it resolves as a target right now.
-   */
-  const newThreadDefaultTarget = Effect.fn("OrchestratorMcpService.newThreadDefaultTarget")(
-    function* (
-      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
-      providers: ReadonlyArray<ServerProvider>,
-      cwd: string | undefined,
-    ) {
+  /** The selections a thread the user starts in this project would take: the project default, then the global one. */
+  const newThreadDefaultTargets = Effect.fn("OrchestratorMcpService.newThreadDefaultTargets")(
+    function* (projectId: ProjectId) {
       const settings = yield* serverSettings.getSettings.pipe(Effect.option);
-      if (Option.isNone(settings)) return undefined;
-      const projectId = parent.thread.projectId;
+      if (Option.isNone(settings)) return [];
       const project = yield* projects.getById(projectId).pipe(
         Effect.map(Option.getOrNull),
         Effect.orElseSucceed(() => null),
       );
-      for (const selection of [
+      return [
         resolveProjectSettings(settings.value, projectId, project).settings.defaultModelSelection,
         settings.value.defaultModelSelection,
-      ]) {
-        if (
-          selection == null ||
-          !resolveProjectProviderInstanceEnabled(settings.value, projectId, selection.instanceId)
-        ) {
-          continue;
-        }
-        const target = {
+      ]
+        .filter((selection): selection is ModelSelection => selection != null)
+        .map((selection) => ({
           providerInstanceId: selection.instanceId,
           model: selection.model,
           options: selection.options ?? [],
-        };
-        const usable = yield* resolveTargetRechecking({
-          parent,
-          target,
-          providers,
-          cwd,
-          exactOptions: true,
-        }).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (usable) return target;
-      }
-      return undefined;
+        }));
     },
   );
 
@@ -3631,9 +3605,9 @@ const make = Effect.gen(function* () {
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
         // A call that names no target starts its thread where the user would start one.
-        const defaultTarget = input.threads.some((request) => request.target === undefined)
-          ? yield* newThreadDefaultTarget(parent, providers, cwd)
-          : undefined;
+        const defaultTargets = input.threads.some((request) => request.target === undefined)
+          ? yield* newThreadDefaultTargets(parent.thread.projectId)
+          : [];
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3655,37 +3629,51 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const startsOnDefault =
-                committedThread === null &&
-                request.target === undefined &&
-                defaultTarget !== undefined;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread !== null
-                    ? {
+              const prepare = Effect.fn("OrchestratorMcpService.createThreads.prepare")(function* (
+                requested: OrchestratorMcpTarget | undefined,
+                exactOptions: boolean,
+              ) {
+                const target = yield* resolveTargetRechecking({
+                  parent,
+                  target: requested,
+                  providers,
+                  cwd,
+                  skipProjectEnablementFilter: isRetryOfAcceptedCreation,
+                  skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                  exactOptions,
+                });
+                const runtimeMode = yield* resolveRuntimeMode(
+                  parent.thread.runtimeMode,
+                  request.runtimeMode,
+                  target,
+                );
+                const interactionMode = yield* resolveInteractionMode(
+                  parent.thread.interactionMode,
+                  request.interactionMode,
+                );
+                yield* assertTargetEnabledForProject(parent, commandId, target);
+                return { target, runtimeMode, interactionMode };
+              });
+              // A default is used only if this thread could start on it; otherwise the next one, then the caller's.
+              const onDefault = Effect.gen(function* () {
+                if (committedThread !== null || request.target !== undefined) return undefined;
+                for (const candidate of defaultTargets) {
+                  const attempt = yield* Effect.option(prepare(candidate, true));
+                  if (Option.isSome(attempt)) return attempt.value;
+                }
+                return undefined;
+              });
+              const { target, runtimeMode, interactionMode } =
+                (yield* onDefault) ??
+                (yield* prepare(
+                  committedThread === null
+                    ? request.target
+                    : {
                         ...request.target,
                         providerInstanceId: committedThread.modelSelection.instanceId,
-                      }
-                    : startsOnDefault
-                      ? defaultTarget
-                      : request.target,
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-                exactOptions: startsOnDefault,
-              });
-              const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
-                request.runtimeMode,
-                target,
-              );
-              const interactionMode = yield* resolveInteractionMode(
-                parent.thread.interactionMode,
-                request.interactionMode,
-              );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
+                      },
+                  false,
+                ));
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,
