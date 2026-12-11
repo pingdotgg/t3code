@@ -191,12 +191,22 @@ export const LOCAL_FILE_LINK_SCHEMES: ReadonlyArray<string> = EDITORS.flatMap((e
   editor.launchStyle === "goto" && "remoteScheme" in editor ? [editor.remoteScheme] : [],
 );
 
-export const isLocalEditorFileUrl = (url: URL): boolean =>
-  LOCAL_FILE_LINK_SCHEMES.includes(url.protocol.slice(0, -1)) &&
-  url.host === "file" &&
-  url.username.length === 0 &&
-  url.password.length === 0 &&
-  url.pathname.length > 1;
+export const isLocalEditorFileUrl = (url: URL): boolean => {
+  if (
+    !LOCAL_FILE_LINK_SCHEMES.includes(url.protocol.slice(0, -1)) ||
+    url.host !== "file" ||
+    url.username.length > 0 ||
+    url.password.length > 0
+  ) {
+    return false;
+  }
+  try {
+    // A second leading slash or backslash denotes a network path.
+    return /^\/[^/\\]/.test(decodeURIComponent(url.pathname));
+  } catch {
+    return false;
+  }
+};
 
 export const buildRemoteOpenUrl = (input: {
   readonly editor: EditorId;
