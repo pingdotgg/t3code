@@ -75,14 +75,22 @@ const OpenMediaLink = <Msg>(
     );
 };
 
-/** apps/web's prepareVideoFirstFrame: a paused, unplayed video seeks a hair in to paint a frame. */
-const showFirstFrame = (video: HTMLVideoElement) => {
+const HAVE_CURRENT_DATA = 2;
+
+/** apps/web's prepareVideoFirstFrame: a paused, unplayed video with no frame yet seeks to 0. */
+export const showFirstFrame = (
+  video: Pick<
+    HTMLVideoElement,
+    "autoplay" | "currentTime" | "duration" | "paused" | "played" | "readyState" | "seeking" | "src"
+  >,
+) => {
   if (
     video.autoplay ||
     !video.paused ||
     video.seeking ||
     video.currentTime !== 0 ||
     video.played.length > 0 ||
+    video.readyState >= HAVE_CURRENT_DATA ||
     !Number.isFinite(video.duration) ||
     video.duration <= 0
   ) {
@@ -91,7 +99,8 @@ const showFirstFrame = (video: HTMLVideoElement) => {
   const fragment = video.src.split("#", 2)[1];
   if (fragment && new URLSearchParams(fragment).has("t")) return;
   try {
-    video.currentTime = Math.min(0.1, video.duration / 2);
+    // Seeking to 0 nudges WebKit to decode frame 0 under preload="metadata" without advancing playback.
+    video.currentTime = 0;
   } catch {
     // A rejected preview seek must leave the native Play control usable.
   }

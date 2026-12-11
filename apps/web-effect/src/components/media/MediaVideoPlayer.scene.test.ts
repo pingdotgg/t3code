@@ -1,8 +1,13 @@
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { AttachVideo, MediaVideoPlayer, MediaVideoPlayerEvents } from "./MediaVideoPlayer.ts";
+import {
+  AttachVideo,
+  MediaVideoPlayer,
+  MediaVideoPlayerEvents,
+  showFirstFrame,
+} from "./MediaVideoPlayer.ts";
 
 const props = {
   src: "https://example.com/demo.mp4",
@@ -79,3 +84,33 @@ it.effect("a source that could not be minted offers Retry only when its owner ca
       .toExist();
   }),
 );
+
+it("a preview without a frame seeks to frame 0, not 0.1s, and one with a frame stays put (#53191)", () => {
+  const video = (readyState: number) => {
+    const seeks: Array<number> = [];
+    return {
+      seeks,
+      video: {
+        autoplay: false,
+        paused: true,
+        seeking: false,
+        played: { length: 0, start: () => 0, end: () => 0 },
+        duration: 12,
+        readyState,
+        src: "https://example.com/demo.mp4",
+        get currentTime() {
+          return 0;
+        },
+        set currentTime(time: number) {
+          seeks.push(time);
+        },
+      },
+    };
+  };
+  const bare = video(1);
+  showFirstFrame(bare.video);
+  assert.deepStrictEqual(bare.seeks, [0]);
+  const painted = video(2);
+  showFirstFrame(painted.video);
+  assert.deepStrictEqual(painted.seeks, []);
+});
