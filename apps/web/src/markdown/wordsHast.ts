@@ -290,6 +290,11 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
     }
+    // A heading start tag closes the heading it opens in, as `<h1>Title<h2>` does in an HTML parser.
+    const current = stack.at(-1)!;
+    if (!inSvg && HEADING.test(tagName) && current.type === "element") {
+      if (HEADING.test(current.tagName)) stack.length--;
+    }
     const attributed = Boolean(match[3]?.trim());
     const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
     if (outer >= 0) {
@@ -442,11 +447,16 @@ function openParagraph(stack: ReadonlyArray<Root | Element>): number {
 }
 
 /** parse5 puts a raw HTML table's rows in a `<tbody>`; Words' own tables start with `<thead>`. */
-function normalizeRawTables(node: Root | Element) {
-  for (const child of node.children) {
-    if (child.type === "element") normalizeRawTables(child);
+function normalizeRawTables(root: Root) {
+  // A loop, not recursion: raw HTML can nest deeper than the call stack.
+  const pending: Array<Root | Element> = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    for (const child of node.children) if (child.type === "element") pending.push(child);
+    if (node.type === "element" && node.tagName === "table") normalizeRawTable(node);
   }
-  if (node.type !== "element" || node.tagName !== "table") return;
+}
+
+function normalizeRawTable(node: Element) {
   const first = node.children.findIndex((child) => isElement(child, "tr"));
   if (first < 0) return;
   const children = node.children.slice(0, first);

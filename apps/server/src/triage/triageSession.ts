@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeOS from "node:os";
 
 import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
