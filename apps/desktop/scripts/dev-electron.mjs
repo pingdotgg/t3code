@@ -8,6 +8,7 @@ import {
   resolveDevProtocolClient,
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
+import * as DevAppCleanup from "./dev-app-cleanup.ts";
 import { waitForResources } from "./wait-for-resources.mjs";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -47,8 +48,6 @@ const watchedDirectories = [
   { directory: "../server/dist", files: new Set(["bin.mjs"]) },
 ];
 const forcedShutdownTimeoutMs = 1_500;
-const killWaitMs = 1_000;
-const processPollMs = 100;
 const restartDebounceMs = 120;
 // An app that exits on its own this soon after starting (a crash, or a copy that lost the
 // single-instance lock to a window still running) is retried with backoff, then left stopped
@@ -111,64 +110,17 @@ function log(message) {
   console.error(`[dev-electron] ${message}`);
 }
 
-const escapedDesktopDir = desktopDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const devAppPattern = `(^| )--t3code-dev-root=${escapedDesktopDir}( |$)`;
-
-// Every Electron main process for this checkout, including copies no child handle points at,
-// such as one left running by an earlier supervisor.
+// Checkout-scoped cleanup; Windows has no pgrep/pkill, as before.
 function findDevApps() {
-  if (hostPlatform === "win32") {
-    return [];
-  }
-
-  const result = NodeChildProcess.spawnSync("pgrep", ["-f", "--", devAppPattern], {
-    encoding: "utf8",
-  });
-  return String(result?.stdout ?? "")
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(Number)
-    .filter((pid) => Number.isInteger(pid) && pid !== process.pid);
+  return hostPlatform === "win32"
+    ? Promise.resolve([])
+    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.findDevApps(desktopDir));
 }
 
-function signalDevApps(signal) {
-  if (hostPlatform === "win32") {
-    return;
-  }
-
-  NodeChildProcess.spawnSync("pkill", [`-${signal}`, "-f", "--", devAppPattern], {
-    stdio: "ignore",
-  });
-}
-
-async function waitForDevAppsGone(timeoutMs) {
-  for (let waited = 0; ; waited += processPollMs) {
-    const remaining = findDevApps();
-    if (remaining.length === 0 || waited >= timeoutMs) {
-      return remaining;
-    }
-    await new Promise((resolve) => setTimeout(resolve, processPollMs));
-  }
-}
-
-// Stop every running copy of this checkout's app: TERM, then KILL whatever is still there.
-async function terminateDevApps() {
-  if (findDevApps().length === 0) {
-    return;
-  }
-
-  signalDevApps("TERM");
-  if ((await waitForDevAppsGone(forcedShutdownTimeoutMs)).length === 0) {
-    return;
-  }
-
-  signalDevApps("KILL");
-  const survivors = await waitForDevAppsGone(killWaitMs);
-  if (survivors.length > 0) {
-    log(
-      `could not stop T3 Code (Dev) pid ${survivors.join(", ")}; the next launch may lose the single-instance lock`,
-    );
-  }
+function terminateDevApps() {
+  return hostPlatform === "win32"
+    ? Promise.resolve()
+    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.terminateDevApps(desktopDir));
 }
 
 function startApp() {
@@ -208,7 +160,7 @@ function startApp() {
     if (shuttingDown || expectedExits.has(app) || reason === null) {
       return;
     }
-    restartAfterUnexpectedExit(reason);
+    void restartAfterUnexpectedExit(reason);
   };
 
   app.once("error", (error) => {
@@ -221,11 +173,11 @@ function startApp() {
   });
 }
 
-function restartAfterUnexpectedExit(reason) {
+async function restartAfterUnexpectedExit(reason) {
   // The stable timer resets quickExits once an app has run quickExitWindowMs, so a nonzero count
   // here means this app died soon after starting.
   quickExits += 1;
-  const holders = findDevApps();
+  const holders = await findDevApps();
   const holderNote =
     holders.length > 0
       ? `; T3 Code (Dev) pid ${holders.join(", ")} is still running and holds the single-instance lock`
@@ -252,7 +204,6 @@ async function stopApp() {
       app.exitCode !== null || app.signalCode !== null
         ? Promise.resolve()
         : new Promise((resolve) => app.once("exit", resolve));
-    signalDevApps("TERM");
     app.kill("SIGTERM");
     killChildTreeByPid(app.pid, "TERM");
     const timedOut = await Promise.race([
@@ -260,7 +211,6 @@ async function stopApp() {
       new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
     ]);
     if (timedOut) {
-      signalDevApps("KILL");
       killChildTreeByPid(app.pid, "KILL");
       app.kill("SIGKILL");
     }
