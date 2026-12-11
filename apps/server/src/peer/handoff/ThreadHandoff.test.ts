@@ -728,7 +728,7 @@ const flakyThreadsOn = (environment: Environment) =>
       ),
     );
 
-it.live("a departure restarted mid-import and then refused releases the source thread", () =>
+it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
@@ -743,7 +743,11 @@ it.live("a departure restarted mid-import and then refused releases the source t
       yield* a.handoff.settle(threadId);
 
       const refused = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      expect(refused).toMatchObject({ state: "failed", handoffId: "restarted-departure" });
+      expect(refused).toMatchObject({
+        state: "failed",
+        handoffId: "restarted-departure",
+        lastError: expect.stringContaining("A checkout already sits where this one would go."),
+      });
       expect(yield* git(laptopRepo, ["for-each-ref", "refs/t3code/"])).toBe("");
       // Forgotten: the next sweep has nothing to retry, and the thread takes turns again.
       yield* a.handoff.settle(threadId);

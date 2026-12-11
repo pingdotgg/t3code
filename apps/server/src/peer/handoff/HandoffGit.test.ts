@@ -1427,6 +1427,9 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(busy, ["add", "bisect.md"]);
         yield* sh(busy, ["commit", "--quiet", "-m", "subagent: bisect notes"]);
         yield* fileSystem.writeFileString(path.join(busy, "scratch.txt"), "half done\n");
+        yield* writeAt(laptop, ".git/info/exclude", "/.claude/\n");
+        yield* writeAt(busy, ".claude/plans/plan.md", "# local plan\n");
+        yield* writeAt(busy, ".claude/docs/notes.md", "# local notes\n");
 
         const branch = "t3code/moved/hsub/1-sub-bisect";
         const isolated = { cwd: busy, branch };
@@ -1465,6 +1468,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         );
         assert.equal(yield* sh(box, ["show", `${branch}:scratch.txt`]), "half done");
         assert.equal(yield* sh(box, ["show", `${branch}:bisect.md`]), "# first bad commit");
+        assert.equal(yield* sh(box, ["ls-tree", "-r", "--name-only", branch, "--", ".claude"]), "");
         assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
         assert.equal(
           (yield* sh(box, ["worktree", "list", "--porcelain"])).split("worktree ").length,

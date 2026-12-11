@@ -142,7 +142,7 @@ export const makeRepos = Effect.gen(function* () {
     yield* git(repo, ["remote", "set-url", "origin", forgeUrl]);
     yield* git(repo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
   }
-  return { root, laptopRepo, boxRepo };
+  return { root, laptopRepo, boxRepo, origin, forgeUrl };
 });
 
 export const projectAt = (id: string, workspaceRoot: string): Project => ({
@@ -626,13 +626,14 @@ export const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: T
 export const createThread = (
   laptopEnv: { readonly orchestrator: Orchestrator.OrchestratorV2["Service"] },
   laptopRepo: string,
+  id = threadId,
 ) =>
   laptopEnv.orchestrator.dispatch({
     type: "thread.create",
     createdBy: "user",
     creationSource: "web",
-    commandId: CommandId.make("command:create:laptop-login"),
-    threadId,
+    commandId: CommandId.make(`command:create:${id}`),
+    threadId: id,
     projectId: ProjectId.make("project:laptop"),
     title: "Flaky login test",
     modelSelection,

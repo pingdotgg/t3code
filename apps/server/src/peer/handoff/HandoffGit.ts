@@ -1310,7 +1310,7 @@ const make = Effect.gen(function* () {
           { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } },
         );
       }
-      yield* addCarriedDocuments(topLevel, env);
+      if (!input.extra) yield* addCarriedDocuments(topLevel, env);
       const tree = (yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], { env })).stdout.trim();
       const snapshotGitlinks = yield* listTreeGitlinks(topLevel, tree);
       const tipGitlinks =

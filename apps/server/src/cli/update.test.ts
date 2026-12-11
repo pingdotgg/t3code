@@ -354,9 +354,31 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
   );
 
   it.effect.each([
-    { name: "repoints", enforced: false },
-    { name: "refuses to repoint", enforced: true },
-  ])("$name generated Windows launchers on and off PATH with an open fence", ({ enforced }) =>
+    {
+      name: "repoints",
+      launchers: "a recorded Windows launcher outside PATH",
+      enforced: false,
+      includePath: false,
+    },
+    {
+      name: "refuses to repoint",
+      launchers: "a recorded Windows launcher outside PATH",
+      enforced: true,
+      includePath: false,
+    },
+    {
+      name: "repoints",
+      launchers: "generated Windows launchers on and off PATH",
+      enforced: false,
+      includePath: true,
+    },
+    {
+      name: "refuses to repoint",
+      launchers: "generated Windows launchers on and off PATH",
+      enforced: true,
+      includePath: true,
+    },
+  ])("$name $launchers with an open fence", ({ enforced, includePath }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -367,23 +389,25 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const launchedAs = path.join(runtimeDir, "versions", "1.0.0", "t3.exe");
       const targetEntryPath = path.join(runtimeDir, "versions", "2.0.0", "t3.exe");
       yield* fs.makeDirectory(runtimeDir, { recursive: true });
-      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-      yield* fs.writeFileString(launcher, `@echo off\r\n"${launchedAs}" %*`);
       yield* fs.writeFileString(path.join(runtimeDir, "launchers"), `${launcher}\r\n`);
-      // The shim on PATH runs the same runtime and moves with it.
       const onPath = path.join(root, "path bin", "t3.cmd");
-      yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
-      yield* fs.writeFileString(onPath, `@echo off\r\n"${launchedAs}" %*`);
-      // An edited shim is the user's own wrapper.
       const wrapper = path.join(root, "wrapper bin", "t3.cmd");
       const wrapped = `@echo off\r\nset T3_FLAG=1\r\n"${launchedAs}" %*`;
-      yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
-      yield* fs.writeFileString(wrapper, wrapped);
+      const shims = includePath ? [onPath, launcher] : [launcher];
+      const original = `@echo off\r\n"${launchedAs}" %*`;
+      for (const shim of shims) {
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, original);
+      }
+      if (includePath) {
+        yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
+        yield* fs.writeFileString(wrapper, wrapped);
+      }
 
       const repoint = repointLauncher({ launchedAs, baseDir, targetEntryPath }).pipe(
         Effect.provide(ActivationGuard.layerCli(() => Effect.die("no server status expected"))),
         Effect.provideService(HostProcess.Environment, {
-          PATH: `${path.dirname(wrapper)};${path.dirname(onPath)}`,
+          PATH: includePath ? `${path.dirname(wrapper)};${path.dirname(onPath)}` : "",
           DP_FENCE_DIR: root,
           DP_FENCE_ACCOUNT: "operator",
           T3CODE_LAUNCH_FENCE_ENFORCE: String(enforced),
@@ -391,19 +415,14 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       );
       if (enforced) {
         assert.propertyVal(yield* repoint.pipe(Effect.flip), "reason", "open");
-        for (const shim of [launcher, onPath]) {
-          assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${launchedAs}" %*`);
-        }
-        assert.equal(yield* fs.readFileString(wrapper), wrapped);
-        return;
+      } else {
+        assert.equal(Option.getOrUndefined(yield* repoint), shims[0]);
       }
-      const repointed = yield* repoint;
-
-      assert.equal(Option.getOrUndefined(repointed), onPath);
-      for (const shim of [launcher, onPath]) {
-        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
+      const expected = enforced ? original : `@echo off\r\n"${targetEntryPath}" %*`;
+      for (const shim of shims) {
+        assert.equal(yield* fs.readFileString(shim), expected);
       }
-      assert.equal(yield* fs.readFileString(wrapper), wrapped);
+      if (includePath) assert.equal(yield* fs.readFileString(wrapper), wrapped);
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 

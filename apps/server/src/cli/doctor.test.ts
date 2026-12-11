@@ -228,6 +228,7 @@ it.effect(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(BootService.BootService)({
+              runningInsideService: false,
               withStopped: (operation) =>
                 Effect.sync(() => calls.push("pause")).pipe(
                   Effect.andThen(operation),
