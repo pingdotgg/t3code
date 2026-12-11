@@ -2409,26 +2409,37 @@ export const layerWithOptions = (
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
             yield* scheduleThreadUnload(providerSessionId, providerThreadId);
-            // Forked: the turn's own fiber may live in the session scope this closes.
-            yield* releaseIfMarkedAndIdle(providerSessionId).pipe(Effect.forkIn(layerScope));
           }),
         );
 
       const releaseIfMarkedAndIdle = Effect.fn("ProviderSessionManager.releaseIfMarkedAndIdle")(
         function* (providerSessionId: ProviderSessionId) {
-          const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-          if (entry?.releaseAfterTurn === undefined || entry.busyTurns.size > 0) return;
-          // A turn that starts meanwhile keeps the session; its own end retries.
+          const key = sessionKey(providerSessionId);
+          const marked = (yield* Ref.get(sessions)).get(key);
+          const release = marked?.releaseAfterTurn;
+          if (marked === undefined || release === undefined || marked.busyTurns.size > 0) return;
           yield* releaseEntry({
             providerSessionId,
-            reason: entry.releaseAfterTurn.reason,
-            ...(entry.releaseAfterTurn.detail === undefined
-              ? {}
-              : { detail: entry.releaseAfterTurn.detail }),
-            keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+            reason: release.reason,
+            ...(release.detail === undefined ? {} : { detail: release.detail }),
+            // Rechecked at removal: a turn that starts meanwhile keeps the session (its end
+            // retries), and a replacement opened under the same id was never marked.
+            keepIf: Ref.get(sessions).pipe(
+              Effect.map((current) => {
+                const entry = current.get(key);
+                return (
+                  entry?.runtime !== marked.runtime ||
+                  entry.releaseAfterTurn === undefined ||
+                  entry.busyTurns.size > 0
+                );
+              }),
+            ),
           }).pipe(logReleaseFailure(providerSessionId));
         },
       );
+      // Forked: the turn's own fiber may live in the session scope this closes.
+      const releaseAfterTurnEnded = (providerSessionId: ProviderSessionId) =>
+        releaseIfMarkedAndIdle(providerSessionId).pipe(Effect.forkIn(layerScope), Effect.asVoid);
 
       const hasBusyTurn = (entry: LiveSessionEntry, providerThreadId: ProviderThreadId) => {
         const prefix = busyTurnPrefix(providerThreadId);
@@ -2936,6 +2947,7 @@ export const layerWithOptions = (
                             runtime,
                           }),
                         ),
+                        Effect.andThen(releaseAfterTurnEnded(providerSessionId)),
                       )
                     : Effect.void,
               ),
@@ -3499,6 +3511,11 @@ export const layerWithOptions = (
                       ? Effect.void
                       : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
                 ),
+              ),
+              Effect.andThen(
+                event.type === "turn.terminal"
+                  ? releaseAfterTurnEnded(entry.runtime.providerSessionId)
+                  : Effect.void,
               ),
             );
           }),
