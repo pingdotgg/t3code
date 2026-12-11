@@ -112,6 +112,9 @@ describe("native Markdown adapters", () => {
     expect(renderCodexInlineDirectivesAsMarkdown(`参考 https://example.com。${citation}`)).toBe(
       `参考 https://example.com。${link}`,
     );
+    expect(
+      renderCodexInlineDirectivesAsMarkdown(`\uFEFF参考 https://example.com。${citation}`),
+    ).toBe(`\uFEFF参考 https://example.com。${link}`);
     const code = `[^1]: Summary\n\n        code ${citation}`;
     expect(renderCodexInlineDirectivesAsMarkdown(code)).toBe(code);
   });
