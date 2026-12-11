@@ -88,15 +88,20 @@ export function createWhatsNew(client: Client) {
     return { entries, releasesUrl: manifest.releasesUrl };
   }
 
+  function finishQueue() {
+    registry.set(pendingAtom, null);
+    // Settings may have shown a newer release while the automatic dialog was blocked.
+    for (const version of shown) {
+      if (!newest || compareSemverVersions(version, newest) > 0) newest = version;
+    }
+    client.record(newest);
+  }
+
   // Settings can finish before startup loads preferences, policy or the manifest.
   function queue(request: WhatsNewRequest) {
     const entries = request.entries.filter((entry) => !shown.has(entry.version));
-    if (entries.length === 0) {
-      registry.set(pendingAtom, null);
-      client.record(newest);
-    } else {
-      registry.set(pendingAtom, { ...request, entries });
-    }
+    if (entries.length === 0) return finishQueue();
+    registry.set(pendingAtom, { ...request, entries });
   }
 
   function recordManualView() {
@@ -164,8 +169,7 @@ export function createWhatsNew(client: Client) {
     if (!enabled) return registry.set(pendingAtom, null);
     client.present(pending, () => {
       if (registry.get(pendingAtom) !== pending) return;
-      registry.set(pendingAtom, null);
-      client.record(newest);
+      finishQueue();
     });
   }
 
