@@ -318,7 +318,9 @@ function ScopeMenu<Msg>(
           element: menu.trigger({ element: h.button }),
         })
           .attr("aria-label", `${options.ariaLabel}: ${options.label}`)
-          .class("max-w-72 min-w-0")
+          // A percentage max-width is ignored when sizing the wrapping group, so the group would
+          // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
+          .class("max-w-72 min-w-0 shrink!")
           .children(
             options.icon,
             h.span.class("min-w-0 truncate").children(options.label),
