@@ -4,7 +4,13 @@ import { Select as KitSelect, type SelectEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
 import type { FieldWidth, InputSize } from "./Input.ts";
-import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
+import {
+  HIGHLIGHTED_FORCED_COLORS,
+  POPUP_SURFACE,
+  POPUP_TRANSITION,
+  POSITIONER_SLOT,
+  mergeClasses,
+} from "./internal.ts";
 
 // apps/web's select.tsx look over ui-kit's `Select`. For a plain form field that doesn't need the
 // popup, `NativeSelect` is lighter. In the kit `view`: `Trigger`, then `Content` of `Item`s.
@@ -159,6 +165,7 @@ export const Item = <M>(
         .class(
           mergeClasses(
             "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base outline-none data-selected:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm",
+            HIGHLIGHTED_FORCED_COLORS,
           ),
         ),
       value: options.value,

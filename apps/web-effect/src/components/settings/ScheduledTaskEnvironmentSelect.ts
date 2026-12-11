@@ -1,4 +1,5 @@
 import { UiSchema } from "effect/ui";
+import { HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -85,6 +86,7 @@ export const ScheduledTaskEnvironmentSelect = Html.component({
                 .item({
                   element: h.div.class(
                     "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08] sm:min-h-7 sm:text-sm",
+                    HIGHLIGHTED_FORCED_COLORS,
                   ),
                   value: choice.value,
                 })

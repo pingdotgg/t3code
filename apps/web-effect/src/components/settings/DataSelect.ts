@@ -1,4 +1,5 @@
 import { UiSchema } from "effect/ui";
+import { HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import * as Schema from "effect/Schema";
@@ -308,6 +309,7 @@ export const DataSelectComponent = Html.component({
                           .attr("data-slot", "select-item")
                           .class(
                             "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base outline-none data-selected:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm",
+                            HIGHLIGHTED_FORCED_COLORS,
                           ),
                         value: choice.value,
                       })
@@ -324,6 +326,7 @@ export const DataSelectComponent = Html.component({
                         .item({
                           element: h.div.class(
                             "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08] sm:min-h-7 sm:text-sm",
+                            HIGHLIGHTED_FORCED_COLORS,
                           ),
                           value: choice.value,
                         })
@@ -360,6 +363,7 @@ export const DataSelectComponent = Html.component({
                             .item({
                               element: h.div.class(
                                 "flex min-h-8 min-w-64 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
+                                HIGHLIGHTED_FORCED_COLORS,
                               ),
                               value: choice.value,
                             })
