@@ -13885,7 +13885,14 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
@@ -13896,5 +13903,9 @@
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
-  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code."
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "8c3c0beed8aceb25": "Show Working section at top",
+  "55b5bf2777df5b2b": "Place below pinned threads instead of at the bottom.",
+  "3ae473ab5145539d": "Move Working section to bottom",
+  "302047b56e3c0aa0": "Move Working section to top"
 }

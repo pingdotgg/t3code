@@ -14142,7 +14142,14 @@
     " % sollten jetzt verbraucht sein"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
@@ -14157,5 +14164,9 @@
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
-  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen."
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "8c3c0beed8aceb25": "Bereich „In Arbeit“ oben anzeigen",
+  "55b5bf2777df5b2b": "Unter angehefteten Threads statt unten anzeigen.",
+  "3ae473ab5145539d": "Bereich „In Arbeit“ nach unten verschieben",
+  "302047b56e3c0aa0": "Bereich „In Arbeit“ nach oben verschieben"
 }

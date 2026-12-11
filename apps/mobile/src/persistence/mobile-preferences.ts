@@ -25,7 +25,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SidebarWorkingShelfPosition, ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -42,6 +42,7 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 export { PullRequestListControls, PullRequestSavedView };
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
+const isSidebarWorkingShelfPosition = Schema.is(SidebarWorkingShelfPosition);
 
 export const IssueSavedView = Schema.Struct({
   ...SavedViewIdentity.fields,
@@ -176,6 +177,7 @@ export interface Preferences {
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
+  readonly workingShelfPosition?: SidebarWorkingShelfPosition;
   readonly boringSidebarEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
@@ -282,6 +284,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     toolCallVisibility?: ToolCallVisibility;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
+    workingShelfPosition?: SidebarWorkingShelfPosition;
     boringSidebarEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
@@ -459,6 +462,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (isSidebarWorkingShelfPosition(parsed.workingShelfPosition)) {
+    preferences.workingShelfPosition = parsed.workingShelfPosition;
   }
   if (typeof parsed.boringSidebarEnabled === "boolean") {
     preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;

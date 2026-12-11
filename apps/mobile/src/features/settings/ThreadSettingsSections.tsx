@@ -229,6 +229,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const workingShelfAtTop =
+    AsyncResult.isSuccess(preferences) && preferences.value.workingShelfPosition === "top";
 
   return (
     <View className="gap-3">
@@ -241,6 +243,17 @@ export function WorkingSectionSettings() {
             void savePreferences({ workingShelfEnabled: value });
           }}
         />
+        {workingShelfEnabled ? (
+          <SettingsSwitchRow
+            icon="arrow.up"
+            label={gt`Show Working section at top`}
+            subtitle={gt`Place below pinned threads instead of at the bottom.`}
+            value={workingShelfAtTop}
+            onValueChange={(value) => {
+              void savePreferences({ workingShelfPosition: value ? "top" : "bottom" });
+            }}
+          />
+        ) : null}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
         <T>

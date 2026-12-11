@@ -21,9 +21,9 @@ const SHELF_SPACER_ITEM: ThreadListV2ShelfSpacerItem = {
   key: THREAD_LIST_SHELF_SPACER_KEY,
 };
 
-function isShelfHeaderItem(item: { readonly type: string }): boolean {
+function isShelfHeaderItem(item: { readonly type: string; readonly position?: string }): boolean {
   return (
-    item.type === "v2-working-shelf" ||
+    (item.type === "v2-working-shelf" && item.position !== "top") ||
     item.type === "v2-snoozed-shelf" ||
     item.type === "v2-settled-shelf"
   );

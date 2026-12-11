@@ -146,6 +146,16 @@ export function GeneralScreen() {
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
+        {preferences.workingShelfEnabled ? (
+          <ToggleRow
+            title={m(msg("Show Working section at top"))}
+            description={m(msg("Place below pinned threads instead of at the bottom."))}
+            value={preferences.workingShelfPosition === "top"}
+            onChange={(atTop) =>
+              void savePreferences({ workingShelfPosition: atTop ? "top" : "bottom" })
+            }
+          />
+        ) : null}
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow

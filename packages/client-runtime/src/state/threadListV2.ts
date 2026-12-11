@@ -6,7 +6,7 @@ import {
   adjacentGroupMembers,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import type { SidebarWorkingShelfPosition, SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { mFallback, msg, type M } from "gt-i18n";
 
@@ -466,6 +466,7 @@ export interface ThreadListV2Layout {
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly workingCount: number;
   readonly workingShelfHeaderIndex: number | null;
+  readonly workingShelfEndIndex: number | null;
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
   readonly settledCount: number;
@@ -505,6 +506,7 @@ export interface ThreadListV2WorkingShelfListItem {
   readonly key: "v2-working-shelf";
   readonly count: number;
   readonly expanded: boolean;
+  readonly position: SidebarWorkingShelfPosition;
   readonly disabled: boolean;
 }
 
@@ -646,6 +648,7 @@ export function threadListV2ListItemsAreEqual<P extends ThreadListPendingTask>(
         previous.type === "v2-working-shelf" &&
         previous.count === item.count &&
         previous.expanded === item.expanded &&
+        previous.position === item.position &&
         previous.disabled === item.disabled
       );
     case "v2-snoozed-shelf":
@@ -694,7 +697,9 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly projectFolders?: ThreadListV2Layout["projectFolders"];
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
+  readonly workingShelfPosition?: SidebarWorkingShelfPosition;
   readonly workingShelfHeaderIndex?: number | null;
+  readonly workingShelfEndIndex?: number | null;
   readonly snoozedCount?: number;
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
@@ -749,30 +754,51 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
     showTrailingDivider: false,
   }));
   const workingCount = input.workingCount ?? 0;
+  const workingShelfPosition = input.workingShelfPosition ?? "bottom";
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
   const snoozedCount = input.snoozedCount ?? 0;
   const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
   const settledCount = input.settledCount ?? 0;
   const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
   const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
-  const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
-  const activeEnd = workingShelfHeaderIndex ?? workingEnd;
+  const bottomStart = snoozedShelfHeaderIndex ?? snoozedEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
-  const result: ThreadListV2ListItem<P>[] = [
-    ...pendingItems,
-    ...(input.projectFolders != null
-      ? spliceProjectFolderListItems(threadItems, activeEnd, input.projectFolders, shelfDisabled)
-      : threadItems.slice(0, activeEnd)),
-  ];
-  if (workingShelfHeaderIndex !== null && workingCount > 0) {
+  const hasWorkingShelf = workingShelfHeaderIndex !== null && workingCount > 0;
+  const workingAtTop = hasWorkingShelf && workingShelfPosition === "top";
+  const workingEnd = workingAtTop
+    ? (input.workingShelfEndIndex ?? workingShelfHeaderIndex)
+    : bottomStart;
+  const activeEnd = hasWorkingShelf && !workingAtTop ? workingShelfHeaderIndex : bottomStart;
+  const result: ThreadListV2ListItem<P>[] = [...pendingItems];
+  if (workingAtTop) {
+    result.push(...threadItems.slice(0, workingShelfHeaderIndex));
     result.push({
       type: "v2-working-shelf",
       key: "v2-working-shelf",
       count: workingCount,
       expanded: input.workingShelfExpanded === true,
+      position: "top",
       disabled: shelfDisabled,
     });
     result.push(...threadItems.slice(workingShelfHeaderIndex, workingEnd));
+    result.push(...threadItems.slice(workingEnd, bottomStart));
+  } else {
+    result.push(
+      ...(input.projectFolders != null
+        ? spliceProjectFolderListItems(threadItems, activeEnd, input.projectFolders, shelfDisabled)
+        : threadItems.slice(0, activeEnd)),
+    );
+    if (hasWorkingShelf) {
+      result.push({
+        type: "v2-working-shelf",
+        key: "v2-working-shelf",
+        count: workingCount,
+        expanded: input.workingShelfExpanded === true,
+        position: "bottom",
+        disabled: shelfDisabled,
+      });
+      result.push(...threadItems.slice(workingShelfHeaderIndex, workingEnd));
+    }
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
@@ -833,6 +859,7 @@ export function buildThreadListV2Items(input: {
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
+  readonly workingShelfPosition?: SidebarWorkingShelfPosition;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
@@ -926,6 +953,7 @@ export function buildThreadListV2Items(input: {
       listedSettledThreads: [],
       workingCount: 0,
       workingShelfHeaderIndex: null,
+      workingShelfEndIndex: null,
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
@@ -977,7 +1005,15 @@ export function buildThreadListV2Items(input: {
       });
     }
   };
+  const workingShelfAtTop = workingShelfEnabled && input.workingShelfPosition === "top";
   push(orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  let workingShelfHeaderIndex: number | null = null;
+  let workingShelfEndIndex: number | null = null;
+  if (workingShelfAtTop && shelves.workingCount > 0) {
+    workingShelfHeaderIndex = items.length;
+    push(shelves.visibleWorkingThreads, { variant: "card", snoozed: false, pinned: false });
+    workingShelfEndIndex = items.length;
+  }
   let folders: ThreadListV2ProjectFolder[] | null = null;
   if (projectFolders !== null) {
     const built = buildProjectFolderSections({
@@ -991,8 +1027,11 @@ export function buildThreadListV2Items(input: {
   } else {
     push(orderedActive, { variant: "card", snoozed: false, pinned: false });
   }
-  const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
-  push(shelves.visibleWorkingThreads, { variant: "card", snoozed: false, pinned: false });
+  if (!workingShelfAtTop && shelves.workingCount > 0) {
+    workingShelfHeaderIndex = items.length;
+    push(shelves.visibleWorkingThreads, { variant: "card", snoozed: false, pinned: false });
+    workingShelfEndIndex = items.length;
+  }
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(shelves.visibleSnoozedThreads, { variant: "slim", snoozed: true, pinned: false });
   const settledShelfHeaderIndex = shelves.settledCount > 0 ? items.length : null;
@@ -1012,6 +1051,7 @@ export function buildThreadListV2Items(input: {
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,
     workingShelfHeaderIndex,
+    workingShelfEndIndex,
     snoozedCount: shelves.snoozedCount,
     snoozedShelfHeaderIndex,
     settledCount: shelves.settledCount,

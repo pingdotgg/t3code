@@ -23360,5 +23360,15 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "3ae473ab5145539d": "Bereich „In Arbeit“ nach unten verschieben",
+  "302047b56e3c0aa0": "Bereich „In Arbeit“ nach oben verschieben",
+  "9d72616168a15185": "Nach unten verschieben",
+  "c91ec63c9409a518": "Nach oben verschieben",
+  "d7b3eb809150194e": "Position des Bereichs „In Arbeit“",
+  "ad16019471fbb91c": "Position des Bereichs „In Arbeit“ auf Standard zurücksetzen",
+  "0ba90870867a60f2": "Oben",
+  "17cf4ee64835fba6": "Unten",
+  "c33bc9903077855a": "Zeigt den Bereich „In Arbeit“ unter angehefteten Threads oder unten in der Seitenleiste an.",
+  "94ec763c4cbf4a03": "in arbeit laufend bereich oben unten angeheftet seitenleiste position reihenfolge"
 }

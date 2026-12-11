@@ -13,7 +13,7 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SidebarWorkingShelfPosition, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -265,6 +265,7 @@ const Preferences = Schema.Struct({
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
   workingShelfEnabled: Schema.Boolean,
+  workingShelfPosition: SidebarWorkingShelfPosition,
   boringSidebarEnabled: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
@@ -319,6 +320,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestSavedViews: [],
   issueSavedViews: [],
   workingShelfEnabled: true,
+  workingShelfPosition: "bottom",
   boringSidebarEnabled: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
@@ -442,6 +444,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
+    ),
+    workingShelfPosition: fieldOr(
+      SidebarWorkingShelfPosition,
+      record.workingShelfPosition,
+      DEFAULT_PREFERENCES.workingShelfPosition,
     ),
     boringSidebarEnabled: fieldOr(
       Schema.Boolean,

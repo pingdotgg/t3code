@@ -1255,6 +1255,33 @@ describe("Working section beta", () => {
     const off = build({ workingShelfEnabled: false });
     expect(ids(off)).toContain("working");
     expect(off.workingCount).toBe(0);
+
+    const atTop = build({ workingShelfPosition: "top", workingShelfExpanded: true });
+    expect(ids(atTop)).toEqual([
+      "pinned-working",
+      "working",
+      "finished-late",
+      "asks-approval",
+      "finished-early",
+    ]);
+    expect(atTop.workingShelfHeaderIndex).toBe(1);
+    expect(atTop.workingShelfEndIndex).toBe(2);
+    const atTopList = buildThreadListV2ListItems({
+      ...atTop,
+      pendingTasks: [],
+      workingShelfExpanded: true,
+      workingShelfPosition: "top",
+    });
+    expect(
+      atTopList.map((entry) => (entry.type === "v2-thread" ? entry.item.thread.id : entry.type)),
+    ).toEqual([
+      "pinned-working",
+      "v2-working-shelf",
+      "working",
+      "finished-late",
+      "asks-approval",
+      "finished-early",
+    ]);
   });
 });
 

@@ -14149,7 +14149,14 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Votre session sur ",
@@ -14164,5 +14171,9 @@
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage."
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "8c3c0beed8aceb25": "Afficher la section En cours en haut",
+  "55b5bf2777df5b2b": "Placer sous les fils épinglés plutôt qu’en bas.",
+  "3ae473ab5145539d": "Déplacer la section En cours en bas",
+  "302047b56e3c0aa0": "Déplacer la section En cours en haut"
 }

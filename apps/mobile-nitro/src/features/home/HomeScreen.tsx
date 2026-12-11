@@ -214,7 +214,9 @@ type Rows = {
     readonly kind: ShelfKind;
     readonly count: number;
     readonly expanded: boolean;
+    readonly position?: "bottom" | "top";
     readonly onToggle: () => void;
+    readonly onTogglePosition?: () => void;
     readonly sidebarPane: boolean;
   };
   showMore: {
@@ -256,7 +258,9 @@ const renderers: ListRenderers<Rows> = {
       kind={item.data.kind}
       count={item.data.count}
       expanded={item.data.expanded}
+      position={item.data.position}
       onToggle={item.data.onToggle}
+      onTogglePosition={item.data.onTogglePosition}
       sidebarPane={item.data.sidebarPane}
     />
   ),
@@ -301,6 +305,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   shelf: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
+    left.data.position === right.data.position &&
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
@@ -680,6 +685,7 @@ function ChatsContent() {
   const now = useThreadListNow(threads);
   const layoutTime = threadListV2LayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
+  const workingShelfPosition = preferences.workingShelfPosition;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -780,6 +786,7 @@ function ChatsContent() {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded,
+        workingShelfPosition,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -803,6 +810,7 @@ function ChatsContent() {
       layoutTime,
       workingShelfEnabled,
       workingShelfExpanded,
+      workingShelfPosition,
       projectFolders,
       inbox,
       snoozedShelfExpanded,
@@ -832,7 +840,9 @@ function ChatsContent() {
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
         workingShelfExpanded,
+        workingShelfPosition,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        workingShelfEndIndex: layout.workingShelfEndIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -848,6 +858,7 @@ function ChatsContent() {
       layout,
       pendingTasks,
       workingShelfExpanded,
+      workingShelfPosition,
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
@@ -1083,6 +1094,10 @@ function ChatsContent() {
     if (!next.delete(folderKey)) next.add(folderKey);
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
+  const toggleWorkingShelfPosition = useCallback(() => {
+    const current = readPreferences().workingShelfPosition;
+    void savePreferences({ workingShelfPosition: current === "top" ? "bottom" : "top" });
+  }, []);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1283,6 +1298,9 @@ function ChatsContent() {
             kind,
             count: entry.count,
             expanded: entry.expanded,
+            ...(entry.type === "v2-working-shelf"
+              ? { position: entry.position, onTogglePosition: toggleWorkingShelfPosition }
+              : {}),
             onToggle: () => toggleShelf(kind),
             sidebarPane: inSidebar,
           },
@@ -1343,6 +1361,7 @@ function ChatsContent() {
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
+    toggleWorkingShelfPosition,
     emptyTitle,
     emptyDetail,
     settledShelfExpanded,

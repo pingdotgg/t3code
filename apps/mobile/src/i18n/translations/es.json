@@ -14111,7 +14111,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
     ]
   ],
   "ed38905fcb789a13": [
@@ -14127,5 +14130,9 @@
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
   "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento."
+  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "8c3c0beed8aceb25": "Mostrar la sección En curso arriba",
+  "55b5bf2777df5b2b": "Colocar debajo de los hilos fijados en lugar de abajo.",
+  "3ae473ab5145539d": "Mover la sección En curso abajo",
+  "302047b56e3c0aa0": "Mover la sección En curso arriba"
 }

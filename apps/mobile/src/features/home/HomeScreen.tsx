@@ -479,12 +479,14 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
+    workingShelfPosition,
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleWorkingShelfPosition,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
   const {
@@ -547,6 +549,7 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
+    workingShelfPosition,
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -722,7 +725,9 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           disabled={item.disabled}
           expanded={item.expanded}
+          position={item.position}
           onToggle={toggleWorkingShelf}
+          onTogglePosition={toggleWorkingShelfPosition}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );

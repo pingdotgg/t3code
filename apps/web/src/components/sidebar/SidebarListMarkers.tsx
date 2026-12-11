@@ -1,13 +1,17 @@
+import type { ContextMenuSource } from "@t3tools/contracts";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
   type SidebarListMarker,
 } from "../Sidebar.logic";
+import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
 function SortableSidebarMarker(props: {
@@ -119,6 +123,13 @@ export function SidebarSectionHeader(props: {
   dragging?: boolean;
   isDropTarget?: boolean;
   toggle: { expanded: boolean; onToggle: () => void };
+  action?: {
+    label: string;
+    icon: ReactNode;
+    onClick: () => void;
+    "data-testid"?: string;
+  };
+  onContextMenu?: (position: { x: number; y: number }, source: ContextMenuSource) => void;
 }) {
   const shelf =
     props.marker === "working-header"
@@ -126,22 +137,63 @@ export function SidebarSectionHeader(props: {
       : props.marker === "snoozed-header"
         ? "snoozed"
         : "settled";
+  const rowId = `shelf:${shelf}`;
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 h-8", props.className)}
+      className={cn(props.action && "group/section-header", "relative mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
-        data-sidebar-row={`shelf:${shelf}`}
+        data-sidebar-row={rowId}
         onClick={props.toggle.onToggle}
+        onContextMenu={
+          props.onContextMenu
+            ? (event) => {
+                event.preventDefault();
+                props.onContextMenu?.(
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }
+            : undefined
+        }
         expanded={props.toggle.expanded}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        accessory={
+          <span
+            className={cn(
+              "font-normal tabular-nums",
+              props.action &&
+                "flex min-w-4 justify-end group-hover/section-header:invisible group-has-[[data-sidebar-action-for]:focus]/section-header:invisible pointer-coarse:invisible",
+            )}
+          >
+            {props.count}
+          </span>
+        }
       >
         {props.label}
       </CollapsibleSectionHeader>
+      {props.action ? (
+        <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/section-header:opacity-100 pointer-coarse:opacity-100">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                data-sidebar-action-for={rowId}
+                data-testid={props.action["data-testid"]}
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={props.action.label}
+                onClick={props.action.onClick}
+              />
+            }
+            label={props.action.label}
+          >
+            {props.action.icon}
+          </SharedTooltipTrigger>
+        </span>
+      ) : null}
     </SortableSidebarMarker>
   );
 }

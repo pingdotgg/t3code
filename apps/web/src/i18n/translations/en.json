@@ -22990,5 +22990,15 @@
     },
     " cannot create pairing codes."
   ],
-  "906ff163a619191c": "Use a pairing code instead"
+  "906ff163a619191c": "Use a pairing code instead",
+  "3ae473ab5145539d": "Move Working section to bottom",
+  "302047b56e3c0aa0": "Move Working section to top",
+  "9d72616168a15185": "Move to bottom",
+  "c91ec63c9409a518": "Move to top",
+  "d7b3eb809150194e": "Working section position",
+  "ad16019471fbb91c": "Reset working section position to default",
+  "0ba90870867a60f2": "Top",
+  "17cf4ee64835fba6": "Bottom",
+  "c33bc9903077855a": "Place the Working section below pinned threads or at the bottom of the sidebar.",
+  "94ec763c4cbf4a03": "working running section shelf top bottom pinned sidebar position order"
 }

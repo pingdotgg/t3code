@@ -478,6 +478,77 @@ describe("sidebar drag projection", () => {
     );
     expect(strategy({ ...args, rects, index: 5 })?.y).toBe(0);
   });
+
+  it("keeps the Working shelf below pinned and bottom shelves anchored when Working is at top", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      thread("p1", "pinned"),
+      marker("working-header"),
+      thread("w1", "working"),
+      divider,
+      marker("active-placeholder"),
+      thread("a1", "active"),
+      thread("a2", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+      thread("s1", "settled"),
+    ];
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: ["s1"],
+      settledExpanded: true,
+    });
+    const args = layout(items, "a1", "a2");
+    const rects = args.rects.map((rect, index) =>
+      index < 8 ? rect : { ...rect, top: rect.top + 300, bottom: rect.bottom + 300 },
+    );
+    expect(strategy({ ...args, rects, index: 2 })?.y).toBe(0);
+    expect(strategy({ ...args, rects, index: 8 })?.y).toBe(0);
+
+    const detect = createSidebarCollisionDetection(
+      (id) => resolveSidebarDropTarget(items, "a1", id) !== null,
+      { items, activationY: rects[6]!.top + 20 },
+    );
+    const dividerTop = rects[4]!.top;
+    const settledTop = rects[8]!.top;
+    const droppableContainers = items.map((item, index) => ({
+      id: sidebarListItemId(item),
+      key: sidebarListItemId(item),
+      disabled: false,
+      data: { current: {} },
+      node: {
+        current:
+          item.kind === "marker" && item.marker === "pinned-divider"
+            ? ({
+                querySelector: () => ({
+                  getBoundingClientRect: () => ({ top: dividerTop, bottom: dividerTop + 24 }),
+                }),
+              } as unknown as HTMLElement)
+            : item.kind === "marker" && item.marker === "settled-header"
+              ? ({
+                  getBoundingClientRect: () => ({ top: settledTop, bottom: settledTop + 32 }),
+                } as unknown as HTMLElement)
+              : null,
+      },
+      rect: { current: rects[index]! },
+    }));
+    const droppableRects = new Map(
+      items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+    );
+    // Moving above the divider into Working snaps to the bottom of Pinned (working-header).
+    const hitPinned = detect({
+      active: {
+        id: "a1",
+        data: { current: {} },
+        rect: { current: { initial: rects[6]!, translated: rects[3]! } },
+      },
+      collisionRect: rects[3]!,
+      droppableRects,
+      droppableContainers,
+      pointerCoordinates: { x: 100, y: dividerTop - 10 },
+    });
+    expect(hitPinned[0]?.id).toBe(sidebarMarkerId("working-header"));
+  });
 });
 
 describe("lifted card clearance", () => {
