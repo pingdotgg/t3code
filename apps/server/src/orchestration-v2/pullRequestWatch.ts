@@ -1,9 +1,10 @@
-import type {
-  OrchestrationV2Notification,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetail,
-  ThreadPullRequestWatch,
+import {
+  isPullRequestVerdict,
+  type OrchestrationV2Notification,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -41,12 +42,6 @@ const isFailedCheck = (check: PullRequestCheck) =>
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
-
-// Hosts spell review states differently ("APPROVED", "approved", "changes_requested").
-function isVerdict(remark: PullRequestComment): boolean {
-  const state = remark.reviewState?.trim().toUpperCase().replaceAll("-", "_");
-  return state === "APPROVED" || state === "CHANGES_REQUESTED";
-}
 
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
@@ -247,7 +242,7 @@ export function evaluatePullRequestWatch(
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      (remark.author?.login.toLowerCase() !== own || isVerdict(remark))
+      (remark.author?.login.toLowerCase() !== own || isPullRequestVerdict(remark.reviewState))
     );
   });
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
