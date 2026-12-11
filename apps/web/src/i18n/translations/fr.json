@@ -23367,5 +23367,9 @@
   "2c3e0ec0fbb00819": "Copier le SHA du commit",
   "a045b52b2f442f74": "SHA du commit copié",
   "04e228d8ab05eeb2": "Impossible de copier le SHA du commit",
-  "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil"
+  "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
+  "33e29c4edaed9fb2": "Fermer les onglets du navigateur à la clôture du fil",
+  "6eafe84c9ecb0fd0": "Clôture des fils",
+  "92f375a6c31b423a": "S’applique aux clôtures manuelles et automatiques.",
+  "59f9125770b08a23": "aperçu navigateur onglets fermer fil clos"
 }

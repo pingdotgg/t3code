@@ -23268,5 +23268,9 @@
   "2c3e0ec0fbb00819": "Copiar SHA do commit",
   "a045b52b2f442f74": "SHA do commit copiado",
   "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
-  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa"
+  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
+  "33e29c4edaed9fb2": "Fechar as abas do navegador ao concluir a thread",
+  "6eafe84c9ecb0fd0": "Conclusão de threads",
+  "92f375a6c31b423a": "Vale para a conclusão manual e automática.",
+  "59f9125770b08a23": "prévia navegador abas fechar thread concluída"
 }

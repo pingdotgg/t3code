@@ -23101,5 +23101,9 @@
   "2c3e0ec0fbb00819": "Kopiera commit-SHA",
   "a045b52b2f442f74": "Commit-SHA kopierat",
   "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
-  "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd"
+  "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "33e29c4edaed9fb2": "Stäng webbläsarflikar när tråden markeras som klar",
+  "6eafe84c9ecb0fd0": "Markera trådar som klara",
+  "92f375a6c31b423a": "Gäller när trådar markeras som klara manuellt eller automatiskt.",
+  "59f9125770b08a23": "förhandsvisning webbläsare flikar stäng klar tråd"
 }

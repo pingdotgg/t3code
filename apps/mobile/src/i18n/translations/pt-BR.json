@@ -14089,5 +14089,8 @@
       "plural",
       { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
-  ]
+  ],
+  "33e29c4edaed9fb2": "Fechar as abas do navegador ao concluir a thread",
+  "6eafe84c9ecb0fd0": "Conclusão de threads",
+  "92f375a6c31b423a": "Vale para a conclusão manual e automática."
 }

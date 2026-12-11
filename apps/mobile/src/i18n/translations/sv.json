@@ -13947,5 +13947,8 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
-  ]
+  ],
+  "33e29c4edaed9fb2": "Stäng webbläsarflikar när tråden markeras som klar",
+  "6eafe84c9ecb0fd0": "Markera trådar som klara",
+  "92f375a6c31b423a": "Gäller när trådar markeras som klara manuellt eller automatiskt."
 }

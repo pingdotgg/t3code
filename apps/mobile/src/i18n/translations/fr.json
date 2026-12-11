@@ -14146,5 +14146,8 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
-  ]
+  ],
+  "33e29c4edaed9fb2": "Fermer les onglets du navigateur à la clôture du fil",
+  "6eafe84c9ecb0fd0": "Clôture des fils",
+  "92f375a6c31b423a": "S’applique aux clôtures manuelles et automatiques."
 }

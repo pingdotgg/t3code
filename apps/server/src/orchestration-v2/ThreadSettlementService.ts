@@ -31,6 +31,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
+import * as PreviewManager from "../preview/Manager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -360,6 +361,7 @@ export const make = Effect.gen(function* () {
     quietOpenReadAt.clear();
   });
   const terminals = yield* TerminalManager.TerminalManager;
+  const previews = yield* PreviewManager.PreviewManager;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
@@ -917,6 +919,14 @@ export const make = Effect.gen(function* () {
       // The settlement's write persisted the queue entry; marking it here keeps storage cleanup
       // off the worktree while its terminals close.
       if (settledAt !== null) yield* pendingSettleScripts.enqueue(threadId, settledAt);
+      yield* previews.close({ threadId }).pipe(
+        Effect.when(
+          Effect.map(settingsService.getSettings, (settings) => settings.closePreviewsOnSettle),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("closing a settled thread's browser tabs failed", { threadId, cause }),
+        ),
+      );
       yield* terminals.closeOnSettle({ threadId });
       if (settledAt === null) return;
       yield* runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns));
