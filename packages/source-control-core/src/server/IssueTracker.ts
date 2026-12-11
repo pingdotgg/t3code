@@ -240,6 +240,15 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
     },
     IssueTrackerError
   >;
+  /**
+   * Looks a query up across every scope the credential reaches, for pickers that filter over
+   * the whole set rather than a page a listing already fetched. A tracker without a native
+   * search path omits this; the caller falls back to filtering the probed scopes.
+   */
+  readonly searchScopes?: (
+    credential: IssueTrackerCredential,
+    query: string,
+  ) => Effect.Effect<ReadonlyArray<IssueTrackerScope>, IssueTrackerError>;
 }
 
 export function isStandaloneIssueTracker(api: IssueTrackerApi): api is StandaloneIssueTrackerApi {
