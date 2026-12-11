@@ -434,6 +434,21 @@ export function commandArguments(config: unknown): ReadonlyArray<string> {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
 }
 
+/**
+ * Keys for rows of literal values, such as command arguments, so another tab's edit doesn't
+ * remount a row mid-typing. A value that gained or lost copies remounts all of them: nothing says
+ * which copy went, so a deleted row's unfinished edit must not land on a survivor.
+ */
+export function valueRowKeys(values: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Map<string, number>();
+  return values.map((value) => {
+    const occurrence = seen.get(value) ?? 0;
+    seen.set(value, occurrence + 1);
+    const copies = values.filter((candidate) => candidate === value).length;
+    return `${occurrence}/${copies}:${value}`;
+  });
+}
+
 export function configValue(config: unknown, key: string): unknown {
   return readRecord(config)?.[key];
 }

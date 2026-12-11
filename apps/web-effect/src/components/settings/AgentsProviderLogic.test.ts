@@ -2,7 +2,12 @@ import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/
 import { assert, describe, it } from "@effect/vitest";
 
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
-import { buildProviderRows, filterModelEntries, shownCheckedAt } from "./AgentsProviderLogic.ts";
+import {
+  buildProviderRows,
+  filterModelEntries,
+  shownCheckedAt,
+  valueRowKeys,
+} from "./AgentsProviderLogic.ts";
 
 describe("buildProviderRows", () => {
   it("lists an ACP instance once when its id is a built-in driver's default id (#51499)", () => {
@@ -73,5 +78,15 @@ describe("shownCheckedAt", () => {
       "2026-12-07T10:06:00.000Z",
     );
     assert.isNull(shownCheckedAt(environment([]), stamp));
+  });
+});
+
+describe("valueRowKeys", () => {
+  it("keeps row keys across an outside edit unless a duplicate value lost a copy", () => {
+    const keys = valueRowKeys(["--a", "--b", "--x", "--x"]);
+    assert.deepStrictEqual(valueRowKeys(["--b", "--x", "--x"]), keys.slice(1));
+    const afterDuplicateRemoved = valueRowKeys(["--a", "--b", "--x"]);
+    assert.deepStrictEqual(afterDuplicateRemoved.slice(0, 2), keys.slice(0, 2));
+    assert.notInclude(keys, afterDuplicateRemoved[2]);
   });
 });

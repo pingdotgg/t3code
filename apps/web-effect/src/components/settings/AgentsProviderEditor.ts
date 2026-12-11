@@ -22,6 +22,7 @@ import {
   genericVariables,
   runtimeFields,
   showsCommandArguments,
+  valueRowKeys,
   type AgentsManagedLocks,
   type AgentsProviderRow,
   type AgentsRuntimeField,
@@ -257,6 +258,7 @@ export const RuntimeFields = (
 
 const CommandArguments = (h: H, m: M, row: AgentsProviderRow, locks: AgentsManagedLocks | null) => {
   const args = commandArguments(row.instance.config);
+  const keys = valueRowKeys(args);
   const locked = locks?.configKeys.has("commandArgs") === true;
   return Settings.Row(h, {
     title: m(msg("Arguments")),
@@ -275,7 +277,7 @@ const CommandArguments = (h: H, m: M, row: AgentsProviderRow, locks: AgentsManag
             h.div.class("mt-3 min-w-0 space-y-2 pb-2").children(
               args.map((argument, index) =>
                 h.div
-                  .key(String(index))
+                  .key(keys[index] ?? String(index))
                   .class("flex min-w-0 items-center gap-1.5")
                   .children(
                     CommitInput(h, m, {
