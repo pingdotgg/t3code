@@ -54,18 +54,6 @@ function readConfiguredCursorApiKey(
   return typeof configured?.value === "string" ? configured.value.trim() || undefined : undefined;
 }
 
-function withConfiguredCursorApiKey(
-  environment: NodeJS.ProcessEnv,
-  apiKey: string | undefined,
-): NodeJS.ProcessEnv {
-  const next: NodeJS.ProcessEnv = { ...environment };
-  for (const key of Object.keys(next)) {
-    if (key.toUpperCase() === "CURSOR_API_KEY") delete next[key];
-  }
-  if (apiKey !== undefined) next.CURSOR_API_KEY = apiKey;
-  return next;
-}
-
 const DRIVER_KIND = ProviderDriverKind.make("cursor");
 const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
@@ -101,14 +89,13 @@ export const CursorDriver: ProviderDriver<
       CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
-            instances: instances.map((instance) => ({
-              ...instance,
-              environment: withConfiguredCursorApiKey(
-                instance.environment,
-                readConfiguredCursorApiKey(
-                  settings.providerInstances[instance.instanceId]?.environment,
+            instances: instances.map(({ instanceId }) => ({
+              instanceId,
+              environment: {
+                CURSOR_API_KEY: readConfiguredCursorApiKey(
+                  settings.providerInstances[instanceId]?.environment,
                 ),
-              ),
+              },
             })),
             windowStartMs,
             retentionCutoffMs,
@@ -131,8 +118,11 @@ export const CursorDriver: ProviderDriver<
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
     const instanceApiKey = readConfiguredCursorApiKey(environment);
-    const mergedEnv = yield* mergeProviderInstanceEnvironment(environment);
-    const processEnv = withConfiguredCursorApiKey(mergedEnv, instanceApiKey);
+    const processEnv = { ...(yield* mergeProviderInstanceEnvironment(environment)) };
+    for (const key of Object.keys(processEnv)) {
+      if (key.toUpperCase() === "CURSOR_API_KEY") delete processEnv[key];
+    }
+    if (instanceApiKey) processEnv.CURSOR_API_KEY = instanceApiKey;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
