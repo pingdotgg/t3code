@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
@@ -79,7 +80,7 @@ const orchestration = Layer.unwrap(
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
         { databaseLayer: database, runEffectWorker: false },
       ),
-    );
+    ).pipe(Layer.provideMerge(NodeCrypto.layerDigest));
   }),
 );
 

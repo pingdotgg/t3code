@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -35,6 +36,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -77,11 +79,12 @@ const makeLayer = (
   finalizationSink: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape = (sink) =>
     sink,
 ) => {
+  const database = SqlitePersistence.layerMemory;
   const stores = Layer.mergeAll(
-    SqlitePersistence.layerMemory,
-    EventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
-    ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
-  );
+    database,
+    EventStore.layer.pipe(Layer.provideMerge(database)),
+    ProjectionStore.layer.pipe(Layer.provideMerge(database)),
+  ).pipe(Layer.provideMerge(NodeCrypto.layerDigest));
   const eventSink = EventSink.layer.pipe(Layer.provide(stores));
   const outbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
   const finalization = RunFinalization.layer.pipe(
@@ -112,6 +115,7 @@ const makeLayer = (
       Layer.mergeAll(
         finalization,
         stores,
+        ProjectionMaintenance.layer.pipe(Layer.provide(database)),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         Layer.mock(CheckpointRollbackService.CheckpointRollbackServiceV2)({}),
         Layer.mock(ProviderTurnControlService.ProviderTurnControlServiceV2)({}),

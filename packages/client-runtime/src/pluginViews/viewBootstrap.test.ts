@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -31,6 +32,26 @@ const outcome = (result: PromiseSettledResult<unknown>) =>
   result.status === "fulfilled"
     ? "ok"
     : String((result.reason as { readonly code?: unknown }).code);
+
+/** Settles promises that are already running, keeping every outcome in order. */
+const settle = <A>(promises: ReadonlyArray<Promise<A>>) =>
+  Effect.all(
+    promises.map((promise) =>
+      Effect.tryPromise({
+        try: () => promise,
+        catch: (reason) => reason as { readonly code?: unknown },
+      }),
+    ),
+    { mode: "result", concurrency: "unbounded" },
+  ).pipe(
+    Effect.map((results): Array<PromiseSettledResult<A>> =>
+      results.map((result) =>
+        Result.isSuccess(result)
+          ? { status: "fulfilled", value: result.success }
+          : { status: "rejected", reason: result.failure },
+      ),
+    ),
+  );
 
 /**
  * Runs the real bootstrap against a fake frame window. `connect` hands it a
@@ -172,7 +193,7 @@ describe("plugin view bootstrap with the host bridge", () => {
       const burst = Array.from({ length: PLUGIN_VIEW_MESSAGE_BURST + 1 }, (_, index) =>
         t3View.call("echo", index),
       );
-      const settled = Effect.promise(() => Promise.allSettled(burst));
+      const settled = settle(burst);
       // The last call is refused while the admitted ones still wait on the plugin.
       yield* until(() => toView.some((message) => message._tag === "violation"));
       yield* Deferred.succeed(gate, undefined);
@@ -286,9 +307,7 @@ describe("plugin view bootstrap with the host bridge", () => {
         t3View.call("echo", () => undefined),
       ];
       abort();
-      const refused = (yield* Effect.promise(() => Promise.allSettled(early.slice(1)))).map(
-        outcome,
-      );
+      const refused = (yield* settle(early.slice(1))).map(outcome);
       expect(refused).toEqual(["cancelled", "invalid"]);
       expect(listeners()).toBe(0);
 
@@ -328,7 +347,7 @@ describe("plugin view bootstrap with the host bridge", () => {
         ),
       ];
       // Rejected before the handshake, which may never come.
-      const outcomes = (yield* Effect.promise(() => Promise.allSettled(aborting))).map(outcome);
+      const outcomes = (yield* settle(aborting)).map(outcome);
       expect(outcomes).toEqual(["cancelled", "cancelled"]);
       expect(first.listeners()).toBe(0);
       expect(second.listeners()).toBe(0);

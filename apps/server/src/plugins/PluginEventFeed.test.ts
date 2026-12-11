@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -309,6 +310,7 @@ const storedCursor = (installationId: PluginInstallationId) =>
 // One database, event store and projection per test; "restarts" replace the plugin side.
 const withStores = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
   const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
+    Layer.provide(NodeCrypto.layerDigest),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
   return effect.pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));

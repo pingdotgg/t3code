@@ -140,7 +140,6 @@ describe("V2 preview upgrade", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  s;
   it.effect.each([true])("upgrades preview migration 54 with index cleanup %s", (withIndexes) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

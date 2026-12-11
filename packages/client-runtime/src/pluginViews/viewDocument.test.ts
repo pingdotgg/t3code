@@ -54,8 +54,7 @@ describe("buildPluginViewDocument", () => {
       // Each script element's text is exactly the hashed source.
       const scripts = [...view.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]!);
       expect(scripts).toEqual([PLUGIN_VIEW_BOOTSTRAP_SOURCE, script]);
-      const hashes: Array<string> = [];
-      for (const text of scripts) hashes.push(yield* sha256(text));
+      const hashes = yield* Effect.forEach(scripts, (text) => sha256(text));
       expect(hashes).toEqual([PLUGIN_VIEW_BOOTSTRAP_SHA256, bundle.script.sha256]);
       expect(view).toContain(`<style>${style}</style>`);
     }),

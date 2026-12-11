@@ -83,6 +83,7 @@ function makeSession(
     subscribeServerConfig: () => Stream.never,
     ready: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     probe: Effect.void,
     closed: Effect.never,
   };

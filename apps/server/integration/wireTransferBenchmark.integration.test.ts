@@ -147,6 +147,12 @@ import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
 import * as DatabaseStorage from "../src/persistence/DatabaseStorage.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as PluginActions from "../src/plugins/PluginActions.ts";
+import * as PluginCatalog from "../src/plugins/PluginCatalog.ts";
+import * as PluginNotifications from "../src/plugins/PluginNotifications.ts";
+import * as PluginNpm from "../src/plugins/PluginNpm.ts";
+import * as PluginSettings from "../src/plugins/PluginSettings.ts";
+import * as PluginViews from "../src/plugins/PluginViews.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
@@ -1423,6 +1429,12 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             ),
         }),
         ProviderInstallationGate.layer,
+        Layer.mock(PluginActions.PluginActions)({}),
+        Layer.mock(PluginCatalog.PluginCatalog)({}),
+        Layer.mock(PluginNotifications.PluginNotifications)({}),
+        Layer.mock(PluginNpm.PluginNpm)({}),
+        Layer.mock(PluginSettings.PluginSettings)({}),
+        Layer.mock(PluginViews.PluginViews)({}),
         FetchHttpClient.layer,
         FeatureFlags.layerTest(),
       );
