@@ -451,7 +451,7 @@ export const make = Effect.gen(function* () {
     getCommitFiles: Effect.fn("GitWorkflowService.getCommitFiles")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.getCommitFiles", input.cwd);
       const preview = yield* git.prepareCommitContext(input.cwd, input.filePaths, {
-        includePatch: input.includePatch === true,
+        includePatch: input.includePatch ?? false,
         includeFileVersions: true,
       });
       return {

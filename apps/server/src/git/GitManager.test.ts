@@ -2683,6 +2683,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         NodeFS.writeFileSync(path, "one\n");
         const staleIndex = yield* manager.runStackedAction(input).pipe(Effect.flip);
         expect(staleIndex.message).toContain("selected files changed");
+        const staged = yield* git.prepareCommitContext(cwd, ["notes.txt"], {
+          includeFileVersions: true,
+          includePatch: "staged",
+        });
+        expect(staged?.stagedPatch).toContain("+two\n");
+        expect(staged?.stagedPatch).not.toContain("other.txt");
+        expect(staged?.files?.[0]?.replacesStaged).toBe(true);
+        // A client that only understands path and version cannot approve replacing staged work.
+        const unconfirmed = yield* manager
+          .runStackedAction({
+            ...input,
+            filePaths: {
+              reviewed: (staged?.files ?? []).map(({ path, version }) => ({ path, version })),
+            },
+          })
+          .pipe(Effect.flip);
+        expect(unconfirmed.message).toContain("staged changes");
         expect((yield* runGit(cwd, ["show", ":notes.txt"])).stdout).toBe("two\n");
         yield* runGit(cwd, ["reset", "--quiet", "HEAD", "--", "notes.txt"]);
         const gate = {

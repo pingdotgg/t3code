@@ -16,9 +16,11 @@ enum GitCommitAction: String {
 
 struct GitCommitFile: Sendable {
     struct Changed: Error {}
+    enum Patch { case proposed, staged }
 
     let path: String
     let version: String?
+    var replacesStaged: Bool?
 
     static func checked(_ response: JSON) throws -> [Self] {
         let incomplete = RPCError(String(localized: "Couldn’t list all files. Refresh Changes and try again."))
@@ -28,17 +30,18 @@ struct GitCommitFile: Sendable {
             guard let path = item["path"].string, !path.isEmpty, !path.hasSuffix("/"),
                   paths.insert(Data(path.utf8)).inserted,
                   let version = item["version"].string, version.utf8.count == 64 else { throw incomplete }
-            return Self(path: path, version: version)
+            return Self(path: path, version: version, replacesStaged: item["replacesStaged"].bool)
         }
     }
 
-    func patch(rpc: RPCClient, cwd: String, socket: Int) async throws -> [GitPatch] {
+    func patch(_ kind: Patch, rpc: RPCClient, cwd: String, socket: Int) async throws -> [GitPatch] {
         let response = try await rpc.call("git.getCommitFiles", [
-            "cwd": .string(cwd), "filePaths": [.string(path)], "includePatch": true,
+            "cwd": .string(cwd), "filePaths": [.string(path)], "includePatch": kind == .staged ? "staged" : true,
         ], on: socket)
         let files = try Self.checked(response)
         guard files.count == 1, files[0].path.utf8.elementsEqual(path.utf8),
-              files[0].version == version, let patch = response["patch"].string else {
+              files[0].version == version, files[0].replacesStaged == replacesStaged,
+              let patch = response["patch"].string else {
             throw Changed()
         }
         return GitPatch.parse(patch, fallback: path, partial: response["truncated"] == true)
@@ -50,23 +53,28 @@ struct GitCommitDraft {
     let files: [GitCommitFile]
     let allFilesListed: Bool
     var newBranch: Bool
+    var replaceStaged = false
 
     var filePaths: JSON {
         if files.allSatisfy({ $0.version == nil }) { return .array(files.map { .string($0.path) }) }
-        return ["reviewed": .array(files.map { ["path": .string($0.path), "version": $0.version.map(JSON.string) ?? .null] })]
+        return ["reviewed": .array(files.map { file in
+            var item: JSON = ["path": .string(file.path), "version": file.version.map(JSON.string) ?? .null]
+            if replaceStaged, file.replacesStaged == true { item["replacesStaged"] = true }
+            return item
+        })]
     }
 }
 
 final class GitCommitViewController: UITableViewController {
     private let destination: String
-    private let branch: String?
+    private(set) var branch: String?
     private var files: [GitCommitFile]
-    var preview: ((GitCommitFile) -> GitDiffViewController)?
+    var preview: ((GitCommitFile, GitCommitFile.Patch) -> GitDiffViewController)?
     var onStale: ((GitCommitDraft) -> Void)?
-    var reloadFiles: (() async throws -> [GitCommitFile])?
+    var reloadFiles: ((String?) async throws -> [GitCommitFile])?
     private let action: GitCommitAction
     private let canCreateBranch: Bool
-    private let isDefault: Bool
+    private var isDefault: Bool
     private let submit: (GitCommitDraft, GitCommitViewController) -> Void
     private var included = IndexSet()
     private var updated: Set<Data> = []
@@ -184,10 +192,11 @@ final class GitCommitViewController: UITableViewController {
             config.text = included.count == files.count ? String(localized: "Deselect all") : String(localized: "Select all")
             config.textProperties.color = view.tintColor
         } else {
-            let path = files[indexPath.row - 1].path
+            let file = files[indexPath.row - 1]
+            let path = file.path
             config.text = visibleApprovalText(path)
-            if !updated.isEmpty, updated.contains(Data(path.utf8)) {
-                config.secondaryText = String(localized: "Updated")
+            if file.replacesStaged == true || updated.contains(Data(path.utf8)) {
+                config.secondaryText = file.replacesStaged == true ? String(localized: "Separate staged changes") : String(localized: "Updated")
                 config.secondaryTextProperties.color = .systemOrange
             }
             config.textProperties.lineBreakMode = .byTruncatingMiddle
@@ -228,6 +237,15 @@ final class GitCommitViewController: UITableViewController {
             files: included.map { files[$0] }, allFilesListed: included.count == files.count, newBranch: createBranch.isOn)
     }
 
+    // Branch creation can finish before a concurrent edit stops the commit.
+    func createdBranch(_ name: String) {
+        branch = name
+        title = name
+        isDefault = false
+        createBranch.isOn = false
+        createBranch.isEnabled = true
+    }
+
     private func confirm() {
         message.resignFirstResponder()
         let draft = self.draft
@@ -240,8 +258,9 @@ final class GitCommitViewController: UITableViewController {
         nav.pushViewController(page, animated: true)
     }
 
-    private func showReview(_ page: SettingsList, in nav: UINavigationController) {
-        let draft = self.draft
+    private func showReview(_ page: SettingsList, in nav: UINavigationController, replaceStaged: Bool = false) {
+        var draft = self.draft
+        draft.replaceStaged = replaceStaged
         page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Cancel"), primaryAction: UIAction {
             [weak nav] _ in nav?.popViewController(animated: true)
         })
@@ -253,34 +272,58 @@ final class GitCommitViewController: UITableViewController {
         let summary = draft.message.isEmpty ? String(localized: "Generate a message with your configured model.") : visibleApprovalText(draft.message)
         let details = SettingsList.Section(nil, [.init(destination, detail: target), .init(summary)])
         if needsReview {
+            page.navigationItem.leftBarButtonItem?.isEnabled = !busy
+            let retry = busy
+                ? SettingsList.Row(String(localized: "Reading repository…"), color: .secondaryLabel)
+                : SettingsList.Row(String(localized: "Review updated files"), color: .tintColor) { [weak self] in self?.reloadSelection() }
             page.sections = [
                 .init(nil, [
                     .init(String(localized: "Selected files changed"), detail: String(localized: "Nothing was committed. Your message and selection are saved."),
                           symbol: "exclamationmark.triangle", color: .systemOrange),
-                    .init(String(localized: "Review updated files"), color: .tintColor) { [weak self] in self?.reloadSelection() },
+                    retry,
                 ]),
                 details,
             ]
             page.tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
             return
         }
-        let rows = draft.files.map { file in
+        func fileRow(_ file: GitCommitFile, _ kind: GitCommitFile.Patch) -> SettingsList.Row {
             let path = visibleApprovalText(file.path)
-            let detail = updated.contains(Data(file.path.utf8)) ? String(localized: "Updated") : nil
+            let detail = kind == .proposed && updated.contains(Data(file.path.utf8)) ? String(localized: "Updated") : nil
             guard let preview else { return SettingsList.Row(path, detail: detail) }
             return SettingsList.Row(path, detail: detail, accessory: .disclosure) { [weak nav, weak self] in
                 guard let self, !busy else { return }
-                let diff = preview(file)
+                let diff = preview(file, kind)
                 diff.onVersionMismatch = { [weak self] in self?.selectionChanged() }
                 nav?.pushViewController(diff, animated: true)
             }
         }
-        let warning = draft.files.first?.version == nil
-            ? String(localized: "This host commits the latest file contents, even if they change after review.") : nil
-        page.sections = [
+        let warning: String?
+        if draft.files.first?.version == nil {
+            warning = String(localized: "This host commits the latest file contents, even if they change after review.")
+        } else if draft.files.contains(where: { $0.replacesStaged == nil }) {
+            warning = String(localized: "This host may replace staged changes without warning. Check staging in Terminal or update the host.")
+        } else { warning = nil }
+        let rows = draft.files.map { fileRow($0, .proposed) }
+        var sections: [SettingsList.Section] = [
             details,
             .init(String(localized: "Files to commit") + " (\(rows.count))", rows, footer: warning),
-            .init(nil, [.init(action.title, color: .tintColor) { [weak self, weak nav, weak page] in
+        ]
+        let separate = draft.files.filter { $0.replacesStaged == true }
+        if !separate.isEmpty {
+            var staged = separate.map { fileRow($0, .staged) }
+            staged.append(.init(String(localized: "Replace staged changes"), accessory: .toggle(replaceStaged) {
+                [weak self, weak page, weak nav] value in
+                guard let self, let page, let nav, !busy, !needsReview else { return }
+                showReview(page, in: nav, replaceStaged: value)
+            }))
+            sections.append(.init(String(localized: "Staged changes"), staged,
+                footer: String(localized: "Commit uses the working copies. To keep the staged changes, go back and deselect these files.")))
+        }
+        if !separate.isEmpty && !replaceStaged {
+            sections.append(.init(nil, [.init(action.title, color: .tertiaryLabel)]))
+        } else {
+            sections.append(.init(nil, [.init(action.title, color: .tintColor) { [weak self, weak nav, weak page] in
                 guard let self, !busy, !needsReview, let nav, let page, nav.topViewController === page, !nav.isBeingDismissed else { return }
                 setBusy(true, on: page)
                 page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Hide"), primaryAction: UIAction {
@@ -288,13 +331,14 @@ final class GitCommitViewController: UITableViewController {
                 })
                 showProgress(String(localized: "Working…"))
                 submit(draft, self)
-            }]),
-        ]
+            }]))
+        }
+        page.sections = sections
     }
 
     func showProgress(_ label: String) {
-        guard busy, let review, review.sections.count == 3 else { return }
-        review.sections[2] = .init(nil, [.init(label, color: .secondaryLabel)])
+        guard busy, let review, let last = review.sections.indices.last else { return }
+        review.sections[last] = .init(nil, [.init(label, color: .secondaryLabel)])
     }
 
     private func setBusy(_ value: Bool, on page: SettingsList) {
@@ -321,12 +365,13 @@ final class GitCommitViewController: UITableViewController {
     }
 
     private func reloadSelection() {
-        guard !busy, let reloadFiles, let review, let nav = navigationController else { return }
+        guard needsReview, !busy, let reloadFiles, let review, let nav = navigationController else { return }
         let previous = draft
         setBusy(true, on: review)
-        Task { [weak self, weak nav, weak review] in
+        showReview(review, in: nav)
+        Task { [weak self, weak nav, weak review, branch] in
             let response: Result<[GitCommitFile], Error>
-            do { response = .success(try await reloadFiles()) }
+            do { response = .success(try await reloadFiles(branch)) }
             catch { response = .failure(error) }
             guard let self, let nav, let review else { return }
             setBusy(false, on: review)
@@ -340,7 +385,9 @@ final class GitCommitViewController: UITableViewController {
                 navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
                 if included.count == previous.files.count { showReview(review, in: nav) }
                 else { nav.popToViewController(self, animated: true) }
-            case .failure(let error): review.reportFailure(error)
+            case .failure(let error):
+                showReview(review, in: nav)
+                review.reportFailure(error)
             }
         }
     }

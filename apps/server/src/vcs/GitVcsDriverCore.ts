@@ -4524,7 +4524,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     for (let i = 0; i < records.length - 1; i += 2) {
       const entry = records[i];
       const name = records[i + 1];
-      if (!entry?.startsWith(":") || !name || records[i + 2] === undefined) {
+      const [oldMode, newMode, oldId, newId] = entry?.slice(1).split(" ") ?? [];
+      if (
+        !entry?.startsWith(":") ||
+        !oldMode ||
+        !newMode ||
+        !oldId ||
+        !newId ||
+        !name ||
+        records[i + 2] === undefined
+      ) {
         return yield* new GitCommandError({
           operation: "GitVcsDriver.commit.fileVersions",
           command: "git diff",
@@ -4532,7 +4541,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: "Could not verify every file in the commit.",
         });
       }
-      files.push({ path: name, version: yield* sha256Hex(`${entry}\0${before.get(name) ?? ""}`) });
+      const index = before.get(name) ?? "";
+      const matchesIndex = (mode: string, id: string) =>
+        index === (mode === "000000" ? "" : `${mode} ${id} 0\t${name}\0`);
+      files.push({
+        path: name,
+        version: yield* sha256Hex(`${entry}\0${index}`),
+        replacesStaged: !matchesIndex(oldMode, oldId) && !matchesIndex(newMode, newId),
+      });
     }
     return files;
   });
@@ -4870,12 +4886,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const before = options?.includeFileVersions
             ? yield* indexEntries(cwd, filePaths ?? [], env)
             : undefined;
-          yield* stageCommitChanges(cwd, filePaths, env);
-
-          if (before) {
-            const files = yield* stagedFileVersions(cwd, env, before);
-            if (!options?.includePatch) return { stagedSummary: "", stagedPatch: "", files };
-            const patch = yield* executeGit(
+          const reviewPatch = (paths: readonly string[]) =>
+            executeGit(
               "GitVcsDriver.prepareCommitContext.review",
               cwd,
               [
@@ -4889,6 +4901,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 "--no-textconv",
                 "--ignore-submodules=none",
                 "--patch",
+                ...paths,
               ],
               {
                 env,
@@ -4896,6 +4909,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 appendTruncationMarker: true,
               },
             );
+          // Capture the original staged patch from the same copy that supplies the version.
+          const staged =
+            before && options?.includePatch === "staged"
+              ? yield* reviewPatch(commitPathspecs(filePaths ?? [], false).args)
+              : undefined;
+          yield* stageCommitChanges(cwd, filePaths, env);
+
+          if (before) {
+            const files = yield* stagedFileVersions(cwd, env, before);
+            if (!options?.includePatch) return { stagedSummary: "", stagedPatch: "", files };
+            const patch = staged ?? (yield* reviewPatch([]));
             return {
               stagedSummary: "",
               stagedPatch: patch.stdout,

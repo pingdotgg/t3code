@@ -127,6 +127,11 @@
 "The tool settings changed. Review them and try again." = "Verktygsinställningarna har ändrats. Granska dem och försök igen.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "Du kan inte byta leverantör i den här chatten. Välj en modell från den nuvarande leverantören.";
 "This host commits the latest file contents, even if they change after review." = "Värden använder det senaste filinnehållet i committen, även om det ändras efter granskningen.";
+"Separate staged changes" = "Andra ändringar i indexet";
+"This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Den här värden kan ersätta ändringar i indexet utan förvarning. Kontrollera indexet i Terminal eller uppdatera värden.";
+"Replace staged changes" = "Ersätt ändringar i indexet";
+"Staged changes" = "Ändringar i indexet";
+"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Committen använder arbetskopiorna. Gå tillbaka och avmarkera filerna om du vill behålla ändringarna i indexet.";
 "This model is unavailable. Choose another model." = "Modellen är inte tillgänglig. Välj en annan modell.";
 "This provider is off for this project. Choose another model." = "Leverantören är avstängd i det här projektet. Välj en annan modell.";
 "Thread rows" = "Trådrader";

@@ -127,6 +127,11 @@
 "The tool settings changed. Review them and try again." = "As configurações das ferramentas mudaram. Confira as alterações e tente de novo.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "Não é possível trocar de provedor nesta conversa. Escolha um modelo do provedor atual.";
 "This host commits the latest file contents, even if they change after review." = "Este host usa o conteúdo mais recente dos arquivos no commit, mesmo que mude após a revisão.";
+"Separate staged changes" = "Alterações diferentes na área de preparação";
+"This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Este host pode substituir as alterações preparadas sem aviso. Confira a área de preparação no Terminal ou atualize o host.";
+"Replace staged changes" = "Substituir alterações preparadas";
+"Staged changes" = "Alterações preparadas";
+"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "O commit usa as cópias de trabalho. Para manter as alterações preparadas, volte e desmarque estes arquivos.";
 "This model is unavailable. Choose another model." = "Este modelo não está disponível. Escolha outro.";
 "This provider is off for this project. Choose another model." = "Este provedor está desativado neste projeto. Escolha outro modelo.";
 "Thread rows" = "Linhas das conversas";

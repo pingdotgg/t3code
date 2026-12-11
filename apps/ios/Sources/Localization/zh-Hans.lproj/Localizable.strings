@@ -127,6 +127,11 @@
 "The tool settings changed. Review them and try again." = "工具设置已更改。请检查后重试。";
 "This conversation cannot switch providers. Choose a model from the current provider." = "此对话无法切换提供商。请从当前提供商中选择模型。";
 "This host commits the latest file contents, even if they change after review." = "此主机会提交文件的最新内容，即使文件在检查后发生了更改。";
+"Separate staged changes" = "暂存区有其他更改";
+"This host may replace staged changes without warning. Check staging in Terminal or update the host." = "此主机可能在没有警告的情况下替换已暂存的更改。请在终端中检查暂存区或更新主机。";
+"Replace staged changes" = "替换已暂存的更改";
+"Staged changes" = "已暂存的更改";
+"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "提交将使用工作副本。要保留已暂存的更改，请返回并取消选择这些文件。";
 "This model is unavailable. Choose another model." = "此模型不可用。请选择其他模型。";
 "This provider is off for this project. Choose another model." = "此项目已停用该提供商。请选择其他模型。";
 "Thread rows" = "线程行";

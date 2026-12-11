@@ -744,11 +744,12 @@ extension GitViewController {
             destination: destination, branch: branch, files: files, action: action,
             isDefault: local["isDefaultRef"].bool == true, canCreateBranch: canSwitch,
             draft: draft
-        ) { [weak self, branch, cwd] draft, picker in
+        ) { [weak self, cwd] draft, picker in
             guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), canWrite, activity == nil else {
                 picker.dismiss(animated: true)
                 return
             }
+            let branch = picker.branch
             failedCommit = (branch, draft)
             guard enclosingWorkspace?.socketID == socket, self.branch == branch, !draft.newBranch || canSwitch else {
                 result = String(localized: "The connection or checkout changed. Review your draft before committing.")
@@ -758,11 +759,11 @@ extension GitViewController {
             }
             runGitAction(action.rawValue, branch: branch, draft: draft, picker: picker, socket: socket)
         }
-        picker.onStale = { [weak self, branch, cwd] draft in
-            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
-            failedCommit = (branch, draft)
+        picker.onStale = { [weak self, weak picker, cwd] draft in
+            guard let self, let picker, self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
+            failedCommit = (picker.branch, draft)
         }
-        picker.reloadFiles = { [weak self, rpc, cwd, branch] in
+        picker.reloadFiles = { [weak self, rpc, cwd] branch in
             let status = try await rpc.call("vcs.refreshStatus", ["cwd": .string(cwd), "localOnly": true], on: socket)
             guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), status["isRepo"] == true,
                   status["refName"].string == branch, canWrite else {
@@ -776,13 +777,13 @@ extension GitViewController {
             return try GitCommitFile.checked(response)
         }
         if files.first?.version != nil, permissions.contains("filesystem:read") {
-            picker.preview = { [rpc, cwd, destination] file in
+            picker.preview = { [rpc, cwd, destination] file, kind in
                 let page = GitDiffViewController(title: (file.path as NSString).lastPathComponent) {
-                    try await file.patch(rpc: rpc, cwd: cwd, socket: socket)
+                    try await file.patch(kind, rpc: rpc, cwd: cwd, socket: socket)
                 }
                 if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
                 else { page.navigationItem.prompt = destination }
-                page.revisionLabel = String(localized: "Files to commit")
+                page.revisionLabel = kind == .staged ? String(localized: "Staged changes") : String(localized: "Files to commit")
                 return page
             }
         }
@@ -822,6 +823,7 @@ extension GitViewController {
                     outcome = event["message"].string ?? String(localized: "Git action failed")
                     if self.cwd == cwd, let name = event["createdBranch"].string, var draft {
                         draft.newBranch = false
+                        picker?.createdBranch(name)
                         self.failedCommit = (name, draft)
                         _ = await self.recordBranch(name, threadID: threadID)
                     }

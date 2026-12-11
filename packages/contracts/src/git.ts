@@ -138,13 +138,16 @@ const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
 export const GitGetCommitFilesInput = Schema.Struct({
   cwd: NonBlankString,
   filePaths: CommitPaths,
-  includePatch: Schema.optionalKey(Schema.Boolean),
+  /** True shows the proposed commit. "staged" shows the same paths in the original index. */
+  includePatch: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("staged")])),
 });
 export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
 export const GitCommitFiles = Schema.Array(
   Schema.Struct({
     path: GitFilePath,
     version: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+    /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
+    replacesStaged: Schema.optionalKey(Schema.Boolean),
   }),
 );
 export type GitCommitFiles = typeof GitCommitFiles.Type;

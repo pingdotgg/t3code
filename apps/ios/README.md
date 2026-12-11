@@ -127,7 +127,11 @@ Check the machine and project in Files and Changes. A separate repository can sh
 
 In **Git actions**, select the files to commit and tap **Next**. Check the machine, project, branch and message. With the matching host and file access, tap a file to check its patch. **Cancel** returns to the message and selection.
 
-The matching host checks both the file and its staged version from when you opened the form. If either changes, tap **Review updated files**. Your draft keeps its message and selection on that branch. Check the files marked **Updated**. New files stay unchecked. Edits made after staging stay in the checkout. Git hooks can still change the commit. Older hosts use the latest file contents and show a warning on the phone. **Select all** selects only the files on the form. To finish a merge, select all files and review any new changes.
+The matching host checks both the file and its staged version from when you opened the form. If either changes, tap **Review updated files**. Your draft keeps its message and selection on that branch. Check the files marked **Updated**. New files stay unchecked. Edits made after staging stay in the checkout. Git hooks can still change the commit.
+
+If a file has a different version staged in Git, compare **Files to commit** with **Staged changes**. To keep the staged version, go back and deselect that file. To commit the working copy and replace the staged version, turn on **Replace staged changes**. A new review turns the switch off again. Older hosts may skip checks on staging or working files. Read the warning on the form before you proceed.
+
+**Select all** selects only the files on the form. To finish a merge, select all files and review any new changes.
 
 In the editor, tap the filename to check the branch or copy the checkout path. The default option is **Save checked edits**. Tap **Save** or press Command-S. The app reads the file again and keeps a local backup. The host checks the original before replacement. If the file changed, compare it with your draft. If the app cannot confirm an earlier save, **Save…** offers **Save This File Once** to check and retry this file.
 

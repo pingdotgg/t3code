@@ -722,11 +722,11 @@ it.effect("requires file read permission to include a patch in commit review", (
     );
     const input = { cwd: "/repo", filePaths: ["notes.txt"] };
     yield* client[WS_METHODS.gitGetCommitFiles](input);
-    expect(
-      yield* client[WS_METHODS.gitGetCommitFiles]({ ...input, includePatch: true }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+    for (const includePatch of [true, "staged"] as const) {
+      expect(
+        yield* client[WS_METHODS.gitGetCommitFiles]({ ...input, includePatch }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+    }
   }),
 );
 

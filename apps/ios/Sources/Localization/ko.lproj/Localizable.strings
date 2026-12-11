@@ -127,6 +127,11 @@
 "The tool settings changed. Review them and try again." = "도구 설정이 변경되었습니다. 설정을 확인한 후 다시 시도하세요.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "이 대화에서는 제공업체를 바꿀 수 없습니다. 현재 제공업체의 모델을 선택하세요.";
 "This host commits the latest file contents, even if they change after review." = "이 호스트는 검토 후에 파일이 변경되어도 최신 내용을 커밋합니다.";
+"Separate staged changes" = "스테이징한 변경 사항이 다름";
+"This host may replace staged changes without warning. Check staging in Terminal or update the host." = "이 호스트는 경고 없이 스테이징한 변경 사항을 덮어쓸 수 있습니다. 터미널에서 확인하거나 호스트를 업데이트하세요.";
+"Replace staged changes" = "스테이징한 변경 사항 대체";
+"Staged changes" = "스테이징한 변경 사항";
+"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "작업 사본을 커밋합니다. 스테이징한 변경 사항을 유지하려면 뒤로 이동해 해당 파일을 선택 해제하세요.";
 "This model is unavailable. Choose another model." = "이 모델은 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "This provider is off for this project. Choose another model." = "이 프로젝트에서는 이 제공업체를 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "Thread rows" = "스레드 행";

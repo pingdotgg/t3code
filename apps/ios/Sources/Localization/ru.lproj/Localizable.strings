@@ -127,6 +127,11 @@
 "The tool settings changed. Review them and try again." = "Настройки инструментов изменились. Проверьте их и повторите попытку.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "В этом чате нельзя сменить провайдера. Выберите модель текущего провайдера.";
 "This host commits the latest file contents, even if they change after review." = "Хост включит в коммит последнюю версию файлов, даже если их изменят после проверки.";
+"Separate staged changes" = "В индексе другие изменения";
+"This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Этот хост может заменить изменения в индексе без предупреждения. Проверьте индекс в терминале или обновите хост.";
+"Replace staged changes" = "Заменить изменения в индексе";
+"Staged changes" = "Изменения в индексе";
+"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "В коммит войдут рабочие копии. Чтобы сохранить изменения в индексе, вернитесь и снимите отметки с этих файлов.";
 "This model is unavailable. Choose another model." = "Эта модель недоступна. Выберите другую.";
 "This provider is off for this project. Choose another model." = "Для этого проекта провайдер отключён. Выберите другую модель.";
 "Thread rows" = "Строки тредов";

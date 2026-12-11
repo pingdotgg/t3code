@@ -127,6 +127,11 @@
 "The tool settings changed. Review them and try again." = "ツールの設定が変更されました。設定を確認してから、もう一度お試しください。";
 "This conversation cannot switch providers. Choose a model from the current provider." = "この会話ではプロバイダーを変更できません。現在のプロバイダーのモデルを選んでください。";
 "This host commits the latest file contents, even if they change after review." = "このホストは、確認後にファイルが変更されても最新の内容をコミットします。";
+"Separate staged changes" = "ステージに別の変更あり";
+"This host may replace staged changes without warning. Check staging in Terminal or update the host." = "このホストでは、ステージ済みの変更が警告なしに置き換えられる場合があります。ターミナルで確認するか、ホストを更新してください。";
+"Replace staged changes" = "ステージ済みの変更を置き換える";
+"Staged changes" = "ステージ済みの変更";
+"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "作業コピーをコミットします。ステージ済みの変更を残すには、戻ってこれらのファイルの選択を解除してください。";
 "This model is unavailable. Choose another model." = "このモデルは利用できません。別のモデルを選んでください。";
 "This provider is off for this project. Choose another model." = "このプロジェクトではこのプロバイダーが無効です。別のモデルを選んでください。";
 "Thread rows" = "スレッドの行";
