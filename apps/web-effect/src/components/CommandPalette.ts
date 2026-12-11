@@ -3581,12 +3581,13 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                               : CommandPaletteMessage.PressedTab({
                                   query: browse.tab._tag === "Query" ? browse.tab.query : null,
                                 });
+                          // Shift+Home and Shift+End extend the text selection, as apps/web.
                           case "Home":
-                            return model.query.length === 0
+                            return model.query.length === 0 && !press.shift
                               ? CommandPaletteMessage.PressedHome()
                               : undefined;
                           case "End":
-                            return model.query.length === 0
+                            return model.query.length === 0 && !press.shift
                               ? CommandPaletteMessage.PressedEnd()
                               : undefined;
                           // apps/web: Escape steps back from file and content search only; from

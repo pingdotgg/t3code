@@ -248,6 +248,32 @@ it.effect("palette shortcuts draw one key cap per key, as apps/web (#53134)", ()
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "Shift+Home and Shift+End leave the palette's highlighted row, as apps/web (#52786)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.label("Command palette search");
+      const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+      const selected = Locator.and(
+        HtmlLocator.role("option"),
+        Locator.attr("aria-selected", "true"),
+      );
+      yield* play.press("k", mod);
+      yield* play.expect(selected).toExist();
+      const first = Locator.textOf(play.root.get(selected));
+      yield* play.keydown(search, "End", { shift: true });
+      yield* play.expectIgnored();
+      assert.strictEqual(Locator.textOf(play.root.get(selected)), first);
+      yield* play.keydown(search, "End");
+      assert.notStrictEqual(Locator.textOf(play.root.get(selected)), first);
+      const last = Locator.textOf(play.root.get(selected));
+      yield* play.keydown(search, "Home", { shift: true });
+      yield* play.expectIgnored();
+      assert.strictEqual(Locator.textOf(play.root.get(selected)), last);
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("snoozes for a custom duration through the dialog the thread menu shares", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
