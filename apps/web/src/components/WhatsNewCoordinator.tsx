@@ -74,6 +74,8 @@ export function WhatsNewCoordinator() {
     if (pending === null) return;
     const tryOpen = () => {
       const enabled = allowed && readAfterUpdates();
+      // Let Settings merge newly published notes before another tab clears the old queue.
+      if (enabled && request && request.entries !== pending.entries) return;
       const changed = enabled && whatsNew.discardSeen(readWhatsNewLastSeen());
       if ((!enabled || changed) && request?.entries === pending.entries) closeWhatsNewDialog();
       if (changed) return;
