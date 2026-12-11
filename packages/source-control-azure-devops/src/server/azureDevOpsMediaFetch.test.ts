@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stands in for az writing the attachment.
+// oxlint-disable effecttsgo/node-builtin-import -- Stands in for az writing the attachment.
 import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -7,6 +7,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
 
+import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsMediaFetch from "./azureDevOpsMediaFetch.ts";
 
@@ -14,16 +17,23 @@ const url =
   "https://dev.azure.com/org/My%20Project/_apis/git/repositories/repo/pullRequests/42/attachments/demo.mp4";
 
 it.effect("serves byte ranges of one attachment from a single az download", () => {
-  const execute = vi.fn<AzureDevOpsCli.AzureDevOpsCli["Service"]["execute"]>((input) => {
-    NodeFS.writeFileSync(input.args[input.args.indexOf("--out-file") + 1]!, "0123456789");
-    return Effect.succeed({
-      exitCode: ChildProcessSpawner.ExitCode(0),
-      stdout: "",
-      stderr: "",
-      stdoutTruncated: false,
-      stderrTruncated: false,
-    });
-  });
+  const execute = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(
+    (input) => {
+      NodeFS.writeFileSync(input.args[input.args.indexOf("--out-file") + 1]!, "0123456789");
+      return Effect.succeed({
+        exitCode: ChildProcessSpawner.ExitCode(0),
+        stdout: "",
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      });
+    },
+  );
+  const support = Layer.mergeAll(
+    TestSourceControlHost.layer({ process: { run: execute } }),
+    NodeServices.layer,
+    Layer.succeed(HostProcess.Platform, "linux"),
+  );
   return Effect.gen(function* () {
     const fetchMedia = yield* AzureDevOpsMediaFetch.make;
     const read = (headers: Record<string, string>) =>
@@ -62,8 +72,6 @@ it.effect("serves byte ranges of one attachment from a single az download", () =
     ).toBeNull();
   }).pipe(
     Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({ execute }), NodeServices.layer),
-    ),
+    Effect.provide(Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(support)), support)),
   );
 });
