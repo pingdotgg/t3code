@@ -528,6 +528,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
+          message(
+            escaped,
+            "heron-nested-tails",
+            "user",
+            String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
+          ),
+          message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
         ],
         projections.apply,
         { discard: true },
@@ -562,6 +569,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_caption_", "_caption_"],
         ["literalneedle", "[sample](literalneedle)"],
         ["_secondparagraph_", "_secondparagraph_"],
+        ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
+        ["multi-kept", "[c](https://x.dev/multi-kept )"],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -584,6 +593,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "outerneedle",
         "firsthidden",
         "secondhidden",
+        "bar_(baz)",
+        "double-hidden",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
