@@ -330,7 +330,7 @@ function collectMatches(
 // A folder whose name has a space would end at it, so an unquoted path under the terminal's own
 // folder is read from that folder on. Each match starts where a bare path could and runs to the
 // next space, as other paths do.
-function* spacedFolderCandidates(line: string, folder: string): Generator<LinkCandidate> {
+function* spacedFolderCandidates(line: string, separatedLine: string, folder: string) {
   // Windows tools may print the folder with either separator, as in `C:/My App` for `C:\My App`.
   const separatorsAsEither = folder
     .replace(/[\\/]+$/u, "")
@@ -339,7 +339,8 @@ function* spacedFolderCandidates(line: string, folder: string): Generator<LinkCa
     .join("[\\\\/]");
   for (const { 0: root, index } of line.matchAll(new RegExp(separatorsAsEither, "gu"))) {
     if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
-    const rest = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(index + root.length))?.[0] ?? "";
+    const rest =
+      /^(?:[\\/][^\s"'`<>]*)?/u.exec(separatedLine.slice(index + root.length))?.[0] ?? "";
     const after = line.slice(index + root.length + rest.length);
     // `/my app2` and `/my app.bak` are other folders; `/my app.` ends a sentence.
     if (rest === "" && !/^(?:$|[\s"'`<>)\]}*]|[:,.;](?:$|\s))/u.test(after)) continue;
@@ -387,7 +388,7 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   ]);
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(line, "path", spacedFolderCandidates(line, folder), [
+      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
           ...promptMatches,
           ...urlMatches,
           ...quotedMatches,
