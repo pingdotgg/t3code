@@ -8,6 +8,8 @@ import {
   type PullRequestReviewThread,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
@@ -32,15 +34,20 @@ import {
   appendHandoff,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
+  visibleBody,
   latestPullRequestReviewOutcomes,
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
+  pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
   pullRequestReferenceHostTarget,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
+  pullRequestTabUsesActivity,
+  shouldLoadPullRequestActivity,
+  shouldRefreshPullRequestActivityRead,
   buildPullRequestTimeline,
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
@@ -209,6 +216,12 @@ describe("pull request timeline", () => {
       ["comments", "old-comment-1", "old-comment-2"],
       ["event", "created"],
     ]);
+  });
+
+  it("keeps the indent of a comment that opens with indented code", () => {
+    expect(visibleBody("\n\n    pnpm install\n    pnpm test\n\nBoth fail for me.\n")).toBe(
+      "    pnpm install\n    pnpm test\n\nBoth fail for me.",
+    );
   });
 });
 
@@ -1109,5 +1122,123 @@ describe("samePullRequestReadExceptStamps", () => {
       }),
     ).toBe(false);
     expect(samePullRequestReadExceptStamps(read, { ...read, draft: true })).toBe(false);
+  });
+});
+
+describe("shouldLoadPullRequestActivity", () => {
+  it("defers activity while viewing only the guide tab", () => {
+    expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
+      }),
+    ).toBe(false);
+  });
+
+  it("loads activity for tabs that render comments, commits, or threads", () => {
+    for (const activeTab of ["summary", "timeline", "code"] as const) {
+      expect(pullRequestTabUsesActivity(activeTab)).toBe(true);
+      expect(shouldLoadPullRequestActivity({ activeTab })).toBe(true);
+    }
+  });
+
+  it("loads activity on guide when intent, timeline reveal, or a previously mounted activity tab requests it", () => {
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
+        activityIntent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
+        hasTimelineReveal: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide", "summary"]),
+      }),
+    ).toBe(true);
+  });
+
+  it("defers activity while rendered inside a hidden background thread", () => {
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "summary",
+        mountedTabs: new Set(["summary", "timeline"]),
+        activityIntent: true,
+        hasTimelineReveal: true,
+        backgroundThread: true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("shouldRefreshPullRequestActivityRead", () => {
+  it("refreshes settled failures and expired successes while reusing fresh or in-flight reads", () => {
+    const staleTimeMs = 60_000;
+    const now = 100_000;
+    const freshSuccess = AsyncResult.success("fresh", { timestamp: now - staleTimeMs + 1 });
+    const expiredSuccess = AsyncResult.success("stale", { timestamp: now - staleTimeMs });
+
+    expect(shouldRefreshPullRequestActivityRead(AsyncResult.initial(false), staleTimeMs, now)).toBe(
+      false,
+    );
+    expect(shouldRefreshPullRequestActivityRead(AsyncResult.initial(true), staleTimeMs, now)).toBe(
+      false,
+    );
+    expect(shouldRefreshPullRequestActivityRead(freshSuccess, staleTimeMs, now)).toBe(false);
+    expect(shouldRefreshPullRequestActivityRead(expiredSuccess, staleTimeMs, now)).toBe(true);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.success("stale", { timestamp: now - staleTimeMs, waiting: true }),
+        staleTimeMs,
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.failure(Cause.fail(new Error("boom"))),
+        staleTimeMs,
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.failure(Cause.fail(new Error("boom")), { waiting: true }),
+        staleTimeMs,
+        now,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("pullRequestLinkSubject", () => {
+  it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const comment: PullRequestComment = {
+      id: "c5",
+      kind: "issue-comment",
+      author: null,
+      body: "Looks good :tada: but keep `:tada:` in code.",
+      createdAt: "2026-12-01T00:00:00Z",
+      url,
+      path: null,
+      reviewState: null,
+    };
+    const subject = pullRequestLinkSubject(url, {
+      comments: [comment],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({
+      kind: "comment",
+      excerpt: "Looks good 🎉 but keep :tada: in code.",
+    });
   });
 });

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Tests run the native status fixture on a loopback HTTP server.
+import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -332,16 +334,220 @@ describe("AntigravityAdapterV2 compaction", () => {
 });
 
 describe("AntigravityAdapterV2 profile MCP wait", () => {
-  it.effect("Stop during the wait settles the prompt without sending it to agy", () =>
+  it.live.each(["ready", "stopped"] as const)(
+    "keeps another process's cache from releasing a prompt that is $0",
+    (outcome) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+        yield* fileSystem.writeFileString(
+          path.join(profileDirectory, "config", "mcp_config.json"),
+          '{"mcpServers":{"slow":{"command":"x"},"disabled":{"disabled":true}}}',
+        );
+        yield* fileSystem.makeDirectory(
+          path.join(profileDirectory, "antigravity-acp", "mcp", "slow"),
+          { recursive: true },
+        );
+        const checked = Promise.withResolvers<void>();
+        let serverReady = false;
+        const requests: Array<string | undefined> = [];
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<NodeHttp.Server>((resolve) => {
+                const server = NodeHttp.createServer((request, response) => {
+                  requests.push(request.url);
+                  response.setHeader("Content-Type", "application/json");
+                  response.end(
+                    JSON.stringify({
+                      states: [
+                        {
+                          spec: { serverName: "slow" },
+                          status: serverReady
+                            ? "MCP_SERVER_STATUS_READY"
+                            : "MCP_SERVER_STATUS_PENDING",
+                        },
+                      ],
+                    }),
+                  );
+                  checked.resolve();
+                });
+                server.listen(0, "127.0.0.1", () => resolve(server));
+              }),
+          ),
+          (server) =>
+            Effect.sync(() => {
+              server.close();
+              server.closeAllConnections();
+            }),
+        );
+        const address = server.address();
+        assert.isObject(address);
+        if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const calls: Array<string> = [];
+        const inner = {
+          prompt: () =>
+            Effect.sync(() => calls.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+          cancel: Effect.sync(() => void calls.push("cancel")),
+        } as unknown as RuntimeService;
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
+          random,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: ({ profileMcpLogFile }) =>
+            Effect.gen(function* () {
+              assert.isDefined(profileMcpLogFile);
+              yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
+                recursive: true,
+              });
+              yield* fileSystem.writeFileString(
+                profileMcpLogFile!,
+                `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+              );
+              return inner;
+            }).pipe(Effect.orDie),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory,
+        });
+        const runtime = yield* flavor.makeRuntime({
+          cwd: profileDirectory,
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        const dispatched = yield* Deferred.make<void>();
+        const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
+          startImmediately: true,
+        });
+
+        yield* Effect.promise(() => checked.promise);
+        assert.deepEqual(calls, []);
+        assert.deepEqual(requests, [
+          "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
+        ]);
+
+        if (outcome === "stopped") {
+          yield* runtime.cancel;
+          assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
+          assert.isTrue(yield* Deferred.isDone(dispatched));
+          assert.deepEqual(calls, ["cancel"]);
+        } else {
+          serverReady = true;
+          assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "end_turn" });
+          assert.lengthOf(requests, 2);
+          assert.deepEqual(calls, ["prompt"]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("AntigravityAdapterV2 profile MCP servers", () => {
+  it.effect(
+    "leaves out of every session a server the profile's mcp_config.json already loads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-profile-mcp-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+        const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
+        const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
+        const runtime = yield* makeAntigravityAcpRuntime({
+          cwd: logs,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: logs,
+            env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+          },
+          mcpServers: [t3, echoes, other],
+          profileMcpNames: ["echoes"],
+        });
+        yield* runtime.start();
+        yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
+        const sessionNews = (yield* fileSystem.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { mcpServers?: ReadonlyArray<{ name: string }> };
+              },
+          )
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.mcpServers?.map((server) => server.name));
+        // agy keeps both copies of a same-named server and renames the second `echoes_<hash>`.
+        assert.deepEqual(sessionNews, [
+          ["t3-code", "other"],
+          ["t3-code", "other"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("AntigravityAdapterV2 plugin MCP wait", () => {
+  it.live("holds the first prompt until a profile plugin's MCP server is ready", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
       const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
-      yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+      const pluginDirectory = path.join(profileDirectory, "config", "plugins", "slowprobe");
+      yield* fileSystem.makeDirectory(pluginDirectory, { recursive: true });
       yield* fileSystem.writeFileString(
-        path.join(profileDirectory, "config", "mcp_config.json"),
-        '{"mcpServers":{"slow":{"command":"x"}}}',
+        path.join(pluginDirectory, "plugin.json"),
+        '{"name":"slowprobe"}',
       );
+      yield* fileSystem.writeFileString(
+        path.join(pluginDirectory, "mcp_config.json"),
+        '{"mcpServers":{"srv":{"command":"x"}}}',
+      );
+      const checked = Promise.withResolvers<void>();
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeHttp.Server>((resolve) => {
+              const server = NodeHttp.createServer((_request, response) => {
+                response.setHeader("Content-Type", "application/json");
+                // agy names a plugin's server `<plugin>_<server>` in its MCP states.
+                response.end(
+                  JSON.stringify({
+                    states: [
+                      {
+                        spec: { serverName: "slowprobe_srv" },
+                        status: "MCP_SERVER_STATUS_PENDING",
+                      },
+                    ],
+                  }),
+                );
+                checked.resolve();
+              });
+              server.listen(0, "127.0.0.1", () => resolve(server));
+            }),
+        ),
+        (server) =>
+          Effect.sync(() => {
+            server.close();
+            server.closeAllConnections();
+          }),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       const calls: Array<string> = [];
       const inner = {
@@ -350,13 +556,24 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         cancel: Effect.sync(() => void calls.push("cancel")),
       } as unknown as RuntimeService;
       const flavor = makeAntigravityAcpAdapterFlavor({
-        instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
-        random: undefined as never,
+        instanceId: ProviderInstanceId.make("antigravity-plugin-mcp-wait-test"),
+        random,
         fileSystem,
         path,
         host: undefined as never,
         selfInvocation: undefined as never,
-        makeRuntime: () => Effect.succeed(inner),
+        makeRuntime: ({ profileMcpLogFile }) =>
+          Effect.gen(function* () {
+            assert.isDefined(profileMcpLogFile);
+            yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(
+              profileMcpLogFile!,
+              `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+            );
+            return inner;
+          }).pipe(Effect.orDie),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
         profileDirectory,
@@ -365,16 +582,17 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         cwd: profileDirectory,
         mcpServers: [],
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
-      const dispatched = yield* Deferred.make<void>();
-      const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
+      const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }), {
         startImmediately: true,
       });
 
+      yield* Effect.raceFirst(
+        Effect.promise(() => checked.promise),
+        Fiber.await(prompt),
+      );
+      assert.deepEqual(calls, []);
       yield* runtime.cancel;
-
-      assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
-      assert.isTrue(yield* Deferred.isDone(dispatched));
-      assert.deepEqual(calls, ["cancel"]);
+      yield* Fiber.join(prompt);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
@@ -4207,6 +4425,121 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
   );
 });
 
+// regression: #39917 a runtime that replaced a dead agent loaded the session, lost the model list,
+// and every later send failed on the rejected model.
+describe("AntigravityAdapterV2 runtime restart", () => {
+  const threadAfterAgentExit = (env: Record<string, string>) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const activations: Array<"load" | "resume"> = [];
+      let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
+      const instanceId = ProviderInstanceId.make("antigravity-restart-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) => {
+          terminate = input.onTermination;
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1", ...env },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              loadSession: (sessionId, options) =>
+                Effect.sync(() => void activations.push("load")).pipe(
+                  Effect.andThen(runtime.loadSession(sessionId, options)),
+                ),
+              resumeSession: (sessionId, options) =>
+                Effect.sync(() => void activations.push("resume")).pipe(
+                  Effect.andThen(runtime.resumeSession(sessionId, options)),
+                ),
+            })),
+          );
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const threadId = ThreadId.make("thread-antigravity-restart");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-restart"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const send = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* session.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              modelSelection,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+          const terminal = yield* Stream.fromQueue(events).pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
+          return Option.map(terminal, (event) => event.status);
+        });
+      assert.deepEqual(yield* send(1), Option.some("completed"));
+      yield* terminate!(
+        new EffectAcpErrors.AcpTransportError({ detail: "agent exited", cause: "exit" }),
+      );
+      return { send, activations };
+    });
+
+  it.effect("resumes the session when loading it would drop the model list", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({ T3_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1" });
+      assert.deepEqual(yield* thread.send(2), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume"]);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("activates the session again on the send after its model was rejected", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({ T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
+      const rejected = yield* Effect.flip(thread.send(2));
+      assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.deepEqual(yield* thread.send(3), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume", "resume"]);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
 describe("AntigravityAdapterV2 session system prompt", () => {
   it.effect.each(["1.5.1"])(
     "carries PR linking once per turn on %s, which does not advertise a system prompt append",
@@ -4543,6 +4876,572 @@ describe("AntigravityAdapterV2 command exits", () => {
 
       const terminal = events.findLast((event) => event.type === "turn.terminal");
       assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
+  const writePlannerStep = (
+    databasePath: string,
+    index: number,
+    options?: { readonly status?: number; readonly withToolCall?: boolean },
+  ) => {
+    const varint = (value: number) => {
+      const bytes: number[] = [];
+      let remaining = value;
+      do {
+        let byte = remaining & 0x7f;
+        remaining >>>= 7;
+        if (remaining > 0) byte |= 0x80;
+        bytes.push(byte);
+      } while (remaining > 0);
+      return Buffer.from(bytes);
+    };
+    const protoField = (field: number, body: Uint8Array) =>
+      Buffer.concat([varint((field << 3) | 2), varint(body.length), body]);
+    const body =
+      options?.withToolCall === true
+        ? Buffer.concat([
+            protoField(1, Buffer.from("Running tool.")),
+            protoField(7, protoField(1, Buffer.from("call_1"))),
+          ])
+        : protoField(1, Buffer.from("Recovered reply."));
+    const database = new NodeSqlite.DatabaseSync(databasePath);
+    try {
+      database.exec(
+        "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+      );
+      database
+        .prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)")
+        .run(index, 15, options?.status ?? 3, 0, protoField(20, body));
+    } finally {
+      database.close();
+    }
+  };
+
+  // regression: #47620 an off-by-one agy process emits usage_update and writes PLANNER_RESPONSE
+  // DONE without settling session/prompt; verify shortly after usage_update and recycle the process.
+  it.effect(
+    "completes a silent prompt after usage_update once the native log finishes and recycles the runtime",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-" });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const sessionId = "mock-session-1";
+        const databasePath = path.join(conversations, `${sessionId}.db`);
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let runtimeCount = 0;
+        let pendingReply = true;
+        const resumedSessions: Array<string> = [];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const usageSent = yield* Deferred.make<void>();
+        const pendingReplyHeld = yield* Deferred.make<void>();
+        const instanceId = ProviderInstanceId.make("antigravity-silent-verify-test");
+        const selfInvocation = yield* resolveSelfInvocation();
+        const baseFlavor = makeAntigravityAcpAdapterFlavor({
+          instanceId,
+          selfInvocation,
+          profileDirectory: profile,
+          random: crypto,
+          fileSystem,
+          path,
+          host: yield* ProviderHost.ProviderHost,
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          makeRuntime: (input) => {
+            const runtimeOrdinal = ++runtimeCount;
+            return makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                resumeSession: (targetSessionId, activationOptions) =>
+                  Effect.sync(() => void resumedSessions.push(targetSessionId)).pipe(
+                    Effect.andThen(runtime.resumeSession(targetSessionId, activationOptions)),
+                  ),
+                prompt: (payload, promptOptions) => {
+                  if (runtimeOrdinal > 1) return runtime.prompt(payload, promptOptions);
+                  return Effect.gen(function* () {
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    yield* sessionUpdate!({
+                      sessionId,
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Recovered reply." },
+                      },
+                    });
+                    writePlannerStep(databasePath, 0, { status: 3 });
+                    yield* sessionUpdate!({
+                      sessionId,
+                      update: { sessionUpdate: "usage_update", used: 9000, size: 1048576 },
+                    });
+                    yield* Deferred.succeed(usageSent, undefined);
+                    return yield* Effect.never;
+                  });
+                },
+              })),
+            );
+          },
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            ...baseFlavor,
+            hasPendingReply: () =>
+              Effect.sync(() => pendingReply).pipe(
+                Effect.tap((pending) =>
+                  pending ? Deferred.succeed(pendingReplyHeld, undefined) : Effect.void,
+                ),
+              ),
+          },
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-antigravity-silent-verify");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-silent-verify"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            modelSelection,
+            now,
+            ordinal: 1,
+          }),
+        );
+        yield* Deferred.await(usageSent);
+
+        // While a queued wake reply is still pending, verification must leave the turn open.
+        yield* TestClock.adjust("10 seconds");
+        yield* Deferred.await(pendingReplyHeld);
+        const blocked = yield* session
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              modelSelection,
+              now,
+              ordinal: 2,
+            }),
+          )
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(blocked), "a pending wake reply must hold the unsettled turn");
+
+        // Once the follow-up reply finishes with no pending wake, verification settles the turn.
+        pendingReply = false;
+        yield* sessionUpdate!({
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: " Done." },
+          },
+        });
+        writePlannerStep(databasePath, 1, { status: 3 });
+        yield* sessionUpdate!({
+          sessionId,
+          update: { sessionUpdate: "usage_update", used: 9100, size: 1048576 },
+        });
+        yield* TestClock.adjust("10 seconds");
+
+        // The next turn (such as a recurring scheduled run) replaces the wedged agy process.
+        // Calling startTurn immediately also proves turn 1 already settled within the grace window.
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            modelSelection,
+            now,
+            ordinal: 2,
+          }),
+        );
+        const [firstTerminal, secondTerminal] = [
+          Option.getOrThrow(
+            yield* Stream.fromQueue(events).pipe(
+              Stream.filter((event) => event.type === "turn.terminal"),
+              Stream.runHead,
+            ),
+          ),
+          Option.getOrThrow(
+            yield* Stream.fromQueue(events).pipe(
+              Stream.filter((event) => event.type === "turn.terminal"),
+              Stream.runHead,
+            ),
+          ),
+        ];
+        assert.equal(firstTerminal.status, "completed");
+        assert.equal(firstTerminal.failure, null);
+        assert.equal(secondTerminal.status, "completed");
+        assert.equal(
+          runtimeCount,
+          2,
+          "the wedged agy process must be replaced before the next run",
+        );
+        assert.deepEqual(resumedSessions, [sessionId]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #47620 Stop on an unsettled prompt must recycle the desynchronized agy process.
+  it.effect("recycles the Antigravity runtime after Stop on an unsettled prompt", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let runtimeCount = 0;
+      let firstRuntimePrompts = 0;
+      const resumedSessions: Array<string> = [];
+      const promptStarted = yield* Deferred.make<void>();
+      const promptCancelled = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("antigravity-stop-recycle-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        makeRuntime: (input) => {
+          const runtimeOrdinal = ++runtimeCount;
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              resumeSession: (targetSessionId, activationOptions) =>
+                Effect.sync(() => void resumedSessions.push(targetSessionId)).pipe(
+                  Effect.andThen(runtime.resumeSession(targetSessionId, activationOptions)),
+                ),
+              cancel:
+                runtimeOrdinal === 1
+                  ? Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid)
+                  : runtime.cancel,
+              prompt: (payload, promptOptions) => {
+                if (runtimeOrdinal > 1 || ++firstRuntimePrompts > 1) {
+                  return runtime.prompt(payload, promptOptions);
+                }
+                return Effect.gen(function* () {
+                  if (promptOptions?.dispatched) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  yield* Deferred.succeed(promptStarted, undefined);
+                  yield* Deferred.await(promptCancelled);
+                  return { stopReason: "cancelled" as const };
+                });
+              },
+            })),
+          );
+        },
+      });
+      const threadId = ThreadId.make("thread-antigravity-stop-recycle");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-stop-recycle"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now,
+          ordinal: 1,
+        }),
+      );
+      yield* Deferred.await(promptStarted);
+      const startedTurn = Option.getOrThrow(
+        yield* Stream.fromQueue(events).pipe(
+          Stream.filter((event) => event.type === "provider_turn.updated"),
+          Stream.runHead,
+        ),
+      );
+      yield* session.interruptTurn({
+        providerThread,
+        providerTurnId: startedTurn.providerTurn.id,
+        requestRuntimeRestart: true,
+      });
+      const firstTerminal = Option.getOrThrow(
+        yield* Stream.fromQueue(events).pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        ),
+      );
+      assert.equal(firstTerminal.status, "interrupted");
+
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now,
+          ordinal: 2,
+        }),
+      );
+      const secondTerminal = Option.getOrThrow(
+        yield* Stream.fromQueue(events).pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        ),
+      );
+      assert.equal(secondTerminal.status, "completed");
+      assert.equal(
+        runtimeCount,
+        2,
+        "Stop on an unsettled Antigravity prompt must replace the runtime process",
+      );
+      assert.deepEqual(resumedSessions, ["mock-session-1"]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #47620 agy auto-resumes interrupted turns during startup before session/resume
+  // attaches client MCP servers; cancel that auto-resume before RestartContinuation prompts.
+  it.effect.each([
+    {
+      label: "cancels before a restart continuation on a freshly resumed session",
+      restartContinuation: true,
+      withDetachedSubagent: false,
+      expectedOps: ["cancel", "prompt", "prompt"],
+    },
+    {
+      label: "skips cancel when detached subagents are still at work on disk",
+      restartContinuation: true,
+      withDetachedSubagent: true,
+      expectedOps: ["prompt", "prompt"],
+    },
+    {
+      label: "skips cancel on a regular turn after session/resume",
+      restartContinuation: false,
+      withDetachedSubagent: false,
+      expectedOps: ["prompt", "prompt"],
+    },
+  ] as const)("$label", ({ restartContinuation, withDetachedSubagent, expectedOps }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-resume-" });
+      const subagentRecordPath = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        "mock-session-1",
+        ".system_generated",
+        "subagents",
+        "child-1.json",
+      );
+      if (withDetachedSubagent) {
+        const write = (conversationId: string, kind: string, name: string, value: unknown) => {
+          const directory = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            conversationId,
+            ".system_generated",
+            kind,
+          );
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        };
+        yield* write("mock-session-1", "subagents", "child-1.json", {});
+        yield* write("child-1", "messages", "launch.json", {
+          sender: "mock-session-1",
+          sourceMetadata: { tool: { toolCall: { id: "call_child", name: "invoke_subagent" } } },
+        });
+      }
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const ops: Array<"cancel" | "prompt"> = [];
+      const instanceId = ProviderInstanceId.make("antigravity-resume-cancel-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        profileDirectory: profile,
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              cancel: Effect.sync(() => void ops.push("cancel")).pipe(
+                Effect.andThen(runtime.cancel),
+              ),
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  ops.push("prompt");
+                  // Clear the detached child after pre-prompt checks so turn 1 can settle.
+                  if (withDetachedSubagent && ops.length === 1) {
+                    yield* fileSystem.remove(subagentRecordPath).pipe(Effect.ignore);
+                  }
+                  return yield* runtime.prompt(payload, promptOptions);
+                }),
+            })),
+          ),
+      });
+      const threadId = ThreadId.make("thread-antigravity-resume-cancel");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-resume-cancel"),
+        initialNativeThreadId: "mock-session-1",
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* session.startTurn({
+        ...makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now,
+          ordinal: 1,
+          messageCreatedBy: restartContinuation ? "agent" : "user",
+          messageCreationSource: restartContinuation ? "server" : "web",
+          messageText: restartContinuation ? "Continue where you left off." : "Hello",
+        }),
+        ...(restartContinuation ? { restartContinuationOfRunId: RunId.make("run:cut-short") } : {}),
+      });
+      const firstTerminal = Option.getOrThrow(
+        yield* Stream.fromQueue(events).pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        ),
+      );
+      assert.equal(firstTerminal.status, "completed");
+
+      yield* session.startTurn({
+        ...makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now,
+          ordinal: 2,
+        }),
+        // A second continuation proves the first prompt consumed the resume marker.
+        ...(restartContinuation ? { restartContinuationOfRunId: RunId.make("run:cut-short") } : {}),
+      });
+      const secondTerminal = Option.getOrThrow(
+        yield* Stream.fromQueue(events).pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        ),
+      );
+      assert.equal(secondTerminal.status, "completed");
+      assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
 });

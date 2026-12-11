@@ -126,7 +126,13 @@ export function ReviewCommentScreen() {
               >
                 {String(getReviewUnifiedLineNumber(line) ?? "")}
               </Text>
-              <Text fontSize={12} color={diffTheme.text} numberOfLines={1} layout={{ flex: 1 }}>
+              <Text
+                fontSize={12}
+                color={diffTheme.text}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flex: 1 }}
+              >
                 {`${line.change === "add" ? "+" : line.change === "delete" ? "-" : " "} ${line.content}`}
               </Text>
             </View>
@@ -161,6 +167,7 @@ export function ReviewCommentScreen() {
         </View>
         <PrimaryButton
           key="submit"
+          tone="primary"
           label={m(msg({ context: "verb, submit button" })`Comment`)}
           enabled={canSubmit}
           onPress={submit}

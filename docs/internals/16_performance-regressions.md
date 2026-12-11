@@ -7,6 +7,7 @@ One benchmark per surface, a CI gate on wire size, and a startup profiler:
 | Server process         | `vp run report:server`            | [`scripts/metrics/server`](../../scripts/metrics/server)                     |
 | Web client             | `vp run report:client`            | [`scripts/metrics/web`](../../scripts/metrics/web)                           |
 | Mobile client          | `vp run mobile:metrics`           | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                     |
+| Wire transfer (RX+TX)  | `vp run report:wire`              | [`scripts/metrics/wire`](../../scripts/metrics/wire)                         |
 | Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
 | Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
 
@@ -24,9 +25,16 @@ seed. A benchmark imports shared code from `core`, never from another benchmark.
 Payload budgets are enforced in
 [`transferBudgetV2.integration.test.ts`](../../apps/server/integration/transferBudgetV2.integration.test.ts)
 (whose opt-in objects are typed `Required` against contracts so new client opt-ins must be tested)
-and reported on PRs by `TransferBudgetReport.integration.ts`. Run it, and the tests beside the code
-you touch, whenever changing projection schemas, history paging, shell synchronization, or thread
-state.
+and reported on PRs by `TransferBudgetReport.integration.ts`. Broad bidirectional (RX + TX) wire
+transfer across real HTTP, SSE, and WebSocket handlers (in both `remote` compressed and
+`uncompressed` modes) is enforced in
+[`wireTransferBenchmark.integration.test.ts`](../../apps/server/integration/wireTransferBenchmark.integration.test.ts),
+and client-side subscription, prefetch, Ack, and refetch efficiency is enforced in
+[`wireEfficiency.test.ts`](../../packages/client-runtime/src/state/wireEfficiency.test.ts). Run
+`vp run report:wire run --out <path>` and `vp run report:wire compare <before> <after>` locally
+whenever changing wire schemas, RPC streaming, compression, config/settings/shell sync, or client
+query/subscription wiring; CI publishes all three measurements in the single PR comment managed by
+[`thread-transfer-report.yml`](../../.github/workflows/thread-transfer-report.yml).
 
 Core wire invariants:
 
@@ -82,6 +90,8 @@ install --only-shell chromium`.
   it cannot run is skipped and named. `compare` refuses files whose workload (cases, rounds, long
   thread length) differs, and takes each run's median as one sample: samples from one page are not
   independent, so it gates only with 2+ runs a side.
+- `--loads thread,welcome` measures cold and cached page loads. Compare script counts and
+  unpacked KiB to catch bundle growth. Use `--loads none` to skip page loads.
 - **Switches** are sidebar clicks from a small hub thread. A case's first visit and its revisits
   are separate metrics, since a first visit is the thread's first open in that page. Paints under
   Event Timing's 16 ms threshold count as 16 ms.
@@ -160,6 +170,22 @@ thread's rows, composer keys, and JS and UI frames.
   React's dev debug stacks.
 - `settled` is the last commit before a second of quiet. Any streaming thread keeps Home
   committing, so only `switch-working` streams, and it stops its thread when done.
+
+## Nitro launch
+
+`apps/mobile-nitro` runs JavaScript on the main thread, and React's scheduler there is a native
+timer. During a cold start UIKit is using that thread, so each scheduler turn (a passive effect
+after the first commit, a `setState` from a promise) waits 40 to 75 ms before it runs.
+
+- Anything the first screen shows goes into the first commit: read it with
+  `useSyncExternalStore` or an atom and hand it to native in a layout effect. The list applies a
+  snapshot in a microtask, so rows submitted in a layout effect draw in the frame that mounts it.
+- Mount the atoms that screen reads from [`index.tsx`](../../apps/mobile-nitro/src/index.tsx)
+  before the app module loads. An atom first mounted by the render starts loading then, and the
+  screen is built twice.
+- Rows are on screen at the first `com.apple.coreanimation` `Commit` signpost after UIKit's first
+  `CollectionView` `CellForItem` signpost. The app's `home-rows-loaded` mark is the next animation
+  frame, which a stalled commit after that one delays by 200 ms or more.
 
 ## Persistence and background work invariants
 
