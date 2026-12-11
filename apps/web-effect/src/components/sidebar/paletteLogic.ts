@@ -585,7 +585,6 @@ function settingsSectionItems(
       return {
         id: `settings:${section}`,
         label,
-        description: m(msg`Settings · ${{ section: label }}`),
         keywords: ["settings", section],
         action: { _tag: "OpenSettingsSection", section },
       };
@@ -603,7 +602,8 @@ function settingSearchItems(m: M, availability: SettingsAvailability): ReadonlyA
     return {
       id: `setting:${item.id}`,
       label: m(item.title),
-      description: m(msg`Settings · ${{ section }}`),
+      // The group is already headed "Settings"; the row names only its section.
+      description: section,
       ...(item.secondary ? { secondary: true } : {}),
       // The English and the displayed language both match, as in the settings search.
       keywords: [item.title, sectionLabel, ...(item.searchTerms ?? [])].flatMap((term) => [

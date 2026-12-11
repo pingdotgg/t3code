@@ -632,6 +632,16 @@ describe("the palette's settings rows", () => {
   });
 });
 
+describe("the palette's settings results", () => {
+  it("name only their section under the Settings group, as apps/web (#53311)", () => {
+    const rows = buildPaletteGroups(input({ query: "privacy policy" })).flatMap(
+      (group) => group.items,
+    );
+    const row = rows.find((item) => item.id === "setting:privacy-policy");
+    assert.strictEqual(row?.description, "About");
+  });
+});
+
 describe("the palette's project rows", () => {
   const keyed = (id: string, title: string, root: string, pinned = false): SidebarProject => ({
     ...project(id, title, root),
