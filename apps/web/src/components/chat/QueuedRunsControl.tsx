@@ -317,7 +317,7 @@ export function QueuedRunsControl({
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
-              className="group/queued grid min-h-7 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 rounded-md ps-2 text-muted-foreground hover:bg-foreground/5"
+              className="group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 rounded-md ps-2 text-muted-foreground hover:bg-foreground/5"
             >
               <QueuedMessage
                 environmentId={props.environmentId}
