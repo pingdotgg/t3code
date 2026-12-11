@@ -70,4 +70,15 @@ it("activates the focused action with Space or Enter", async () => {
   const second = showContextMenuFallback(items);
   press("Enter");
   await expect(second).resolves.toBe("rename");
+  // A menu opened over a parked pointer gets a mouseenter the user did not make.
+  const third = showContextMenuFallback(
+    [...items, { id: "delete", label: "Delete" }],
+    undefined,
+    "keyboard",
+  );
+  [...document.querySelectorAll("button")]
+    .find((button) => button.textContent === "Delete")!
+    .dispatchEvent(new MouseEvent("mouseenter"));
+  press("Enter");
+  await expect(third).resolves.toBe("rename");
 });

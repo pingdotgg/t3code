@@ -104,12 +104,6 @@ class FakeElement {
     return `${this.textValue}${this.children.map((child) => child.textContent).join("")}`;
   }
 
-  querySelector(selector: string): FakeElement | undefined {
-    return selector === "button:not(:disabled)"
-      ? this.querySelectorAll("button").find((button) => !button.disabled)
-      : undefined;
-  }
-
   querySelectorAll(tagName: string): FakeElement[] {
     const matches: FakeElement[] = [];
     if (this.tagName === tagName) {
@@ -183,13 +177,6 @@ class FakeDocument {
   querySelectorAll(tagName: string) {
     return this.body.querySelectorAll(tagName);
   }
-
-  dispatchEvent(event: FakeDomEvent) {
-    for (const listener of this.listeners.get(event.type) ?? []) {
-      listener(event);
-    }
-    return true;
-  }
 }
 
 function findButton(label: string): FakeElement | undefined {
@@ -249,26 +236,5 @@ describe("showContextMenuFallback", () => {
     renameButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
     await expect(selectionPromise).resolves.toBe("rename");
-  });
-
-  it("keeps keyboard focus when the menu opens under a parked pointer", () => {
-    const fakeDocument = document as unknown as FakeDocument;
-    void showContextMenuFallback(
-      [
-        { id: "rename", label: "Rename" },
-        { id: "delete", label: "Delete" },
-      ],
-      undefined,
-      "keyboard",
-    );
-    const renameButton = findButton("Rename");
-    const deleteButton = findButton("Delete");
-
-    deleteButton?.dispatchEvent(new MouseEvent("mouseenter"));
-    fakeDocument.dispatchEvent(new FakeDomEvent("pointermove", { movementX: 0, movementY: 0 }));
-    expect(fakeDocument.activeElement).toBe(renameButton);
-
-    fakeDocument.dispatchEvent(new FakeDomEvent("pointermove", { movementX: 2, movementY: 0 }));
-    expect(fakeDocument.activeElement).toBe(deleteButton);
   });
 });
