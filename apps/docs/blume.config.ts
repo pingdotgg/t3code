@@ -33,7 +33,10 @@ export default defineConfig({
   title: "T3 Code Docs",
   description:
     "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
+  logo: {
+    image: { light: "/logo.svg", alt: "ROCC" },
+    href: "https://github.com/Ryan-Thurman/rocc",
+  },
   github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },

@@ -1,13 +1,9 @@
 > **rocc is an unofficial fork based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.**
 > How the fork is maintained: [docs/rocc-fork.md](./docs/rocc-fork.md).
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
-
-<h1 align="center">T3 Code</h1>
+<h1 align="center">
+  <img src="./assets/prod/logo.svg" width="288" alt="ROCC" />
+</h1>
 
 <p align="center">The open-source control plane for coding agents.</p>
 
