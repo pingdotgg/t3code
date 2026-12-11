@@ -12235,14 +12235,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const endIndex = end === undefined ? messages.length - 1 : messages.indexOf(end);
           const retired = messages.slice(0, endIndex + 1);
           const later = messages.slice(endIndex + 1);
-          // Only a result that names a nested notice's run, or names none, retires it with this wake.
+          // A result that names a nested notice's run retires it with this wake. One that names no
+          // run retires the notices this wake's offer left, and none that arrived after the offer.
+          // A lifecycle result that names no run answers no notice, so it retires none of them.
           const endRunId = claudeAnsweredRunId(end);
           const outlivesWake = (taskId: string) => {
             const runId = nestedRunId(taskId);
-            return (
-              runId !== undefined &&
-              (end === undefined || (endRunId !== undefined && endRunId !== runId))
-            );
+            if (runId === undefined) return false;
+            if (end === undefined) return true;
+            if (endRunId !== undefined) return endRunId !== runId;
+            return isClaudeEmptyTaskNotificationSuccess(end) || !reports?.get(taskId)?.offered;
           };
           const retiredTaskIds = new Set(
             retired.flatMap((entry) =>
