@@ -173,7 +173,6 @@ import {
   shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
-import { PullRequestDeployments } from "./PullRequestDeployments";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
@@ -2183,9 +2182,6 @@ export function PullRequestDetailPanel({
               </AlertAction>
             </Alert>
           </div>
-        ) : null}
-        {detail?.deployments?.some((deployment) => deployment.url !== null) ? (
-          <PullRequestDeployments deployments={detail.deployments} threadRef={threadRef} />
         ) : null}
         {detail ? (
           <PullRequestDetailTabBar
