@@ -2154,6 +2154,77 @@ describe("threadHistoryAutoLoad", () => {
     expect(anchoredScroll.effect).toBeNull();
   });
 
+  it("accumulates sub-pixel scroll steps into top loads, gap loads, and reversals", () => {
+    const slowScroll = (
+      start: ThreadHistoryAutoLoadState,
+      from: number,
+      to: number,
+      startMs: number,
+      scrollBoundary: ThreadHistoryAutoLoadBoundary,
+    ) => {
+      let state = start;
+      const effects = [];
+      const step = to < from ? -0.5 : 0.5;
+      for (let i = 0; i <= Math.abs(to - from) * 2; i++) {
+        const next = transitionThreadHistoryAutoLoad(state, {
+          type: "scroll",
+          viewport: viewport({ scrollOffset: from + step * i, timestampMs: startMs + 8 * i }),
+          boundary: scrollBoundary,
+        });
+        state = next.state;
+        if (next.effect !== null) effects.push(next.effect);
+      }
+      return { state, effects };
+    };
+
+    expect(
+      slowScroll(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, 1_040, 960, 1_000, boundary()).effects,
+    ).toEqual([{ type: "load", target: { kind: "top" } }]);
+
+    const gapBoundary = boundary({
+      hasMoreHistory: false,
+      gaps: [{ seamItemId: "gap-above", offset: 500 }],
+    });
+    expect(
+      slowScroll(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, 1_540, 1_460, 2_000, gapBoundary).effects,
+    ).toEqual([{ type: "load", target: { kind: "gap", seamItemId: "gap-above" } }]);
+
+    let state = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, timestampMs: 3_000 }),
+      boundary: boundary(),
+    }).state;
+    state = transitionThreadHistoryAutoLoad(state, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 0, timestampMs: 3_010 }),
+      boundary: boundary({ leadingItemId: "item-80" }),
+    }).state;
+    expect(state.phase).toBe("settling");
+    state = slowScroll(state, 0, 3, 3_020, boundary({ leadingItemId: "item-80" })).state;
+    const settled = transitionThreadHistoryAutoLoad(state, {
+      type: "layout-settled",
+      viewport: viewport({ scrollOffset: 3, timestampMs: 3_100 }),
+      boundary: boundary({ leadingItemId: "item-80" }),
+    });
+    expect(settled.effect).toBeNull();
+
+    // 1px row re-measures that anchoring offsets 1px each must not add up into upward scrolling.
+    let anchored: ThreadHistoryAutoLoadState = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
+    for (const shift of [0, 1, 2]) {
+      const next = transitionThreadHistoryAutoLoad(anchored, {
+        type: "scroll",
+        viewport: viewport({
+          scrollOffset: 600 - shift,
+          contentSize: 3_200 - shift,
+          timestampMs: 4_000 + 16 * shift,
+        }),
+        boundary: boundary(),
+      });
+      expect(next.effect).toBeNull();
+      anchored = next.state;
+    }
+  });
+
   it("ignores iOS top and bottom rubber-band overscroll rebound", () => {
     // Bottom overscroll rebound (maxScroll + 60 -> maxScroll) must not trigger an upward top load.
     const bottomOverscrolled = transitionThreadHistoryAutoLoad(

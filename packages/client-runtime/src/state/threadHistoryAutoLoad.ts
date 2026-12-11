@@ -199,6 +199,10 @@ function advanceScrollSample(
       : deltaOffset > SCROLL_DELTA_EPSILON_PX
         ? "down"
         : null;
+  // Hold the baseline while content is unchanged so slow sub-pixel steps add up past the epsilon.
+  if (direction === null && deltaContent === 0) {
+    return { sample: previous, direction };
+  }
   const dtMs = viewport.timestampMs - previous.timestampMs;
   let velocityPxPerSec = 0;
   if (!contentResized && dtMs > 0 && dtMs <= VELOCITY_RESET_GAP_MS) {
