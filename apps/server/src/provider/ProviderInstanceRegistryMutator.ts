@@ -14,6 +14,11 @@ export interface ProviderInstanceRegistryMutatorShape {
   /** Rebuilds these live instances from their current configuration and the host environment. */
   readonly rebuild: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
   /**
+   * Builds again every instance, or one, that is unavailable for a reason other than an unreadable
+   * secret, leaving the others as they are.
+   */
+  readonly retryFailed: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+  /**
    * Rebuilds the instances that read `reference` with `value`, keeping the other secrets a live
    * instance holds, and returns them. A parked instance reads its other secrets from the resolver.
    */

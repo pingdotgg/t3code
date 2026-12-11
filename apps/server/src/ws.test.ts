@@ -2564,7 +2564,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         streamChanges: Stream.fromQueue(providerChanges).pipe(
           Stream.tap(() => Queue.offer(pulled, undefined)),
         ),
-        refresh: () => Effect.sync(() => registryProviders),
+        retryFailedAndRefresh: () => Effect.sync(() => registryProviders),
         refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
       }),
       Layer.mock(ProjectService.ProjectService)({

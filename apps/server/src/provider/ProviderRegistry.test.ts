@@ -1600,12 +1600,25 @@ it.layer(
     );
 
     // A failed create must not wait for a settings write to be retried.
-    it.effect(
-      "retries a non-secret instance whose create failed when Settings refreshes providers",
-      () =>
+    const failedCreateId = ProviderInstanceId.make("failed-create");
+    const manualRefreshes = [
+      ["Settings refreshes providers", (registry) => registry.reloadSecretsAndRefresh()],
+      ["every provider is refreshed", (registry) => registry.retryFailedAndRefresh()],
+      ["that provider is refreshed", (registry) => registry.retryFailedAndRefresh(failedCreateId)],
+    ] as const satisfies ReadonlyArray<
+      readonly [
+        string,
+        (
+          registry: ProviderRegistry.ProviderRegistry["Service"],
+        ) => Effect.Effect<ReadonlyArray<ServerProvider>>,
+      ]
+    >;
+    it.effect.each(manualRefreshes)(
+      "retries a non-secret instance whose create failed when %s",
+      ([, manualRefresh]) =>
         Effect.gen(function* () {
           const driverKind = ProviderDriverKind.make("pi");
-          const instanceId = ProviderInstanceId.make("failed-create");
+          const instanceId = failedCreateId;
           let creates = 0;
           const driver: AnyProviderDriver = {
             driverKind,
@@ -1666,7 +1679,10 @@ it.layer(
           yield* Effect.gen(function* () {
             const registry = yield* ProviderRegistry.ProviderRegistry;
             expect(creates).toBe(1);
-            yield* registry.reloadSecretsAndRefresh();
+            yield* registry.refresh();
+            yield* registry.refreshInstance(instanceId);
+            expect(creates).toBe(1);
+            yield* manualRefresh(registry);
             expect(creates).toBe(2);
             const row = (yield* registry.getProviders).find(
               (provider) => provider.instanceId === instanceId,
