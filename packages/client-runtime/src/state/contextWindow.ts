@@ -111,6 +111,7 @@ function isRetiredProviderThreadItem(
 function compactionSnapshot(
   item: CompactionItem,
   maxTokens: number | null,
+  autoCompactThreshold: number | null,
   updatedAt: string,
 ): ContextWindowSnapshot | null {
   const usedTokens = asFiniteNumber(item.afterTokenCount);
@@ -136,7 +137,7 @@ function compactionSnapshot(
     toolUses: null,
     durationMs: null,
     compactsAutomatically: true,
-    autoCompactThreshold: null,
+    autoCompactThreshold,
     cost: null,
     updatedAt,
   };
@@ -165,9 +166,12 @@ export function deriveLatestContextWindowSnapshot(
     // Usage reported before the compaction describes the context it just discarded; usage at
     // the same instant is the provider's own post-compaction report.
     if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
+      // Compaction resets the count, not the window or where it compacts.
+      const providerUsage = providerThread?.contextUsage;
       return compactionSnapshot(
         latestCompletedCompaction,
-        liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
+        liveUsage?.maxTokens ?? asFiniteNumber(providerUsage?.maxTokens),
+        liveUsage?.autoCompactThreshold ?? asFiniteNumber(providerUsage?.autoCompactThreshold),
         compactedAt,
       );
     }
@@ -247,6 +251,7 @@ export function deriveLatestContextWindowSnapshot(
     }
     const snapshot = compactionSnapshot(
       item,
+      null,
       null,
       DateTime.formatIso(item.startedAt ?? item.updatedAt),
     );
