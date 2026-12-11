@@ -113,6 +113,9 @@ export function filePreviewKind(
   if (
     mime.startsWith("text/") ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
+    // Linux labels SubRip (.srt) and SAMI subtitles as application/* subclasses of text/plain.
+    mime === "application/x-subrip" ||
+    mime === "application/x-sami" ||
     // Windows labels .csv files as Excel sheets when Excel is installed.
     (extension === ".csv" && mime === "application/vnd.ms-excel") ||
     /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|vnd\.dart))$/.test(
