@@ -231,7 +231,7 @@ class SetScriptShortcut extends Command.Service<SetScriptShortcut>()(
 const shortcutFor = (
   keybindings: ReadonlyArray<SettingsDataApi.DataKeybinding>,
   scriptId: string,
-) => keybindings.find((rule) => rule.command === `script.${scriptId}.run`)?.key ?? null;
+) => keybindings.findLast((rule) => rule.command === `script.${scriptId}.run`)?.key ?? null;
 
 const shortcutLabel = (key: string) => {
   const shortcut = parseKeybindingShortcut(key);

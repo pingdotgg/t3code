@@ -766,13 +766,17 @@ function shortcutKey(shortcut: {
     .join("+");
 }
 
-function dataKeybindings(
+/** The rules the script editors can edit or remove: apps/web skips conditional ones. */
+export function dataKeybindings(
   rules: ReadonlyArray<{
     readonly command: string;
     readonly shortcut: Parameters<typeof shortcutKey>[0];
+    readonly whenAst?: unknown;
   }>,
 ): ReadonlyArray<DataKeybinding> {
-  return rules.map((rule) => ({ command: rule.command, key: shortcutKey(rule.shortcut) }));
+  return rules.flatMap((rule) =>
+    rule.whenAst === undefined ? [{ command: rule.command, key: shortcutKey(rule.shortcut) }] : [],
+  );
 }
 
 /** apps/web's `getDisplayModelName`: "GPT 6.0 Astra" from sub-provider "GPT" shows "6.0 Astra". */

@@ -103,7 +103,7 @@ const scriptsOf = (settings: ScriptSettings, props: Props) =>
 const shortcutFor = (
   keybindings: ReadonlyArray<SettingsDataApi.DataKeybinding>,
   scriptId: string,
-) => keybindings.find((rule) => rule.command === `script.${scriptId}.run`)?.key ?? null;
+) => keybindings.findLast((rule) => rule.command === `script.${scriptId}.run`)?.key ?? null;
 
 class SaveScripts extends Command.Service<SaveScripts>()("t3/thread/details/SaveScripts", {
   args: {
