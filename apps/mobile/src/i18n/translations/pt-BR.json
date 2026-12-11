@@ -14107,5 +14107,6 @@
   "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
   "205170ce4c2db7af": "Enviar dados de uso do produto pseudonimizados para ajudar a melhorar o T3 Code.",
   "3484d82b65f2022d": "Análise do produto",
-  "c6efdd70bb2f5269": "análise do produto"
+  "c6efdd70bb2f5269": "análise do produto",
+  "cee79c192589647e": ["Desativado por ", ["envVar"], " no ambiente do servidor."]
 }

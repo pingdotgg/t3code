@@ -23302,5 +23302,6 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "205170ce4c2db7af": "Enviar dados de uso do produto pseudonimizados para ajudar a melhorar o T3 Code.",
   "3484d82b65f2022d": "Análise do produto",
-  "c5bbfc44763683d8": "Redefinir a análise do produto para o padrão"
+  "c5bbfc44763683d8": "Redefinir a análise do produto para o padrão",
+  "cee79c192589647e": ["Desativado por ", ["envVar"], " no ambiente do servidor."]
 }

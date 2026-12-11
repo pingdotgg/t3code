@@ -292,6 +292,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const telemetryPolicy = targets
     .map((target) => target.environment.serverConfig.managedPolicy)
     .find((policy) => policy?.limits?.telemetry === false);
+  const telemetryEnvVar = targets
+    .map((target) => target.environment.serverConfig.observability.telemetryDisabledByEnv)
+    .find((variable) => variable !== undefined);
+  const telemetryLockedOff =
+    telemetryPolicy !== undefined
+      ? gt`Managed by ${{ organization: telemetryPolicy.organization }}.`
+      : telemetryEnvVar !== undefined
+        ? gt`Disabled by ${{ envVar: telemetryEnvVar }} in the server environment.`
+        : undefined;
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -598,17 +607,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       icon="chart.bar.xaxis"
                       label={gt`Product analytics`}
                       subtitle={
-                        telemetryPolicy !== undefined
-                          ? gt`Managed by ${{ organization: telemetryPolicy.organization }}.`
-                          : managedSubtitle(
-                              "telemetryEnabled",
-                              projectSelected
-                                ? gt`Environment-wide setting. Select All projects to change it.`
-                                : gt`Send pseudonymous product usage data to help improve T3 Code.`,
-                            )
+                        telemetryLockedOff ??
+                        managedSubtitle(
+                          "telemetryEnabled",
+                          projectSelected
+                            ? gt`Environment-wide setting. Select All projects to change it.`
+                            : gt`Send pseudonymous product usage data to help improve T3 Code.`,
+                        )
                       }
-                      value={telemetryPolicy !== undefined ? false : uniform("telemetryEnabled")}
-                      disabled={telemetryPolicy !== undefined || disabledFor("telemetryEnabled")}
+                      value={telemetryLockedOff !== undefined ? false : uniform("telemetryEnabled")}
+                      disabled={telemetryLockedOff !== undefined || disabledFor("telemetryEnabled")}
                       onValueChange={(value) => write({ telemetryEnabled: value })}
                     />
                   </SettingsSection>

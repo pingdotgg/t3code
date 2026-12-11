@@ -14168,5 +14168,6 @@
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "205170ce4c2db7af": "Envoyer des données d’utilisation pseudonymes pour aider à améliorer T3 Code.",
   "3484d82b65f2022d": "Analyse du produit",
-  "c6efdd70bb2f5269": "analyse du produit"
+  "c6efdd70bb2f5269": "analyse du produit",
+  "cee79c192589647e": ["Désactivé par ", ["envVar"], " dans l’environnement du serveur."]
 }

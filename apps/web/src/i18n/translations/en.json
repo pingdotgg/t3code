@@ -22994,5 +22994,6 @@
   "906ff163a619191c": "Use a pairing code instead",
   "205170ce4c2db7af": "Send pseudonymous product usage data to help improve T3 Code.",
   "3484d82b65f2022d": "Product analytics",
-  "c5bbfc44763683d8": "Reset product analytics to default"
+  "c5bbfc44763683d8": "Reset product analytics to default",
+  "cee79c192589647e": ["Disabled by ", ["envVar"], " in the server environment."]
 }

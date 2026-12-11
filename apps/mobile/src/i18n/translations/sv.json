@@ -13965,5 +13965,6 @@
   "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
   "205170ce4c2db7af": "Skicka pseudonyma produktanvändningsdata för att hjälpa till att förbättra T3 Code.",
   "3484d82b65f2022d": "Produktanalys",
-  "c6efdd70bb2f5269": "produktanalys"
+  "c6efdd70bb2f5269": "produktanalys",
+  "cee79c192589647e": ["Inaktiverat av ", ["envVar"], " i servermiljön."]
 }

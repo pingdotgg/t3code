@@ -23364,5 +23364,6 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "205170ce4c2db7af": "Pseudonyme Produktnutzungsdaten senden, um T3 Code zu verbessern.",
   "3484d82b65f2022d": "Produktanalyse",
-  "c5bbfc44763683d8": "Produktanalyse auf Standard zurücksetzen"
+  "c5bbfc44763683d8": "Produktanalyse auf Standard zurücksetzen",
+  "cee79c192589647e": ["Durch ", ["envVar"], " in der Serverumgebung deaktiviert."]
 }

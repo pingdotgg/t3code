@@ -24928,5 +24928,6 @@
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "205170ce4c2db7af": "Wysyłaj pseudonimowe dane o korzystaniu z produktu, aby pomóc ulepszać T3 Code.",
   "3484d82b65f2022d": "Analityka produktu",
-  "c5bbfc44763683d8": "Przywróć domyślną analitykę produktu"
+  "c5bbfc44763683d8": "Przywróć domyślną analitykę produktu",
+  "cee79c192589647e": ["Wyłączone przez ", ["envVar"], " w środowisku serwera."]
 }

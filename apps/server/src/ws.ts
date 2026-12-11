@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import { telemetryDisabledByEnv as resolveTelemetryDisabledByEnv } from "@t3tools/shared/otelEnvironment";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
@@ -2492,6 +2493,7 @@ export const layerWsRpc = (
               : directEndpoints.resolve()),
         });
 
+        const telemetryDisabledByEnv = resolveTelemetryDisabledByEnv(hostEnvironment);
         return {
           environment:
             directFileAttachments && environment.capabilities.fileAttachments !== undefined
@@ -2547,6 +2549,7 @@ export const layerWsRpc = (
               hostEnvironment,
               serverSettings.managedPolicy,
             ),
+            ...(telemetryDisabledByEnv === undefined ? {} : { telemetryDisabledByEnv }),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined

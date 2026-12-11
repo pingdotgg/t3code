@@ -23401,5 +23401,6 @@
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "205170ce4c2db7af": "Envoyer des données d’utilisation pseudonymes pour aider à améliorer T3 Code.",
   "3484d82b65f2022d": "Analyse du produit",
-  "c5bbfc44763683d8": "Réinitialiser l’analyse du produit à la valeur par défaut"
+  "c5bbfc44763683d8": "Réinitialiser l’analyse du produit à la valeur par défaut",
+  "cee79c192589647e": ["Désactivé par ", ["envVar"], " dans l’environnement du serveur."]
 }

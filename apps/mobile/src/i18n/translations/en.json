@@ -13900,5 +13900,6 @@
   "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
   "205170ce4c2db7af": "Send pseudonymous product usage data to help improve T3 Code.",
   "3484d82b65f2022d": "Product analytics",
-  "c6efdd70bb2f5269": "product analytics"
+  "c6efdd70bb2f5269": "product analytics",
+  "cee79c192589647e": ["Disabled by ", ["envVar"], " in the server environment."]
 }

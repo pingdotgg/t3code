@@ -660,6 +660,15 @@ export function ServerSettingsScreen() {
   const telemetryPolicy = targets
     .map((target) => target.environment.serverConfig.managedPolicy)
     .find((policy) => policy?.limits?.telemetry === false);
+  const telemetryEnvVar = targets
+    .map((target) => target.environment.serverConfig.observability.telemetryDisabledByEnv)
+    .find((variable) => variable !== undefined);
+  const telemetryLockedOff =
+    telemetryPolicy !== undefined
+      ? m(msg`Managed by ${{ organization: telemetryPolicy.organization }}.`)
+      : telemetryEnvVar !== undefined
+        ? m(msg`Disabled by ${{ envVar: telemetryEnvVar }} in the server environment.`)
+        : undefined;
   const firstTarget = selectedTargets[0] ?? null;
   const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
 
@@ -886,7 +895,7 @@ export function ServerSettingsScreen() {
         ) : null}
         {page === "maintenance" && telemetrySettingAvailable ? (
           <GroupedSection title={m(msg("Diagnostics"))}>
-            {telemetryPolicy === undefined ? (
+            {telemetryLockedOff === undefined ? (
               toggle(
                 "telemetryEnabled",
                 m(msg("Product analytics")),
@@ -895,7 +904,7 @@ export function ServerSettingsScreen() {
             ) : (
               <ToggleRow
                 title={m(msg("Product analytics"))}
-                description={m(msg`Managed by ${{ organization: telemetryPolicy.organization }}.`)}
+                description={telemetryLockedOff}
                 value={false}
                 disabled
                 onChange={() => {}}

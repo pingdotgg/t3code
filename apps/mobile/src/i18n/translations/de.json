@@ -14161,5 +14161,6 @@
   "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "205170ce4c2db7af": "Pseudonyme Produktnutzungsdaten senden, um T3 Code zu verbessern.",
   "3484d82b65f2022d": "Produktanalyse",
-  "c6efdd70bb2f5269": "produktanalyse"
+  "c6efdd70bb2f5269": "produktanalyse",
+  "cee79c192589647e": ["Durch ", ["envVar"], " in der Serverumgebung deaktiviert."]
 }

@@ -23135,5 +23135,6 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "205170ce4c2db7af": "Skicka pseudonyma produktanvändningsdata för att hjälpa till att förbättra T3 Code.",
   "3484d82b65f2022d": "Produktanalys",
-  "c5bbfc44763683d8": "Återställ produktanalys till standard"
+  "c5bbfc44763683d8": "Återställ produktanalys till standard",
+  "cee79c192589647e": ["Inaktiverat av ", ["envVar"], " i servermiljön."]
 }

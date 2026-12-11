@@ -15215,5 +15215,6 @@
   "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "205170ce4c2db7af": "Wysyłaj pseudonimowe dane o korzystaniu z produktu, aby pomóc ulepszać T3 Code.",
   "3484d82b65f2022d": "Analityka produktu",
-  "c6efdd70bb2f5269": "analityka produktu"
+  "c6efdd70bb2f5269": "analityka produktu",
+  "cee79c192589647e": ["Wyłączone przez ", ["envVar"], " w środowisku serwera."]
 }
