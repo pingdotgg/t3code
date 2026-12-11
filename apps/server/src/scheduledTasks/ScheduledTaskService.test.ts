@@ -214,7 +214,7 @@ it.effect(
                     ),
                 }),
                 Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-                  namedProjectsRoot: "/projects",
+                  resolveNamedProjectsRoot: () => "/projects",
                   isScratchProject: () => Effect.succeed(false),
                 }),
                 Layer.mock(ThreadManagementService.ThreadManagementService)({}),
@@ -314,7 +314,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
                   ),
               }),
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-                namedProjectsRoot: "/projects",
+                resolveNamedProjectsRoot: () => "/projects",
                 isScratchProject: () => Effect.succeed(false),
               }),
               Layer.mock(ThreadManagementService.ThreadManagementService)({}),
@@ -413,7 +413,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
                   ),
               }),
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-                namedProjectsRoot: "/projects",
+                resolveNamedProjectsRoot: () => "/projects",
                 isScratchProject: () => Effect.succeed(false),
               }),
               Layer.mock(ThreadManagementService.ThreadManagementService)({}),
@@ -498,7 +498,7 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
@@ -599,7 +599,7 @@ it.effect.each([
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
@@ -670,7 +670,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
@@ -747,7 +747,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
@@ -832,7 +832,7 @@ it.effect("a launch that fails because the project is gone records that reason",
           Layer.mock(ThreadManagementService.ThreadManagementService)({}),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
@@ -903,7 +903,7 @@ it.effect.each([
             }),
             Layer.mock(SecretRequests.SecretRequests)({}),
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: "/projects",
+              resolveNamedProjectsRoot: () => "/projects",
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
@@ -961,7 +961,7 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
@@ -1043,7 +1043,7 @@ it.effect("checks a task's destination thread only when the destination changes"
             consume: () => Ref.update(consumed, (count) => count + 1).pipe(Effect.as("secret")),
           }),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
+            resolveNamedProjectsRoot: () => "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
