@@ -1128,7 +1128,9 @@ export class GhosttyTerminalSurface {
     if (!all) return [];
     const matches: TerminalFindMatch[] = [];
     text.split(/\r?\n/).forEach((line, offset) => {
-      const count = countThreadSearchOccurrences(line, query);
+      // Ghostty's select-all starts after the first row's leading blanks; reveal reads the whole row.
+      const row = offset === 0 ? " ".repeat(all.start.x) + line : line;
+      const count = countThreadSearchOccurrences(row, query);
       for (let index = 0; index < count; index += 1) {
         matches.push({ row: all.start.y + offset, index });
       }
@@ -1155,7 +1157,11 @@ export class GhosttyTerminalSurface {
     const index = Math.min(match.index, offsets.length - 1);
     if (index < 0) return;
     const start = terminalColumnAtOffset(row, offsets[index]!);
-    const end = terminalColumnAtOffset(row, offsets[index]! + lengths[index]! - 1);
+    const lastColumn = terminalColumnAtOffset(row, offsets[index]! + lengths[index]! - 1);
+    const end =
+      row.cells[lastColumn + 1]?.wide === GHOSTTY_CELL_WIDE.spacerTail
+        ? lastColumn + 1
+        : lastColumn;
     this.linkActivationRequestId += 1;
     this.clearPrimedCopy();
     this.core.setSelection({ x: start, y: point.y }, { x: end, y: point.y });
