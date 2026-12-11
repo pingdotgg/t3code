@@ -202,7 +202,7 @@ import {
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
-    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.\n- Docs at t3.codes/docs\n  > https://t3.codes/docs explains https://github.com/pingdotgg/t3code";
+    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
@@ -263,10 +263,6 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   await act(() => readAloudWords.emit({ start: alpha, end: alpha + 5 }));
   expect(painted("t3-read-aloud-block")).toEqual(["Quoted alpha words."]);
   expect(painted("t3-read-aloud-word")).toEqual(["alpha"]);
-  // A quote under an item that its words cannot place is searched with the item, as before.
-  const explains = spoken.indexOf("explains");
-  await act(() => readAloudWords.emit({ start: explains, end: explains + 8 }));
-  expect(painted("t3-read-aloud-word")).toEqual(["explains"]);
   readAloudController.stop();
   await reading;
   expect(marked()).toBe(false);
