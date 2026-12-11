@@ -319,8 +319,12 @@ export function ProviderAuthenticationSection({
     </T>
   ) : null;
 
+  // A failed or cancelled account change leaves the old account signed in; it is not a success.
   const showSignedInConfirmation =
-    signedIn && !active && (dialogSession?.mode !== "change-account" || dialogSession.sawActive);
+    signedIn &&
+    !active &&
+    (dialogSession?.mode !== "change-account" ||
+      (dialogSession.sawActive && auth?.phase !== "failed" && auth?.phase !== "cancelled"));
   const effectiveError = error ?? query.error ?? (!active ? statusMessage : null);
 
   const methodPicker = hasMultipleMethods ? (
