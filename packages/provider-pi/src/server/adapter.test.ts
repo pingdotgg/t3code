@@ -3106,6 +3106,71 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("fails a subagent whose launch throws after it showed as running", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "tool_execution_update",
+        toolCallId: "call_sub",
+        toolName: "subagent",
+        partialResult: {
+          content: [{ type: "text", text: "(running...)" }],
+          details: {
+            mode: "single",
+            results: [{ agent: "reviewer", task: "review the diff", exitCode: 0, messages: [] }],
+          },
+        },
+      });
+      const running = yield* takeEvent(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+      );
+
+      // Pi answers a tool that throws with the message alone: `details` is empty.
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "call_sub",
+        toolName: "subagent",
+        isError: true,
+        result: {
+          content: [{ type: "text", text: "403 Key limit exceeded (total limit)." }],
+          details: {},
+        },
+      });
+      const failed = yield* takeEvent(
+        (event) => event.type === "subagent.updated" && event.subagent.status !== "running",
+      );
+      assert.isTrue(
+        running.type === "subagent.updated" &&
+          failed.type === "subagent.updated" &&
+          failed.subagent.id === running.subagent.id &&
+          failed.subagent.status === "failed" &&
+          failed.subagent.result === "403 Key limit exceeded (total limit)." &&
+          failed.subagent.completedAt !== null,
+      );
+      const failedItem = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "subagent" &&
+          event.turnItem.status !== "running",
+      );
+      assert.isTrue(
+        failedItem.type === "turn_item.updated" &&
+          failedItem.turnItem.type === "subagent" &&
+          failedItem.turnItem.status === "failed" &&
+          failedItem.turnItem.title === "reviewer",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("shows the members of an async pi-subagents workflow as running subagents", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
