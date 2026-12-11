@@ -518,6 +518,59 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("shows a task delegated to a linked environment as its subagent card when it finishes", async () => {
+    setup();
+    const now = DateTime.makeUnsafe(CREATED_AT);
+    const taskId = NodeId.make("remote-task");
+    const remoteTask: OrchestrationV2Subagent = {
+      id: taskId,
+      threadId: ThreadId.make("thread-1"),
+      runId: null,
+      parentNodeId: NodeId.make("parent-root"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      providerThreadId: null,
+      childThreadId: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("environment-linked"),
+        threadId: ThreadId.make("remote-child"),
+        label: "Lazarus",
+      },
+      nativeTaskRef: null,
+      prompt: "Simplify delivery",
+      title: "Simplify delivery",
+      model: null,
+      status: "completed",
+      result: "Final implementation report",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
+      Atom.make({
+        projection: { subagents: [remoteTask], turnItems: [], visibleTurnItems: [] },
+      }) as never,
+    );
+    // The server's notice for a linked-environment task names the task but no child thread.
+    await using screen = await renderTimeline([
+      work("notification-remote", {
+        label: "Notification fallback",
+        tone: "info",
+        itemType: "notification",
+        projectedItem: v2Item("notification", {
+          id: "notification-remote",
+          source: { kind: "delegated_task", taskIds: [taskId] },
+          outcome: "completed",
+          summary: "Notification fallback",
+        }),
+      }),
+    ]);
+    expect(screen.text()).toContain("Final implementation report");
+    expect(screen.text()).not.toContain("Notification fallback");
+  });
+
   it("keeps a subagent group's disclosure per thread when a fork shares its rows", async () => {
     setup();
     using _threadAtom = vi
