@@ -28,6 +28,7 @@ export class CheckpointThreadNotFoundError extends Schema.TaggedError<Checkpoint
   {
     operation: CheckpointDiffOperation,
     threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {

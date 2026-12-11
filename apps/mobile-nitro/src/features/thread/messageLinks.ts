@@ -26,11 +26,18 @@ export type MessageLinkTarget =
   | { readonly kind: "file"; readonly path: string; readonly line?: number }
   | { readonly kind: "none" };
 
-/** `tunnelOff`: the environment's preview tunnel is disabled, so its localhost pages open as web. */
-export function messageLinkTarget(href: string, tunnelOff = false): MessageLinkTarget {
+/**
+ * `tunnelOff`: the environment's preview tunnel is disabled, so its localhost pages open as web.
+ * `appOrigins`: the environment's own server, whose thread routes open in the app.
+ */
+export function messageLinkTarget(
+  href: string,
+  tunnelOff = false,
+  appOrigins: ReadonlyArray<string> = [],
+): MessageLinkTarget {
   const url = normalizeMarkdownLinkDestination(href);
   // Before web links: a hosted thread link is an https URL that opens the thread in the app.
-  const link = parseThreadLinkHref(url);
+  const link = parseThreadLinkHref(url, appOrigins);
   if (link !== null) return { kind: "thread", link };
   if (WEB_URL.test(url)) {
     const web = url.startsWith("//") ? `https:${url}` : url;
