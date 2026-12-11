@@ -1,4 +1,4 @@
-import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { faviconUrlForOrigin, isFallbackFaviconPlaceholder } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
 import { Children, memo, useState, type ReactNode } from "react";
 
@@ -36,6 +36,12 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
           loading="lazy"
           draggable={false}
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
+          onLoad={(event) => {
+            if (isFallbackFaviconPlaceholder(faviconUrl, event.currentTarget)) {
+              failedFaviconHosts.add(host);
+              setFailedHost(host);
+            }
+          }}
           onError={() => {
             failedFaviconHosts.add(host);
             setFailedHost(host);

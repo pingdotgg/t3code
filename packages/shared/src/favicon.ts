@@ -71,6 +71,9 @@ export function toolActivityFaviconUrl(
   );
 }
 
+const GOOGLE_FAVICON_URL_PREFIX = "https://www.google.com/s2/favicons?";
+const GOOGLE_PLACEHOLDER_MAX_SIZE = 16;
+
 export function faviconUrlForOrigin(rawUrl: string | null | undefined, size = 32): string | null {
   if (!rawUrl) return null;
   try {
@@ -78,8 +81,20 @@ export function faviconUrlForOrigin(rawUrl: string | null | undefined, size = 32
     if (!url.hostname) return null;
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     if (!isPublicFaviconHost(url.hostname)) return null;
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=${size}`;
+    return `${GOOGLE_FAVICON_URL_PREFIX}domain=${encodeURIComponent(url.hostname)}&sz=${size}`;
   } catch {
     return null;
   }
+}
+
+// Google's favicon endpoint returns HTTP 404 with a 16x16 globe PNG, so <img> fires load instead of error.
+export function isFallbackFaviconPlaceholder(
+  src: string,
+  size: { readonly naturalWidth: number; readonly naturalHeight: number },
+): boolean {
+  return (
+    src.startsWith(GOOGLE_FAVICON_URL_PREFIX) &&
+    size.naturalWidth <= GOOGLE_PLACEHOLDER_MAX_SIZE &&
+    size.naturalHeight <= GOOGLE_PLACEHOLDER_MAX_SIZE
+  );
 }
