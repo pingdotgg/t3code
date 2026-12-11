@@ -1,5 +1,5 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { Head, UiSchema } from "effect/ui";
+import { Head, Router, UiSchema } from "effect/ui";
 import { BrowserHost, Html } from "effect/ui/html";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -142,6 +142,37 @@ const stylesLoaded = (child: Document) =>
     { concurrency: "unbounded", discard: true },
   );
 
+/**
+ * The Router listens for link clicks on this page's document, so a link in the pop-out would load
+ * the app in the pop-out instead. An app link there navigates this page, as apps/web's links do.
+ */
+const followAppLinks = (child: Document, router: Router.Router) => {
+  const onClick = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    // Markup parsed in the pop-out is made by its window, so `instanceof` would miss it.
+    const anchor = event
+      .composedPath()
+      .find(
+        (node): node is Element =>
+          "localName" in node &&
+          node.localName === "a" &&
+          "hasAttribute" in node &&
+          typeof node.hasAttribute === "function" &&
+          node.hasAttribute("href"),
+      );
+    if (anchor === undefined || anchor.hasAttribute("download")) return;
+    const target = anchor.getAttribute("target");
+    if (target !== null && target !== "" && target.toLowerCase() !== "_self") return;
+    const url = new URL(anchor.getAttribute("href") ?? "", document.baseURI);
+    if (url.origin !== window.location.origin) return;
+    event.preventDefault();
+    Effect.runFork(router.navigate(`${url.pathname}${url.search}${url.hash}`));
+  };
+  child.addEventListener("click", onClick);
+  return () => child.removeEventListener("click", onClick);
+};
+
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.
 let openedPopouts = 0;
@@ -151,6 +182,7 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
   Stream.callback((queue: Queue.Queue<ThreadPopoutResult, Cause.Done>) =>
     Effect.gen(function* () {
       const shell = yield* DesktopShell.DesktopShell;
+      const router = yield* Router.Router;
       openedPopouts += 1;
       const name = `t3-thread-popout:${openedPopouts}`;
       yield* shell.allowThreadPopout(name);
@@ -167,6 +199,10 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       );
       yield* Effect.acquireRelease(
         Effect.sync(() => mirrorDocumentStyles(child.document)),
+        (stop) => Effect.sync(stop),
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => followAppLinks(child.document, router)),
         (stop) => Effect.sync(stop),
       );
       // The user closing the window returns the thread to the main window.
