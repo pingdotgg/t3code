@@ -364,6 +364,7 @@ export const makeMemory = (options?: {
               label: MEMORY_CORE_SERVER_STATE.environmentLabel,
               connected: true,
               voiceTranscription: true,
+              localDefault: false,
               cloudVoiceTranscription: true,
               secretSources: [],
               cloudSpeechReferences: [],

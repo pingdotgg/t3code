@@ -192,6 +192,35 @@ export type DictationStart =
   | { readonly _tag: "Unavailable"; readonly reason: string };
 
 /**
+ * apps/web's first mic press with no destination chosen: when this computer's own environment
+ * transcribes, the press is the consent and picks it, so the audio stays on this computer.
+ */
+const grantLocalDestination = Effect.fn("dictation.grantLocalDestination")(function* (
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+): Effect.fn.Return<VoiceDestination> {
+  // Once each connected environment has said whether it transcribes.
+  const environments = Option.getOrElse(
+    Option.flatten(
+      yield* core.voiceEnvironments.pipe(
+        Stream.filter((entries) =>
+          entries.every((entry) => !entry.connected || entry.voiceTranscription !== null),
+        ),
+        Stream.runHead,
+        Effect.timeoutOption("2 seconds"),
+      ),
+    ),
+    () => [],
+  );
+  const local = environments.find((entry) => entry.localDefault);
+  if (local === undefined) return { _tag: "Unset" };
+  yield* core.updateDevicePreferences({
+    voiceDestination: "environment",
+    voiceEnvironmentId: local.environmentId,
+  });
+  return { _tag: "Environment", environmentId: local.environmentId };
+});
+
+/**
  * Starts recording where the user chose to transcribe. The environment streams the audio, and
  * reports a live transcript, when it streams natively and Live transcription is on, or when it
  * buffers streams itself.
@@ -204,7 +233,8 @@ export const startDictation = Effect.fn("dictation.start")(function* (
 ): Effect.fn.Return<DictationStart, ComposerApi.VoiceCaptureError> {
   const settings = yield* clientSettings(core);
   const microphones = microphoneOrder(settings);
-  const destination = yield* voiceDestination(core);
+  const chosen = yield* voiceDestination(core);
+  const destination = chosen._tag === "Unset" ? yield* grantLocalDestination(core) : chosen;
   switch (destination._tag) {
     case "Unset":
       return { _tag: "NeedsDestination" };

@@ -456,6 +456,7 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               label: "Memory",
               connected: true,
               voiceTranscription: true,
+              localDefault: false,
               cloudVoiceTranscription: true,
               secretSources: [],
               cloudSpeechReferences: [],
@@ -465,6 +466,7 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               label: "Studio",
               connected: true,
               voiceTranscription: false,
+              localDefault: false,
               cloudVoiceTranscription: true,
               secretSources: [],
               cloudSpeechReferences: [],
@@ -474,6 +476,7 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               label: "Laptop",
               connected: true,
               voiceTranscription: true,
+              localDefault: false,
               cloudVoiceTranscription: false,
               secretSources: [],
               cloudSpeechReferences: [],
@@ -483,6 +486,39 @@ it.effect("voice offers every environment's cloud providers, each through its ow
       ),
     ),
   ),
+);
+
+it.effect(
+  "with no voice destination, Transcribe with names the computer a first dictation uses",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+      yield* play
+        .expect(
+          Locator.text("Your first dictation uses This Mac, so audio stays on this computer."),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/settings" },
+          SettingsCoreApiFixtures.makeMemory({
+            voiceEnvironments: [
+              {
+                environmentId: T3ServerFixtures.memoryEnvironmentId,
+                label: "This Mac",
+                connected: true,
+                voiceTranscription: true,
+                localDefault: true,
+                cloudVoiceTranscription: false,
+                secretSources: [],
+                cloudSpeechReferences: [],
+              },
+            ],
+          }),
+        ),
+      ),
+    ),
 );
 
 it.effect("voice's model rows follow the environment audio goes to, not the settings scope", () =>
@@ -528,6 +564,7 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               label: "Memory",
               connected: true,
               voiceTranscription: true,
+              localDefault: false,
               cloudVoiceTranscription: false,
               secretSources: [],
               cloudSpeechReferences: [],
@@ -537,6 +574,7 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               label: "Studio",
               connected: true,
               voiceTranscription: true,
+              localDefault: false,
               cloudVoiceTranscription: false,
               secretSources: [],
               cloudSpeechReferences: [],
@@ -546,6 +584,7 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               label: "Laptop",
               connected: true,
               voiceTranscription: false,
+              localDefault: false,
               cloudVoiceTranscription: false,
               secretSources: [],
               cloudSpeechReferences: [],

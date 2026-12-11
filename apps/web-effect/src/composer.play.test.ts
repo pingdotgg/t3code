@@ -603,6 +603,44 @@ it.effect("with no destination chosen yet, the mic opens Settings → Voice at T
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("on this computer, the first mic press picks its environment and records there", () =>
+  Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+    const preferences = yield* Stream.runHead(core.devicePreferences);
+    assert.isTrue(Option.isSome(preferences));
+    if (Option.isSome(preferences)) {
+      assert.strictEqual(preferences.value.voiceDestination, "environment");
+      assert.strictEqual(preferences.value.voiceEnvironmentId, memoryEnvironmentId);
+    }
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        Layer.merge(
+          ComposerApiFixtures.makeMemory({}),
+          SettingsCoreApiFixtures.makeMemory({
+            voiceEnvironments: [
+              {
+                environmentId: memoryEnvironmentId,
+                label: "This Mac",
+                connected: true,
+                voiceTranscription: true,
+                localDefault: true,
+                cloudVoiceTranscription: false,
+                secretSources: [],
+                cloudSpeechReferences: [],
+              },
+            ],
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("composer fits images to the provider's byte limit before uploading them", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {

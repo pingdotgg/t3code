@@ -999,6 +999,7 @@ const VoiceDestinationRow = Html.component({
           : []),
         ...(destinationValue === "other" ? [{ value: "other", label: APPLE_SPEECH_LABEL }] : []),
       ];
+      const localDefault = environments.find((entry) => entry.localDefault);
       const unsupported =
         destination === "environment" &&
         chosen !== undefined &&
@@ -1021,7 +1022,11 @@ const VoiceDestinationRow = Html.component({
               )
             : destinationValue === "other"
               ? m(msg("Chosen in the T3 Code app. Pick Off or an environment to change it here."))
-              : m(msg("Where your speech is turned into text.")),
+              : destinationValue === "unset" && localDefault !== undefined
+                ? m(
+                    msg`Your first dictation uses ${{ label: localDefault.label }}, so audio stays on this computer.`,
+                  )
+                : m(msg("Where your speech is turned into text.")),
           control: h.div
             .class("flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto")
             .children(

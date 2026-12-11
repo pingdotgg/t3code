@@ -23,6 +23,7 @@ import {
   SecretReference,
   isSecretReference,
 } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import { desktopBridge } from "../lib/desktop.ts";
 import { DesktopBridgeError } from "./connection/desktop.ts";
 import {
@@ -238,6 +239,11 @@ export const CoreVoiceEnvironment = Schema.Struct({
   label: Schema.String,
   connected: Schema.Boolean,
   voiceTranscription: Schema.NullOr(Schema.Boolean),
+  /**
+   * apps/web's localDefaultEnvironmentId: the primary runs on this machine and transcribes, so a
+   * first mic press with no destination chosen picks it and the audio stays on this computer.
+   */
+  localDefault: Schema.Boolean,
   cloudVoiceTranscription: Schema.Boolean,
   /** Providers a cloud speech key can read from; empty where the server cannot read references. */
   secretSources: Schema.Array(SecretSource),
@@ -247,6 +253,14 @@ export const CoreVoiceEnvironment = Schema.Struct({
   ),
 });
 export type CoreVoiceEnvironment = typeof CoreVoiceEnvironment.Type;
+
+/**
+ * apps/web's isClientHostEnvironment for the primary: the desktop app's own server, or one this
+ * browser reached at a loopback address (the page's own origin).
+ */
+const primaryIsClientHost = () =>
+  desktopBridge !== undefined ||
+  (typeof location !== "undefined" && isLoopbackHost(location.hostname));
 
 /** apps/web's key dialogs' secret sources, and the saved keys that read from one of them. */
 const cloudSpeechSecrets = (config: ServerConfigValue | null) => {
@@ -1222,6 +1236,11 @@ const make = Effect.gen(function* () {
                       config === null
                         ? null
                         : config.environment.capabilities.voiceTranscription === true,
+                    localDefault:
+                      entry.primary &&
+                      primaryIsClientHost() &&
+                      entry.phase === "connected" &&
+                      config?.environment.capabilities.voiceTranscription === true,
                     cloudVoiceTranscription:
                       config?.environment.capabilities.cloudVoiceTranscription === true,
                     ...cloudSpeechSecrets(config),

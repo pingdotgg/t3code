@@ -208,6 +208,7 @@ const withSecretSource = (
   label: "Memory",
   connected: true,
   voiceTranscription: true,
+  localDefault: false,
   cloudVoiceTranscription: true,
   secretSources: [
     {
