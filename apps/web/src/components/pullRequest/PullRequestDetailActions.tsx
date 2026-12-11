@@ -655,7 +655,7 @@ export function PullRequestApproveAction({
     return (
       <SharedTooltipTrigger
         render={
-          <Badge size="control" variant="success" role="img" aria-label={approvedLabel}>
+          <Badge size="lg" variant="success" role="img" aria-label={approvedLabel}>
             <CheckIcon aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
           </Badge>

@@ -164,9 +164,15 @@ function setup() {
 async function renderShortcut() {
   await using stack = new AsyncDisposableStack();
   stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
+  let menuAction: ((action: string) => void) | undefined;
   window.desktopBridge = {
     preview: { setForwardedShortcuts: state.setShortcuts },
-    onMenuAction: () => () => {},
+    onMenuAction: (listener: (action: string) => void) => {
+      menuAction = listener;
+      return () => {
+        menuAction = undefined;
+      };
+    },
   } as unknown as NonNullable<typeof window.desktopBridge>;
   stack.defer(() => {
     delete window.desktopBridge;
@@ -175,6 +181,7 @@ async function renderShortcut() {
   const environment = stack.move();
   return {
     router: screen.router!,
+    dispatchMenu: (action: string) => menuAction?.(action),
     /** Attaches an element to the document until the test ends. */
     append(element: HTMLElement) {
       document.body.append(element);
@@ -197,8 +204,6 @@ function press(target: Element = document.body) {
   return event;
 }
 
-let menuAction: ((action: string) => void) | undefined;
-
 describe("root reopen shortcut", () => {
   it.each(["dialog", "alert-dialog", "app"])("yields to an open %s modal", async (kind) => {
     setup();
@@ -215,7 +220,7 @@ describe("root reopen shortcut", () => {
     }
     await act(() => {
       press(modal);
-      menuAction?.("view.reopenClosed");
+      view.dispatchMenu("view.reopenClosed");
     });
     expect(state.openPreview).not.toHaveBeenCalled();
     expect(useClosedViewStore.getState().entries.map((item) => item.id)).toEqual([entry]);

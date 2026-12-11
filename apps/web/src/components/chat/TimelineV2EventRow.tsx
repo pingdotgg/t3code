@@ -24,20 +24,6 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       </WorkLogBlock>
     );
   }
-  if (item.type === "run_interrupt_result") {
-    return (
-      <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
-        <V2LifecycleRow
-          environmentId={ctx.activeThreadEnvironmentId}
-          item={item}
-          onOpenThread={ctx.onOpenThread}
-          onRetryWorkspacePreparation={
-            retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
-          }
-        />
-      </WorkLogBlock>
-    );
-  }
   if (item.type === "secret_request") {
     return (
       <SecretRequestCard
@@ -86,7 +72,9 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     />
   );
   return item.type === "run_interrupt_result" ? (
-    <WorkLogBlock continues={row.continuesWorkLog}>{lifecycleRow}</WorkLogBlock>
+    <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
+      {lifecycleRow}
+    </WorkLogBlock>
   ) : (
     lifecycleRow
   );

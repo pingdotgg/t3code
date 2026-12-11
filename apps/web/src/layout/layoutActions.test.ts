@@ -2,35 +2,11 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const environmentId = EnvironmentId.make("local");
-const parentRef = scopeThreadRef(environmentId, ThreadId.make("parent"));
-const subagentRef = scopeThreadRef(environmentId, ThreadId.make("subagent"));
-
-const dialogsConfirmMock = vi.fn<(message: string, options?: unknown) => Promise<boolean>>();
-const readLocalApiMock = vi.fn(() => ({ dialogs: { confirm: dialogsConfirmMock } }));
-
-vi.mock(import("../localApi"), async (original) => ({
-  ...(await original()),
-  readLocalApi: (() => readLocalApiMock()) as never,
-}));
-
-vi.mock(import("../state/session"), async (original) => ({
-  ...(await original()),
-  readEnvironmentScope: (() => true) as never,
-}));
-
-vi.mock(import("../state/entities"), async (original) => ({
-  ...(await original()),
-  readThreadLineage: ((ref: typeof subagentRef) =>
-    ref.threadId === subagentRef.threadId
-      ? { parentThreadId: parentRef.threadId, relationshipToParent: "subagent" }
-      : null) as never,
-}));
-
 import { useClosedViewStore } from "../closedViewStore";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import * as terminalCloseConfirm from "../lib/terminalCloseConfirm";
+import * as localApi from "../localApi";
 import {
   __testing as previewTesting,
   previewStateAtom,
@@ -39,6 +15,7 @@ import {
 import { planNextReopen, reopenClosedView } from "../reopenClosedView";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import * as entities from "../state/entities";
 import * as sessionState from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import {
@@ -61,6 +38,10 @@ import {
   useLayoutStore,
 } from "./layoutStore";
 
+const environmentId = EnvironmentId.make("local");
+const parentRef = scopeThreadRef(environmentId, ThreadId.make("parent"));
+const subagentRef = scopeThreadRef(environmentId, ThreadId.make("subagent"));
+
 const parent: LayoutTabContent = { kind: "chat", target: { kind: "server", threadRef: parentRef } };
 const subagent: LayoutTabContent = {
   kind: "chat",
@@ -72,6 +53,15 @@ const other: LayoutTabContent = {
 };
 
 function setup(contents: ReadonlyArray<LayoutTabContent>) {
+  const lineage = vi.spyOn(entities, "readThreadLineage").mockImplementation((ref) =>
+    ref.threadId === subagentRef.threadId
+      ? {
+          parentThreadId: parentRef.threadId,
+          rootThreadId: parentRef.threadId,
+          relationshipToParent: "subagent",
+        }
+      : null,
+  );
   const original = useLayoutStore.getState();
   useLayoutStore.setState({
     layout: createLayoutState(),
@@ -95,6 +85,7 @@ function setup(contents: ReadonlyArray<LayoutTabContent>) {
         .flatMap((pane) => pane.tabs.map((tab) => tab.content))
         .filter((content) => content.kind === "chat"),
     [Symbol.dispose]: () => {
+      lineage.mockRestore();
       unsubscribe();
       useLayoutStore.setState(original);
     },
@@ -221,7 +212,10 @@ describe("closeLayoutTabByUser", () => {
     const previousPanels = useRightPanelStore.getState().byThreadKey;
     const previousTerminals = useTerminalUiStateStore.getState().terminalUiStateByThreadKey;
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, confirmTerminalClose: true });
-    dialogsConfirmMock.mockReset();
+    using _scope = vi.spyOn(sessionState, "readEnvironmentScope").mockReturnValue(true);
+    const api = localApi.createLocalApi();
+    using _api = vi.spyOn(localApi, "readLocalApi").mockReturnValue(api);
+    using dialogsConfirmMock = vi.spyOn(api.dialogs, "confirm");
 
     const parentKey = scopedThreadKey(parentRef);
     useRightPanelStore.getState().openTerminal(parentRef, "panel-term-1");
@@ -316,7 +310,9 @@ describe("closeLayoutTabByUser", () => {
 
   it("confirms once across threads for agent-controlled browsers and closes nothing when declined", async () => {
     const previousPanels = useRightPanelStore.getState().byThreadKey;
-    dialogsConfirmMock.mockReset();
+    const api = localApi.createLocalApi();
+    using _api = vi.spyOn(localApi, "readLocalApi").mockReturnValue(api);
+    using dialogsConfirmMock = vi.spyOn(api.dialogs, "confirm");
     useClosedViewStore.setState({ entries: [] });
     resetPreviewStateForTests();
 

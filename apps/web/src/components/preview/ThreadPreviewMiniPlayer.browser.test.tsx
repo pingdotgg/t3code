@@ -21,12 +21,6 @@ import { PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX } from "./previewMiniPlayerLayout";
 import { ThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayer";
 import { useThreadPreviewCanvasSource } from "./threadPreviewMiniPlayerState";
 
-vi.mock(import("../device/DeviceStreamView"), () => ({
-  DeviceStreamView: (({ viewId }: { viewId: string }) => (
-    <div data-testid="stream" data-view-id={viewId} />
-  )) as never,
-}));
-
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
 const defaultThreadRef = threadRef;
 function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: ScopedThreadRef }) {

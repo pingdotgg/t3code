@@ -368,8 +368,8 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
       />,
     );
   });
-  await userEvent.hover(screen.getByText(title));
-  const label = page.getByText(title, { exact: true }).nth(1);
+  await userEvent.hover(screen.getByRole("button", { name: /إصلاح عرض الفواتير/ }));
+  const label = page.getByText(title, { exact: true });
   await expect.element(label).toBeVisible();
   const element = label.element() as HTMLElement;
   const range = document.createRange();

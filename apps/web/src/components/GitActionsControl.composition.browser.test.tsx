@@ -1,77 +1,18 @@
 import "../index.css";
-import {
-  EnvironmentId,
-  SourceControlProviderKind,
-  ThreadId,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
-import * as Option from "effect/Option";
+import { RegistryProvider } from "@effect/atom-react";
+import { EnvironmentId, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { vcsEnvironment } from "../state/vcs";
 import { GitActionsControl } from "./GitActionsControl";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
-const publish = vi.hoisted(() => ({ run: vi.fn() }));
-const commit = vi.hoisted(() => ({
-  status: undefined as VcsStatusResult | undefined,
-  run: vi.fn(),
-}));
-
-vi.mock("~/state/session", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/session")>()),
-  readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
-}));
-
-vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: () => ({
-    data: {
-      ...commit.status,
-      sources: [],
-      versionControlSystems: [],
-      sourceControlProviders: [["github", "GitHub"] as const, ["gitlab", "GitLab"] as const].map(
-        ([kind, label]) => ({
-          kind: SourceControlProviderKind.make(kind),
-          label,
-          status: "available",
-          version: Option.none(),
-          installHint: `Install ${label}`,
-          detail: Option.none(),
-          auth: {
-            status: "authenticated",
-            account: Option.none(),
-            host: Option.none(),
-            detail: Option.none(),
-          },
-        }),
-      ),
-    },
-  }),
-}));
-
-vi.mock("~/state/sourceControlActions", () => ({
-  useGitStackedAction: () => ({ run: commit.run }),
-  useSourceControlActionRunning: vi.fn(),
-  useVcsInitAction: vi.fn(),
-  useVcsPullAction: vi.fn(),
-  useSourceControlPublishRepositoryAction: () => ({
-    isAllowed: true,
-    isPending: false,
-    run: publish.run,
-  }),
-}));
-
-function setup() {
-  commit.status = undefined;
-  publish.run.mockReset();
-  publish.run.mockReturnValue(new Promise(() => {}));
-}
-
 it("shows one tooltip at a time on the panel Changes row across label hover, row hover, and focus", async () => {
-  setup();
-  commit.status = {
+  const environmentId = EnvironmentId.make("test");
+  const status: VcsStatusResult = {
     isRepo: true,
     hasPrimaryRemote: false,
     isDefaultRef: true,
@@ -88,19 +29,29 @@ it("shows one tooltip at a time on the panel Changes row across label hover, row
     pr: null,
   };
   await using _screen = await render(
-    <SharedTooltipProvider>
-      <div className="p-16">
-        <GitActionsControl
-          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-          target={{ key: "repo", cwd: "/repo", name: "Repo" }}
-          displayMode="panel"
-          showActions={false}
-          showChanges
-          onOpenChanges={() => {}}
-        />
-        <button type="button">Outside</button>
-      </div>
-    </SharedTooltipProvider>,
+    <RegistryProvider
+      initialValues={[
+        [
+          vcsEnvironment.status({ environmentId, input: { cwd: "/repo" } }),
+          AsyncResult.success(status),
+          { skipInitialRun: true },
+        ],
+      ]}
+    >
+      <SharedTooltipProvider>
+        <div className="p-16">
+          <GitActionsControl
+            threadRef={{ environmentId, threadId: ThreadId.make("test") }}
+            target={{ key: "repo", cwd: "/repo", name: "Repo" }}
+            displayMode="panel"
+            showActions={false}
+            showChanges
+            onOpenChanges={() => {}}
+          />
+          <button type="button">Outside</button>
+        </div>
+      </SharedTooltipProvider>
+    </RegistryProvider>,
   );
 
   const label = page.getByText("Uncommitted");

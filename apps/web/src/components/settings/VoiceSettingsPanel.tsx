@@ -1028,14 +1028,10 @@ function SpeechModelSummaryRow({
     <SettingsRow
       title={title}
       description={
-        <span aria-live="polite">
-          {model.name} · {formatSize(model.size)}
-          {stateLabel ? (
-            <>
-              {" · "}
-              <span>{stateLabel}</span>
-            </>
-          ) : null}
+        <span aria-live="polite" className="flex flex-wrap gap-x-2">
+          <span>{model.name}</span>
+          <span>{formatSize(model.size)}</span>
+          {stateLabel ? <span>{stateLabel}</span> : null}
         </span>
       }
       control={
@@ -1078,9 +1074,7 @@ function SpeechModelSummaryRow({
 function AdvancedGroup(props: { title: string; id?: string; children: ReactNode }) {
   return (
     <SettingsSearchTarget id={props.id} role="group" aria-label={props.title}>
-      <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
-        {props.title}
-      </h3>
+      <h3 className="px-3 pt-4 pb-1 text-meta text-muted-foreground sm:px-4">{props.title}</h3>
       <div className="*:not-first:border-t *:not-first:border-border/50">{props.children}</div>
     </SettingsSearchTarget>
   );
@@ -1333,7 +1327,7 @@ function TranscriptionTest(props: {
         }
       >
         {showTranscript ? (
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
+          <div className="mt-3 flex items-start gap-3 rounded-control surface-well py-1 ps-3 pe-1">
             <div className="min-w-0 flex-1 py-1.5">
               {speech.preview || transcript !== null ? null : (
                 <p className="text-meta text-muted-foreground">
@@ -1863,7 +1857,7 @@ export function VoiceSettingsPanel() {
                       <SelectItem key={mode} value={mode}>
                         <span className="flex flex-col">
                           {messages(SHORTCUT_MODES[mode].label)}
-                          <span className="text-xs text-muted-foreground">
+                          <span className="text-meta text-muted-foreground">
                             {messages(SHORTCUT_MODES[mode].hint)}
                           </span>
                         </span>

@@ -1,19 +1,13 @@
+import { lazy } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-
-const pageMock = vi.hoisted(() => ({ failIssues: false }));
-vi.mock(import("../components/issue/IssuesPage"), () => ({
-  IssuesPage: () => {
-    if (pageMock.failIssues) throw new Error("chunk load failed");
-    return <div>Issues ready</div>;
-  },
-}));
 
 import { render } from "../../test/render";
 import { createLayoutLauncherContent, findLayoutTab } from "./layoutModel";
 import { LayoutPaneContext } from "./layoutPaneContext";
 import { useLayoutStore } from "./layoutStore";
 import { useOpenLayoutPage } from "./pageNavigation";
+import { WORKSPACE_PAGE_REGISTRY } from "./pageRegistry";
 import { LayoutPageBody } from "./PageSurface";
 
 function OpenSettingsFrom({ tabId }: { tabId: string }) {
@@ -46,13 +40,16 @@ it("opening Settings from a launcher tab does not leave the empty tab behind", a
 });
 
 it("isolates a failing page pane and keeps its tab strip", async () => {
-  pageMock.failIssues = true;
   using _restoreError = vi.spyOn(console, "error").mockImplementation(() => {});
-  using _resetFlag = {
-    [Symbol.dispose]: () => {
-      pageMock.failIssues = false;
-    },
-  };
+  const { issues: entry } = WORKSPACE_PAGE_REGISTRY;
+  const { Page } = entry;
+  const restorePage = () => Object.assign(entry, { Page });
+  using _restorePage = { [Symbol.dispose]: restorePage };
+  Object.assign(entry, {
+    Page: lazy(async () => {
+      throw new Error("chunk load failed");
+    }),
+  });
   const store = useLayoutStore.getState();
   store.reset();
   store.openTab({ kind: "pull-requests" });
@@ -89,7 +86,7 @@ it("isolates a failing page pane and keeps its tab strip", async () => {
   await expect.element(page.getByText("Pull requests")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "New tab" })).toBeVisible();
 
-  pageMock.failIssues = false;
+  restorePage();
   await userEvent.click(page.getByRole("button", { name: "Retry" }));
-  await expect.element(page.getByText("Issues ready")).toBeVisible();
+  await expect.element(page.getByRole("searchbox", { name: "Search issues" })).toBeVisible();
 });

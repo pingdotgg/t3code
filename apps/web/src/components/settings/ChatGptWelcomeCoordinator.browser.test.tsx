@@ -1,32 +1,16 @@
 import "~/index.css";
 
+import { RegistryProvider } from "@effect/atom-react";
+import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import type { ServerProvider } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { page, userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { AppAtomRegistryProvider, appAtomRegistry as registry } from "../../rpc/atomRegistry";
-
-const atoms = vi.hoisted(() => ({ presentations: null as unknown, providers: null as unknown }));
-
-vi.mock(import("../../state/presentation"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    environmentPresentations: {
-      ...actual.environmentPresentations,
-      get presentationsAtom() {
-        return atoms.presentations as never;
-      },
-      get providersByEnvironmentAtom() {
-        return atoms.providers as never;
-      },
-    },
-  };
-});
-
+import { environmentCatalog } from "../../connection/catalog";
+import { serverEnvironment } from "../../state/server";
 import { ChatGptWelcomeCoordinator } from "./ChatGptWelcomeCoordinator";
 
 const environmentId = EnvironmentId.make("local");
@@ -51,29 +35,34 @@ function sharingCodex(profileId: string): ServerProvider {
 describe("ChatGptWelcomeCoordinator", () => {
   it("welcomes each connected ChatGPT profile once", async () => {
     localStorage.removeItem("t3:chatgpt-sharing-welcome:v1");
-    const presentations = Atom.make(
-      new Map([
-        [
-          environmentId,
-          { connection: { phase: "connected" }, entry: { target: { label: "This Mac" } } },
-        ],
-      ]),
-    ).pipe(Atom.keepAlive);
-    const providers = Atom.make(
-      new Map<EnvironmentId, ReadonlyArray<ServerProvider>>([
-        [environmentId, [sharingCodex("personal")]],
-      ]),
-    ).pipe(Atom.keepAlive);
-    atoms.presentations = presentations;
-    atoms.providers = providers;
-    const mount = () =>
+    const entries = new Map([[environmentId, { enabled: true, target: { label: "This Mac" } }]]);
+    const connected = { ...AVAILABLE_CONNECTION_STATE, phase: "connected" };
+    const mount = (providers: ReadonlyArray<ServerProvider>) =>
       render(
-        <AppAtomRegistryProvider>
+        <RegistryProvider
+          initialValues={[
+            [
+              environmentCatalog.catalogAtom,
+              AsyncResult.success({ isReady: true, entries }),
+              { skipInitialRun: true },
+            ],
+            [
+              environmentCatalog.stateAtom(environmentId),
+              AsyncResult.success(connected),
+              { skipInitialRun: true },
+            ],
+            [
+              serverEnvironment.configProjection({ environmentId, input: {} }),
+              AsyncResult.success({ source: "live", config: { providers } }),
+              { skipInitialRun: true },
+            ],
+          ]}
+        >
           <ChatGptWelcomeCoordinator />
-        </AppAtomRegistryProvider>,
+        </RegistryProvider>,
       );
     {
-      await using _first = await mount();
+      await using _first = await mount([sharingCodex("personal")]);
       await expect.element(page.getByText("Your ChatGPT plan is connected")).toBeVisible();
       await expect.element(page.getByText("ChatGPT - personal on This Mac")).toBeVisible();
       await userEvent.click(page.getByRole("button", { name: "Continue" }));
@@ -82,11 +71,7 @@ describe("ChatGptWelcomeCoordinator", () => {
         .not.toBeInTheDocument();
     }
 
-    registry.set(
-      providers,
-      new Map([[environmentId, [sharingCodex("personal"), sharingCodex("work")]]]),
-    );
-    await using _second = await mount();
+    await using _second = await mount([sharingCodex("personal"), sharingCodex("work")]);
     await expect.element(page.getByText("ChatGPT - work on This Mac")).toBeVisible();
   });
 });

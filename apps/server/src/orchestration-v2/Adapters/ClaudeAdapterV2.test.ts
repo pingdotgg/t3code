@@ -9075,16 +9075,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* Deferred.succeed(releaseContext, claudeContextUsage);
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "completed");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([400, undefined])(
@@ -9176,16 +9167,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
           [117_000, 117_000, 117_000, 117_000],
         );
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
