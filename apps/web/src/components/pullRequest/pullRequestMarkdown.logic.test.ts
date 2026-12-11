@@ -155,19 +155,9 @@ describe("pullRequestCommentPreview", () => {
       "Tasks keep the wrong computer",
     ],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
+    ['Linux<img src="linux.svg">Windows', "Linux Windows"],
+    ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
-  });
-
-  it("keeps a raw HTML image between words apart from them", () => {
-    expect(
-      pullRequestCommentPreview('Linux<img src="https://example.com/linux.svg">Windows', "github"),
-    ).toBe("Linux Windows");
-    expect(
-      pullRequestCommentPreview(
-        'Fixed.<img alt="Screenshot" src="https://example.com/a.png">Done',
-        "github",
-      ),
-    ).toBe("Fixed. Screenshot Done");
   });
 });

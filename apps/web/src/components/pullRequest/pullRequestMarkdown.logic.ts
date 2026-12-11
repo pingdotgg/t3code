@@ -187,7 +187,7 @@ export const PREVIEW_BLOCK_TAGS = new Set([
 function commentPreviewText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "img") {
-    // An image sits between words, so it parts them as the hover excerpt does.
+    // An inline image separates the words around it.
     return typeof node.properties.alt === "string" ? ` ${node.properties.alt} ` : " ";
   }
   if (!("children" in node)) return "";
