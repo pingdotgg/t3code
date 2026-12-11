@@ -159,6 +159,10 @@ vi.mock("./videoAudioSession", () => ({
 }));
 vi.mock("../state/assets", () => ({
   useRefreshAssetUrl: () => audio.refresh,
+  useRefreshAssetUrlSuccess: () => async () => {
+    const url = await audio.refresh();
+    return url === null ? null : { url };
+  },
   useAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
   assetEnvironment: {},
 }));
@@ -236,6 +240,9 @@ vi.mock("@legendapp/list/keyboard", () => ({
     props.data.map((item, index) =>
       createElement("div", { key: item.id }, props.renderItem({ item, index })),
     ),
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardController: { dismiss: vi.fn() },
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>

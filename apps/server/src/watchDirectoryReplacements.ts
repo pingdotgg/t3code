@@ -62,13 +62,14 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
         Effect.try({
           try: () => {
             let watched = identity();
-            const watcher = NodeFS.watch(directory, (event, filename) => {
+            const watcher = NodeFS.watch(directory, (_, filename) => {
               if (filename !== name && filename !== null) return;
-              // Windows reports "change" for a folder whenever something inside it is written.
+              // Windows reports "change" for a folder whenever something inside it is written,
+              // and Linux reports "rename" for a chmod of it, even one that changes nothing.
               const current = identity();
               const replaced = current !== watched;
               watched = current;
-              if (replaced || event === "rename" || filename === null) {
+              if (replaced || filename === null) {
                 Queue.offerUnsafe(events, undefined);
               }
             });
