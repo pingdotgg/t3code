@@ -5,13 +5,20 @@ import {
   createModelSelection,
   getProviderOptionCurrentLabel,
   pickModelSelection,
+  withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "~/modelSelection";
 import type { ProviderInstanceEntry } from "~/providerInstances";
+import { getProviderModelCapabilities } from "~/providerModels";
+import { SpeedControl } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import { getTraitsSectionVisibility, TraitsPicker } from "./TraitsPicker";
+import {
+  getTraitsSectionVisibility,
+  TraitsPicker,
+  type TraitsSelectionInput,
+} from "./TraitsPicker";
 
 type MessageResolver = ReturnType<typeof useMessages>;
 
@@ -81,7 +88,7 @@ export function crossReviewerLabel(
   return `${provider?.displayName ?? selection.instanceId} · ${crossReviewerModelLabel(providers, selection, resolve)}`;
 }
 
-/** A reviewer's model and effort, picked the way the composer picks them. */
+/** A reviewer's model, effort and speed, picked the way the composer picks them. */
 export function CrossReviewerPicker({
   environmentId,
   selection,
@@ -102,6 +109,30 @@ export function CrossReviewerPicker({
   readonly onChange: (selection: ModelSelection) => void;
 }) {
   const entry = instanceEntries.find((candidate) => candidate.instanceId === selection.instanceId);
+  const includePlanAgent = selectsPlanAgent(selection.options);
+  const traits =
+    entry === undefined
+      ? null
+      : ({
+          provider: entry.driverKind,
+          instanceId: entry.instanceId,
+          models: entry.models,
+          model: selection.model,
+          modelOptions:
+            withImplicitFastModeDefault(
+              getProviderModelCapabilities(
+                entry.models,
+                selection.model,
+                entry.driverKind,
+                includePlanAgent,
+              ),
+              selection.options,
+            ) ?? [],
+          allowPromptInjectedEffort: false,
+          includePlanAgent,
+          onModelOptionsChange: (options) =>
+            onChange(createModelSelection(selection.instanceId, selection.model, options)),
+        } satisfies TraitsSelectionInput);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <ProviderModelPicker
@@ -123,21 +154,16 @@ export function CrossReviewerPicker({
           onChange(pickModelSelection(selection, instanceId, model))
         }
       />
-      {entry === undefined ? null : (
-        <TraitsPicker
-          provider={entry.driverKind}
-          instanceId={entry.instanceId}
-          models={entry.models}
-          model={selection.model}
-          modelOptions={selection.options ?? []}
-          allowPromptInjectedEffort={false}
-          includePlanAgent={selectsPlanAgent(selection.options)}
-          disabled={disabled}
-          {...(triggerClassName === undefined ? {} : { triggerClassName })}
-          onModelOptionsChange={(options) =>
-            onChange(createModelSelection(selection.instanceId, selection.model, options))
-          }
-        />
+      {traits === null ? null : (
+        <>
+          <TraitsPicker
+            {...traits}
+            omitSpeed
+            disabled={disabled}
+            {...(triggerClassName === undefined ? {} : { triggerClassName })}
+          />
+          <SpeedControl traits={traits} disabled={disabled} />
+        </>
       )}
     </div>
   );

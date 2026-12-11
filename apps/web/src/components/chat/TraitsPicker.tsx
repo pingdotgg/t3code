@@ -41,6 +41,7 @@ import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 import { useComposerMenuState } from "./useComposerMenuState";
+import { isSpeedDescriptor } from "./TraitsSpeed";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
@@ -388,18 +389,19 @@ export const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
+const TraitsMenuContent = memo(function TraitsMenuContentImpl({
+  omitSpeed,
+  ...props
+}: TraitsSelectionInput & { omitSpeed: boolean }) {
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
-  const {
-    descriptors,
-    selectDescriptors,
-    booleanDescriptors,
-    primarySelectDescriptor,
-    ultrathinkInBodyText,
-    hasAnyControls,
-    modelIsUnavailable,
-  } = traits;
+  const shown = (descriptor: ProviderOptionDescriptor) =>
+    !omitSpeed || !isSpeedDescriptor(descriptor);
+  const descriptors = traits.descriptors.filter(shown);
+  const selectDescriptors = traits.selectDescriptors.filter(shown);
+  const booleanDescriptors = traits.booleanDescriptors.filter(shown);
+  const { primarySelectDescriptor, ultrathinkInBodyText, hasAnyControls, modelIsUnavailable } =
+    traits;
 
   if (!hasAnyControls) {
     return null;
@@ -506,21 +508,36 @@ export const TraitsPicker = memo(function TraitsPicker({
   size = "sm",
   hidden = false,
   disabled = false,
+  omitSpeed = false,
   ...props
 }: TraitsSelectionInput & {
   size?: ComposerControlSize;
   hidden?: boolean;
   disabled?: boolean;
+  /** Leaves speed to a `SpeedControl` beside the picker. */
+  omitSpeed?: boolean;
 }) {
   const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
-  if (!traits.hasAnyControls) {
+  // A `SpeedControl` hides for an unavailable model, so its saved speed stays in this menu.
+  const hideSpeed = omitSpeed && !traits.modelIsUnavailable;
+  const descriptors = hideSpeed
+    ? traits.descriptors.filter((descriptor) => !isSpeedDescriptor(descriptor))
+    : traits.descriptors;
+  if (!traits.hasAnyControls || descriptors.length === 0) {
     return null;
   }
+  // Beside a speed control, a fixed value such as Codex's only Cyber Access program reads as a speed.
+  const changeable = descriptors.filter(
+    (descriptor) =>
+      !hideSpeed ||
+      descriptor.type !== "select" ||
+      selectableProviderOptionChoices(descriptor).length > 1,
+  );
   const { label: triggerLabel } = buildTraitsTriggerDisplay(
     {
-      descriptors: traits.descriptors,
+      descriptors: changeable.length > 0 ? changeable : descriptors,
       primarySelectDescriptorId: traits.primarySelectDescriptor?.id ?? null,
       ultrathinkPromptControlled: traits.ultrathinkPromptControlled,
       modelSelection:
@@ -577,7 +594,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         )}
       </SharedTooltipTrigger>
       <MenuPopup align="start">
-        <TraitsMenuContent {...props} />
+        <TraitsMenuContent {...props} omitSpeed={hideSpeed} />
       </MenuPopup>
     </Menu>
   );

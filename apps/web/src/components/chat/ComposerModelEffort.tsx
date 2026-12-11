@@ -585,7 +585,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
 }
 
 const FOOTER_SEGMENT =
-  "flex h-6 cursor-pointer items-center justify-center gap-1 px-2 text-muted-foreground text-xs outline-none first:rounded-l-md last:rounded-r-md hover:text-foreground data-checked:bg-input/72 data-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex h-6 cursor-pointer items-center justify-center gap-1 px-2 text-muted-foreground text-xs outline-none first:rounded-l-md last:rounded-r-md hover:text-foreground data-checked:bg-input/72 data-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-64";
 
 function SpeedSegment(props: {
   checked: boolean;
@@ -593,6 +593,7 @@ function SpeedSegment(props: {
   /** The untranslated speed name that picks the bolt, when `label` is translated. */
   speed?: string;
   description?: string | undefined;
+  disabled?: boolean | undefined;
   onPick: () => void;
 }) {
   const speed = props.speed ?? props.label;
@@ -602,6 +603,7 @@ function SpeedSegment(props: {
     "aria-checked": props.checked,
     "data-checked": props.checked || undefined,
     className: FOOTER_SEGMENT,
+    disabled: props.disabled,
     onClick: props.onPick,
   } as const;
   const content = (
@@ -620,7 +622,7 @@ function SpeedSegment(props: {
   );
 }
 
-function SpeedControl(props: { traits: TraitsSelectionInput }) {
+export function SpeedControl(props: { traits: TraitsSelectionInput; disabled?: boolean }) {
   const gt = useGT();
   const traits = useTraitsSelection(props.traits);
   const { speedSelect, fastToggle } = splitSpeed(
@@ -641,6 +643,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               checked={option.id === traits.selectValue(speedSelect)}
               label={option.label}
               description={option.description}
+              disabled={props.disabled}
               onPick={() => traits.changeSelect(speedSelect, option.id)}
             />
           ))
@@ -655,6 +658,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
                     ? gt({ context: "response speed" })`Fast`
                     : gt({ context: "response speed" })`Standard`
                 }
+                disabled={props.disabled}
                 onPick={() => traits.changeBoolean(fastToggle.id, value)}
               />
             ))

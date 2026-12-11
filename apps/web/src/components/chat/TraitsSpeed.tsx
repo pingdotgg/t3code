@@ -7,6 +7,13 @@ import { UltrafastIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 import { ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 
+export function isSpeedDescriptor(descriptor: ProviderOptionDescriptor): boolean {
+  return (
+    (descriptor.id === "fastMode" && descriptor.type === "boolean") ||
+    (descriptor.id === "serviceTier" && descriptor.type === "select")
+  );
+}
+
 export function getTraitsSpeedDisplay(
   descriptor: ProviderOptionDescriptor,
   resolve: MessageResolver = m,
