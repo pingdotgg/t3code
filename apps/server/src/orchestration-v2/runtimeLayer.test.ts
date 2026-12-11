@@ -4119,7 +4119,6 @@ const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
       layerTerminalManagerTest,
       TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
       ServerSecretStore.layer,
-      FetchHttpClient.layer,
       layerServerEnvironmentTest,
       layerCheckpointStoreTest,
       layerGitWorkflowTest,
