@@ -1,0 +1,214 @@
+import { endsSentence, isAmountWord, MERIDIEMS, norm, TIME_LEADS } from "./itn.ts";
+import { trimEndChars, whitespaceWords } from "./text.ts";
+
+// Clock times in the rendered line: "at 2.30" is "at 2:30", anchored "at 1830" is "at 18:30",
+// and "from 18 to 20, 30" is "from 18:00 to 20:30". Versions, prices, years and ports keep theirs.
+
+const CLOCK_DOT = /^([("'[]*)(\p{Nd}{1,2})\.([0-5]\p{Nd})(am|pm)?([,.?!;:)"'\]]*)$/iu;
+
+/** Words before "at" that make it a price or metric: "trading at 2.30". */
+const AMOUNT_LEADS = [
+  "priced",
+  "trading",
+  "trades",
+  "traded",
+  "valued",
+  "sold",
+  "selling",
+  "costs",
+  "cost",
+  "rated",
+  "capped",
+  "pegged",
+  "peaked",
+  "pinned",
+  "locked",
+  "measured",
+  "clocked",
+  "benchmarked",
+  "stayed",
+];
+/** Words after a number that make it an amount: "2.30 a share", "2.30 GB". */
+const AMOUNT_FOLLOWERS = [
+  "percent",
+  "percentage",
+  "per",
+  "times",
+  "x",
+  "a",
+  "an",
+  "each",
+  "apiece",
+  "points",
+  "point",
+  "gb",
+  "mb",
+  "kb",
+  "tb",
+  "ms",
+  "ns",
+  "us",
+  "ghz",
+  "mhz",
+  "khz",
+  "hz",
+  "fps",
+  "db",
+  "px",
+  "rem",
+  "em",
+  "people",
+  "words",
+  "lines",
+  "items",
+  "requests",
+  "records",
+  "users",
+  "files",
+  "rows",
+  "columns",
+  "ports",
+  "years",
+  "dollars",
+];
+const NON_TIME_LEADS = ["in", "since", "year", "port", "rfc", "iso", "over", "under"];
+const ZONES = ["hours", "local", "utc", "gmt", "est", "pst", "cet"];
+/** Words before "at" that make it a version: "pin the package at 2.30". */
+const VERSION_LEADS = ["version", "versions", "package", "packages", "release", "pin", "bump"];
+const RANGE_WORDS = ["to", "until", "through", "and", "or"];
+const DOTTED = /^\p{Nd}+\.\p{Nd}/u;
+
+/** "3.10 to 3.11" and "2.30 to 3 GB" are version and amount ranges, never clock times. */
+const versionOrAmountRange = (ahead: ReadonlyArray<string>) =>
+  RANGE_WORDS.includes(norm(ahead[0] ?? "")) &&
+  (DOTTED.test(norm(ahead[1] ?? "")) || amount(ahead[2] ?? ""));
+
+function clockTime(beforeLead: string, lead: string, word: string, ahead: ReadonlyArray<string>) {
+  const next = ahead[0] ?? "";
+  const found = CLOCK_DOT.exec(word);
+  if (!found) return undefined;
+  if (!/^[0-9]+$/.test(found[2]!)) return undefined;
+  const hour = Number(found[2]);
+  if (hour < 1 || hour > 23) return undefined;
+  const minute = found[3]!;
+  const meridiem = found[4] ?? "";
+  const trail = found[5]!;
+  const follows = trail === "" ? norm(next) : "";
+  if (isAmountWord(follows) || AMOUNT_FOLLOWERS.includes(follows)) return undefined;
+  const timed = meridiem !== "" || MERIDIEMS.includes(follows) || follows === "o'clock";
+  if (
+    !timed &&
+    (!TIME_LEADS.includes(norm(lead)) ||
+      AMOUNT_LEADS.includes(norm(beforeLead)) ||
+      VERSION_LEADS.includes(norm(beforeLead)) ||
+      (RANGE_WORDS.includes(norm(lead)) && DOTTED.test(norm(beforeLead))) ||
+      (trail === "" && versionOrAmountRange(ahead)))
+  )
+    return undefined;
+  return `${found[1]}${found[2]}:${minute}${meridiem}${trail}`;
+}
+
+const amount = (word: string) => {
+  const bare = norm(word);
+  return isAmountWord(bare) || AMOUNT_FOLLOWERS.includes(bare);
+};
+
+const timeAnchor = (next: string, following: string) => {
+  const bare = norm(next);
+  return (
+    ZONES.includes(bare) || (["your", "my", "our"].includes(bare) && norm(following) === "time")
+  );
+};
+
+function timeContext(before: string, lead: string, next: string, following: string) {
+  const bareLead = norm(lead);
+  return (
+    !NON_TIME_LEADS.includes(bareLead) &&
+    !NON_TIME_LEADS.includes(norm(before)) &&
+    !AMOUNT_LEADS.includes(norm(before)) &&
+    !VERSION_LEADS.includes(norm(before)) &&
+    !amount(next) &&
+    (TIME_LEADS.includes(bareLead) || timeAnchor(next, following))
+  );
+}
+
+function militaryTime(word: string, anchored: boolean) {
+  const core = trimEndChars(word, ",.?!;:");
+  if (!/^[0-9]{4}$/.test(core)) return undefined;
+  const hour = Number(core.slice(0, 2));
+  const minute = Number(core.slice(2));
+  return hour <= 23 && minute <= 59 && (anchored || (hour !== 19 && hour !== 20))
+    ? `${core.slice(0, 2)}:${core.slice(2)}${word.slice(core.length)}`
+    : undefined;
+}
+
+function clockTimes(words: string[]) {
+  const read = [...words];
+  read.forEach((word, at) => {
+    let lead = read[at - 1] ?? "";
+    let beforeLead = read[at - 2] ?? "";
+    if (lead !== "" && endsSentence(lead)) {
+      lead = "";
+      beforeLead = "";
+    }
+    const next = read[at + 1] ?? "";
+    const following = read[at + 2] ?? "";
+    const military = timeContext(beforeLead, lead, next, following)
+      ? militaryTime(word, timeAnchor(next, following))
+      : undefined;
+    const written = military ?? clockTime(beforeLead, lead, word, read.slice(at + 1, at + 4));
+    if (written !== undefined) words[at] = written;
+  });
+}
+
+// Rust's `u8` parse: optional plus sign, any leading zeros.
+const smallInt = (text: string) =>
+  /^\+?[0-9]+$/.test(text) && Number(text) <= 255 ? Number(text) : undefined;
+
+/** Formats clock times while preserving every untouched byte of whitespace. */
+export function formatClockText(text: string): string {
+  const raw = whitespaceWords(text);
+  const rawWords = raw.map(({ word }) => word);
+  const words = [...rawWords];
+  clockTimes(words);
+  for (let i = 0; i + 3 < rawWords.length;) {
+    const first = rawWords[i]!;
+    const h1 = smallInt(first);
+    const second = rawWords[i + 2]!;
+    const h2 = /^[0-9]{1,2},$/.test(second) ? smallInt(second.slice(0, -1)) : undefined;
+    const minute = trimEndChars(rawWords[i + 3]!, ",.?!;:");
+    const mm = smallInt(minute);
+    const lead = rawWords[i - 1] ?? "";
+    const before = rawWords[i - 2] ?? "";
+    const next = rawWords[i + 4] ?? "";
+    const following = rawWords[i + 5] ?? "";
+    if (
+      ["to", "until", "through"].includes(rawWords[i + 1]!) &&
+      /^[0-9]{1,2}$/.test(first) &&
+      h1 !== undefined &&
+      h1 <= 23 &&
+      h2 !== undefined &&
+      h2 <= 23 &&
+      /^[0-9]{2}$/.test(minute) &&
+      mm !== undefined &&
+      mm <= 55 &&
+      mm % 5 === 0 &&
+      !endsSentence(lead) &&
+      timeContext(before, lead, next, following)
+    ) {
+      words[i] = `${first}:00`;
+      words[i + 2] = `${second.slice(0, -1)}:${minute}${rawWords[i + 3]!.slice(minute.length)}`;
+      words[i + 3] = "";
+      i += 4;
+      continue;
+    }
+    i += 1;
+  }
+  let out = "";
+  let end = 0;
+  raw.forEach(({ word, start }, i) => {
+    if (words[i] !== "") out += text.slice(end, start) + words[i];
+    end = start + word.length;
+  });
+  return out + text.slice(end);
+}

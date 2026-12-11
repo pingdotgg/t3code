@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -107,8 +108,17 @@ const store = Layer.succeed(
       }),
   }),
 );
+// The cleanup tagger downloads a model; these tests cover the word-list fallback.
+const cleanupTagger = Layer.succeed(
+  SpeechCleanupTagger.SpeechCleanupTagger,
+  SpeechCleanupTagger.SpeechCleanupTagger.of({
+    clean: () => Effect.undefined,
+    release: Effect.void,
+  }),
+);
 const layer = SpeechService.layer.pipe(
   Layer.provide(store),
+  Layer.provide(cleanupTagger),
   Layer.provideMerge(ServerSettings.layerTest({ speechModelId: "test-model" })),
   Layer.provide(NodeServices.layer),
 );
