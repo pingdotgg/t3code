@@ -1541,6 +1541,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("checks the reviewed machine defaults together before applying a change", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const defaults = { defaultAutoPull: false, responseStreamingMode: "turn" } as const;
+      yield* service.updateSettings(defaults);
+      yield* service.updateSettings({ defaultAutoPull: true });
+      const error = yield* service
+        .updateSettings(
+          { defaultAutoPull: false, responseStreamingMode: "paragraph" },
+          { defaults },
+        )
+        .pipe(Effect.flip);
+      assert.equal(error.operation, "machine-defaults-changed");
+      const current = yield* service.getSettings;
+      assert.isTrue(current.defaultAutoPull);
+      assert.equal(current.responseStreamingMode, "turn");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect(
     "rejects a stale project replacement without losing another client's permission change",
     () =>

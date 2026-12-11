@@ -1170,12 +1170,20 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ClientServerSettingsPatch,
     expectedProjectSettings: Schema.optionalKey(ExpectedProjectSettings),
+    expectedMachineDefaults: Schema.optionalKey(ExpectedProjectSettings.fields.inherited),
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
     /** Opt-in: encode the reply as default-stripped sparse settings when `settingsDefaultsDigest` matches. */
     sparseResult: Schema.optionalKey(Schema.Boolean),
     /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
     settingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
-  }),
+  }).check(
+    Schema.makeFilter((input) =>
+      input.expectedMachineDefaults &&
+      (input.expectedProjectSettings || input.providerInstanceMutation)
+        ? "Update machine defaults separately from a project or provider."
+        : true,
+    ),
+  ),
   success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });

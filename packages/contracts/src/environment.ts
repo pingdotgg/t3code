@@ -133,6 +133,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
   /** Checks expectedProjectSettings under the settings write lock before replacing a project entry. */
   projectSettingsPrecondition: Schema.optionalKey(Schema.Boolean),
+  machineDefaultsPrecondition: Schema.optionalKey(Schema.Boolean),
   projectSettingsPreconditionKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Hide the switch when absent; older servers silently drop per-project provider patches. */
   projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),

@@ -3714,6 +3714,7 @@ export const layerWsRpc = (
           Effect.fnUntraced(function* ({
             patch,
             expectedProjectSettings,
+            expectedMachineDefaults,
             providerInstanceMutation,
             sparseResult,
             settingsDefaultsDigest,
@@ -3725,7 +3726,12 @@ export const layerWsRpc = (
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch, expectedProjectSettings)
+              ? serverSettings.updateSettings(
+                  nextPatch,
+                  expectedMachineDefaults
+                    ? { defaults: expectedMachineDefaults }
+                    : expectedProjectSettings,
+                )
               : serverSettings.updateProviderInstance(
                   providerInstanceMutation,
                   nextPatch,

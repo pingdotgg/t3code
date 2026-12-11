@@ -358,11 +358,30 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
-function checkProjectSettings(
+type SettingsPrecondition =
+  | ExpectedProjectSettings
+  | { readonly defaults: ExpectedProjectSettings["inherited"] };
+
+function checkSettings(
   current: ServerSettings,
   patch: ServerSettingsPatch,
-  expected: ExpectedProjectSettings,
+  expected: SettingsPrecondition,
 ): Effect.Effect<void, ServerSettingsError> {
+  if ("defaults" in expected) {
+    const keys = Struct.keys(expected.defaults);
+    if (
+      keys.length !== Object.keys(patch).length ||
+      keys.some((key) => !Object.hasOwn(patch, key) || expected.defaults[key] !== current[key])
+    ) {
+      return Effect.fail(
+        new ServerSettingsError({
+          settingsPath: "<machine>",
+          operation: "machine-defaults-changed",
+        }),
+      );
+    }
+    return Effect.void;
+  }
   const { projectId, overrides, inherited } = expected;
   const entries = patch.projectSettingsOverrides;
   // Compare the same redacted entry a client can read. Echoed secret markers retain the latest secret.
@@ -423,7 +442,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
-      expected?: ExpectedProjectSettings,
+      expected?: SettingsPrecondition,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -495,14 +514,14 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateSettings: (patch, expected) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
-          if (expected) yield* checkProjectSettings(currentSettings, patch, expected);
+          if (expected) yield* checkSettings(currentSettings, patch, expected);
           return applyServerSettingsPatch(currentSettings, patch);
         }),
       ),
     updateProviderInstance: (mutation, patch = {}, expected) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
-          if (expected) yield* checkProjectSettings(currentSettings, patch, expected);
+          if (expected) yield* checkSettings(currentSettings, patch, expected);
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
           const patched = applyServerSettingsPatch(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
@@ -1565,7 +1584,7 @@ const make = Effect.gen(function* () {
 
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
-    expected: ExpectedProjectSettings | undefined,
+    expected: SettingsPrecondition | undefined,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
@@ -1578,7 +1597,7 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
-        if (expected) yield* checkProjectSettings(toEffective(current), patch, expected);
+        if (expected) yield* checkSettings(toEffective(current), patch, expected);
         const nextSettings = yield* update(current);
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
@@ -1588,7 +1607,9 @@ const make = Effect.gen(function* () {
             current,
             withEchoedSecretReferences(
               current,
-              expected ? withEchoedProjectMode(current, nextSettings, expected) : nextSettings,
+              expected && "projectId" in expected
+                ? withEchoedProjectMode(current, nextSettings, expected)
+                : nextSettings,
             ),
           ),
         );

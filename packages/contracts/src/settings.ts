@@ -2105,6 +2105,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "prepare-directory",
   "write-managed-setting",
   "project-settings-changed",
+  "machine-defaults-changed",
   "use-disallowed-provider",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
@@ -2129,6 +2130,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "machine-defaults-changed") {
+      return "Machine defaults changed. Review the current values and try again.";
+    }
     if (this.operation === "project-settings-changed") {
       return "Project settings changed. Reopen this page and try again.";
     }

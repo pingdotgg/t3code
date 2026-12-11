@@ -261,6 +261,7 @@ export const make = Effect.gen(function* () {
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
       projectSettingsPrecondition: true,
+      machineDefaultsPrecondition: true,
       projectSettingsPreconditionKeys: PROJECT_SETTINGS_PRECONDITION_KEYS,
       projectProviderInstanceOverrides: true,
       threadSnooze: true,
