@@ -34,11 +34,22 @@ export function PageEmptyState({
   );
 }
 
-/** Equal hint tiles in a row under an empty state, as wide as its text. */
-export function PageEmptyTiles({ children }: { children: ReactNode }) {
+/** Equal hint tiles in a row under an empty state, as wide as its text unless `wide`. */
+export function PageEmptyTiles({
+  title,
+  wide = false,
+  children,
+}: {
+  title?: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="grid w-full max-w-105 gap-3 text-left sm:auto-cols-fr sm:grid-flow-col">
-      {children}
+    <div className={cn("flex w-full flex-col gap-2 text-left", !wide && "max-w-105")}>
+      {title ? (
+        <h3 className="flex min-h-7 items-center text-sm text-muted-foreground">{title}</h3>
+      ) : null}
+      <div className="grid gap-3 sm:auto-cols-fr sm:grid-flow-col">{children}</div>
     </div>
   );
 }
