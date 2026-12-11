@@ -98,6 +98,7 @@ describe("Antigravity usage limits", () => {
           useSystemKeyring: true,
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -136,7 +137,7 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const script = [
           `[ "$(basename "$HOME")" = keyring-home ] || exit 9`,
-          `[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 8`,
+          `[ -z "$AGY_ACP_FORCE_FILE_STORAGE$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" ] || exit 8`,
           `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
         ].join("\n");
         const keyring = yield* probeWith({ script, signedIn: false, useSystemKeyring: true });
