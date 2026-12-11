@@ -9,7 +9,7 @@ import { GuestShareStatus, StopSharingButton } from "../chat/GuestShareControls"
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-/** The environment's threads that have a guest link, each with the way to end it. */
+/** The environment's threads with a guest link that still works, each with the way to end it. */
 export function SharedThreadsSettings({
   environmentId,
 }: {

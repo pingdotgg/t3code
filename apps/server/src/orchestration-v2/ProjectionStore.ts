@@ -628,7 +628,7 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
-  /** Whether it has a guest link, which Settings lists so the owner can stop sharing. */
+  /** Whether it has an unexpired guest link, which Settings lists so the owner can stop sharing. */
   readonly hasGuestShare: boolean;
 }
 
@@ -11905,6 +11905,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     }, Effect.mapError(shellSnapshotReadError));
 
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -11951,12 +11952,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND subagent.child_thread_id IS NULL
               AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
           ) AS has_remote_tasks,
-          -- One list for the whole read, found through migration 135's partial index.
+          -- One list for the whole read: a range of migration 135's partial index, which is
+          -- ordered by expiry, so expired links cost nothing. GuestShareService writes expiresAt
+          -- with DateTime.formatIso, so the strings order like the times.
           t.thread_id IN (
             SELECT shared.thread_id FROM orchestration_v2_projection_threads shared
-            WHERE CASE WHEN json_valid(shared.payload_json)
-              THEN json_type(shared.payload_json, '$.guestShare') = 'object'
-              ELSE 0 END
+            WHERE CASE WHEN json_valid(shared.payload_json) THEN json_extract(shared.payload_json, '$.guestShare.expiresAt') END > ${now}
           ) AS has_guest_share
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL

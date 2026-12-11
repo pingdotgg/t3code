@@ -58,7 +58,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, ConfirmRow, Note, TextBlock } from "./controls.tsx";
 import { useStopGuestSharing } from "../thread/ThreadGuestShareBar.tsx";
-import { useDeadlinePassed } from "../thread/ThreadGuestShareScreen.tsx";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
 
 function failureText(
@@ -507,16 +506,13 @@ function SharedThreadRow(props: {
     threadId: thread.id,
   }));
   const { stopSharing, disabled } = useStopGuestSharing(threadRef);
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
   return (
     <GroupedRow
       title={thread.title}
       subtitle={
-        expired
-          ? m(msg("Guest link expired"))
-          : share.guestName === null
-            ? m(msg("Guest link active"))
-            : m(msg`${{ guestName: share.guestName }} is a guest`)
+        share.guestName === null
+          ? m(msg("Guest link active"))
+          : m(msg`${{ guestName: share.guestName }} is a guest`)
       }
       accessory={
         <Button
@@ -531,7 +527,7 @@ function SharedThreadRow(props: {
   );
 }
 
-/** apps/mobile's SharedThreadsSection: the environment's threads that have a guest link. */
+/** apps/mobile's SharedThreadsSection: the environment's threads with a working guest link. */
 export function SharedThreadsSection(props: { readonly environmentId: EnvironmentId }) {
   const m = useMessages();
   const sharedThreads = useAtomValue(

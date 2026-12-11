@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   isListedThreadLineage,
+  guestShareExpired,
   isLiveSubagentShell,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
@@ -303,15 +304,23 @@ function hiddenChildAncestorIds(
   return ancestorIds;
 }
 
+// An expired link keeps no row: Settings lists only links that still work, and the thread itself
+// still shows and clears an expired one.
+const hasUnexpiredGuestLink = (
+  thread: Pick<OrchestrationV2ThreadShell, "guestLink">,
+  nowMs: number,
+) => thread.guestLink != null && !guestShareExpired(thread.guestLink, nowMs);
+
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   facts: Pick<ShellTrimFacts, "remoteTaskParentIds">,
+  nowMs: number,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   const kept = subagentChainIds(
     threads,
     (thread) =>
       isLiveSubagentShell(thread) ||
-      thread.guestLink != null ||
+      hasUnexpiredGuestLink(thread, nowMs) ||
       facts.remoteTaskParentIds.has(thread.id),
   );
   return threads.filter(
@@ -343,7 +352,7 @@ function omitOlderSettledShellsWith(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
       thread.pinnedAt != null ||
-      thread.guestLink != null ||
+      hasUnexpiredGuestLink(thread, nowMs) ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
@@ -362,21 +371,22 @@ function omitOlderSettledShellsWith(
 
 /**
  * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
- * stays while live, shared with a guest, or the parent of a linked environment's task, with every
- * subagent above it, so walks over shell rows never meet a gap. `guardShellChains` covers a
- * dormant chain that wakes.
+ * stays while live, shared through an unexpired guest link, or the parent of a linked environment's
+ * task, with every subagent above it, so walks over shell rows never meet a gap. `guardShellChains`
+ * covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  now: DateTime.Utc,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
+  return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads), DateTime.toEpochMillis(now));
 }
 
 /**
  * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
  * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
- * pinned, shared with a guest, snoozed, live, above a kept subagent, side chat or subagent parent, or the parent of a
- * task in a linked environment, so walks over shell rows and other environments' tasks find them.
+ * pinned, shared by an unexpired guest link, snoozed, live, above a kept subagent, side chat or
+ * subagent parent, or a linked environment's task parent, so walks over rows and tasks find them.
  */
 export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -400,7 +410,7 @@ function trimShellSnapshot(
   options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
 ): OrchestrationV2ShellSnapshot {
   const threads = options.omitIdleSubagents
-    ? omitIdleSubagentShellsWith(base.threads, facts)
+    ? omitIdleSubagentShellsWith(base.threads, facts, DateTime.toEpochMillis(options.now))
     : base.threads;
   if (!options.omitOlderSettled) return { ...base, threads };
   const older = omitOlderSettledShellsWith(

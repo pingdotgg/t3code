@@ -45,7 +45,7 @@ export function useCanShareWithGuest(environmentId: EnvironmentId): boolean {
 }
 
 /** Flips once `deadlineMs` passes, like apps/mobile's useDeadlinePassed. */
-export function useDeadlinePassed(deadlineMs: number | null): boolean {
+function useDeadlinePassed(deadlineMs: number | null): boolean {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (deadlineMs === null || deadlineMs <= Date.now()) return;

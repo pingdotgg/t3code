@@ -8,7 +8,6 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { useDeadlinePassed } from "../../lib/clock";
 import { environmentThreadShells } from "../../state/threads";
 import { useStopGuestSharing } from "../threads/ThreadGuestShareBar";
 import { SettingsSection } from "./components/SettingsSection";
@@ -24,7 +23,6 @@ function SharedThreadRow(props: {
     [thread.environmentId, thread.id],
   );
   const { stopSharing, disabled } = useStopGuestSharing(threadRef);
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
   return (
     <View className="flex-row items-center gap-3 p-4">
       <View className="min-w-0 flex-1 gap-0.5">
@@ -32,11 +30,9 @@ function SharedThreadRow(props: {
           {thread.title}
         </Text>
         <Text numberOfLines={1} className="text-sm text-foreground-muted">
-          {expired
-            ? gt`Guest link expired`
-            : share.guestName === null
-              ? gt`Guest link active`
-              : gt`${{ guestName: share.guestName }} is a guest`}
+          {share.guestName === null
+            ? gt`Guest link active`
+            : gt`${{ guestName: share.guestName }} is a guest`}
         </Text>
       </View>
       <Button label={gt`Stop sharing`} tone="text" disabled={disabled} onPress={stopSharing} />
@@ -44,7 +40,7 @@ function SharedThreadRow(props: {
   );
 }
 
-/** The environment's threads that have a guest link, each with the way to end it. */
+/** The environment's threads with a guest link that still works, each with the way to end it. */
 export function SharedThreadsSection(props: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const sharedThreads = useAtomValue(

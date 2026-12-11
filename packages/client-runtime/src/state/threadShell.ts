@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { Atom } from "effect/reactivity";
+import { deadlineStore } from "../clock.ts";
 import { sameData } from "./sameData.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
@@ -923,14 +924,19 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
-  // Every thread of an environment with a guest link, tag-hidden ones too: Settings lists them
-  // so the owner can stop sharing.
+  // Every thread of an environment with an unexpired guest link, tag-hidden ones too: Settings
+  // lists them so the owner can stop sharing. A row leaves at its link's expiry, through that
+  // deadline's timer, which runs only while the list is observed.
   const guestSharedThreadShellsAtomFamily = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
     return Atom.make((get) => {
       const next: EnvironmentThreadShell[] = [];
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         if (thread.guestLink == null) continue;
+        // Subscribed before it is read, so a deadline that has not passed here always notifies.
+        const expiry = deadlineStore(Date.parse(thread.guestLink.expiresAt));
+        get.addFinalizer(expiry.subscribe(() => get.refreshSelf()));
+        if (expiry.getSnapshot()) continue;
         const shell = get(
           quietThreadShellAtomFamily(threadKey({ environmentId, threadId: thread.id })),
         );

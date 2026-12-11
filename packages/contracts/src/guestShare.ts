@@ -67,6 +67,12 @@ export const guestShareSummary = (
 ): ThreadGuestShareSummary | null =>
   share == null ? null : { expiresAt: share.expiresAt, guestName: share.guestName };
 
+/** A link stops working at `expiresAt` itself. Expiry leaves the share and its messages in place. */
+export const guestShareExpired = (
+  share: Pick<ThreadGuestShareSummary, "expiresAt">,
+  nowMs: number,
+): boolean => nowMs >= Date.parse(share.expiresAt);
+
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
