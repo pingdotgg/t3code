@@ -23766,5 +23766,14 @@
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
-  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+  "fdaf16d522232c8b": "Tente citar a seleção depois que a conexão ou a resposta pendente for resolvida.",
+  "dcb66ca96253d444": "Citar a seleção no editor de mensagens",
+  "55103a7c2be608a1": "Citar",
+  "2025b1aabd5bc8cd": "Estilo de citação da seleção",
+  "7f1425c500b77520": "Citação",
+  "8e94d923411f15f5": "Citação em Markdown",
+  "3d9cb11a2f8a0b27": "Escolha se citar o texto selecionado de uma mensagem insere um chip de citação ou um bloco de citação em Markdown.",
+  "b54d35f290552c32": "Redefinir o estilo de citação da seleção para o padrão",
+  "5f66ea28a35bf90e": "citar citação markdown bloco de citação seleção resposta"
 }

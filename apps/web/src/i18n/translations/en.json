@@ -23449,5 +23449,14 @@
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
-  "cd87cdd348f8dc82": "Could not load issues"
+  "cd87cdd348f8dc82": "Could not load issues",
+  "fdaf16d522232c8b": "Try quoting the selection after the connection or pending input is resolved.",
+  "dcb66ca96253d444": "Quote selection in composer",
+  "55103a7c2be608a1": "Quote",
+  "2025b1aabd5bc8cd": "Selection quote style",
+  "7f1425c500b77520": "Citation",
+  "8e94d923411f15f5": "Markdown quote",
+  "3d9cb11a2f8a0b27": "Choose whether quoting selected message text inserts a citation chip or a Markdown blockquote.",
+  "b54d35f290552c32": "Reset selection quote style to default",
+  "5f66ea28a35bf90e": "cite quote markdown blockquote selection reply"
 }
