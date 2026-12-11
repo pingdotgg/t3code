@@ -38,6 +38,24 @@ export function WorkerTag() {
   );
 }
 
+export function SubtaskTag() {
+  return (
+    <Badge variant="outline" size="sm">
+      <T context="tag on a thread created under a task, with its own spec">subtask</T>
+    </Badge>
+  );
+}
+
+/** Why a thread in a worktree cannot open its spec: the side panel opens paths in its checkout. */
+export function SpecInWorktreeReason() {
+  return (
+    <T>
+      The spec is in the project folder. This thread runs in a worktree, so the side panel cannot
+      open it.
+    </T>
+  );
+}
+
 /** One line of text cut at the end, with the whole text in a tooltip. */
 export function TruncatedText(props: {
   readonly text: string;

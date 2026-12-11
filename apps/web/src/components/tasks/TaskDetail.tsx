@@ -1,170 +1,46 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { subagentDetailPreview } from "@t3tools/client-runtime/state/subagent-display";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, GitBranchIcon, MessageCircleQuestionIcon, SendIcon } from "lucide-react";
-import { useState } from "react";
-
-import { requestConfirmDialog } from "../../confirmDialog";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { newMessageId } from "../../lib/utils";
+import { part, plural, T, useGT } from "gt-react";
 import {
-  useProject,
-  useQuietThreadProjection,
-  useQuietThreadVisibleTurnItems,
-  useThreadShell,
-} from "../../state/entities";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import ChatMarkdown from "../ChatMarkdown";
+  ArrowUpRightIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  MessageCircleQuestionIcon,
+  PlusIcon,
+} from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
+
+import { useProject, useQuietThreadProjection, useThreadShell } from "../../state/entities";
 import { ChildThreadApprovals } from "../chat/ChildThreadApprovals";
 import { formatCompactPreview } from "../chat/ThreadSubagentsPanel";
 import { RelativeTimeLabel, WorkingDuration } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
-import { stackedThreadToast, toastManager } from "../ui/toast";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { NewTaskDialog } from "./NewTaskDialog";
+import type { Task, TaskWorker } from "./tasks.logic";
+import { useOpenTaskThread } from "./taskSpecs";
 import {
-  StoredSpec,
-  taskSpecStorageKey,
-  specFromManagerPrompt,
-  type Task,
-  type TaskWorker,
-} from "./tasks.logic";
-import { TaskStatus, TruncatedText, WorkerTag } from "./TaskPresentation";
-import { TaskSpecInput } from "./TaskSpecInput";
+  SpecInWorktreeReason,
+  SubtaskTag,
+  TaskStatus,
+  TruncatedText,
+  WorkerTag,
+} from "./TaskPresentation";
 import { resolveWorkingStartedAt } from "../Sidebar.logic";
 
 const DEPTH_MARGIN = ["", "ms-6", "ms-12"] as const;
 
-function useOpenThread() {
-  const navigate = useNavigate();
-  return (ref: ScopedThreadRef) =>
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-}
-
-function TaskSpecCard(props: { readonly managerRef: ScopedThreadRef; readonly task: Task }) {
+/** A worker or a subtask thread under its task. */
+function ThreadCard(props: {
+  readonly worker: TaskWorker;
+  readonly tag: ReactNode;
+  readonly specPath?: string | undefined;
+}) {
   const gt = useGT();
-  const m = useMessages();
-  const { manager } = props.task;
-  const project = useProject(scopeProjectRef(manager.environmentId, manager.projectId));
-  const [stored, setStored] = useLocalStorage(
-    taskSpecStorageKey(props.managerRef),
-    null,
-    StoredSpec,
-  );
-  const items = useQuietThreadVisibleTurnItems(props.managerRef);
-  const firstMessage = items.find(({ item }) => item.type === "user_message")?.item;
-  const fromThread =
-    firstMessage?.type === "user_message" ? specFromManagerPrompt(firstMessage.text) : "";
-  const spec = stored ?? fromThread;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-
-  const save = (text: string) => {
-    setStored(text);
-    setDraft(null);
-  };
-  const cancel = async () => {
-    if (draft !== null && draft !== spec) {
-      const discard = await requestConfirmDialog(gt`Discard your changes to the spec?`, {
-        variant: "destructive",
-      });
-      if (discard === false) return;
-    }
-    setDraft(null);
-  };
-  const send = async () => {
-    const text = (draft ?? spec).trim();
-    if (text === "" || sending) return;
-    if (draft !== null) save(draft);
-    setSending(true);
-    const result = await startTurn({
-      environmentId: props.managerRef.environmentId,
-      input: {
-        threadId: props.managerRef.threadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-        runtimeMode: manager.runtimeMode,
-        interactionMode: manager.interactionMode,
-        createdAt: new Date().toISOString(),
-      },
-    });
-    setSending(false);
-    if (result._tag === "Failure") {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not send the spec`,
-          description:
-            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
-          actionProps: { children: gt`Retry`, onClick: () => void send() },
-        }),
-      );
-      return;
-    }
-    toastManager.add(stackedThreadToast({ type: "success", title: gt`Spec sent to the manager` }));
-  };
-
-  return (
-    <section aria-labelledby="task-spec-heading" className="rounded-xl border bg-card">
-      <header className="flex items-center gap-2 border-b px-4 py-2">
-        <h3 id="task-spec-heading" className="flex-1 font-medium text-sm">
-          <T context="the written description of a task">Spec</T>
-        </h3>
-        {draft === null ? (
-          <Button size="sm" variant="ghost" onClick={() => setDraft(spec)}>
-            <T>Edit</T>
-          </Button>
-        ) : (
-          <>
-            <Button size="sm" variant="ghost" onClick={() => void cancel()}>
-              <T>Cancel</T>
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => save(draft)}>
-              <T>Save</T>
-            </Button>
-          </>
-        )}
-        <Button
-          size="sm"
-          disabled={sending || (draft ?? spec).trim() === ""}
-          onClick={() => void send()}
-        >
-          <SendIcon />
-          <T>Send spec to manager</T>
-        </Button>
-      </header>
-      <div className="p-4">
-        {draft !== null ? (
-          <TaskSpecInput
-            id="task-spec"
-            value={draft}
-            onChange={setDraft}
-            onSubmit={() => save(draft)}
-          />
-        ) : spec.trim() === "" ? (
-          <p className="text-muted-foreground text-sm">
-            <T>No spec yet. Edit to write one.</T>
-          </p>
-        ) : (
-          <div className="max-w-prose select-text">
-            <ChatMarkdown text={spec} cwd={project?.workspaceRoot} />
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function WorkerCard(props: { readonly worker: TaskWorker }) {
-  const gt = useGT();
-  const openThread = useOpenThread();
+  const openThread = useOpenTaskThread();
   const ref = scopeThreadRef(props.worker.shell.environmentId, props.worker.shell.id);
-  // The live shell: preview and elapsed time move while the worker streams.
+  // The live shell: preview and elapsed time move while the thread streams.
   const shell = useThreadShell(ref) ?? props.worker.shell;
   // The parent's task record carries the worker's progress and result.
   const parentThreadId = shell.lineage.parentThreadId;
@@ -181,12 +57,16 @@ function WorkerCard(props: { readonly worker: TaskWorker }) {
     >
       <div className="flex min-w-0 items-center gap-2">
         <TaskStatus shell={shell} />
-        <WorkerTag />
+        {props.tag}
         <TruncatedText
           text={shell.title}
           render={<h4 dir="auto" className="min-w-0 flex-1 truncate font-medium text-sm" />}
         />
-        <Button size="sm" variant="outline" onClick={() => openThread(ref)}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => openThread(ref, shell.worktreePath === null ? props.specPath : undefined)}
+        >
           <T>Open</T>
           <ArrowUpRightIcon />
         </Button>
@@ -236,10 +116,13 @@ function WorkerCard(props: { readonly worker: TaskWorker }) {
 
 export function TaskDetail(props: { readonly task: Task; readonly projectName: string }) {
   const gt = useGT();
-  const openThread = useOpenThread();
+  const openThread = useOpenTaskThread();
   const managerRef = scopeThreadRef(props.task.manager.environmentId, props.task.manager.id);
   const manager = useThreadShell(managerRef) ?? props.task.manager;
+  const project = useProject(scopeProjectRef(manager.environmentId, manager.projectId));
+  const [newSubtaskOpen, setNewSubtaskOpen] = useState(false);
   const count = props.task.workers.length;
+  const specPath = props.task.spec?.path;
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 sm:p-6">
       <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -248,6 +131,22 @@ export function TaskDetail(props: { readonly task: Task; readonly projectName: s
           render={<h2 dir="auto" className="min-w-0 flex-1 truncate font-semibold text-lg" />}
         />
         <TaskStatus shell={manager} />
+        {specPath === undefined ? null : (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={manager.worktreePath !== null}
+                onClick={() => openThread(managerRef, specPath)}
+              />
+            }
+            label={manager.worktreePath === null ? specPath : <SpecInWorktreeReason />}
+          >
+            <FileTextIcon aria-hidden />
+            <T context="button, opens the task's spec file">Spec</T>
+          </SharedTooltipTrigger>
+        )}
         <Button size="sm" variant="outline" onClick={() => openThread(managerRef)}>
           <T>Open manager</T>
           <ArrowUpRightIcon />
@@ -255,11 +154,48 @@ export function TaskDetail(props: { readonly task: Task; readonly projectName: s
         <p className="basis-full truncate text-muted-foreground text-xs">{props.projectName}</p>
       </header>
       <ChildThreadApprovals threadRef={managerRef} />
-      <TaskSpecCard key={props.task.key} managerRef={managerRef} task={props.task} />
+      <section aria-labelledby="task-subtasks-heading" className="flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <h3 id="task-subtasks-heading" className="flex-1 font-medium text-sm">
+            <T context="section title, smaller tasks under a task">Subtasks</T>
+          </h3>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={project === null}
+                onClick={() => setNewSubtaskOpen(true)}
+              />
+            }
+            label={project === null ? gt`The task's project is not available.` : null}
+          >
+            <PlusIcon />
+            <T>New subtask</T>
+          </SharedTooltipTrigger>
+        </div>
+        {props.task.subtasks.map((subtask) => (
+          <Fragment key={subtask.key}>
+            <ThreadCard
+              worker={{ shell: subtask.manager, depth: 0 }}
+              tag={<SubtaskTag />}
+              specPath={subtask.spec?.path}
+            />
+            {subtask.workers.map((worker) => (
+              <ThreadCard
+                key={worker.shell.id}
+                worker={{ ...worker, depth: worker.depth + 1 }}
+                tag={<WorkerTag />}
+              />
+            ))}
+          </Fragment>
+        ))}
+      </section>
       <section aria-labelledby="task-workers-heading" className="flex flex-col gap-2">
         <h3 id="task-workers-heading" className="font-medium text-sm">
           {gt`${plural(
             { count },
+
             { one: part`${{ count }} worker`, other: part`${{ count }} workers` },
           )}`}
         </h3>
@@ -269,9 +205,19 @@ export function TaskDetail(props: { readonly task: Task; readonly projectName: s
           </p>
         ) : null}
         {props.task.workers.map((worker) => (
-          <WorkerCard key={worker.shell.id} worker={worker} />
+          <ThreadCard key={worker.shell.id} worker={worker} tag={<WorkerTag />} />
         ))}
       </section>
+      <NewTaskDialog
+        parent={
+          project === null
+            ? null
+            : { threadId: manager.id, project, modelSelection: manager.modelSelection }
+        }
+        open={newSubtaskOpen}
+        onOpenChange={setNewSubtaskOpen}
+        onCreated={openThread}
+      />
     </div>
   );
 }

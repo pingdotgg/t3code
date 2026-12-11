@@ -8,25 +8,14 @@ import {
   isProviderNativeSubagentThread,
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import { normalizeSearchQuery, scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 export interface TaskWorker {
   readonly shell: EnvironmentThreadShell;
   /** 0 for a direct child of the manager; nested workers count up from there. */
   readonly depth: number;
-}
-
-/** A manager thread and the workers it started with delegate_task. */
-export interface Task {
-  readonly key: string;
-  readonly manager: EnvironmentThreadShell;
-  readonly workers: ReadonlyArray<TaskWorker>;
-  readonly active: boolean;
-  readonly updatedAt: string;
 }
 
 /** A child started with T3's delegate_task. Provider-native subagents are not workers. */
@@ -96,13 +85,53 @@ export function collectTaskWorkers<T extends WorkerNode>(
   return workers;
 }
 
+/** A thread's spec file; a subtask's file sits in its parent task's folder. */
+export interface TaskSpec {
+  readonly path: string;
+  readonly parentThreadId: ThreadId | null;
+}
+
+export const TASK_SPEC_ROOT = ".t3/specs";
+
+export function taskSpecPath(threadId: ThreadId, parentThreadId: ThreadId | null): string {
+  return parentThreadId === null
+    ? `${TASK_SPEC_ROOT}/${threadId}.md`
+    : `${TASK_SPEC_ROOT}/${parentThreadId}/${threadId}.md`;
+}
+
+const TASK_SPEC_PATH = /^\.t3\/specs\/(?:([^/]+)\/)?([^/]+)\.md$/;
+
+/** The thread a spec file belongs to, or null for any other path. */
+export function parseTaskSpecPath(
+  path: string,
+): { readonly threadId: ThreadId; readonly spec: TaskSpec } | null {
+  const match = TASK_SPEC_PATH.exec(path);
+  if (match === null) return null;
+  return {
+    threadId: ThreadId.make(match[2]!),
+    spec: { path, parentThreadId: match[1] === undefined ? null : ThreadId.make(match[1]) },
+  };
+}
+
+/** A manager thread, the workers it started with delegate_task, and its subtasks. */
+export interface Task {
+  readonly key: string;
+  readonly manager: EnvironmentThreadShell;
+  readonly spec: TaskSpec | null;
+  readonly workers: ReadonlyArray<TaskWorker>;
+  readonly subtasks: ReadonlyArray<Task>;
+  readonly active: boolean;
+  readonly updatedAt: string;
+}
+
 /**
- * Every listed root thread with at least one worker or a stored spec (New task stores one, so a
- * manager is a task before its first worker starts), the most recently updated first.
+ * Every listed root thread with a spec file or a worker, the most recently updated first. A
+ * thread whose spec sits in another task's folder shows as that task's subtask.
+ * `specs` is keyed by `threadKey`.
  */
 export function deriveTasks(
   shells: ReadonlyArray<EnvironmentThreadShell>,
-  hasStoredSpec: (ref: ScopedThreadRef) => boolean,
+  specs: ReadonlyMap<string, TaskSpec>,
 ): Task[] {
   const shellsByEnvironment = new Map<EnvironmentId, EnvironmentThreadShell[]>();
   for (const shell of shells) {
@@ -113,27 +142,56 @@ export function deriveTasks(
   const tasks: Task[] = [];
   for (const environmentShells of shellsByEnvironment.values()) {
     const workersByParent = groupWorkersByParent(environmentShells, (shell) => shell.source);
+    const own = new Map<ThreadId, Task>();
     for (const manager of environmentShells) {
       if (manager.archivedAt !== null || !isListedThreadLineage(manager.lineage)) continue;
       const workers = collectTaskWorkers(manager.id, workersByParent).map(({ thread, depth }) => ({
         shell: thread,
         depth,
       }));
-      const ref = { environmentId: manager.environmentId, threadId: manager.id };
-      if (workers.length === 0 && !hasStoredSpec(ref)) continue;
-      let updatedAt = manager.updatedAt;
-      for (const { shell } of workers) if (shell.updatedAt > updatedAt) updatedAt = shell.updatedAt;
-      tasks.push({
-        key: threadKey({ environmentId: manager.environmentId, threadId: manager.id }),
+      const key = threadKey({ environmentId: manager.environmentId, threadId: manager.id });
+      const spec = specs.get(key) ?? null;
+      if (workers.length === 0 && spec === null) continue;
+      own.set(manager.id, {
+        key,
         manager,
+        spec,
         workers,
+        subtasks: [],
         active: isThreadBusy(manager) || workers.some(({ shell }) => isThreadBusy(shell)),
-        updatedAt,
+        updatedAt: workers.reduce(
+          (latest, { shell }) => (shell.updatedAt > latest ? shell.updatedAt : latest),
+          manager.updatedAt,
+        ),
+      });
+    }
+    const subtasksByParent = new Map<ThreadId, Task[]>();
+    for (const task of own.values()) {
+      const parentId = task.spec?.parentThreadId ?? null;
+      if (parentId === null || !own.has(parentId)) continue;
+      const siblings = subtasksByParent.get(parentId);
+      if (siblings) siblings.push(task);
+      else subtasksByParent.set(parentId, [task]);
+    }
+    for (const task of own.values()) {
+      const parentId = task.spec?.parentThreadId ?? null;
+      if (parentId !== null && own.has(parentId)) continue;
+      const subtasks = (subtasksByParent.get(task.manager.id) ?? []).sort(byUpdatedAt);
+      tasks.push({
+        ...task,
+        subtasks,
+        active: task.active || subtasks.some((subtask) => subtask.active),
+        updatedAt: subtasks.reduce(
+          (latest, subtask) => (subtask.updatedAt > latest ? subtask.updatedAt : latest),
+          task.updatedAt,
+        ),
       });
     }
   }
-  return tasks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  return tasks.sort(byUpdatedAt);
 }
+
+const byUpdatedAt = (left: Task, right: Task) => right.updatedAt.localeCompare(left.updatedAt);
 
 /** Fuzzy match on the task title and project name, best match first. */
 export function filterTasks<T extends { readonly title: string }>(
@@ -153,26 +211,4 @@ export function filterTasks<T extends { readonly title: string }>(
     if (score !== null) scored.push({ task, score });
   }
   return scored.sort((left, right) => left.score - right.score).map(({ task }) => task);
-}
-
-/** The task's spec, written by New task and by Edit; null follows the first message. */
-export const StoredSpec = Schema.NullOr(Schema.String);
-
-export function taskSpecStorageKey(ref: ScopedThreadRef): string {
-  return `t3code:task-spec:v1:${threadKey(ref)}`;
-}
-
-const MANAGER_INSTRUCTION = `---
-You manage this task. Split the spec above into sub-tasks and run each sub-task as a worker with the delegate_task tool. Tell each worker what the other workers do and share what they find, so that no two workers do the same or conflicting work. When workers conflict, decide from the spec. Report the status of each worker as the work moves on.`;
-
-/** The manager's first message: the spec, then how to run it. */
-export function buildManagerPrompt(spec: string): string {
-  return `${spec.trim()}\n\n${MANAGER_INSTRUCTION}`;
-}
-
-/** The spec part of a manager's first message; a message this page did not write is all spec. */
-export function specFromManagerPrompt(text: string): string {
-  return text.endsWith(MANAGER_INSTRUCTION)
-    ? text.slice(0, -MANAGER_INSTRUCTION.length).trimEnd()
-    : text;
 }

@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, FileTextIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -28,13 +28,16 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { isWorkerThread } from "../tasks/tasks.logic";
-import { WorkerTag } from "../tasks/TaskPresentation";
+import { SpecInWorktreeReason, WorkerTag } from "../tasks/TaskPresentation";
+import { useThreadTaskSpec } from "../tasks/taskSpecs";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -111,6 +114,8 @@ export const ChatHeader = memo(function ChatHeader({
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const activeShell = useQuietThreadShell(activeThreadRef);
   const isWorker = activeShell !== null && isWorkerThread(activeShell.source);
+  const taskSpec = useThreadTaskSpec(activeThreadRef, activeProjectCwd ?? undefined);
+  const specInWorktree = (activeShell?.worktreePath ?? null) !== null;
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -434,6 +439,24 @@ export const ChatHeader = memo(function ChatHeader({
             </SharedTooltipTrigger>
           )}
           {renamingTitle === null && isWorker ? <WorkerTag /> : null}
+          {renamingTitle === null && taskSpec !== null ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={specInWorktree}
+                  onClick={() =>
+                    useRightPanelStore.getState().openFile(activeThreadRef, taskSpec.path)
+                  }
+                />
+              }
+              label={specInWorktree ? <SpecInWorktreeReason /> : taskSpec.path}
+            >
+              <FileTextIcon aria-hidden />
+              <T context="button, opens the task's spec file">Spec</T>
+            </SharedTooltipTrigger>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

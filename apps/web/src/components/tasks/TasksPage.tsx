@@ -35,8 +35,8 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { TaskDetail } from "./TaskDetail";
 import { TaskStatus, TruncatedText } from "./TaskPresentation";
-import { getLocalStorageItem } from "../../hooks/useLocalStorage";
-import { deriveTasks, filterTasks, StoredSpec, taskSpecStorageKey, type Task } from "./tasks.logic";
+import { deriveTasks, filterTasks, type Task } from "./tasks.logic";
+import { useAllTaskSpecs, useOpenTaskThread } from "./taskSpecs";
 
 export interface TasksSearch {
   readonly env?: string | undefined;
@@ -101,6 +101,7 @@ function TaskRow(props: {
           <span className="shrink-0 whitespace-nowrap">
             {gt`${plural(
               { count },
+
               { one: part`${{ count }} worker`, other: part`${{ count }} workers` },
             )}`}
           </span>
@@ -119,10 +120,9 @@ export function TasksPage() {
   const connectedIds = useConnectedEnvironmentIds();
   const shells = useQuietThreadShells();
   const projects = useProjects();
-  const tasks = deriveTasks(
-    shells,
-    (ref) => getLocalStorageItem(taskSpecStorageKey(ref), StoredSpec) !== null,
-  );
+  const specs = useAllTaskSpecs();
+  const tasks = deriveTasks(shells, specs.specs);
+  const openThread = useOpenTaskThread();
   const projectNames = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project.title]),
   );
@@ -139,8 +139,8 @@ export function TasksPage() {
     ({ task }) => projectName(task),
   ).map(({ task }) => task);
   const active = visible.filter((task) => task.active);
-  const done = visible.filter((task) => !task.active);
-  const ordered = [...active, ...done];
+  const idle = visible.filter((task) => !task.active);
+  const ordered = [...active, ...idle];
   const explicit =
     search.env === undefined || search.thread === undefined
       ? undefined
@@ -228,121 +228,119 @@ export function TasksPage() {
       </section>
     );
 
-  const body = !bootstrapped ? (
-    <div
-      className="flex flex-1 items-center justify-center gap-2 text-muted-foreground text-sm"
-      role="status"
-    >
-      <Spinner aria-hidden />
-      <T>Loading tasks…</T>
-    </div>
-  ) : connectedIds.length === 0 ? (
-    <Empty className="flex-1">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <ListTodoIcon />
-        </EmptyMedia>
-        <EmptyTitle>
-          <T>No environment connected</T>
-        </EmptyTitle>
-        <EmptyDescription>
-          <T>
-            Tasks show again when an environment reconnects. Check it in{" "}
-            <Link to="/settings/connections" className="underline underline-offset-2">
-              Settings → Connections
-            </Link>
-            .
-          </T>
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-  ) : tasks.length === 0 ? (
-    <Empty className="flex-1">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <ListTodoIcon />
-        </EmptyMedia>
-        <EmptyTitle>
-          <T>No tasks yet</T>
-        </EmptyTitle>
-        <EmptyDescription>
-          <T>
-            A task is a manager thread that splits a spec into sub-tasks and runs each one in a
-            worker thread.
-          </T>
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>{newTaskButton}</EmptyContent>
-    </Empty>
-  ) : (
-    <div className="flex min-h-0 flex-1">
-      <aside
-        className={cn(
-          "flex min-h-0 w-full flex-col border-e md:w-80 md:shrink-0",
-          explicit !== undefined && "max-md:hidden",
-        )}
+  const body =
+    !bootstrapped || specs.loading ? (
+      <div
+        className="flex flex-1 items-center justify-center gap-2 text-muted-foreground text-sm"
+        role="status"
       >
-        <div className="p-3">
-          <InputGroup>
-            <InputGroupAddon>
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={filterRef}
-              type="text"
-              role="combobox"
-              aria-expanded
-              aria-controls="task-list"
-              aria-activedescendant={
-                highlightKey !== null && highlighted ? taskOptionId(highlighted.key) : undefined
-              }
-              aria-label={gt`Filter tasks`}
-              placeholder={gt`Filter tasks`}
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setHighlightKey(null);
-              }}
-              onKeyDown={onFilterKeyDown}
-            />
-          </InputGroup>
-        </div>
-        <div
-          id="task-list"
-          role="listbox"
-          aria-label={gt`Tasks`}
-          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-3"
+        <Spinner aria-hidden />
+        <T>Loading tasks…</T>
+      </div>
+    ) : connectedIds.length === 0 ? (
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <ListTodoIcon />
+          </EmptyMedia>
+          <EmptyTitle>
+            <T>No environment connected</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>
+              Tasks show again when an environment reconnects. Check it in{" "}
+              <Link to="/settings/connections" className="underline underline-offset-2">
+                Settings → Connections
+              </Link>
+              .
+            </T>
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    ) : tasks.length === 0 ? (
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <ListTodoIcon />
+          </EmptyMedia>
+          <EmptyTitle>
+            <T>No tasks yet</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>A task is a thread with a spec file. Its workers and subtasks show here.</T>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>{newTaskButton}</EmptyContent>
+      </Empty>
+    ) : (
+      <div className="flex min-h-0 flex-1">
+        <aside
+          className={cn(
+            "flex min-h-0 w-full flex-col border-e md:w-80 md:shrink-0",
+            explicit !== undefined && "max-md:hidden",
+          )}
         >
-          {ordered.length === 0 ? (
-            <p className="px-3 py-2 text-muted-foreground text-sm">
-              <T>No task matches the filter.</T>
-            </p>
-          ) : null}
-          {renderGroup(gt({ context: "tasks with work under way" })`Active`, active)}
-          {renderGroup(gt({ context: "tasks with no work under way" })`Done`, done)}
-        </div>
-      </aside>
-      <main
-        className={cn(
-          "min-h-0 min-w-0 flex-1 overflow-y-auto",
-          explicit === undefined && "max-md:hidden",
-        )}
-      >
-        {explicit !== undefined ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="m-2 md:hidden"
-            onClick={() => void navigate({ to: "/tasks", search: {}, replace: true })}
+          <div className="p-3">
+            <InputGroup>
+              <InputGroupAddon>
+                <SearchIcon aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={filterRef}
+                type="text"
+                role="combobox"
+                aria-expanded
+                aria-controls="task-list"
+                aria-activedescendant={
+                  highlightKey !== null && highlighted ? taskOptionId(highlighted.key) : undefined
+                }
+                aria-label={gt`Filter tasks`}
+                placeholder={gt`Filter tasks`}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setHighlightKey(null);
+                }}
+                onKeyDown={onFilterKeyDown}
+              />
+            </InputGroup>
+          </div>
+          <div
+            id="task-list"
+            role="listbox"
+            aria-label={gt`Tasks`}
+            className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-3"
           >
-            <ArrowLeftIcon />
-            <T>Tasks</T>
-          </Button>
-        ) : null}
-        {selected ? <TaskDetail task={selected} projectName={projectName(selected)} /> : null}
-      </main>
-    </div>
-  );
+            {ordered.length === 0 ? (
+              <p className="px-3 py-2 text-muted-foreground text-sm">
+                <T>No task matches the filter.</T>
+              </p>
+            ) : null}
+            {renderGroup(gt({ context: "tasks with work under way" })`Active`, active)}
+            {renderGroup(gt`Idle`, idle)}
+          </div>
+        </aside>
+        <main
+          className={cn(
+            "min-h-0 min-w-0 flex-1 overflow-y-auto",
+            explicit === undefined && "max-md:hidden",
+          )}
+        >
+          {explicit !== undefined ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="m-2 md:hidden"
+              onClick={() => void navigate({ to: "/tasks", search: {}, replace: true })}
+            >
+              <ArrowLeftIcon />
+              <T>Tasks</T>
+            </Button>
+          ) : null}
+          {selected ? <TaskDetail task={selected} projectName={projectName(selected)} /> : null}
+        </main>
+      </div>
+    );
 
   return (
     <SidebarInset
@@ -362,13 +360,7 @@ export function TasksPage() {
         </WorkspacePageHeader>
         {body}
       </div>
-      <NewTaskDialog
-        open={newTaskOpen}
-        onOpenChange={setNewTaskOpen}
-        onCreated={(ref) =>
-          void navigate({ to: "/tasks", search: { env: ref.environmentId, thread: ref.threadId } })
-        }
-      />
+      <NewTaskDialog open={newTaskOpen} onOpenChange={setNewTaskOpen} onCreated={openThread} />
     </SidebarInset>
   );
 }
