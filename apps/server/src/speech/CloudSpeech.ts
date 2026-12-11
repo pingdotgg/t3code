@@ -137,7 +137,7 @@ const endpoints = {
   elevenlabs: { url: "https://api.elevenlabs.io/v1/speech-to-text", model: "scribe_v3" },
 };
 const ELEVENLABS_API = "https://api.elevenlabs.io";
-const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
+const ELEVENLABS_DEFAULT_MODEL = "eleven_v4_turbo";
 // George, a premade voice every account has, as in ElevenLabs' own examples.
 const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 // ElevenLabs authenticates with its own header rather than a bearer token.
@@ -148,6 +148,52 @@ const authorize = (provider: CloudSpeechProvider, key: string) =>
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
 const isApiKey = Schema.is(CloudSpeechApiKey);
+// ElevenLabs explains a refusal in `detail`: status "missing_permissions" with "The API key you
+// used is missing the permission voices_read to execute this operation.", or "quota_exceeded",
+// both on a 401.
+const decodeElevenLabsRefusal = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      detail: Schema.Struct({ status: Schema.optionalKey(Schema.String), message: Schema.String }),
+    }),
+  ),
+);
+/** The `detail` of a failed ElevenLabs reply, or undefined for any other body. */
+const readElevenLabsRefusal = Effect.fn("CloudSpeech.readElevenLabsRefusal")(
+  function* (response: HttpClientResponse.HttpClientResponse) {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    yield* response.stream.pipe(
+      Stream.runForEach((chunk) => {
+        size += chunk.byteLength;
+        chunks.push(chunk);
+        return size > 64 * 1024 ? Effect.fail("too large") : Effect.void;
+      }),
+    );
+    const { detail } = yield* decodeElevenLabsRefusal(
+      new TextDecoder().decode(Buffer.concat(chunks)),
+    );
+    return detail;
+  },
+  Effect.timeout("5 seconds"),
+  Effect.orElseSucceed(() => undefined),
+);
+/** What an ElevenLabs refusal says beyond its HTTP status; any other refusal keeps the status's. */
+const elevenLabsRefusalReason = (refusal: { status?: string; message: string } | undefined) => {
+  if (refusal?.status === "quota_exceeded") return { reason: "rate-limit" } as const;
+  const permission =
+    refusal?.status === "missing_permissions"
+      ? /missing the permission ([a-z_]+)/.exec(refusal.message)?.[1]
+      : undefined;
+  return permission ? ({ reason: "rejected-key", missingPermission: permission } as const) : {};
+};
+const readElevenLabsRefusalReason = (
+  provider: CloudSpeechProvider | CloudSpeechSynthesisProvider,
+  response: HttpClientResponse.HttpClientResponse,
+) =>
+  provider === "elevenlabs"
+    ? readElevenLabsRefusal(response).pipe(Effect.map(elevenLabsRefusalReason))
+    : Effect.succeed({});
 const isModelId = Schema.is(CloudSpeechModelId);
 const sameCredential = Schema.toEquivalence(SettingsSecretValue);
 const OpenRouterCatalog = Schema.Struct({
@@ -406,6 +452,7 @@ export const layer = Layer.effect(
               return yield* new SpeechSynthesisError({
                 provider,
                 reason: synthesisErrorReason(response.status),
+                ...(yield* readElevenLabsRefusalReason(provider, response)),
               });
             return new TextDecoder().decode(
               yield* readSynthesisBody(response, provider, 1024 * 1024),
@@ -643,6 +690,7 @@ export const layer = Layer.effect(
           return yield* new SpeechSynthesisError({
             provider,
             reason: backend.errorReason(response.status),
+            ...(yield* readElevenLabsRefusalReason(provider, response)),
           });
         const format = backend.pcmFormat?.(response, input);
         let size = 0;
@@ -854,6 +902,7 @@ export const layer = Layer.effect(
                   : response.status === 404 && provider === "openrouter"
                     ? "model-unavailable"
                     : "unavailable",
+            ...(yield* readElevenLabsRefusalReason(provider, response)),
           });
         const { text } = yield* HttpClientResponse.schemaBodyJson(
           EnvironmentSpeechTranscriptionResult,
