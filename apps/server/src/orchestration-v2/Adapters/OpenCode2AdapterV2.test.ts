@@ -4147,6 +4147,56 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "reports the context limit on the first turn after a cold server listed no models",
+    () =>
+      Effect.gen(function* () {
+        // A fresh OpenCode server answers its model list before plugin discovery settles.
+        const runtime = yield* openCode2ReplayRuntime([
+          out("event.subscribe"),
+          out("model.list", "<any>"),
+          reply("model.list", { ...modelCatalog, data: [] }),
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          ...withInstructions([
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("session.step.ended", {
+              sessionID: SESSION,
+              assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+              finish: "stop",
+              cost: 0,
+              tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            out("model.list", "<any>"),
+            reply("model.list", modelCatalog),
+          ]),
+        ]);
+        const thread = yield* runtime.resumeThread({
+          providerThread: providerThread(yield* DateTime.now),
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+        const turn = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread));
+        const settled = Option.getOrUndefined(yield* Fiber.join(turn));
+        assert.deepInclude(
+          settled?.type === "provider_turn.updated" ? settled.providerTurn.tokenUsage : undefined,
+          { usedTokens: 1240, maxTokens: 160000 },
+        );
+      }),
+  );
+
   const ASSISTANT = "msg_0eb735d5b001oAFVeY5jz3WD4Z";
   const rateLimited = {
     type: "provider.rate-limit",
