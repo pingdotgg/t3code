@@ -23361,5 +23361,7 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "22061727f95c9104": "Gate-Skript",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
 }
