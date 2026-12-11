@@ -131,6 +131,10 @@
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Cet hôte peut remplacer les modifications indexées sans avertissement. Vérifiez l’index dans le terminal ou mettez à jour l’hôte.";
 "Replace staged changes" = "Remplacer les modifications indexées";
 "Staged changes" = "Modifications indexées";
+"Commit staged changes" = "Valider les changements indexés";
+"Unstaged edits stay on disk." = "Les modifications non indexées restent sur le disque.";
+"Update the host to commit from detached HEAD." = "Mettez à jour l’hôte pour créer un commit avec HEAD détachée.";
+"Update the host to review staged changes." = "Mettez à jour l’hôte pour examiner les modifications indexées.";
 "Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Le commit utilise les copies de travail. Pour conserver les modifications indexées, revenez en arrière et désélectionnez ces fichiers.";
 "This model is unavailable. Choose another model." = "Ce modèle est indisponible. Choisissez un autre modèle.";
 "This provider is off for this project. Choose another model." = "Ce fournisseur est désactivé pour ce projet. Choisissez un autre modèle.";

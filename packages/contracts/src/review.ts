@@ -25,6 +25,8 @@ export const ReviewDiffPreviewInput = Schema.Struct({
   commitSha: Schema.optional(TrimmedNonEmptyString),
   ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
   sourceKind: Schema.optionalKey(Schema.Literals(["working-tree", "branch-range"])),
+  /** Compare HEAD with the Git index. Requires the working-tree source. */
+  stagedOnly: Schema.optionalKey(Schema.Boolean),
   trackedOnly: Schema.optionalKey(Schema.Boolean),
   /** From a trackedOnly result, so the complete read adds only the untracked files. */
   completionToken: Schema.optionalKey(Schema.String),

@@ -131,6 +131,10 @@
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Este host pode substituir as alterações preparadas sem aviso. Confira a área de preparação no Terminal ou atualize o host.";
 "Replace staged changes" = "Substituir alterações preparadas";
 "Staged changes" = "Alterações preparadas";
+"Commit staged changes" = "Commitar alterações preparadas";
+"Unstaged edits stay on disk." = "As alterações não preparadas ficam no disco.";
+"Update the host to commit from detached HEAD." = "Atualize o host para fazer um commit com HEAD destacado.";
+"Update the host to review staged changes." = "Atualize o host para revisar as alterações preparadas.";
 "Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "O commit usa as cópias de trabalho. Para manter as alterações preparadas, volte e desmarque estes arquivos.";
 "This model is unavailable. Choose another model." = "Este modelo não está disponível. Escolha outro.";
 "This provider is off for this project. Choose another model." = "Este provedor está desativado neste projeto. Escolha outro modelo.";

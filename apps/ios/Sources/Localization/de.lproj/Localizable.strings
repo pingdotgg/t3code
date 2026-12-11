@@ -131,6 +131,10 @@
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Dieser Host kann Änderungen im Index ohne Warnung ersetzen. Prüfe den Index im Terminal oder aktualisiere den Host.";
 "Replace staged changes" = "Änderungen im Index ersetzen";
 "Staged changes" = "Änderungen im Index";
+"Commit staged changes" = "Index committen";
+"Unstaged edits stay on disk." = "Nicht bereitgestellte Änderungen bleiben in den Arbeitsdateien.";
+"Update the host to commit from detached HEAD." = "Aktualisiere den Host, um bei losgelöstem HEAD zu committen.";
+"Update the host to review staged changes." = "Aktualisiere den Host, um Änderungen im Index zu prüfen.";
 "Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Der Commit verwendet die Arbeitskopien. Um die Änderungen im Index zu behalten, gehe zurück und wähle diese Dateien ab.";
 "This model is unavailable. Choose another model." = "Dieses Modell ist nicht verfügbar. Wähle ein anderes Modell.";
 "This provider is off for this project. Choose another model." = "Dieser Anbieter ist für dieses Projekt deaktiviert. Wähle ein anderes Modell.";

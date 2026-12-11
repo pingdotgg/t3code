@@ -135,9 +135,10 @@ export const VcsPullInput = Schema.Struct({
 export type VcsPullInput = typeof VcsPullInput.Type;
 
 const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
+const CommitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 export const GitGetCommitFilesInput = Schema.Struct({
   cwd: NonBlankString,
-  filePaths: CommitPaths,
+  filePaths: Schema.Union([CommitPaths, Schema.Struct({ staged: CommitPaths })]),
   /** True shows the proposed commit. "staged" shows the same paths in the original index. */
   includePatch: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("staged")])),
 });
@@ -164,13 +165,16 @@ export const GitRunStackedActionInput = Schema.Struct({
   action: GitStackedAction,
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
-  /** The branch the user confirmed; the action fails if the checkout has moved off it. */
-  expectedBranch: Schema.optional(GitRefName),
+  /** A detached checkout must still be detached at the commit the user confirmed. */
+  expectedBranch: Schema.optional(
+    Schema.Union([GitRefName, Schema.Struct({ detachedAt: CommitObjectId })]),
+  ),
   // Older hosts must reject a checked commit instead of ignoring its versions.
   filePaths: Schema.optional(
     Schema.Union([
       CommitPaths,
       Schema.Struct({ reviewed: GitCommitFiles.check(Schema.isMinLength(1)) }),
+      Schema.Struct({ staged: GitCommitFiles.check(Schema.isMinLength(1)) }),
     ]),
   ),
   /** Permit finishing a merge, cherry-pick or revert only within the listed files. */
@@ -273,16 +277,21 @@ const VcsStatusLocalShape = {
     // Absolute worktree root on the environment that every files[].path is
     // relative to. Absent when the server could not resolve it.
     rootPath: Schema.optional(GitFilePath),
+    detachedAt: Schema.optionalKey(CommitObjectId),
     files: Schema.Array(
       Schema.Struct({
         path: GitFilePath,
         insertions: NonNegativeInt,
         deletions: NonNegativeInt,
+        /** There is a staged patch but no net working-tree patch for this path. */
+        indexOnly: Schema.optionalKey(Schema.Boolean),
       }),
     ),
     filesOmitted: Schema.optional(Schema.Boolean),
     fileCount: Schema.optional(NonNegativeInt),
     filesDigest: Schema.optional(TrimmedNonEmptyString),
+    /** Present while the index differs from HEAD, even when working file counts stay the same. */
+    stagedDigest: Schema.optionalKey(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
   }),

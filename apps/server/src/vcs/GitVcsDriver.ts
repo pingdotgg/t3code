@@ -17,6 +17,7 @@ import {
   GitCommandError,
   type GitCommitFiles,
   type GitGetCommitFilesInput,
+  type GitRunStackedActionInput,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -232,11 +233,12 @@ export interface GitCommitOptions {
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
   /** Fails, committing and staging nothing, when the checkout is on another branch. */
-  readonly expectedBranch?: string;
+  readonly expectedBranch?: GitRunStackedActionInput["expectedBranch"];
   readonly stage?: {
     readonly filePaths?: readonly string[];
     readonly allFilesListed?: boolean;
     readonly reviewed?: GitCommitFiles;
+    readonly stagedOnly?: boolean;
     /** The caller has not run `prepareCommitContext`, so an empty result must keep the index. */
     readonly unverified?: boolean;
   };
@@ -490,6 +492,8 @@ export class GitVcsDriver extends Context.Service<
       options?: {
         readonly includePatch?: GitGetCommitFilesInput["includePatch"];
         readonly includeFileVersions?: boolean;
+        readonly stagedOnly?: boolean;
+        readonly reviewed?: GitCommitFiles;
       },
     ) => Effect.Effect<GitPreparedCommitContext | null, GitCommandError>;
     readonly commit: (

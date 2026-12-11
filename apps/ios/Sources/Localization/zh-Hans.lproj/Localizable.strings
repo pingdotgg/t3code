@@ -131,6 +131,10 @@
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "此主机可能在没有警告的情况下替换已暂存的更改。请在终端中检查暂存区或更新主机。";
 "Replace staged changes" = "替换已暂存的更改";
 "Staged changes" = "已暂存的更改";
+"Commit staged changes" = "提交已暂存的更改";
+"Unstaged edits stay on disk." = "未暂存的编辑会保留在磁盘上。";
+"Update the host to commit from detached HEAD." = "请更新主机，以便在分离 HEAD 状态下提交。";
+"Update the host to review staged changes." = "请更新主机以查看已暂存的更改。";
 "Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "提交将使用工作副本。要保留已暂存的更改，请返回并取消选择这些文件。";
 "This model is unavailable. Choose another model." = "此模型不可用。请选择其他模型。";
 "This provider is off for this project. Choose another model." = "此项目已停用该提供商。请选择其他模型。";

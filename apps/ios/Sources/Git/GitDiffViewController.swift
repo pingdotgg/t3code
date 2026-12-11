@@ -36,8 +36,10 @@ final class GitDiffViewController: UITableViewController {
     private var canSelectLines: Bool { comments?.ranges ?? canQuote }
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
-    var workingDirectory: String?
-    var isWorkingTree: Bool { workingDirectory != nil }
+    var liveSource: (directory: String, staged: Bool)?
+    var isWorkingTree: Bool { liveSource?.staged == false }
+    var openStaged: (() -> Void)?
+    private var hasStagedChanges = false
     private var subscription: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
     private var needsRefresh = false
@@ -127,7 +129,7 @@ final class GitDiffViewController: UITableViewController {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFonts),
                                                name: ReadingSizes.didChange, object: nil)
-        if isWorkingTree {
+        if liveSource != nil {
             refreshControl = UIRefreshControl()
             refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
         } else { fetch() }
@@ -135,13 +137,16 @@ final class GitDiffViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        guard let workingDirectory else { return }
+        guard let liveSource else { return }
         guard let workspace else { fetch(); return }
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         subscription?.cancel()
-        subscription = workspace.observeWorkingTree(in: workingDirectory) { [weak self] in self?.changed() }
+        subscription = workspace.observeWorkingTree(in: liveSource.directory) { [weak self] staged in
+            self?.hasStagedChanges = staged
+            self?.changed()
+        }
         // Editing a line twice can leave the Git summary unchanged.
-        if let path = bookmark?.path {
+        if !liveSource.staged, let path = bookmark?.path {
             fileWatch?.cancel()
             fileWatch = Task { [weak self] in
                 let input: JSON = ["cwd": .string(workspace.cwd), "relativePath": .string(path)]
@@ -163,7 +168,7 @@ final class GitDiffViewController: UITableViewController {
         subscription?.cancel()
         fileWatch?.cancel()
         needsRefresh = false
-        if isWorkingTree, task != nil {
+        if liveSource != nil, task != nil {
             task?.cancel()
             task = nil
             tableView.isUserInteractionEnabled = true
@@ -273,6 +278,10 @@ final class GitDiffViewController: UITableViewController {
                 if files.isEmpty {
                     var empty = UIContentUnavailableConfiguration.empty()
                     empty.text = String(localized: "No changes to show")
+                    if hasStagedChanges, let openStaged {
+                        empty.button.title = String(localized: "Staged changes")
+                        empty.buttonProperties.primaryAction = UIAction { _ in openStaged() }
+                    }
                     contentUnavailableConfiguration = empty
                 } else {
                     contentUnavailableConfiguration = nil
@@ -319,6 +328,9 @@ final class GitDiffViewController: UITableViewController {
                     self?.fetch()
                 })
         }
+        if hasStagedChanges, let openStaged {
+            actions.append(UIAction(title: String(localized: "Staged changes")) { _ in openStaged() })
+        }
         if !files.isEmpty {
             actions.append(
                 UIMenu(title: String(localized: "Jump to change"), options: .displayInline, children: jumpActions()))
@@ -364,7 +376,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     private func canOpen(_ file: GitPatch) -> Bool {
-        !file.isDeleted && !file.path.isEmpty && workspace?.environment.permissions.contains("filesystem:read") == true
+        liveSource?.staged != true && !file.isDeleted && !file.path.isEmpty && workspace?.environment.permissions.contains("filesystem:read") == true
     }
 
     private func visibleLine(in section: Int) -> Int? {

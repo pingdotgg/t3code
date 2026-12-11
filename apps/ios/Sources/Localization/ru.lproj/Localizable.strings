@@ -131,6 +131,10 @@
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Этот хост может заменить изменения в индексе без предупреждения. Проверьте индекс в терминале или обновите хост.";
 "Replace staged changes" = "Заменить изменения в индексе";
 "Staged changes" = "Изменения в индексе";
+"Commit staged changes" = "Закоммитить изменения из индекса";
+"Unstaged edits stay on disk." = "Правки вне индекса останутся на диске.";
+"Update the host to commit from detached HEAD." = "Обновите хост, чтобы создать коммит с отделённым HEAD.";
+"Update the host to review staged changes." = "Обновите хост, чтобы просмотреть изменения в индексе.";
 "Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "В коммит войдут рабочие копии. Чтобы сохранить изменения в индексе, вернитесь и снимите отметки с этих файлов.";
 "This model is unavailable. Choose another model." = "Эта модель недоступна. Выберите другую.";
 "This provider is off for this project. Choose another model." = "Для этого проекта провайдер отключён. Выберите другую модель.";

@@ -2724,6 +2724,45 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("commits only the selected staged version and leaves later working edits alone", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      const file = NodePath.join(cwd, "README.md");
+      NodeFS.writeFileSync(file, "first\n");
+      NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "separate\n");
+      yield* runGit(cwd, ["add", "README.md", "other.txt"]);
+      NodeFS.writeFileSync(file, "hello\n");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const preview = git.prepareCommitContext(cwd, ["README.md"], {
+        stagedOnly: true,
+        includeFileVersions: true,
+        includePatch: true,
+      });
+      const first = yield* preview;
+      expect(first?.stagedPatch).toContain("+first\n");
+      expect(first?.files?.map((file) => file.path)).toEqual(["README.md"]);
+      const { manager } = yield* makeManager();
+      const action = {
+        cwd,
+        action: "commit" as const,
+        actionId: "staged-readme",
+        commitMessage: "Update README",
+        filePaths: { staged: first?.files ?? [] },
+      };
+      NodeFS.writeFileSync(file, "second\n");
+      yield* runGit(cwd, ["add", "README.md"]);
+      NodeFS.writeFileSync(file, "working\n");
+      const stale = yield* manager.runStackedAction(action).pipe(Effect.flip);
+      expect(stale.message).toContain("selected files changed");
+      const next = yield* preview;
+      yield* manager.runStackedAction({ ...action, filePaths: { staged: next?.files ?? [] } });
+      expect((yield* runGit(cwd, ["show", "HEAD:README.md"])).stdout).toBe("second\n");
+      expect(NodeFS.readFileSync(file, "utf8")).toBe("working\n");
+      expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout).toBe("other.txt\n");
+    }),
+  );
+
   it.effect("keeps a reviewed commit on its branch while Git runs hooks", () =>
     Effect.gen(function* () {
       const cwd = yield* makeTempDir("t3code-git-manager-");
@@ -2820,6 +2859,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }).pipe(Effect.flip);
 
       expect(error.message).toContain(`main is no longer checked out at ${repoDir}.`);
+      yield* runGit(repoDir, ["switch", "--detach", tip]);
+      const detached = yield* manager
+        .runStackedAction({
+          actionId: "detached",
+          cwd: repoDir,
+          action: "commit",
+          expectedBranch: { detachedAt: tip },
+        })
+        .pipe(Effect.flip);
+      expect(detached.message).toContain("Detached HEAD is no longer checked out");
       for (const branch of ["main", "feature/moved"]) {
         expect((yield* runGit(repoDir, ["rev-parse", branch])).stdout.trim()).toBe(tip);
       }

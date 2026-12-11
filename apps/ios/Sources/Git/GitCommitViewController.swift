@@ -2,15 +2,26 @@ import UIKit
 
 enum GitCommitAction: String {
     case commit
+    case staged
     case push = "commit_push"
     case request = "commit_push_pr"
 
     var title: String {
         switch self {
         case .commit: String(localized: "Commit")
+        case .staged: String(localized: "Commit staged changes")
         case .push: String(localized: "Commit and push")
         case .request: String(localized: "Commit, push and open pull request")
         }
+    }
+
+    var fileHeading: String {
+        self == .staged ? String(localized: "Staged changes") : String(localized: "Files to commit")
+    }
+
+    func paths(_ files: [String]) -> JSON {
+        let paths = JSON.array(files.map(JSON.string))
+        return self == .staged ? ["staged": paths] : paths
     }
 }
 
@@ -34,9 +45,9 @@ struct GitCommitFile: Sendable {
         }
     }
 
-    func patch(_ kind: Patch, rpc: RPCClient, cwd: String, socket: Int) async throws -> [GitPatch] {
+    func patch(_ kind: Patch, action: GitCommitAction, rpc: RPCClient, cwd: String, socket: Int) async throws -> [GitPatch] {
         let response = try await rpc.call("git.getCommitFiles", [
-            "cwd": .string(cwd), "filePaths": [.string(path)], "includePatch": kind == .staged ? "staged" : true,
+            "cwd": .string(cwd), "filePaths": action.paths([path]), "includePatch": kind == .staged ? "staged" : true,
         ], on: socket)
         let files = try Self.checked(response)
         guard files.count == 1, files[0].path.utf8.elementsEqual(path.utf8),
@@ -53,11 +64,12 @@ struct GitCommitDraft {
     let files: [GitCommitFile]
     let allFilesListed: Bool
     var newBranch: Bool
+    var stagedOnly = false
     var replaceStaged = false
 
     var filePaths: JSON {
         if files.allSatisfy({ $0.version == nil }) { return .array(files.map { .string($0.path) }) }
-        return ["reviewed": .array(files.map { file in
+        return [stagedOnly ? "staged" : "reviewed": .array(files.map { file in
             var item: JSON = ["path": .string(file.path), "version": file.version.map(JSON.string) ?? .null]
             if replaceStaged, file.replacesStaged == true { item["replacesStaged"] = true }
             return item
@@ -65,9 +77,40 @@ struct GitCommitDraft {
     }
 }
 
+// The sheet gets shorter when Duo unfolds. Keep the action outside the scrolling files.
+private final class GitCommitReview: SettingsList {
+    var approved = false
+    var button = UIBarButtonItem() {
+        didSet { toolbarItems = [.flexibleSpace(), button, .flexibleSpace()] }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setToolbarHidden(false, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        navigationController?.setToolbarHidden(true, animated: animated)
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        (cell.accessoryView as? UISwitch)?.isOn = approved
+    }
+}
+
 final class GitCommitViewController: UITableViewController {
     private let destination: String
     private(set) var branch: String?
+    private let detachedAt: String?
+    var commitTarget: JSON {
+        if let branch { return .string(branch) }
+        if let detachedAt { return ["detachedAt": .string(detachedAt)] }
+        return .null
+    }
+    private var checkout: String {
+        branch ?? String(localized: "Detached HEAD") + (detachedAt.map { " · " + $0.prefix(8) } ?? "")
+    }
     private var files: [GitCommitFile]
     var preview: ((GitCommitFile, GitCommitFile.Patch) -> GitDiffViewController)?
     var onStale: ((GitCommitDraft) -> Void)?
@@ -78,7 +121,7 @@ final class GitCommitViewController: UITableViewController {
     private let submit: (GitCommitDraft, GitCommitViewController) -> Void
     private var included = IndexSet()
     private var updated: Set<Data> = []
-    private weak var review: SettingsList?
+    private weak var review: GitCommitReview?
     private var busy = false
     private var needsReview = false
     private let message = PlainReadingTextView(frame: .zero, textContainer: nil)
@@ -86,10 +129,11 @@ final class GitCommitViewController: UITableViewController {
 
     init(
         destination: String, branch: String?, files: [GitCommitFile], action: GitCommitAction, isDefault: Bool, canCreateBranch: Bool,
-        draft: GitCommitDraft?, submit: @escaping (GitCommitDraft, GitCommitViewController) -> Void
+        draft: GitCommitDraft?, detachedAt: String? = nil, submit: @escaping (GitCommitDraft, GitCommitViewController) -> Void
     ) {
         self.destination = destination
         self.branch = branch
+        self.detachedAt = detachedAt
         self.files = files
         self.action = action
         self.isDefault = isDefault
@@ -122,7 +166,7 @@ final class GitCommitViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = branch ?? "HEAD"
+        title = checkout
         if #available(iOS 26, *) { navigationItem.subtitle = destination }
         else { navigationItem.prompt = destination }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -155,11 +199,12 @@ final class GitCommitViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if section == 1, files.isEmpty { return String(localized: "No changes to show") }
-        return section == 0 ? String(localized: "Commit message") : String(localized: "Files to commit")
+        return section == 0 ? String(localized: "Commit message") : action.fileHeading
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0 ? String(localized: "Leave the message blank to generate it with your configured model.") : nil
+        if section == 0 { return String(localized: "Leave the message blank to generate it with your configured model.") }
+        return action == .staged ? String(localized: "Unstaged edits stay on disk.") : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -195,8 +240,12 @@ final class GitCommitViewController: UITableViewController {
             let file = files[indexPath.row - 1]
             let path = file.path
             config.text = visibleApprovalText(path)
-            if file.replacesStaged == true || updated.contains(Data(path.utf8)) {
-                config.secondaryText = file.replacesStaged == true ? String(localized: "Separate staged changes") : String(localized: "Updated")
+            let notes = [
+                updated.contains(Data(path.utf8)) ? String(localized: "Updated") : nil,
+                file.replacesStaged == true ? String(localized: "Separate staged changes") : nil,
+            ].compactMap { $0 }
+            if !notes.isEmpty {
+                config.secondaryText = notes.joined(separator: " · ")
                 config.secondaryTextProperties.color = .systemOrange
             }
             config.textProperties.lineBreakMode = .byTruncatingMiddle
@@ -234,7 +283,8 @@ final class GitCommitViewController: UITableViewController {
     var draft: GitCommitDraft {
         GitCommitDraft(
             message: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            files: included.map { files[$0] }, allFilesListed: included.count == files.count, newBranch: createBranch.isOn)
+            files: included.map { files[$0] }, allFilesListed: included.count == files.count,
+            newBranch: createBranch.isOn, stagedOnly: action == .staged)
     }
 
     // Branch creation can finish before a concurrent edit stops the commit.
@@ -250,7 +300,7 @@ final class GitCommitViewController: UITableViewController {
         message.resignFirstResponder()
         let draft = self.draft
         guard !busy, !draft.files.isEmpty, let nav = navigationController, nav.topViewController === self else { return }
-        let page = SettingsList(style: .insetGrouped)
+        let page = GitCommitReview(style: .insetGrouped)
         review = page
         page.title = String(localized: "Review changes")
         page.navigationItem.backButtonDisplayMode = .minimal
@@ -258,29 +308,31 @@ final class GitCommitViewController: UITableViewController {
         nav.pushViewController(page, animated: true)
     }
 
-    private func showReview(_ page: SettingsList, in nav: UINavigationController, replaceStaged: Bool = false) {
-        var draft = self.draft
-        draft.replaceStaged = replaceStaged
+    private func showReview(_ page: GitCommitReview, in nav: UINavigationController) {
+        let draft = self.draft
+        page.approved = false
         page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Cancel"), primaryAction: UIAction {
             [weak nav] _ in nav?.popViewController(animated: true)
         })
-        let name = visibleApprovalText(branch ?? "HEAD")
+        let name = visibleApprovalText(checkout)
+        let context = destination + " · " + name
+        if #available(iOS 26, *) { page.navigationItem.subtitle = context }
+        else { page.navigationItem.prompt = context }
         let target =
             draft.newBranch
             ? String(localized: "Create a branch from \(name).")
             : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
         let summary = draft.message.isEmpty ? String(localized: "Generate a message with your configured model.") : visibleApprovalText(draft.message)
-        let details = SettingsList.Section(nil, [.init(destination, detail: target), .init(summary)])
+        let details = SettingsList.Section(nil, [.init(summary, detail: destination + " · " + target)])
         if needsReview {
             page.navigationItem.leftBarButtonItem?.isEnabled = !busy
-            let retry = busy
-                ? SettingsList.Row(String(localized: "Reading repository…"), color: .secondaryLabel)
-                : SettingsList.Row(String(localized: "Review updated files"), color: .tintColor) { [weak self] in self?.reloadSelection() }
+            let retry = busy ? String(localized: "Reading repository…") : String(localized: "Review updated files")
+            page.button = UIBarButtonItem(primaryAction: UIAction(title: retry) { [weak self] _ in self?.reloadSelection() })
+            page.button.isEnabled = !busy
             page.sections = [
                 .init(nil, [
                     .init(String(localized: "Selected files changed"), detail: String(localized: "Nothing was committed. Your message and selection are saved."),
                           symbol: "exclamationmark.triangle", color: .systemOrange),
-                    retry,
                 ]),
                 details,
             ]
@@ -303,42 +355,46 @@ final class GitCommitViewController: UITableViewController {
             warning = String(localized: "This host commits the latest file contents, even if they change after review.")
         } else if draft.files.contains(where: { $0.replacesStaged == nil }) {
             warning = String(localized: "This host may replace staged changes without warning. Check staging in Terminal or update the host.")
+        } else if action == .staged {
+            warning = String(localized: "Unstaged edits stay on disk.")
         } else { warning = nil }
         let rows = draft.files.map { fileRow($0, .proposed) }
         var sections: [SettingsList.Section] = [
             details,
-            .init(String(localized: "Files to commit") + " (\(rows.count))", rows, footer: warning),
+            .init(action.fileHeading + " (\(rows.count))", rows, footer: warning),
         ]
         let separate = draft.files.filter { $0.replacesStaged == true }
         if !separate.isEmpty {
             var staged = separate.map { fileRow($0, .staged) }
-            staged.append(.init(String(localized: "Replace staged changes"), accessory: .toggle(replaceStaged) {
-                [weak self, weak page, weak nav] value in
-                guard let self, let page, let nav, !busy, !needsReview else { return }
-                showReview(page, in: nav, replaceStaged: value)
+            staged.append(.init(String(localized: "Replace staged changes"), accessory: .toggle(false) {
+                [weak self, weak page] value in
+                guard let self, let page, review === page, !busy, !needsReview else { return }
+                page.approved = value
+                page.button.isEnabled = value
             }))
             sections.append(.init(String(localized: "Staged changes"), staged,
                 footer: String(localized: "Commit uses the working copies. To keep the staged changes, go back and deselect these files.")))
         }
-        if !separate.isEmpty && !replaceStaged {
-            sections.append(.init(nil, [.init(action.title, color: .tertiaryLabel)]))
-        } else {
-            sections.append(.init(nil, [.init(action.title, color: .tintColor) { [weak self, weak nav, weak page] in
-                guard let self, !busy, !needsReview, let nav, let page, nav.topViewController === page, !nav.isBeingDismissed else { return }
-                setBusy(true, on: page)
-                page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Hide"), primaryAction: UIAction {
-                    [weak nav] _ in nav?.dismiss(animated: true)
-                })
-                showProgress(String(localized: "Working…"))
-                submit(draft, self)
-            }]))
-        }
+        page.button = UIBarButtonItem(primaryAction: UIAction(title: action.title) { [weak self, weak nav, weak page] _ in
+            guard let self, !busy, !needsReview, let nav, let page, review === page,
+                  nav.topViewController === page, !nav.isBeingDismissed, separate.isEmpty || page.approved else { return }
+            var confirmed = draft
+            confirmed.replaceStaged = page.approved
+            setBusy(true, on: page)
+            page.navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Hide"), primaryAction: UIAction {
+                [weak nav] _ in nav?.dismiss(animated: true)
+            })
+            showProgress(String(localized: "Working…"))
+            submit(confirmed, self)
+        })
+        page.button.isEnabled = separate.isEmpty
         page.sections = sections
     }
 
     func showProgress(_ label: String) {
-        guard busy, let review, let last = review.sections.indices.last else { return }
-        review.sections[last] = .init(nil, [.init(label, color: .secondaryLabel)])
+        guard busy, let review else { return }
+        review.button = UIBarButtonItem(title: label, style: .plain, target: nil, action: nil)
+        review.button.isEnabled = false
     }
 
     private func setBusy(_ value: Bool, on page: SettingsList) {
