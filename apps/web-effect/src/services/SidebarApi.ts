@@ -453,8 +453,9 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     removed: ReadonlySet<ThreadId>,
     config: { readonly shellThreadFamilies?: boolean | undefined } | null,
+    projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
   ) {
-    const path = getOrphanedWorktreePathForThread(threads, threadId);
+    const path = getOrphanedWorktreePathForThread(threads, threadId, projects);
     // A shell that leaves idle subagents out cannot prove nobody else uses the worktree.
     if (path === null || config?.shellThreadFamilies !== true) return path;
     const occupants = yield* rpc.client.pipe(
@@ -855,6 +856,7 @@ const make = Effect.gen(function* () {
         threadId,
         removed,
         config,
+        projects,
       );
       if (path === null) return null;
       return {
@@ -884,6 +886,7 @@ const make = Effect.gen(function* () {
         threadId,
         removed,
         yield* currentConfig,
+        Option.match(snapshot, { onNone: () => [], onSome: ({ projects }) => projects }),
       );
       return still !== null;
     }),

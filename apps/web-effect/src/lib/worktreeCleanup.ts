@@ -1,23 +1,27 @@
 import type { ThreadId } from "@t3tools/contracts";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 
-/** apps/web's worktreeCleanup: the thread's worktree when no other thread uses it. */
+/** apps/web's worktreeCleanup: the thread's worktree when no other thread or project uses it. */
 export function getOrphanedWorktreePathForThread(
   threads: ReadonlyArray<{ readonly id: ThreadId; readonly worktreePath?: string | null }>,
   threadId: ThreadId,
+  projects: ReadonlyArray<{ readonly workspaceRoot: string }> = [],
 ): string | null {
   const targetWorktreePath = threads.find((thread) => thread.id === threadId)?.worktreePath?.trim();
   if (!targetWorktreePath) return null;
 
-  // Threads can store one worktree as `/repo/wt` and `/repo/wt/`, and
-  // confirming deletion force-removes the checkout for every thread on it.
-  const targetKey = normalizeProjectPathForComparison(targetWorktreePath);
-  const isShared = threads.some(
-    (thread) =>
-      thread.id !== threadId &&
-      thread.worktreePath != null &&
-      normalizeProjectPathForComparison(thread.worktreePath) === targetKey,
-  );
+  // Confirming deletion force-removes the folder, including any project or
+  // other thread's checkout inside it.
+  const isShared =
+    threads.some(
+      (thread) =>
+        thread.id !== threadId &&
+        thread.worktreePath != null &&
+        isSameOrInsideProjectPath(targetWorktreePath, thread.worktreePath),
+    ) ||
+    projects.some((project) =>
+      isSameOrInsideProjectPath(targetWorktreePath, project.workspaceRoot),
+    );
   return isShared ? null : targetWorktreePath;
 }
 

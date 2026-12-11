@@ -53,3 +53,29 @@ it("deleting a thread takes its subagents and side chats along, all the way down
   );
   assert.deepStrictEqual([...removed].toSorted(), ["b", "side", "sub", "sub-sub"]);
 });
+
+it("keeps a worktree that holds another thread's checkout or a project's root", () => {
+  assert.isNull(
+    getOrphanedWorktreePathForThread(
+      [
+        { id: a, worktreePath: "/repo/wt" },
+        { id: b, worktreePath: "/repo/wt/nested" },
+      ],
+      a,
+    ),
+  );
+  for (const workspaceRoot of ["/repo/wt/", "/repo/wt/packages/app"]) {
+    assert.isNull(
+      getOrphanedWorktreePathForThread([{ id: a, worktreePath: "/repo/wt" }], a, [
+        { workspaceRoot },
+      ]),
+    );
+  }
+  assert.strictEqual(
+    getOrphanedWorktreePathForThread([{ id: a, worktreePath: "/repo/wt" }], a, [
+      { workspaceRoot: "/repo" },
+      { workspaceRoot: "/repo/wt-2" },
+    ]),
+    "/repo/wt",
+  );
+});
