@@ -218,9 +218,9 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: Hyperdrive clients waiting",
     description:
-      "Lowest per-5-min peak of clients waiting for a Hyperdrive connection over 15 min, so it fires only when queueing never lets up. Healthy: under 10; bursts of hundreds for under a minute are normal. Sustained means the origin connection limit is too low or the primary too slow; see the database CPU alert.",
+      "Lowest 5-min peak of clients waiting for a Hyperdrive connection over 15 min (at least two readings), so one burst cannot page; it needs queueing in every reading. Healthy: under 10; bursts of hundreds for under a minute are normal. Repeated means the origin connection limit is too low or the primary too slow; see the database CPU alert.",
     query: (dataset) =>
-      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| summarize waiting = min(${databaseHealthValue("hyperdrive_waiting_clients_max")})`,
+      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| extend w = ${databaseHealthValue("hyperdrive_waiting_clients_max")}\n| summarize readings = countif(isnotnull(w)), lowest = min(w)\n| extend waiting = iff(readings >= 2, lowest, 0.0)\n| project waiting`,
     operator: "AboveOrEqual",
     threshold: 25,
     rangeMinutes: 15,
