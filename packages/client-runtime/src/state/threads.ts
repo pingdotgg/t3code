@@ -197,12 +197,14 @@ function settleTurnItems(
 
 function settleSubagents(
   projection: OrchestrationV2ThreadProjection,
-  settled: ReadonlyMap<string, OrchestrationV2Subagent>,
+  settled: ReadonlyMap<OrchestrationV2Subagent, OrchestrationV2Subagent>,
 ): OrchestrationV2ThreadProjection {
   let changed = false;
+  // Keyed by the local record read before the request: a record the stream replaced since
+  // then is newer than the server's answer and stays.
   const subagents = projection.subagents.map((subagent) => {
-    const server = settled.get(subagent.id);
-    if (server === undefined || !isOrchestrationV2WorkActive(subagent.status)) return subagent;
+    const server = settled.get(subagent);
+    if (server === undefined) return subagent;
     changed = true;
     return server;
   });
@@ -1451,21 +1453,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             subagentId: subagent.id,
           }).pipe(
             Effect.timeout("10 seconds"),
-            Effect.map(
-              (projection) =>
-                projection.subagents.find((record) => record.id === subagent.id) ?? null,
-            ),
-            Effect.orElseSucceed(() => null),
+            Effect.map((projection) => {
+              const record = projection.subagents.find((entry) => entry.id === subagent.id);
+              return record === undefined || isOrchestrationV2WorkActive(record.status)
+                ? []
+                : [[subagent, record] as const];
+            }),
+            Effect.orElseSucceed(() => []),
           ),
         { concurrency: 4 },
       );
-      const settled = new Map(
-        fetched.flatMap((record) =>
-          record === null || isOrchestrationV2WorkActive(record.status)
-            ? []
-            : [[record.id, record]],
-        ),
-      );
+      const settled = new Map(fetched.flat());
       if (settled.size === 0) return;
       yield* applyLock.withPermits(1)(
         Effect.gen(function* () {
