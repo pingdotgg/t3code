@@ -213,13 +213,25 @@ export function AssistantCitationCommentEditor({
           </T>
         </p>
       ) : null}
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+      <div className="@container mt-2 flex flex-wrap items-center justify-end gap-2">
         {confirmingDiscard ? (
           <p role="status" className="me-auto text-meta text-muted-foreground">
             <T>Discard your comment?</T>
           </p>
         ) : null}
         <TextFieldSpeechControls speech={speech} />
+        {!confirmingDiscard ? (
+          <Button
+            variant="ghost-muted"
+            size="xs"
+            // Escape cancels; keep Tab from the comment on Save so Enter cannot discard a new citation.
+            tabIndex={-1}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={cancel}
+          >
+            <T>Cancel</T>
+          </Button>
+        ) : null}
         {confirmingDiscard ? (
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="destructive-outline" size="xs" onClick={discard}>
@@ -231,16 +243,6 @@ export function AssistantCitationCommentEditor({
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <Button
-              variant="ghost-muted"
-              size="xs"
-              // Escape cancels; keep Tab from the comment on Save so Enter cannot discard a new citation.
-              tabIndex={-1}
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={cancel}
-            >
-              <T>Cancel</T>
-            </Button>
             <SharedTooltipTrigger
               disabled={commentTooLong}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
@@ -259,7 +261,10 @@ export function AssistantCitationCommentEditor({
                 <>
                   {gt({ context: "verb, saves the comment" })`Save`}
                   {canSend ? (
-                    <span aria-hidden="true" className="text-primary-foreground/70">
+                    <span
+                      aria-hidden="true"
+                      className="text-primary-foreground/70 @max-[21rem]:hidden"
+                    >
                       {saveShortcut}
                     </span>
                   ) : null}
@@ -280,7 +285,7 @@ export function AssistantCitationCommentEditor({
                 }
               >
                 {gt({ context: "verb, saves the citation comment and sends the message" })`Send`}
-                <span aria-hidden="true" className="text-muted-foreground">
+                <span aria-hidden="true" className="text-muted-foreground @max-[21rem]:hidden">
                   {sendShortcut}
                 </span>
               </SharedTooltipTrigger>
