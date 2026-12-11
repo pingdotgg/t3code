@@ -23298,5 +23298,12 @@
     },
     " não pode criar códigos de pareamento."
   ],
-  "906ff163a619191c": "Usar um código de pareamento em vez disso"
+  "906ff163a619191c": "Usar um código de pareamento em vez disso",
+  "c21347bad5275f39": ["Usar o padrão (", ["profile"], ")"],
+  "4575767f271891d3": "Novas abas deste repositório abrem neste perfil, em todo checkout e máquina, incluindo abas que agentes abrem.",
+  "bcc2571f2ec7c33e": "Novas abas deste projeto abrem neste perfil, incluindo abas que agentes abrem.",
+  "a97d5163ab9612a2": "Redefinir o perfil de navegador do projeto para o padrão",
+  "4534d6bcc9514876": "Perfil de navegador do projeto",
+  "2eb846cf56bffaac": "Perfil de navegador",
+  "ed90ba4945cbf0e5": "perfil padrão projeto repositório novas abas agente cookies logins trabalho pessoal profile"
 }

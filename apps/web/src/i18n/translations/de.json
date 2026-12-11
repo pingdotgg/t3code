@@ -23360,5 +23360,12 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "c21347bad5275f39": ["Standard verwenden (", ["profile"], ")"],
+  "4575767f271891d3": "Neue Tabs für dieses Repository öffnen sich in diesem Profil, in jedem Checkout und auf jedem Rechner, auch Tabs, die Agenten öffnen.",
+  "bcc2571f2ec7c33e": "Neue Tabs für dieses Projekt öffnen sich in diesem Profil, auch Tabs, die Agenten öffnen.",
+  "a97d5163ab9612a2": "Browserprofil des Projekts auf Standard zurücksetzen",
+  "4534d6bcc9514876": "Browserprofil des Projekts",
+  "2eb846cf56bffaac": "Browserprofil",
+  "ed90ba4945cbf0e5": "standardprofil projekt repository neue tabs agent cookies anmeldungen arbeit privat profile project"
 }

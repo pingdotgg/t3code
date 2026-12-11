@@ -22990,5 +22990,12 @@
     },
     " cannot create pairing codes."
   ],
-  "906ff163a619191c": "Use a pairing code instead"
+  "906ff163a619191c": "Use a pairing code instead",
+  "c21347bad5275f39": ["Use default (", ["profile"], ")"],
+  "4575767f271891d3": "New tabs for this repository open in this profile, on every checkout and machine, including tabs agents open.",
+  "bcc2571f2ec7c33e": "New tabs for this project open in this profile, including tabs agents open.",
+  "a97d5163ab9612a2": "Reset project browser profile to default",
+  "4534d6bcc9514876": "Project browser profile",
+  "2eb846cf56bffaac": "Browser profile",
+  "ed90ba4945cbf0e5": "default profile project repository new tabs agent cookies logins work personal"
 }

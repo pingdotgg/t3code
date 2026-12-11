@@ -23131,5 +23131,12 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "c21347bad5275f39": ["Använd standard (", ["profile"], ")"],
+  "4575767f271891d3": "Nya flikar för det här repot öppnas i den här profilen, i varje utcheckning och på varje dator, även flikar som agenter öppnar.",
+  "bcc2571f2ec7c33e": "Nya flikar för det här projektet öppnas i den här profilen, även flikar som agenter öppnar.",
+  "a97d5163ab9612a2": "Återställ projektets webbläsarprofil till standard",
+  "4534d6bcc9514876": "Projektets webbläsarprofil",
+  "2eb846cf56bffaac": "Webbläsarprofil",
+  "ed90ba4945cbf0e5": "standardprofil projekt repo nya flikar agent cookies inloggningar arbete privat profile"
 }

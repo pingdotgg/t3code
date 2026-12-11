@@ -11,6 +11,7 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Inheritance order**: `Project override` → `Environment setting` → `t3.json` in the repo → `Built-in default`. Leave a setting on **Inherit** to defer to the next tier.
 - Click the **layers icon** beside a server setting to inspect its inheritance chain, jump to overriding projects, or **Reset all** back to the environment default.
 - **Per-project providers**: With a project selected in **Settings → Providers**, toggling a provider enables or disables it for that project only (in either direction). Running turns finish; no new turns start on a disabled provider.
+- **Per-project browser profile** (desktop): With a project selected in **Settings → Browser**, pick the **Browser profile** its new tabs open in, including tabs agents open. It is saved on this device and covers every checkout of the repository on every environment. A tab opened from a specific profile, or an agent that names one, still uses that profile. The choice appears once you have more than one profile; a removed profile falls back to the default.
 
 ## Pin and archive projects
 

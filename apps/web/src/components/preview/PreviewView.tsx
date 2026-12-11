@@ -282,7 +282,7 @@ export function PreviewView({
   if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
     setServerAspectRatio(serverLockedAspectRatio);
   }
-  const browserDefaults = useBrowserDefaults();
+  const browserDefaults = useBrowserDefaults(threadRef);
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
