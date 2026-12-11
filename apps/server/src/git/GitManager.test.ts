@@ -2784,9 +2784,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(cwd, ".git/hooks/pre-commit"),
-        "#!/bin/sh\ngit add other.txt\n",
+        "#!/bin/sh\nset -e\ngit add other.txt\n" +
+          "oid=$(echo formatted | git hash-object -w --stdin)\n" +
+          "git update-index --cacheinfo 100644,$oid,README.md\n",
         { mode: 0o755 },
       );
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "later edit\n");
       const { manager } = yield* makeManager();
       const error = yield* manager
         .runStackedAction({
@@ -2801,9 +2804,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         .pipe(Effect.flip);
       expect(error.message).toContain("differs from the review");
       expect((yield* runGit(cwd, ["show", "HEAD:other.txt"])).stdout).toBe("excluded\n");
+      expect((yield* runGit(cwd, ["show", ":README.md"])).stdout).toBe("formatted\n");
+      expect((yield* runGit(cwd, ["show", "refs/worktree/t3code/reviewed:README.md"])).stdout).toBe(
+        "reviewed\n",
+      );
+      expect(NodeFS.readFileSync(NodePath.join(cwd, "README.md"), "utf8")).toBe("later edit\n");
       expect((yield* runGit(remote, ["--git-dir=.", "rev-parse", "main"])).stdout.trim()).toBe(
         target.head,
       );
+      const retry = yield* git.previewPush(cwd);
+      expect((yield* git.statusDetailsLocal(cwd)).workingTree.heldCommit).toBe(retry.head);
+      yield* manager.runStackedAction({
+        cwd,
+        actionId: "push-reviewed",
+        action: "push",
+        expectedBranch: "main",
+        expectedPush: retry.version,
+      });
+      expect((yield* git.statusDetailsLocal(cwd)).workingTree.heldCommit).toBeUndefined();
     }),
   );
 

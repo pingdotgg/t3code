@@ -724,6 +724,9 @@ export const make = Effect.gen(function* () {
       if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
         const value = {
           ...latest.remote.value,
+          ...(divergence.details.upstreamRef
+            ? { upstreamRef: divergence.details.upstreamRef }
+            : {}),
           aheadCount: divergence.aheadCount,
           behindCount: divergence.behindCount,
         };
@@ -778,7 +781,13 @@ export const make = Effect.gen(function* () {
         : {
             ...remote,
             ...(refreshed?.refName === branch
-              ? { aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
+              ? {
+                  ...(refreshed.details.upstreamRef
+                    ? { upstreamRef: refreshed.details.upstreamRef }
+                    : {}),
+                  aheadCount: refreshed.aheadCount,
+                  behindCount: refreshed.behindCount,
+                }
               : {}),
             ...(refsRevision === undefined ? {} : { refsRevision }),
           };

@@ -2099,7 +2099,7 @@ const WsWorktreeSetupCancelRpc = Rpc.make(WS_METHODS.worktreeSetupCancel, {
 const WsGitPreviewPushRpc = Rpc.make(WS_METHODS.gitPreviewPush, {
   payload: GitPreviewPushInput,
   success: GitPushPreview,
-  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
 });
 
 const WsGitGetCommitFilesRpc = Rpc.make(WS_METHODS.gitGetCommitFiles, {

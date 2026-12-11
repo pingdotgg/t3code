@@ -1290,7 +1290,10 @@ describe("pullCurrentBranch", () => {
       const error = yield* Effect.flip(driver.pullCurrentBranch(cwd, initialBranch));
       assert.include(error.detail, "no longer checked out");
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
-      yield* driver.pullCurrentBranch(cwd, "other");
+      const changed = yield* Effect.flip(driver.pullCurrentBranch(cwd, "other", "different/main"));
+      assert.include(changed.detail, "upstream changed");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
+      yield* driver.pullCurrentBranch(cwd, "other", `origin/${initialBranch}`);
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
       assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), before);
       assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
@@ -8900,9 +8903,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(refused.detail, "feature/other is no longer checked out");
         assert.equal(yield* git(cwd, ["ls-remote", "origin", "refs/heads/feature/push"]), "");
 
+        yield* git(cwd, ["config", "push.followTags", "true"]);
+        yield* git(cwd, ["tag", "-a", "not-reviewed", "-m", "Local release"]);
+        const review = yield* driver.previewPush(cwd);
         const pushed = yield* driver.pushCurrentBranch(cwd, null, {
           expectedBranch: "feature/push",
+          expectedCommit: commitSha,
+          review,
         });
+        assert.equal(yield* git(remote, ["--git-dir=.", "tag", "--list"]), "");
 
         assert.deepInclude(pushed, {
           status: "pushed",

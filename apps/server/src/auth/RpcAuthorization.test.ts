@@ -730,6 +730,16 @@ it.effect("requires file read permission for review patches and outgoing commit 
         Effect.flip,
       ),
     ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+    expect(
+      yield* client[WS_METHODS.gitPreviewPush]({
+        cwd: "/repo",
+        featureBranch: true,
+        generateFor: {
+          expectedBranch: "main",
+          filePaths: { staged: [{ path: "notes.txt", version: "a".repeat(64) }] },
+        },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
     const input = { cwd: "/repo", filePaths: ["notes.txt"] };
     yield* client[WS_METHODS.gitGetCommitFiles](input);
     for (const includePatch of [true, "staged"] as const) {

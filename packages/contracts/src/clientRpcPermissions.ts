@@ -134,10 +134,15 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.gitPreviewPush && input !== undefined) {
+    const preview = decodePreviewPush(input);
+    if (preview.includeSubjects || preview.generateFor)
+      return [AuthSourceControlWriteScope, AuthFilesystemReadScope];
+  }
   if (
+    method === WS_METHODS.gitGetCommitFiles &&
     input !== undefined &&
-    ((method === WS_METHODS.gitGetCommitFiles && decodeCommitFiles(input).includePatch) ||
-      (method === WS_METHODS.gitPreviewPush && decodePreviewPush(input).includeSubjects))
+    decodeCommitFiles(input).includePatch
   ) {
     return [AuthSourceControlWriteScope, AuthFilesystemReadScope];
   }

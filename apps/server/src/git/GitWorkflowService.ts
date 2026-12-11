@@ -83,7 +83,7 @@ export class GitWorkflowService extends Context.Service<
     readonly pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"];
     readonly previewPush: (
       input: GitPreviewPushInput,
-    ) => Effect.Effect<GitPushPreview, GitCommandError>;
+    ) => Effect.Effect<GitPushPreview, GitManagerServiceError>;
     readonly getCommitFiles: (
       input: GitGetCommitFilesInput,
     ) => Effect.Effect<GitGetCommitFilesResult, GitCommandError>;
@@ -448,19 +448,19 @@ export const make = Effect.gen(function* () {
         );
     }),
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(
-      function (cwd, expectedBranch) {
+      function (cwd, expectedBranch, expectedUpstream) {
         return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
           Effect.flatMap((handle) =>
             expectedBranch === undefined
               ? withCheckoutLease(handle.repository.rootPath, git.pullCurrentBranch(cwd))
-              : git.pullCurrentBranch(cwd, expectedBranch),
+              : git.pullCurrentBranch(cwd, expectedBranch, expectedUpstream),
           ),
         );
       },
     ),
     previewPush: Effect.fn("GitWorkflowService.previewPush")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.previewPush", input.cwd);
-      return yield* git.previewPush(input.cwd, input);
+      return yield* gitManager.previewPush(input);
     }),
     getCommitFiles: Effect.fn("GitWorkflowService.getCommitFiles")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.getCommitFiles", input.cwd);

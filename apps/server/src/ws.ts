@@ -4225,13 +4225,15 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.vcsPull]: (input) =>
-          gitWorkflow.pullCurrentBranch(input.cwd, input.expectedBranch).pipe(
-            Effect.matchCauseEffect({
-              onFailure: (cause) => Effect.failCause(cause),
-              onSuccess: (result) =>
-                refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
-            }),
-          ),
+          gitWorkflow
+            .pullCurrentBranch(input.cwd, input.expectedBranch, input.expectedUpstream)
+            .pipe(
+              Effect.matchCauseEffect({
+                onFailure: (cause) => Effect.failCause(cause),
+                onSuccess: (result) =>
+                  refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
+              }),
+            ),
         [WS_METHODS.gitPreviewPush]: (input) => gitWorkflow.previewPush(input),
         [WS_METHODS.gitGetCommitFiles]: (input) => gitWorkflow.getCommitFiles(input),
         [WS_METHODS.gitRunStackedAction]: (input) =>

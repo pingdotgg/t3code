@@ -132,17 +132,40 @@ export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 export const VcsPullInput = Schema.Struct({
   cwd: NonBlankString,
   expectedBranch: Schema.optionalKey(GitRefName),
+  expectedUpstream: Schema.optionalKey(GitRefName),
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
 
 const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
 const CommitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 const GitReviewVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const GitCommitFile = Schema.Struct({
+  path: GitFilePath,
+  version: GitReviewVersion,
+  /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
+  replacesStaged: Schema.optionalKey(Schema.Boolean),
+});
+export const GitCommitFiles = Schema.Array(GitCommitFile);
+export type GitCommitFiles = typeof GitCommitFiles.Type;
+const ReviewedCommitPaths = [
+  Schema.Struct({ reviewed: GitCommitFiles.check(Schema.isMinLength(1)) }),
+  Schema.Struct({ staged: GitCommitFiles.check(Schema.isMinLength(1)) }),
+] as const;
+
 export const GitPreviewPushInput = Schema.Struct({
   cwd: NonBlankString,
   featureBranch: Schema.optional(Schema.Boolean),
+  featureBranchName: Schema.optional(GitRefName),
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   includeSubjects: Schema.optionalKey(Schema.Boolean),
+  /** Request a single suggestion for an explicit selection before approving a new branch. */
+  generateFor: Schema.optionalKey(
+    Schema.Struct({
+      expectedBranch: GitRefName,
+      filePaths: Schema.Union(ReviewedCommitPaths),
+      projectId: Schema.optionalKey(ProjectId),
+    }),
+  ),
 });
 export type GitPreviewPushInput = typeof GitPreviewPushInput.Type;
 export const GitPushPreview = Schema.Struct({
@@ -151,6 +174,9 @@ export const GitPushPreview = Schema.Struct({
   branchName: GitRefName,
   head: Schema.NullOr(CommitObjectId),
   version: GitReviewVersion,
+  generatedMessage: Schema.optionalKey(
+    TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000)),
+  ),
   /** The local tracking ref may be absent or describe a different push URL. */
   outgoingCount: Schema.NullOr(NonNegativeInt),
   commits: Schema.Array(Schema.Struct({ sha: CommitObjectId, subject: Schema.String })),
@@ -164,14 +190,6 @@ export const GitGetCommitFilesInput = Schema.Struct({
   includePatch: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("staged")])),
 });
 export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
-const GitCommitFile = Schema.Struct({
-  path: GitFilePath,
-  version: GitReviewVersion,
-  /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
-  replacesStaged: Schema.optionalKey(Schema.Boolean),
-});
-export const GitCommitFiles = Schema.Array(GitCommitFile);
-export type GitCommitFiles = typeof GitCommitFiles.Type;
 export const GitGetCommitFilesResult = Schema.Struct({
   files: Schema.Array(
     Schema.Struct({
@@ -191,6 +209,7 @@ export const GitRunStackedActionInput = Schema.Struct({
   action: GitStackedAction,
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
+  featureBranchName: Schema.optional(GitRefName),
   /** A detached checkout must still be detached at the commit the user confirmed. */
   expectedBranch: Schema.optional(
     Schema.Union([GitRefName, Schema.Struct({ detachedAt: CommitObjectId })]),
@@ -198,13 +217,7 @@ export const GitRunStackedActionInput = Schema.Struct({
   /** Binds the approved history, branch and resolved remote before commit and again before push. */
   expectedPush: Schema.optionalKey(GitReviewVersion),
   // Older hosts must reject a checked commit instead of ignoring its versions.
-  filePaths: Schema.optional(
-    Schema.Union([
-      CommitPaths,
-      Schema.Struct({ reviewed: GitCommitFiles.check(Schema.isMinLength(1)) }),
-      Schema.Struct({ staged: GitCommitFiles.check(Schema.isMinLength(1)) }),
-    ]),
-  ),
+  filePaths: Schema.optional(Schema.Union([CommitPaths, ...ReviewedCommitPaths])),
   /** Permit finishing a merge, cherry-pick or revert only within the listed files. */
   allFilesListed: Schema.optionalKey(Schema.Boolean),
   threadId: Schema.optional(ThreadId),
@@ -306,6 +319,8 @@ const VcsStatusLocalShape = {
     // relative to. Absent when the server could not resolve it.
     rootPath: Schema.optional(GitFilePath),
     detachedAt: Schema.optionalKey(CommitObjectId),
+    /** A reviewed action stopped before pushing this commit on the current checkout. */
+    heldCommit: Schema.optionalKey(CommitObjectId),
     files: Schema.Array(
       Schema.Struct({
         path: GitFilePath,
@@ -336,6 +351,7 @@ const VcsStatusLocalShape = {
 
 const VcsStatusRemoteShape = {
   hasUpstream: Schema.Boolean,
+  upstreamRef: Schema.optionalKey(GitRefName),
   aheadCount: NonNegativeInt,
   behindCount: NonNegativeInt,
   aheadOfDefaultCount: Schema.optional(NonNegativeInt),

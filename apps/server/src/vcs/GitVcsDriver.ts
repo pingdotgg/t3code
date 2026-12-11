@@ -516,7 +516,7 @@ export class GitVcsDriver extends Context.Service<
     >;
     readonly previewPush: (
       cwd: string,
-      options?: Omit<GitPreviewPushInput, "cwd">,
+      options?: Omit<GitPreviewPushInput, "cwd" | "generateFor">,
     ) => Effect.Effect<GitPushPreview, GitCommandError>;
     readonly pushCurrentBranch: (
       cwd: string,
@@ -571,6 +571,7 @@ export class GitVcsDriver extends Context.Service<
     readonly pullCurrentBranch: (
       cwd: string,
       expectedBranch?: string,
+      expectedUpstream?: string,
     ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
