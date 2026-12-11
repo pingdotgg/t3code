@@ -596,6 +596,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           readonly atWork: boolean;
           readonly launchedAt?: string;
           readonly launchUnread?: true;
+          readonly transcriptOutOfReach?: true;
           readonly lastStep?: Readonly<Record<string, unknown>>;
           readonly toChild?: Readonly<Record<string, unknown>>;
           readonly checkedAfterMs?: number;
@@ -629,6 +630,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             name: "a last step with no date, which proves nothing",
             atWork: true,
             lastStep: { ...cutOff, created_at: undefined },
+          },
+          {
+            name: "a transcript that cannot be looked up",
+            atWork: true,
+            transcriptOutOfReach: true,
           },
         ];
         for (const child of cases) {
@@ -670,6 +676,10 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           }
           if (child.lastStep !== undefined) {
             yield* write(CHILD, "logs/transcript.jsonl", child.lastStep);
+          }
+          // A directory where the transcript belongs: there, but not a file the readers can open.
+          if (child.transcriptOutOfReach === true) {
+            yield* write(CHILD, "logs/transcript.jsonl/in-the-way.json", {});
           }
           // The tracked reader, asked the way it is for an adopted child, and the adopting one.
           const atWork = (runtimeStartedAt?: number) => {

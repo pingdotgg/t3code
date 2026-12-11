@@ -1877,6 +1877,22 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
+/** Whether a child's transcript is known to be missing or empty, and not merely out of reach. */
+async function hasNoTranscript(profileRoot: string, childId: string): Promise<boolean> {
+  const records = NodePath.join(
+    profileRoot,
+    "antigravity-acp",
+    "brain",
+    childId,
+    ".system_generated",
+  );
+  const info = await NodeFSP.lstat(NodePath.join(records, "logs", "transcript.jsonl")).catch(
+    (cause: unknown) =>
+      cause instanceof Error && "code" in cause && cause.code === "ENOENT" ? null : undefined,
+  );
+  return info === null || (info !== undefined && info.isFile() && info.size === 0);
+}
+
 // A new agy process can resume a child its predecessor was interrupted in, and the child shows
 // nothing until the tool call it was in ends. The process gets this long to show such a child.
 const RESUME_GRACE_MS = 120_000;
@@ -1906,14 +1922,7 @@ async function stoppedWithEarlierProcess(
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
   if (stepAt === undefined) {
     // A last step that cannot be read or dated proves nothing. Only a child with no step goes on.
-    const transcript = await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "brain", childId, ".system_generated", "logs", "transcript.jsonl"],
-      "file",
-    );
-    if (lastStep !== undefined || (transcript !== undefined && transcript.info.size > 0)) {
-      return false;
-    }
+    if (lastStep !== undefined || !(await hasNoTranscript(profileRoot, childId))) return false;
   } else if (DateTime.toEpochMillis(stepAt) > runtimeStartedAt) {
     // `created_at` has whole seconds, so a step in the start's own second counts as the old one's.
     return false;
