@@ -1,4 +1,4 @@
-import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { faviconUrlsForOrigin } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
 import { Children, memo, useState, type ReactNode } from "react";
 
@@ -11,6 +11,8 @@ import { sourceControlIcon } from "../../sourceControlPresentation";
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
 
 const failedFaviconHosts = new Set<string>();
+// The candidate that worked, so a remounted link skips the ones that already failed.
+const resolvedFaviconIndexByHost = new Map<string, number>();
 
 function sourceControlHostIcon(host: string): ReactNode {
   const definition = sourceControlClients.findByPublicDomain(host);
@@ -20,14 +22,17 @@ function sourceControlHostIcon(host: string): ReactNode {
 }
 
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
-  const [failedHost, setFailedHost] = useState<string | null>(null);
+  const [faviconStage, setFaviconStage] = useState<{ host: string; index: number } | null>(null);
   const brandIcon = sourceControlHostIcon(host);
-  const faviconUrl = brandIcon ? null : faviconUrlForOrigin(`https://${host}`);
+  const faviconUrls = brandIcon ? [] : faviconUrlsForOrigin(`https://${host}`);
+  const faviconIndex =
+    faviconStage?.host === host ? faviconStage.index : (resolvedFaviconIndexByHost.get(host) ?? 0);
+  const faviconUrl = faviconUrls[faviconIndex] ?? null;
   return (
     <span className="ms-[0.25em] me-[0.2em]" aria-hidden>
       {brandIcon ? (
         brandIcon
-      ) : faviconUrl === null || failedHost === host || failedFaviconHosts.has(host) ? (
+      ) : faviconUrl === null || failedFaviconHosts.has(host) ? (
         <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : (
         <img
@@ -37,8 +42,13 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
           draggable={false}
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
           onError={() => {
-            failedFaviconHosts.add(host);
-            setFailedHost(host);
+            const nextIndex = faviconIndex + 1;
+            if (nextIndex < faviconUrls.length) {
+              resolvedFaviconIndexByHost.set(host, nextIndex);
+            } else {
+              failedFaviconHosts.add(host);
+            }
+            setFaviconStage({ host, index: nextIndex });
           }}
         />
       )}

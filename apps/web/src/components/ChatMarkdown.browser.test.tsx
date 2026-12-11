@@ -595,9 +595,10 @@ describe("ChatMarkdown favicon privacy", () => {
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
     await using screen = await render(markdown("https://example.com"));
     const { container, rerender } = screen;
-    expect([...container.querySelectorAll("img")].map((image) => image.src)).toEqual([
-      "https://www.google.com/s2/favicons?domain=example.com&sz=32",
-    ]);
+    // example.com has no /favicon.ico, so the link falls back to Google's service.
+    await expect
+      .poll(() => container.querySelector("img")?.src)
+      .toBe("https://www.google.com/s2/favicons?domain=example.com&sz=32");
     for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
       await rerender(markdown(url));
       expect(container.querySelectorAll("img")).toHaveLength(0);
@@ -607,6 +608,16 @@ describe("ChatMarkdown favicon privacy", () => {
     await rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(container.querySelector("a svg")).not.toBeNull();
+  });
+
+  it("shows a site's own favicon instead of Google's placeholder", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text="[W3C](https://www.w3.org/)" />,
+    );
+    await expect
+      .poll(() => screen.container.querySelector("img")?.src)
+      .toBe("https://www.w3.org/favicon.ico");
   });
 });
 
