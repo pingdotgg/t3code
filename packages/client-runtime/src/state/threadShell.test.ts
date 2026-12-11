@@ -101,7 +101,7 @@ describe("v2 thread shell lists", () => {
   });
 
   it("lists a moved thread's copy only while its destination cannot list the continuation", () => {
-    const { registry, threads, snapshotAtom, shellStatusAtom } = makeHarness([
+    const { registry, threads, snapshotAtom, shellStatusAtom, catalogValueAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
     ]);
@@ -149,6 +149,13 @@ describe("v2 thread shell lists", () => {
       // Back online, the destination's list is authoritative again.
       registry.set(shellStatusAtom(remoteEnvironmentId), "live");
       expectListed([]);
+
+      // Turned off, the destination lists nothing here, so the copy comes back.
+      const catalog = registry.get(catalogValueAtom);
+      const entries = new Map(catalog.entries);
+      entries.set(remoteEnvironmentId, { ...entries.get(remoteEnvironmentId)!, enabled: false });
+      registry.set(catalogValueAtom, { ...catalog, entries });
+      expectListed(["thread-left-behind"]);
     } finally {
       dispose();
       registry.dispose();

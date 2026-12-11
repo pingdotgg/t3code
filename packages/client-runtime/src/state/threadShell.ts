@@ -925,14 +925,17 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // A live destination lists every unarchived thread, so a continuation missing there was
   // archived or deleted, and the copy must not come back as a row that redirects into it.
-  // An offline or unlinked destination keeps its copy listed, so the conversation stays reachable.
+  // An offline, disabled or unlinked destination keeps its copy listed, so the conversation
+  // stays reachable.
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+    const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         if (
           thread.handoff?.state === "departed" &&
+          enabled.has(thread.handoff.environmentId) &&
           get(input.shellStatusAtom(thread.handoff.environmentId)) === "live"
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
