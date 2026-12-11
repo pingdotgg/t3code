@@ -654,6 +654,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       const staleRefresh = yield* Effect.forkChild(refreshAgentAwarenessRegistration());
       yield* Effect.promise(() => lookupStarted);
       const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
+      vi.mocked(loadPreferences).mockResolvedValue({
+        liveActivitiesEnabled: true,
+        mutedThreadKeys: ["muted-on-this-device"],
+      } as Preferences);
       listener({ type: "android", data: "rotated-fcm-token" } as never);
       yield* runBackgroundOperations();
       resolveStaleLookup({ type: "android", data: "fcm-token" });
@@ -663,7 +667,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       );
       yield* refreshAgentAwarenessRegistration();
 
-      expect(registrations.at(-1)).toMatchObject({ pushToken: "rotated-fcm-token" });
+      expect(registrations.at(-1)).toMatchObject({
+        pushToken: "rotated-fcm-token",
+        preferences: { mutedThreadKeys: ["muted-on-this-device"] },
+      });
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
       Effect.provide(layerRelayTest),
@@ -827,6 +834,49 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         });
       }).pipe(Effect.provide(relay));
     });
+
+    it.effect.each([1, 5, 6, 7])(
+      "keeps the full widget count when %i of five displayed rows are muted",
+      (mutedCount) => {
+        const rows = Array.from({ length: 7 }, (_, index) => ({
+          ...aggregate.activities[0]!,
+          threadId: String(index) as ThreadId,
+        }));
+        const relay = fakeRelay(() =>
+          Effect.succeed({
+            aggregate: {
+              ...aggregate,
+              activeCount: 7,
+              activities: rows.slice(0, 5),
+            },
+            hiddenActiveThreadKeys: rows
+              .slice(5)
+              .map((row) => JSON.stringify(["env-1", row.threadId])),
+          }),
+        );
+        vi.mocked(loadPreferences).mockResolvedValue({
+          liveActivitiesEnabled: false,
+          mutedThreadKeys: rows
+            .slice(0, mutedCount)
+            .map((row) => JSON.stringify(["env-1", row.threadId])),
+        } as Preferences);
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+        return Effect.gen(function* () {
+          yield* refreshActiveLiveActivityRemoteRegistration();
+          expect(publishWidgetMock).toHaveBeenLastCalledWith({
+            kind: "snapshot",
+            aggregate:
+              mutedCount === 7
+                ? null
+                : {
+                    ...aggregate,
+                    activeCount: 7 - mutedCount,
+                    activities: rows.slice(mutedCount, 5),
+                  },
+          });
+        }).pipe(Effect.provide(relay));
+      },
+    );
 
     it.effect("drops a snapshot that arrives after a sign-out, even on re-sign-in", () =>
       Effect.gen(function* () {

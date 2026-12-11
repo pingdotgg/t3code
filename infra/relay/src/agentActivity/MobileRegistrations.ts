@@ -1,4 +1,6 @@
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { parsePreferences } from "./agentActivityAlerts.ts";
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
+import { isActiveAt, makeAggregateState } from "./agentActivityAggregate.ts";
 import type {
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
@@ -18,7 +20,8 @@ export type MobileRegistrationError =
   | Devices.DeviceRegistrationPersistenceError
   | Devices.DeviceUnregistrationPersistenceError
   | LiveActivities.LiveActivityRegistrationPersistenceError
-  | AgentActivityRows.AgentActivityRowListPersistenceError;
+  | AgentActivityRows.AgentActivityRowListPersistenceError
+  | LiveActivities.LiveActivityTargetListPersistenceError;
 
 export class MobileRegistrations extends Context.Service<
   MobileRegistrations,
@@ -39,6 +42,7 @@ export class MobileRegistrations extends Context.Service<
       readonly deviceId: string;
     }) => Effect.Effect<{ readonly ok: true }, MobileRegistrationError>;
     readonly getAgentActivitySnapshot: (input: {
+      readonly deviceId?: string | undefined;
       readonly userId: string;
     }) => Effect.Effect<RelayAgentActivitySnapshotResponse, MobileRegistrationError>;
   }
@@ -56,11 +60,22 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.payload.deviceId,
         "relay.mobile.platform": input.payload.platform,
       });
+      const previous = (yield* liveActivities.listTargets({ userId: input.userId })).find(
+        (target) => target.device_id === input.payload.deviceId,
+      );
+      const oldKeys = previous
+        ? (parsePreferences(previous.preferences_json)?.mutedThreadKeys ?? [])
+        : [];
+      const newKeys = input.payload.preferences.mutedThreadKeys ?? [];
+      const restored = oldKeys.filter((key) => !newKeys.includes(key));
+      const muteChanged =
+        previous && (restored.length > 0 || newKeys.some((key) => !oldKeys.includes(key)));
       yield* devices.register({ userId: input.userId, registration: input.payload });
       yield* publisher
         .replayForLiveActivityRegistration({
           userId: input.userId,
           deviceId: input.payload.deviceId,
+          ...(muteChanged ? { restoredThreadKeys: restored } : {}),
         })
         .pipe(
           Effect.tapError((error) =>
@@ -96,15 +111,32 @@ const make = Effect.gen(function* () {
     ),
     getAgentActivitySnapshot: Effect.fn("relay.mobile_registrations.get_agent_activity_snapshot")(
       function* (input) {
+        const target = input.deviceId
+          ? (yield* liveActivities.listTargets({ userId: input.userId })).find(
+              (row) => row.device_id === input.deviceId,
+            )
+          : undefined;
         const activeStates = yield* rows.listForUser({ userId: input.userId });
         const now = yield* DateTime.now;
-        return {
-          aggregate: makeAggregateState({
-            activeStates,
-            terminalState: null,
-            nowMs: now.epochMilliseconds,
-          }),
-        };
+        const mutedThreadKeys = target
+          ? parsePreferences(target.preferences_json)?.mutedThreadKeys
+          : undefined;
+        const aggregate = makeAggregateState({
+          activeStates,
+          mutedThreadKeys,
+          terminalState: null,
+          nowMs: now.epochMilliseconds,
+        });
+        if (!aggregate || aggregate.activeCount <= aggregate.activities.length)
+          return { aggregate };
+        const excluded = new Set(mutedThreadKeys);
+        for (const row of aggregate.activities)
+          excluded.add(deviceThreadKey(row.environmentId, row.threadId));
+        const hiddenActiveThreadKeys = activeStates
+          .filter((row) => isActiveAt(row, now.epochMilliseconds))
+          .map((row) => deviceThreadKey(row.environmentId, row.threadId))
+          .filter((key) => !excluded.has(key));
+        return { aggregate, hiddenActiveThreadKeys };
       },
     ),
     unregisterDevice: Effect.fn("relay.mobile_registrations.unregister_device")(function* (input) {

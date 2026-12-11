@@ -782,6 +782,10 @@
   "37217296b2d03faf": "Przenieś do projektu…",
   "08a29ac62ed7b44d": "Odepnij",
   "a0e3354bdf2fe7d5": "Przypnij",
+  "fb0807d38df9e571": "Wyłącz wyciszenie na tym urządzeniu",
+  "c0a772f68a669c59": "Wycisz na tym urządzeniu",
+  "75147d5db28020e5": "Wyłącz wyciszenie na wszystkich urządzeniach",
+  "fc617f15136ec5e0": "Wycisz na wszystkich urządzeniach",
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "14d96e3d6fdce978": "Nigdy",
@@ -849,6 +853,8 @@
   "621572aad5273a78": "Nie udało się przypiąć wątku.",
   "c677590697eb04bc": "Nie udało się odpiąć wątku",
   "3dbe265bc0385cb2": "Nie udało się odpiąć wątku.",
+  "1460e727aca3aa91": "Nie udało się zaktualizować powiadomień",
+  "a50c9eed813900e8": "Nie udało się zmienić ustawienia powiadomień.",
   "0e92865e18bc4a40": "Nie udało się zaktualizować automatycznego dokańczania",
   "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania dla pojedynczych wątków. Zaktualizuj serwer, aby z tego korzystać.",
   "3a0028d38a615336": "Nie udało się zmienić ustawienia automatycznego dokańczania.",
@@ -14024,6 +14030,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Nie udało się zaktualizować powiadomień",
+  "b1eb9aebae44ce04": "Preferencję zapisano na tym urządzeniu. Połącz się ponownie, aby zsynchronizować powiadomienia push.",
   "44cce1ae2a0c6181": "Uporządkuj wątki…",
   "76381aba1fa60acd": "Spróbuj skopiować ten wątek ponownie.",
   "3f2c947ba5cd21d9": "Otwiera wątek. Przesuń w lewo, aby zarchiwizować.",

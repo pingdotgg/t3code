@@ -1,3 +1,4 @@
+import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import { ThreadId } from "@t3tools/contracts";
 import type {
@@ -379,6 +380,32 @@ describe("ApnsDeliveries", () => {
       }).pipe(Effect.provide(layerFor({ attempts, queuedJobs })));
     },
   );
+
+  it.effect("queues a thread alert only for the device that allows it", () => {
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      for (const deviceId of ["phone", "tablet"]) {
+        yield* deliveries.sendForTarget({
+          target: {
+            ...target,
+            device_id: deviceId,
+            push_token: deviceId,
+            activity_push_token: null,
+            preferences_json: JSON.stringify({
+              ...JSON.parse(enabledPreferences),
+              mutedThreadKeys:
+                deviceId === "phone" ? [JSON.stringify([state.environmentId, state.threadId])] : [],
+            }),
+          },
+          aggregate: null,
+          state: { ...state, phase: "waiting_for_input" },
+          nowMs: 5000,
+        });
+      }
+      expect(queuedJobs.map((job) => job.payload.target.deviceId)).toEqual(["tablet"]);
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
 
   it.effect("does not queue alert pushes when notification permission is disabled", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
@@ -1032,6 +1059,94 @@ describe("fast completion delivery", () => {
       ).toBe(true);
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs, currentTargets: [device] })));
   });
+  it.effect(
+    "filters a queued approval after a mute and discards the old replay after unmute",
+    () => {
+      const queued: SignedApnsDeliveryJob[] = [];
+      const requests: HttpClientRequest.HttpClientRequest[] = [];
+      const other = { ...state, threadId: ThreadId.make("other"), threadTitle: "Other thread" };
+      const third = { ...state, threadId: ThreadId.make("third"), threadTitle: "Third thread" };
+      const inputNeeded = { ...third, phase: "waiting_for_input" as const };
+      const marks: NonNullable<Parameters<typeof layerFor>[0]["markedDeliveries"]> = [];
+      const waiting = { ...other, phase: "waiting_for_approval" as const };
+      const mutedKeys = [JSON.stringify([state.environmentId, state.threadId])];
+      const snapshot = (states: RelayAgentActivityState[], keys: string[] = []) =>
+        makeAggregateState({
+          activeStates: states,
+          terminalState: null,
+          mutedThreadKeys: keys,
+          nowMs: 0,
+        });
+      const device = {
+        ...target,
+        last_aggregate_json: JSON.stringify(snapshot([state, other, third])),
+      };
+      return Effect.gen(function* () {
+        const d = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* d.sendForTarget({
+          target: device,
+          aggregate: snapshot([state, waiting, third]),
+          nowMs: 0,
+        });
+        device.preferences_json = JSON.stringify({
+          ...JSON.parse(enabledPreferences),
+          mutedThreadKeys: mutedKeys,
+        });
+        yield* d.sendForTarget({
+          target: device,
+          aggregate: snapshot([state, waiting, third], mutedKeys),
+          nowMs: 0,
+          replay: true,
+          restoredThreadKeys: [],
+        });
+        yield* d.processSignedJob(queued[0]!);
+        expect(requests).toHaveLength(1);
+        const body = requests[0]!.body;
+        if (body._tag === "Uint8Array") {
+          const { aps } = JSON.parse(new TextDecoder().decode(body.body));
+          expect(aps.alert.title).toContain("Other thread");
+          expect(
+            JSON.parse(aps["content-state"].props)
+              .activities.map((row: { threadId: string }) => row.threadId)
+              .sort(),
+          ).toEqual([other.threadId, third.threadId]);
+        } else throw new Error("Expected encoded APNs body");
+        device.last_aggregate_json = JSON.stringify(marks[0]?.aggregate);
+        yield* d.sendForTarget({
+          target: device,
+          aggregate: snapshot([state, waiting, inputNeeded], mutedKeys),
+          nowMs: 0,
+        });
+        yield* d.processSignedJob(queued[2]!);
+        const second = requests[1]!.body;
+        if (second._tag !== "Uint8Array") throw new Error("Expected encoded APNs body");
+        expect(JSON.parse(new TextDecoder().decode(second.body)).aps.alert.title).toContain(
+          "Third thread",
+        );
+        device.preferences_json = enabledPreferences;
+        const result = yield* d.processSignedJob(queued[1]!);
+        expect(result.apnsReason).toContain("Stale");
+        expect(requests).toHaveLength(2);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts: [],
+            config: signingConfig,
+            queuedJobs: queued,
+            currentTargets: [device],
+            activityStates: [state, waiting, inputNeeded],
+            markedDeliveries: marks,
+            execute: (request) =>
+              Effect.sync(() => {
+                requests.push(request);
+                return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+              }),
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("replays a newly visible completion without alerting", () => {
     const queuedJobs: SignedApnsDeliveryJob[] = [];
     const done = {

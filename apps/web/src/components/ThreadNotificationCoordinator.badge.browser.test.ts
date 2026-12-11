@@ -11,6 +11,7 @@ import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.lo
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
+  mutedThreadKeys: [] as string[],
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -86,6 +87,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     return () => state.settingsListeners.delete(listener);
   }) as never,
   getClientSettings: (() => ({
+    mutedThreadKeys: state.mutedThreadKeys,
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
     sidebarProjectGroupingMode: "repository",
@@ -142,6 +144,8 @@ const thread = {
   id: "thread",
   title: "Test thread",
   archivedAt: null as string | null,
+  mutedAt: null as string | null,
+  unmutedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -199,6 +203,8 @@ function toV2ThreadShell(input: typeof thread) {
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
+    mutedAt: input.mutedAt ? DateTime.makeUnsafe(input.mutedAt) : null,
+    unmutedAt: input.unmutedAt ? DateTime.makeUnsafe(input.unmutedAt) : null,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
     settledOverride: null,
     settledAt: null,
@@ -220,6 +226,7 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
 function setup() {
+  state.mutedThreadKeys = [];
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
   registry = AtomRegistry.make();
@@ -465,6 +472,61 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
   });
+});
+
+it("silences only the chosen environment/thread on this device", async () => {
+  await using app = setup();
+  state.mutedThreadKeys = [JSON.stringify(["one", "thread"])];
+  state.mode = "notifications-and-sound";
+  app.start();
+  state.shells.set("one", shell({ hasPendingUserInput: true, pendingRequestId: "first" }));
+  expect(TestNotification.sent).toHaveLength(0);
+  state.shells.set("two", shell({ hasPendingUserInput: true, pendingRequestId: "second" }));
+  expect(TestNotification.sent).toHaveLength(1);
+  const canPlay = state.sound.mock.lastCall?.[1];
+  expect(canPlay()).toBe(true);
+  state.mutedThreadKeys.push(JSON.stringify(["two", "thread"]));
+  expect(canPlay()).toBe(false);
+  state.mutedThreadKeys.pop();
+  expect(canPlay()).toBe(true);
+  state.shells.set("two", shell({ mutedAt: "2026-09-13T07:02:00Z" }));
+  expect(canPlay()).toBe(false);
+});
+
+it.each([
+  ["2026-09-13T07:02:00Z", 0],
+  ["2026-09-13T07:02:01Z", 1],
+])("checks an offline completion at %s against the last unmute", async (completedAt, count) => {
+  await using app = setup();
+  app.start();
+  state.shells.set("one", { ...shell(), status: "cached" });
+  state.shells.set(
+    "one",
+    shell({
+      unmutedAt: "2026-09-13T07:02:00Z",
+      latestTurn: { turnId: "turn", state: "completed", completedAt },
+    }),
+  );
+  expect(TestNotification.sent).toHaveLength(count);
+});
+
+it("keeps muted alerts quiet across unmute and resumes for the next request", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  app.start();
+  const mutedAt = "2026-09-13T07:01:00Z";
+  state.shells.set("one", shell({ mutedAt, hasPendingApprovals: true }));
+  const finished = {
+    latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:02:00Z" },
+  };
+  state.shells.set("one", shell({ mutedAt, ...finished }));
+  state.shells.set("one", shell(finished));
+  expect(TestNotification.sent).toHaveLength(0);
+  expect(state.sound).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
+  state.shells.set("one", shell({ hasPendingUserInput: true, pendingRequestId: "next" }));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Input needed"]);
 });
 
 it("follows this tab's project filter without replaying suppressed alerts", async () => {

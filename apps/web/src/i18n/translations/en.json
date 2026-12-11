@@ -23042,5 +23042,10 @@
   "5d17cc8341b19ee1": "Thread link",
   "1d0c0c1419decff5": "Pin",
   "aefb74928bd5de6a": "Settle",
-  "4412f47232ce48f8": "Hand off"
+  "4412f47232ce48f8": "Hand off",
+  "0d4b4bcfab78fbb9": "Failed to update notifications",
+  "fb0807d38df9e571": "Unmute on this device",
+  "c0a772f68a669c59": "Mute on this device",
+  "75147d5db28020e5": "Unmute on all devices",
+  "fc617f15136ec5e0": "Mute on all devices"
 }

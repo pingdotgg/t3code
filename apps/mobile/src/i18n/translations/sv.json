@@ -708,6 +708,10 @@
   "37217296b2d03faf": "Flytta till projekt…",
   "08a29ac62ed7b44d": "Lossa",
   "a0e3354bdf2fe7d5": "Fäst",
+  "fb0807d38df9e571": "Slå på aviseringar på den här enheten",
+  "c0a772f68a669c59": "Tysta på den här enheten",
+  "75147d5db28020e5": "Slå på aviseringar på alla enheter",
+  "fc617f15136ec5e0": "Tysta på alla enheter",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "14d96e3d6fdce978": "Aldrig",
@@ -769,6 +773,8 @@
   "621572aad5273a78": "Tråden kunde inte fästas.",
   "c677590697eb04bc": "Kunde inte lossa tråden",
   "3dbe265bc0385cb2": "Tråden kunde inte lossas.",
+  "1460e727aca3aa91": "Det gick inte att uppdatera aviseringarna",
+  "a50c9eed813900e8": "Det gick inte att ändra aviseringsinställningen.",
   "0e92865e18bc4a40": "Kunde inte uppdatera automatisk markering som klar",
   "c773f8ffc9995bd7": "Den här miljöns server stöder inte att stänga av automatisk markering som klar per tråd än. Uppdatera servern för att använda det.",
   "3a0028d38a615336": "Inställningen för automatisk markering som klar kunde inte ändras.",
@@ -12873,6 +12879,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Det gick inte att uppdatera aviseringarna",
+  "b1eb9aebae44ce04": "Inställningen har sparats på den här enheten. Anslut igen för att synkronisera pushnotiser.",
   "44cce1ae2a0c6181": "Ordna trådar…",
   "76381aba1fa60acd": "Försök kopiera tråden igen.",
   "3f2c947ba5cd21d9": "Öppnar tråden. Svep åt vänster för att arkivera.",

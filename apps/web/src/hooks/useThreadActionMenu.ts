@@ -1,3 +1,4 @@
+import { isThreadMutedOnDevice, setDeviceThreadMuted } from "~/hooks/useSettings";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -46,6 +47,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsMute,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -101,6 +103,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadMuted,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -138,6 +141,7 @@ export function useThreadActionMenu(input: {
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
       settlement: configLoaded,
+      mute: readEnvironmentSupportsMute(threadRef.environmentId),
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
@@ -155,6 +159,8 @@ export function useThreadActionMenu(input: {
       branch: thread.branch ?? null,
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
+      isMuted: thread.mutedAt != null,
+      isDeviceMuted: isThreadMutedOnDevice(threadRef.environmentId, threadRef.threadId),
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -283,6 +289,24 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "device-mute":
+        case "device-unmute":
+          try {
+            await setDeviceThreadMuted(
+              threadRef.environmentId,
+              threadRef.threadId,
+              action === "device-mute",
+            );
+          } catch (error) {
+            failureToast(m(msg("Failed to update notifications")), error);
+          }
+          return;
+        case "mute":
+        case "unmute":
+          await reportFailure(m(msg("Failed to update notifications")), () =>
+            setThreadMuted(threadRef, action === "mute"),
           );
           return;
         case "rename":

@@ -287,6 +287,7 @@ const Preferences = Schema.Struct({
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
+  mutedThreadKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   liveActivitiesEnabled: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
@@ -511,6 +512,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     microphones: Array.isArray(record.microphones)
       ? record.microphones.filter(Schema.is(MicrophoneEntrySchema))
       : DEFAULT_PREFERENCES.microphones,
+    ...(Array.isArray(record.mutedThreadKeys) &&
+    record.mutedThreadKeys.every((key) => typeof key === "string")
+      ? { mutedThreadKeys: record.mutedThreadKeys }
+      : {}),
     liveActivitiesEnabled: fieldOr(
       Schema.Boolean,
       record.liveActivitiesEnabled,

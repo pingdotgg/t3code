@@ -361,6 +361,18 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.tool-overrides-updated":
     case "thread.marked-unread":
       return { ...projection, thread: event.payload };
+    case "thread.mute-set":
+      return {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          mutedAt: event.payload.mutedAt ?? null,
+          unmutedAt:
+            event.payload.mutedAt == null
+              ? (event.payload.unmutedAt ?? event.occurredAt)
+              : (projection.thread.unmutedAt ?? null),
+        },
+      };
     case "thread.visit-recorded":
       return {
         ...projection,

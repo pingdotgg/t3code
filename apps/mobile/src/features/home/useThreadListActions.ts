@@ -281,6 +281,7 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     enabled: boolean,
   ) => Promise<boolean>;
+  readonly setThreadMuted: (thread: EnvironmentThreadShell, muted: boolean) => Promise<boolean>;
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -321,6 +322,7 @@ export function useThreadListActions(): {
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
+  const setMutedMutation = useAtomCommand(threadEnvironment.setMuted, { reportFailure: false });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -729,6 +731,23 @@ export function useThreadListActions(): {
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
           : m(msg("The auto-settle setting could not be changed.")),
+      );
+      return false;
+    }
+    return true;
+  };
+  const setThreadMuted = async (thread: EnvironmentThreadShell, muted: boolean) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not update notifications"))))
+      return false;
+    selectionHaptic();
+    const result = await setMutedMutation({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, muted },
+    });
+    if (result._tag === "Failure") {
+      Dialog.alert(
+        m(msg("Could not update notifications")),
+        causeErrorText(result.cause, m(msg("The notification setting could not be changed."))),
       );
       return false;
     }
@@ -1756,6 +1775,9 @@ export function useThreadListActions(): {
     ),
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),
+    ),
+    setThreadMuted: useStableCallback((thread: EnvironmentThreadShell, muted: boolean) =>
+      setThreadMuted(liveThread(thread), muted),
     ),
     moveThread: useStableCallback(moveThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>

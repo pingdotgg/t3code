@@ -17,6 +17,10 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "device-mute"
+  | "device-unmute"
+  | "mute"
+  | "unmute"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -118,6 +122,8 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
+  readonly isMuted: boolean;
+  readonly isDeviceMuted?: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -128,6 +134,8 @@ export interface ThreadActionMenuState {
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
+    /** Server understands thread.mute.set. */
+    readonly mute: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
@@ -162,6 +170,8 @@ export type SidebarThreadMenuState = Omit<
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "device-mute",
+    "device-unmute",
     "organize",
     "hand-off",
     "popout",
@@ -339,6 +349,36 @@ function lockForReadOnly(
   });
 }
 
+function threadMuteMenuItems(
+  state: Pick<SidebarThreadMenuState, "supports" | "isMuted" | "isDeviceMuted">,
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  return [
+    ...(state.isMuted
+      ? []
+      : [
+          state.isDeviceMuted
+            ? {
+                id: "device-unmute" as const,
+                label: resolve(msg("Unmute on this device")),
+                icon: "bell",
+              }
+            : {
+                id: "device-mute" as const,
+                label: resolve(msg("Mute on this device")),
+                icon: "bell-off",
+              },
+        ]),
+    ...(state.supports.mute
+      ? [
+          state.isMuted
+            ? { id: "unmute" as const, label: resolve(msg("Unmute on all devices")), icon: "bell" }
+            : { id: "mute" as const, label: resolve(msg("Mute on all devices")), icon: "bell-off" },
+        ]
+      : []),
+  ];
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -387,6 +427,7 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...threadMuteMenuItems(state, resolve).map(({ icon: _icon, ...item }) => item),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
@@ -649,6 +690,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...threadMuteMenuItems(state, resolve),
     {
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),

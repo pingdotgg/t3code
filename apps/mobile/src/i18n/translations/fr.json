@@ -717,6 +717,10 @@
   "37217296b2d03faf": "Déplacer vers un projet…",
   "08a29ac62ed7b44d": "Désépingler",
   "a0e3354bdf2fe7d5": "Épingler",
+  "fb0807d38df9e571": "Réactiver sur cet appareil",
+  "c0a772f68a669c59": "Mettre en sourdine sur cet appareil",
+  "75147d5db28020e5": "Réactiver sur tous les appareils",
+  "fc617f15136ec5e0": "Mettre en sourdine sur tous les appareils",
   "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "14d96e3d6fdce978": "Jamais",
@@ -782,6 +786,8 @@
   "621572aad5273a78": "Le fil n’a pas pu être épinglé.",
   "c677590697eb04bc": "Impossible de désépingler le fil",
   "3dbe265bc0385cb2": "Le fil n’a pas pu être désépinglé.",
+  "1460e727aca3aa91": "Impossible de mettre à jour les notifications",
+  "a50c9eed813900e8": "Impossible de modifier le réglage des notifications.",
   "0e92865e18bc4a40": "Impossible de mettre à jour la clôture automatique",
   "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
   "3a0028d38a615336": "Le paramètre de clôture automatique n’a pas pu être modifié.",
@@ -13031,6 +13037,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Impossible de mettre à jour les notifications",
+  "b1eb9aebae44ce04": "La préférence a été enregistrée sur cet appareil. Reconnectez-vous pour synchroniser les notifications push.",
   "44cce1ae2a0c6181": "Organiser les fils…",
   "76381aba1fa60acd": "Essayez de copier à nouveau ce fil.",
   "3f2c947ba5cd21d9": "Ouvre le fil. Balayez vers la gauche pour l’archiver.",

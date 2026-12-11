@@ -168,6 +168,7 @@ vi.mock("../../state/threads", () => ({
         "unsettle",
         "snooze",
         "unsnooze",
+        "setMuted",
         "pin",
         "unpin",
         "reorderPin",
@@ -227,6 +228,7 @@ const mutationCases = [
   ["settleThread", "settle"],
   ["unsettleThread", "unsettle"],
   ["snoozeThread", "snooze"],
+  ["setThreadMuted", "setMuted"],
   ["unsnoozeThread", "unsnooze"],
   ["pinThread", "pin"],
   ["unpinThread", "unpin"],
@@ -265,10 +267,10 @@ afterEach(() => {
 
 describe("thread list operation permissions", () => {
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
-      makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
-    );
+    const thread = makeThread({ environmentId: otherEnvironmentId });
+    const actions = useThreadListActions();
+    if (handler === "setThreadMuted") await actions.setThreadMuted(thread, true);
+    else await actions[handler](thread, "2099-01-01T00:00:00.000Z");
 
     expect(state.requests).toEqual([]);
   });

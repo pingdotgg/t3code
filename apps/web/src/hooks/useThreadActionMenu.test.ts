@@ -59,6 +59,7 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentSupportsMute: () => true,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -132,6 +133,8 @@ vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
 vi.mock("./useSettings", () => ({
+  isThreadMutedOnDevice: () => false,
+  setDeviceThreadMuted: vi.fn(),
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       confirmThreadDelete: true,
@@ -151,6 +154,7 @@ vi.mock("./useThreadActions", () => ({
         "unsnoozeThread",
         "pinThread",
         "confirmAndUnpinThread",
+        "setThreadMuted",
         "archiveThread",
         "deleteThread",
       ].map((action) => [

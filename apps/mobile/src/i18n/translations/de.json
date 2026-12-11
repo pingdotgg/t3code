@@ -725,6 +725,10 @@
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "08a29ac62ed7b44d": "Loslösen",
   "a0e3354bdf2fe7d5": "Anheften",
+  "fb0807d38df9e571": "Stummschaltung auf diesem Gerät aufheben",
+  "c0a772f68a669c59": "Auf diesem Gerät stummschalten",
+  "75147d5db28020e5": "Stummschaltung auf allen Geräten aufheben",
+  "fc617f15136ec5e0": "Auf allen Geräten stummschalten",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "14d96e3d6fdce978": "Nie",
@@ -790,6 +794,8 @@
   "621572aad5273a78": "Der Thread konnte nicht angeheftet werden.",
   "c677590697eb04bc": "Thread konnte nicht losgelöst werden",
   "3dbe265bc0385cb2": "Der Thread konnte nicht losgelöst werden.",
+  "1460e727aca3aa91": "Benachrichtigungen konnten nicht aktualisiert werden",
+  "a50c9eed813900e8": "Die Benachrichtigungseinstellung konnte nicht geändert werden.",
   "0e92865e18bc4a40": "Automatisches Erledigen konnte nicht aktualisiert werden",
   "c773f8ffc9995bd7": "Der Server dieser Umgebung unterstützt das Abschalten des automatischen Erledigens pro Thread noch nicht. Aktualisiere den Server, um es zu nutzen.",
   "3a0028d38a615336": "Die Einstellung für automatisches Erledigen konnte nicht geändert werden.",
@@ -13025,6 +13031,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Benachrichtigungen konnten nicht aktualisiert werden",
+  "b1eb9aebae44ce04": "Die Einstellung wurde auf diesem Gerät gespeichert. Stelle die Verbindung wieder her, um Push-Benachrichtigungen zu synchronisieren.",
   "44cce1ae2a0c6181": "Threads anordnen…",
   "76381aba1fa60acd": "Versuch erneut, diesen Thread zu kopieren.",
   "3f2c947ba5cd21d9": "Öffnet den Thread. Nach links wischen zum Archivieren.",

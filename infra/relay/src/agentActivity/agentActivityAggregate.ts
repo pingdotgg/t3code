@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -84,20 +85,60 @@ export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState):
   );
 }
 
+export function isMutedForDevice(
+  keys: ReadonlyArray<string> | undefined,
+  row: { readonly environmentId: string; readonly threadId: string },
+): boolean {
+  return keys?.includes(deviceThreadKey(row.environmentId, row.threadId)) === true;
+}
+
+/** A preference replay repaints silently. Keep undelivered transitions for the next event,
+ * while restoring newly unmuted rows silently at their current phase. */
+export function preferenceReplayBaseline(
+  previous: Pick<RelayAgentActivityAggregateState, "activities"> | null,
+  current: RelayAgentActivityAggregateState | null,
+  restoredThreadKeys: ReadonlyArray<string> | undefined,
+  acknowledgedRows?: RelayAgentActivityAggregateState["activities"],
+): RelayAgentActivityAggregateState | null {
+  if (!current || (!restoredThreadKeys && !acknowledgedRows)) return current;
+  const acknowledged =
+    acknowledgedRows ??
+    current.activities.filter((row) => isMutedForDevice(restoredThreadKeys, row));
+  const activities = current.activities.flatMap((row) => {
+    const matches = (entry: typeof row) =>
+      entry.environmentId === row.environmentId && entry.threadId === row.threadId;
+    const old = previous?.activities.find(matches);
+    // A redelivered replay must not roll back a transition already handled by its own job.
+    if (old?.phase === row.phase && old.updatedAt === row.updatedAt) return [old];
+    const baseline = acknowledged.find(matches) ?? old;
+    return baseline ? [baseline] : [];
+  });
+  return { ...current, activities };
+}
+
+export function isActiveAt(state: RelayAgentActivityState, nowMs: number): boolean {
+  return !isTerminalPhase(state) && !isExpiredAgentActivityState(state, nowMs);
+}
+
 export function makeAggregateState(input: {
+  readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
   readonly terminalState: RelayAgentActivityState | null;
   readonly nowMs: number;
 }): RelayAgentActivityAggregateState | null {
-  const activeStates = input.activeStates.filter(
-    (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
+  const visibleStates = input.activeStates.filter(
+    (row) => !isMutedForDevice(input.mutedThreadKeys, row),
   );
+  const activeStates = visibleStates.filter((state) => isActiveAt(state, input.nowMs));
   if (activeStates.length === 0) {
-    if (input.terminalState !== null) {
+    if (
+      input.terminalState !== null &&
+      !isMutedForDevice(input.mutedThreadKeys, input.terminalState)
+    ) {
       return terminalAggregateState(input.terminalState);
     }
     // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
-    const recentTerminal = input.activeStates
+    const recentTerminal = visibleStates
       .filter((state) => isRecentTerminalState(state, input.nowMs))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const newest = recentTerminal[0];
@@ -112,7 +153,7 @@ export function makeAggregateState(input: {
       activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
     });
   }
-  const recentTerminalStates = input.activeStates
+  const recentTerminalStates = visibleStates
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const displayedStates = [

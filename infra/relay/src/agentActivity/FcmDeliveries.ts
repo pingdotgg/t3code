@@ -1,8 +1,10 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import { and, eq } from "drizzle-orm";
 import {
+  RelayAgentActivityAggregateRow,
   RelayAgentActivityState,
   RelayAgentActivityAggregateState,
-  RelayAgentAwarenessPreferences,
+  type RelayAgentAwarenessPreferences,
   type RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
 import * as Digest from "effect/crypto/Digest";
@@ -23,9 +25,15 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  isMutedForDevice,
+  makeAggregateState,
+  preferenceReplayBaseline,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
+  parsePreferences,
   alertForActivityRows,
   attentionTransitionRows,
   terminalTransitionRows,
@@ -39,12 +47,11 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
+  restoredRows: Schema.optional(Schema.Array(RelayAgentActivityAggregateRow)),
+  restoredThreadKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
-const decodePreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentAwarenessPreferences),
-);
 const decodePreviousActivity = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateState),
 );
@@ -120,6 +127,8 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
+      readonly restoredRows?: ReadonlyArray<RelayAgentActivityAggregateRow> | undefined;
+      readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
       body: unknown,
@@ -169,6 +178,8 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
+          ...(input.restoredRows ? { restoredRows: input.restoredRows } : {}),
+          ...(input.restoredThreadKeys ? { restoredThreadKeys: input.restoredThreadKeys } : {}),
           queuedAt: now.epochMilliseconds,
         })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
@@ -196,14 +207,15 @@ const make = Effect.gen(function* () {
           device.push_token === job.token,
       );
       if (!target) return;
-      const preferences = decodePreferences(target.preferences_json);
-      if (Option.isNone(preferences)) return;
+      const preferences = parsePreferences(target.preferences_json);
+      if (preferences === null) return;
 
       // Re-read at consumption to honor current links, tokens, preferences, and thread states.
-      const states = preferences.value.liveActivitiesEnabled
+      const states = preferences.liveActivitiesEnabled
         ? yield* rows.listForUser({ userId: job.userId })
         : [];
       const aggregate = makeAggregateState({
+        mutedThreadKeys: preferences.mutedThreadKeys,
         activeStates: states,
         terminalState: null,
         nowMs: now.epochMilliseconds,
@@ -215,10 +227,25 @@ const make = Effect.gen(function* () {
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
+      const canAlertAfterUnmute = (
+        row: Pick<RelayAgentActivityState, "phase" | "updatedAt" | "threadId" | "environmentId">,
+      ) => {
+        if (row.phase !== "completed" && row.phase !== "failed") return true;
+        const cutoff =
+          preferences.unmutedAtByThread?.[deviceThreadKey(row.environmentId, row.threadId)];
+        return !cutoff || Date.parse(row.updatedAt) > Date.parse(cutoff);
+      };
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
-      let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
-      if (job.state && preferences.value.notificationsEnabled) {
+      let acknowledgeAggregate =
+        (job.state !== null && !isMutedForDevice(preferences.mutedThreadKeys, job.state)) ||
+        job.replay === true ||
+        aggregate === null;
+      if (
+        job.state &&
+        !isMutedForDevice(preferences.mutedThreadKeys, job.state) &&
+        preferences.notificationsEnabled
+      ) {
         const state = yield* rows.getForUserThread({
           userId: job.userId,
           environmentId: job.state.environmentId,
@@ -242,10 +269,10 @@ const make = Effect.gen(function* () {
         const deliveryUser = deliveryUsers.find((user) => user.userId === job.userId);
         // Notification-only jobs must not acknowledge another environment's pending card transitions.
         acknowledgeAggregate =
-          deliveryUser?.liveActivitiesEnabled === true || !preferences.value.liveActivitiesEnabled;
+          deliveryUser?.liveActivitiesEnabled === true || !preferences.liveActivitiesEnabled;
         if (
           deliveryUser?.liveActivitiesEnabled &&
-          preferences.value.liveActivitiesEnabled &&
+          preferences.liveActivitiesEnabled &&
           previousAggregate &&
           aggregate
         ) {
@@ -266,26 +293,29 @@ const make = Effect.gen(function* () {
             }
           }
           alert = androidAlertForAggregate({
-            previousAggregate,
+            previousAggregate: {
+              activities: previousAggregate.activities.filter(canAlertAfterUnmute),
+            },
             nextAggregate: {
               ...aggregate,
-              activities: aggregate.activities.filter((row) =>
-                allowedEnvironments.has(row.environmentId),
+              activities: aggregate.activities.filter(
+                (row) => allowedEnvironments.has(row.environmentId) && canAlertAfterUnmute(row),
               ),
             },
-            preferences: preferences.value,
+            preferences: preferences,
             nowMs: now.epochMilliseconds,
           });
         } else if (
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
+          canAlertAfterUnmute(state) &&
           state.updatedAt === job.state.updatedAt &&
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
-          alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          alert = androidAlertForState(state, preferences, now.epochMilliseconds);
         }
       }
-      const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
+      const displayedAggregate = preferences.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
       const data: Record<string, string> = {
@@ -331,7 +361,25 @@ const make = Effect.gen(function* () {
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          aggregate: preferenceReplayBaseline(
+            previousAggregate,
+            displayedAggregate,
+            job.restoredThreadKeys,
+            // The durable cutoff already silences pre-unmute completions. A replay may
+            // read a newer terminal row before its notification job has run.
+            job.restoredRows?.filter(
+              (row) =>
+                (row.phase !== "completed" && row.phase !== "failed") ||
+                !preferences.unmutedAtByThread?.[deviceThreadKey(row.environmentId, row.threadId)],
+            ) ??
+              (job.restoredThreadKeys
+                ? displayedAggregate?.activities.filter(
+                    (row) =>
+                      isMutedForDevice(job.restoredThreadKeys, row) &&
+                      Date.parse(row.updatedAt) <= job.queuedAt,
+                  )
+                : undefined),
+          ),
           deliveredAt: DateTime.formatIso(now),
         });
       }

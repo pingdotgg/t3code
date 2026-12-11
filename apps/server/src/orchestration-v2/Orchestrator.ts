@@ -114,6 +114,8 @@ import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+  monitorHoldsWakeCompletion,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
@@ -734,6 +736,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.mute.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -4821,6 +4824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.mute.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -4865,6 +4869,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is deleted.`,
       });
+    }
+    // A repeated unmute must not move the relay's alert cutoff past work that
+    // already finished, so a mute that changes nothing emits nothing.
+    if (command.type === "thread.mute.set" && command.muted === (thread.mutedAt != null)) {
+      return;
     }
     if (
       command.type === "thread.pull-request.watch" &&
@@ -5599,6 +5608,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: unchanged ? thread.updatedAt : now,
           };
         }
+        // Muting changes delivery, not activity, so it keeps updatedAt.
+        case "thread.mute.set":
+          return {
+            ...thread,
+            mutedAt: command.muted ? now : null,
+            unmutedAt: command.muted ? (thread.unmutedAt ?? null) : now,
+          };
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
           const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
@@ -6175,6 +6191,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.unsnoozed" as const;
         case "thread.auto-settle.set":
           return "thread.auto-settle-set" as const;
+        case "thread.mute.set":
+          return "thread.mute-set" as const;
         case "thread.pin":
           return "thread.pinned" as const;
         case "thread.unpin":
@@ -6216,6 +6234,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
+    let restoredBackgroundRunId: RunId | null = null;
+    if (command.type === "thread.mute.set" && !command.muted) {
+      const {
+        threads: [shell],
+      } = yield* projectionStore
+        .getAgentAwarenessSnapshot(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (
+        shell &&
+        (shell.activityRunStatus ?? shell.status) === "completed" &&
+        (backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
+          backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
+          monitorHoldsWakeCompletion(shell))
+      ) {
+        restoredBackgroundRunId = shell.latestRunId;
+      }
+    }
     yield* emit(
       events,
       command,
@@ -6224,7 +6259,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: updatedThread.providerInstanceId,
       occurredAt: now,
-      payload: updatedThread,
+      payload: restoredBackgroundRunId
+        ? { ...updatedThread, restoredBackgroundRunId }
+        : updatedThread,
     });
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
@@ -17880,6 +17917,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.mute.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":
@@ -18377,6 +18415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
+          command.type === "thread.mute.set" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.

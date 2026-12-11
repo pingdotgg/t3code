@@ -221,6 +221,25 @@ describe("Android delivery routing", () => {
     deepLink: "/threads/env/second-thread",
   };
 
+  it.effect("checks the current device mute before delivering a queued Android alert", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      const waiting = { ...state, phase: "waiting_for_input" as const };
+      h.current.state = waiting;
+      const job = { ...h.job, state: waiting };
+      h.current.target.preferences_json = encodeJson({
+        ...preferences,
+        mutedThreadKeys: [JSON.stringify([state.environmentId, state.threadId])],
+      });
+      yield* delivery.process(job);
+      expect(h.sent).toEqual([]);
+      h.current.target.preferences_json = encodeJson(preferences);
+      yield* delivery.process(job);
+      expect(h.sent.map((message) => message.alert)).toEqual([true]);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect.each([
     {
       firstPhase: "waiting_for_approval",
@@ -271,6 +290,88 @@ describe("Android delivery routing", () => {
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
         yield* delivery.process({ ...h.job, state: h.current.state });
+        expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
+
+  it.effect("a mute replay repaints without consuming another thread's pending completion", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
+    h.current.target.preferences_json = encodeJson({
+      ...preferences,
+      mutedThreadKeys: [JSON.stringify([secondState.environmentId, secondState.threadId])],
+    });
+    h.current.state = { ...state, phase: "completed" };
+    h.current.otherStates = [secondState];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.enqueue({ target, state: null, replay: true, restoredThreadKeys: [] });
+      yield* delivery.process(h.queued[0]);
+      expect(h.sent[0]?.alert).toBe(false);
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[1]?.alert).toBe(true);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("an unmute replay preserves a completion that arrived after registration", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([secondState]));
+    h.current.otherStates = [secondState];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.enqueue({
+        target,
+        state: null,
+        replay: true,
+        restoredRows: aggregateFor([state]).activities,
+      });
+      h.current.state = { ...state, phase: "completed" };
+      yield* delivery.process(h.queued[0]);
+      expect(h.sent[0]?.alert).toBe(false);
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[1]?.alert).toBe(true);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect(
+    "keeps a hidden restored completion quiet and delivers its later completion once",
+    () => {
+      const h = harness();
+      const old = { ...state, phase: "completed" as const };
+      h.current.state = old;
+      h.current.otherStates = Array.from({ length: 5 }, (_, i) => ({
+        ...secondState,
+        threadId: ThreadId.make(String(i)),
+      }));
+      h.current.target.preferences_json = encodeJson({
+        ...preferences,
+        unmutedAtByThread: {
+          [JSON.stringify([state.environmentId, state.threadId])]: state.updatedAt,
+        },
+      });
+      return Effect.gen(function* () {
+        const delivery = yield* FcmDeliveries.FcmDeliveries;
+        yield* delivery.process({ ...h.job, state: null, replay: true, restoredRows: [] });
+        h.current.otherStates.pop();
+        yield* delivery.process({ ...h.job, state: old });
+        expect(h.sent.every((message) => !message.alert)).toBe(true);
+        const next = { ...old, updatedAt: "1970-01-01T00:00:01.000Z" };
+        h.current.state = next;
+        yield* delivery.process({
+          ...h.job,
+          state: null,
+          replay: true,
+          restoredRows: aggregateFor([old]).activities,
+        });
+        yield* delivery.process({
+          ...h.job,
+          state: null,
+          replay: true,
+          restoredRows: aggregateFor([next]).activities,
+        });
+        yield* delivery.process({ ...h.job, state: next });
+        yield* delivery.process({ ...h.job, state: next });
         expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
       }).pipe(Effect.provide(h.layer));
     },
