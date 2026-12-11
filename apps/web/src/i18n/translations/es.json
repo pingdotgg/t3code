@@ -23865,5 +23865,9 @@
   "3c5ace0dc3d6b24a": "Continue on another machine…",
   "48991bc51e471953": "Pega la URL de redirección",
   "a52ac8ccc8ecce75": "No se pudo completar el inicio de sesión automáticamente. Abre el enlace y pega aquí la URL de redirección.",
-  "a7aa7cc8ea64b579": "No se pudo completar el inicio de sesión automáticamente. Pega la URL de redirección abajo."
+  "a7aa7cc8ea64b579": "No se pudo completar el inicio de sesión automáticamente. Pega la URL de redirección abajo.",
+  "2095977dd8ab219e": "No se pudo copiar la URL",
+  "4d941e5a53e82a93": ["Abrir ", ["url"]],
+  "b3c6d6405b384d8e": ["Se copió ", ["url"]],
+  "d41a3dde48850362": ["Copiar ", ["url"]]
 }

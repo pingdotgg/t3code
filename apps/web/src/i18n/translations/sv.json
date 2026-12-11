@@ -23708,5 +23708,9 @@
   "3c5ace0dc3d6b24a": "Continue on another machine…",
   "48991bc51e471953": "Klistra in omdirigerings-URL:en",
   "a52ac8ccc8ecce75": "Kunde inte slutföra inloggningen automatiskt. Öppna länken och klistra in omdirigerings-URL:en här.",
-  "a7aa7cc8ea64b579": "Kunde inte slutföra inloggningen automatiskt. Klistra in omdirigerings-URL:en nedan."
+  "a7aa7cc8ea64b579": "Kunde inte slutföra inloggningen automatiskt. Klistra in omdirigerings-URL:en nedan.",
+  "2095977dd8ab219e": "Kunde inte kopiera URL",
+  "4d941e5a53e82a93": ["Öppna ", ["url"]],
+  "b3c6d6405b384d8e": ["Kopierade ", ["url"]],
+  "d41a3dde48850362": ["Kopiera ", ["url"]]
 }

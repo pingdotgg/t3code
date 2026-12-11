@@ -25496,5 +25496,9 @@
   "3c5ace0dc3d6b24a": "Continue on another machine…",
   "48991bc51e471953": "Wklej adres URL przekierowania",
   "a52ac8ccc8ecce75": "Nie udało się automatycznie dokończyć logowania. Otwórz link i wklej tutaj adres URL przekierowania.",
-  "a7aa7cc8ea64b579": "Nie udało się automatycznie dokończyć logowania. Wklej poniżej adres URL przekierowania."
+  "a7aa7cc8ea64b579": "Nie udało się automatycznie dokończyć logowania. Wklej poniżej adres URL przekierowania.",
+  "2095977dd8ab219e": "Nie udało się skopiować adresu URL",
+  "4d941e5a53e82a93": ["Otwórz ", ["url"]],
+  "b3c6d6405b384d8e": ["Skopiowano ", ["url"]],
+  "d41a3dde48850362": ["Skopiuj ", ["url"]]
 }
