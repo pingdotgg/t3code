@@ -6,6 +6,7 @@ import {
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Spinner } from "~/components/ui/spinner";
 import type { PullRequestSpeedActionResult } from "~/components/pullRequest/PullRequestSpeedActions";
 import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullRequestActions";
@@ -1271,7 +1272,11 @@ export function PullRequestsPage() {
       number: target.number,
       ...(target.host === undefined ? {} : { host: target.host }),
     };
-    useRightPanelStore.getState().openPullRequest(rightPanelRef, { ...selection, url: reference });
+    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+      ...selection,
+      url: reference,
+      ...(parsePullRequestAnchor(reference) === null ? {} : { revealUrl: reference }),
+    });
     writePullRequestListPreferences(pullRequestListPreferences({ ...search, q: undefined }));
     updateSearch({
       q: undefined,
