@@ -83,7 +83,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
 
   return (
     <div
-      data-thread-find-bar
+      data-thread-find-bar={panelSide}
       className={cn(
         "absolute top-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
         panelSide === "left" ? "left-3" : "right-3",

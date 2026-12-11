@@ -84,7 +84,10 @@ export function ChatCanvas({
     const detailsCardProbe = detailsCardWidthProbeRef.current;
     if (!element || !probe || !htmlPreviewProbe || !detailsCardProbe) return;
     const findBar =
-      detailsCardTopInset > 0 ? element.querySelector<HTMLElement>("[data-thread-find-bar]") : null;
+      detailsCardTopInset > 0
+        ? (element.querySelector<HTMLElement>(`[data-thread-find-bar="${detailsCardSide}"]`) ??
+          element.querySelector<HTMLElement>("[data-thread-find-bar]"))
+        : null;
     let disposed = false;
     // Seeking forces layout, so it runs once when a transition starts, not every frame.
     let transitionWidths: ReturnType<typeof measureTransitionWidths> = null;
@@ -158,7 +161,6 @@ export function ChatCanvas({
     timelineElement,
     detailsCardTopInset,
     rightPanelOpen,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Switching sidebar sides moves the find bar without resizing it, so re-measure its box before paint.
     detailsCardSide,
   ]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
