@@ -170,6 +170,31 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         return sources.count == 1 ? sources.first : nil
     }
 
+    // Git status can collapse a new directory to one row. Never send that directory as
+    // a pathspec. A file created inside it after confirmation would also be staged.
+    nonisolated static func commitPaths(_ paths: [String], cwd: String, call: Call) async throws -> [String] {
+        let directories = Set(paths.filter { $0.hasSuffix("/") }.map { Data($0.utf8) })
+        guard !directories.isEmpty else { return paths }
+        let incomplete = RPCError(String(localized: "Couldn’t list all files. Refresh Changes and try again."))
+        guard let source = try await metadata(call: call, cwd: cwd, page: .workingTree),
+              source["truncated"] != true, let files = source["files"].array else { throw incomplete }
+        var expanded = Set<Data>()
+        var result = paths.filter { !$0.hasSuffix("/") }
+        for file in files {
+            guard let path = file["path"].string, !path.hasSuffix("/") else { throw incomplete }
+            for slash in path.utf8.indices where path.utf8[slash] == UInt8(ascii: "/") {
+                let folder = Data(path.utf8[...slash])
+                if directories.contains(folder) {
+                    expanded.insert(folder)
+                    result.append(path)
+                    break
+                }
+            }
+        }
+        guard expanded == directories else { throw incomplete }
+        return result
+    }
+
     // Resolve the name against fresh metadata. A rename or a changed comparison
     // base must not silently turn the bookmarked review into a different one.
     nonisolated static func restoredFile(_ saved: GitDiffBookmark, call: Call) async throws -> GitReviewFile? {

@@ -700,6 +700,32 @@ extension GitViewController {
 
     private func chooseFiles(_ action: GitCommitAction) {
         let paths = (local["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
+        guard paths.contains(where: { $0.hasSuffix("/") }) else {
+            presentCommit(action, paths: paths)
+            return
+        }
+        activity = String(localized: "Reading repository…")
+        render()
+        Task { [weak self, rpc, cwd, branch] in
+            let response: Result<[String], Error>
+            do {
+                response = .success(try await GitReviewViewController.commitPaths(paths, cwd: cwd) {
+                    try await rpc.call($0, $1)
+                })
+            } catch { response = .failure(error) }
+            guard let self else { return }
+            activity = nil
+            render()
+            guard visible, self.cwd.utf8.elementsEqual(cwd.utf8), self.branch == branch, canWrite,
+                  presentedViewController == nil else { return }
+            switch response {
+            case .success(let expanded): presentCommit(action, paths: expanded)
+            case .failure(let error): reportFailure(error)
+            }
+        }
+    }
+
+    private func presentCommit(_ action: GitCommitAction, paths: [String]) {
         let draft = failedCommit?.branch == branch ? failedCommit?.draft : nil
         let picker = GitCommitViewController(
             destination: destination, branch: branch, paths: paths, action: action,
@@ -725,7 +751,9 @@ extension GitViewController {
         if let threadID { input["threadId"] = .string(threadID) }
         if let draft {
             input["featureBranch"] = .bool(draft.newBranch)
-            if !draft.paths.isEmpty { input["filePaths"] = .array(draft.paths.map(JSON.string)) }
+            guard !draft.paths.isEmpty else { return }
+            input["filePaths"] = .array(draft.paths.map(JSON.string))
+            if draft.allFilesListed { input["allFilesListed"] = true }
             if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
         }
         // A draft can receive its thread ID while this operation is running.
@@ -742,7 +770,8 @@ extension GitViewController {
                     outcome = event["message"].string ?? String(localized: "Git action failed")
                     if self.cwd == cwd, let name = event["createdBranch"].string, let draft {
                         self.failedCommit = (
-                            name, GitCommitDraft(message: draft.message, paths: draft.paths, newBranch: false)
+                            name, GitCommitDraft(message: draft.message, paths: draft.paths,
+                                                 allFilesListed: draft.allFilesListed, newBranch: false)
                         )
                         _ = await self.recordBranch(name, threadID: threadID)
                     }

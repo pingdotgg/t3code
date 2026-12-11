@@ -8101,7 +8101,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               yield* driver.prepareCommitContext(commitCwd, undefined, { includePatch: false }),
             );
           }
-          yield* driver.commit(commitCwd, "Finish merge", "", { stage: {} });
+          const listed = conflict ? ["feature.txt", "README.md"] : ["feature.txt"];
+          if (location === "root" && !conflict) {
+            const changed = yield* driver
+              .commit(commitCwd, "Stale merge", "", {
+                stage: { filePaths: listed, allFilesListed: true },
+              })
+              .pipe(Effect.flip);
+            assert.include(changed.detail, "Review all changes");
+            assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), mainHead);
+            assert.isTrue(NodeFS.existsSync(path.join(gitDir, "MERGE_HEAD")));
+          }
+          yield* driver.commit(commitCwd, "Finish merge", "", {
+            stage:
+              location === "root"
+                ? { filePaths: [...listed, "unrelated.txt"], allFilesListed: true }
+                : {},
+          });
           assert.equal(
             yield* git(cwd, ["show", "-s", "--format=%P", "HEAD"]),
             `${mainHead} ${featureHead}`,

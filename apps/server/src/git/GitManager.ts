@@ -2879,6 +2879,7 @@ export const make = Effect.gen(function* () {
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
     expectedBranch?: string,
+    allFilesListed?: boolean,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -2974,6 +2975,7 @@ export const make = Effect.gen(function* () {
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
         stage: {
           ...(filePaths ? { filePaths } : {}),
+          ...(allFilesListed ? { allFilesListed } : {}),
           ...(!preResolvedSuggestion && customCommit ? { unverified: true } : {}),
         },
         ...(commitProgress ? { progress: commitProgress } : {}),
@@ -4836,6 +4838,7 @@ export const make = Effect.gen(function* () {
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
+                  input.allFilesListed,
                 ),
               ),
             )

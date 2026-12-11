@@ -143,9 +143,15 @@ export const GitRunStackedActionInput = Schema.Struct({
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  /** Permit finishing a merge, cherry-pick or revert only within the listed files. */
+  allFilesListed: Schema.optionalKey(Schema.Boolean),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
-});
+}).check(
+  Schema.makeFilter((input) =>
+    input.allFilesListed && !input.filePaths ? "List the reviewed files before committing." : true,
+  ),
+);
 export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 
 export const VcsListRefsInput = Schema.Struct({

@@ -4460,6 +4460,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     filePaths?: readonly string[],
     env?: NodeJS.ProcessEnv,
+    allFilesListed = false,
   ) {
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
@@ -4536,6 +4537,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         // Like git commit --only, reject partial commits before reset can discard their state.
         if (Option.isSome(inProgress)) {
+          if (allFilesListed) {
+            const listed = new Set(filePaths);
+            const status = yield* runGitStdout("GitVcsDriver.commit.operationFiles", cwd, [
+              ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+              "status",
+              "--porcelain=v1",
+              "-z",
+              "--no-renames",
+              "--untracked-files=all",
+            ]);
+            if (status.split("\0").every((row) => !row || listed.has(row.slice(3)))) {
+              return yield* stageAll();
+            }
+            return yield* new GitCommandError({
+              operation: "GitVcsDriver.commit",
+              command: "git commit",
+              cwd,
+              detail: "The files changed. Review all changes before finishing this Git operation.",
+            });
+          }
           const { operation } = inProgress.value;
           return yield* new GitCommandError({
             operation: "GitVcsDriver.commit",
@@ -4556,7 +4577,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { env, stdin: selection.stdin },
       );
       return { ...selection, filePaths, fromStdin };
-    } else {
+    }
+    return yield* stageAll();
+
+    function* stageAll() {
       // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
       const unmergedPaths = (yield* runGitStdoutWithOptions(
         "GitVcsDriver.commit.unmergedPaths",
@@ -4992,7 +5016,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* Effect.gen(function* () {
           const selection =
             options?.stage !== undefined
-              ? yield* stageCommitChanges(cwd, options.stage.filePaths)
+              ? yield* stageCommitChanges(
+                  cwd,
+                  options.stage.filePaths,
+                  undefined,
+                  options.stage.allFilesListed,
+                )
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
           const hasStagedChanges = selection
@@ -5051,6 +5080,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 operation: "GitVcsDriver.commit",
                 cwd,
                 detail: "Staging found no changes.",
+              });
+            }
+          }
+          // Git cannot use --only to finish a merge. Recheck the actual index after add -A.
+          if (!selection && options?.stage?.filePaths?.length) {
+            const listed = new Set(options.stage.filePaths);
+            const staged = yield* runGitStdout("GitVcsDriver.commit.operationIndex", cwd, [
+              ...diffCached,
+              "--no-renames",
+              "--name-only",
+              "-z",
+            ]);
+            if (staged.split("\0").some((file) => file && !listed.has(file))) {
+              return yield* new GitCommandError({
+                operation: "GitVcsDriver.commit",
+                command: "git commit",
+                cwd,
+                detail: "The files changed while staging. Review all changes and try again.",
               });
             }
           }

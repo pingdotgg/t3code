@@ -200,6 +200,7 @@ export interface GitCommitOptions {
   readonly expectedBranch?: string;
   readonly stage?: {
     readonly filePaths?: readonly string[];
+    readonly allFilesListed?: boolean;
     /** The caller has not run `prepareCommitContext`, so an empty result must keep the index. */
     readonly unverified?: boolean;
   };

@@ -17,6 +17,7 @@ enum GitCommitAction: String {
 struct GitCommitDraft {
     let message: String
     let paths: [String]
+    let allFilesListed: Bool
     let newBranch: Bool
 }
 
@@ -28,7 +29,7 @@ final class GitCommitViewController: UITableViewController {
     private let canCreateBranch: Bool
     private let isDefault: Bool
     private let submit: (GitCommitDraft) -> Void
-    private var included: Set<String>
+    private var included: IndexSet
     private let message = PlainReadingTextView(frame: .zero, textContainer: nil)
     private let createBranch = UISwitch()
 
@@ -43,8 +44,13 @@ final class GitCommitViewController: UITableViewController {
         self.isDefault = isDefault
         self.canCreateBranch = canCreateBranch
         self.submit = submit
-        included = Set(paths)
-        if let draft, !draft.paths.isEmpty { included.formIntersection(draft.paths) }
+        if let draft {
+            // Git can distinguish names that compare equal as Swift strings.
+            let selected = Set(draft.paths.map { Data($0.utf8) })
+            included = IndexSet(paths.indices.filter { selected.contains(Data(paths[$0].utf8)) })
+        } else {
+            included = IndexSet(integersIn: paths.indices)
+        }
         super.init(style: .insetGrouped)
         message.text = draft?.message
         let needsBranch = isDefault && action == .request
@@ -126,9 +132,9 @@ final class GitCommitViewController: UITableViewController {
             config.textProperties.color = view.tintColor
         } else {
             let path = paths[indexPath.row - 1]
-            config.text = path
+            config.text = visibleApprovalText(path)
             config.textProperties.lineBreakMode = .byTruncatingMiddle
-            if included.contains(path) {
+            if included.contains(indexPath.row - 1) {
                 cell.accessoryType = .checkmark
                 cell.accessibilityTraits.insert(.selected)
             }
@@ -148,32 +154,28 @@ final class GitCommitViewController: UITableViewController {
             return
         }
         if indexPath.row == 0 {
-            included = included.count == paths.count ? [] : Set(paths)
+            included = included.count == paths.count ? [] : IndexSet(integersIn: paths.indices)
             tableView.reloadSections([1], with: .none)
         } else {
-            let path = paths[indexPath.row - 1]
-            if !included.insert(path).inserted { included.remove(path) }
+            let index = indexPath.row - 1
+            if !included.insert(index).inserted { included.remove(index) }
             tableView.reloadRows(at: [indexPath, IndexPath(row: 0, section: 1)], with: .none)
         }
         navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
     }
 
     private func confirm() {
-        let selected = paths.filter(included.contains)
+        let selected = included.map { paths[$0] }
         guard !selected.isEmpty else { return }
-        let all = selected.count == paths.count
         let draft = GitCommitDraft(
             message: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            paths: all ? [] : selected, newBranch: createBranch.isOn)
+            paths: selected, allFilesListed: selected.count == paths.count, newBranch: createBranch.isOn)
         let name = visibleApprovalText(branch ?? "HEAD")
         let target =
             draft.newBranch
             ? String(localized: "Create a branch from \(name).")
             : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
-        let scope =
-            all
-            ? String(localized: "Include all current changes in this repository.")
-            : String(localized: "Include changes in the selected files (\(selected.count)).")
+        let scope = String(localized: "Include changes in the selected files (\(selected.count)).")
         let alert = UIAlertController(
             title: action.title, message: [destination, target, scope].joined(separator: "\n"), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
