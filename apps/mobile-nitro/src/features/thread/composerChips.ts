@@ -41,9 +41,10 @@ interface Look {
 }
 
 const PRESENTATIONS = {
-  image: { accent: "#0090cd", symbol: "photo", icon: "image" },
-  video: { accent: "#d06217", symbol: "film", icon: "film" },
-  file: { accent: "#0090cd", symbol: "doc", icon: null },
+  // Attachments take the text's color: their tiles show them, the words only name them.
+  image: { accent: "", symbol: "photo", icon: "image" },
+  video: { accent: "", symbol: "film", icon: "film" },
+  file: { accent: "", symbol: "doc", icon: null },
   mention: { accent: "#0096af", symbol: "doc", icon: null },
   terminal: { accent: "#009f6e", symbol: "terminal", icon: "terminal" },
   element: { accent: "#b87501", symbol: "cursorarrow.click", icon: "mouse-pointer-click" },
