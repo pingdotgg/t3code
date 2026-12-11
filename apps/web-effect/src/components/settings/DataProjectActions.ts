@@ -128,6 +128,7 @@ export const DataProjectActionsMessage = UiSchema.TaggedEnum({
   SelectedScriptIcon: { icon: ProjectScriptIcon },
   PressedShortcutKey: {
     key: Schema.String,
+    code: Schema.String,
     meta: Schema.Boolean,
     ctrl: Schema.Boolean,
     alt: Schema.Boolean,
@@ -419,7 +420,7 @@ export const DataProjectActions = Html.component({
         const shortcut =
           press.key === "Backspace" || press.key === "Delete"
             ? ""
-            : keybindingFromKeyPress(press, currentPlatform());
+            : keybindingFromKeyPress(press, currentPlatform(), { layoutCharacter: true });
         return shortcut === null
           ? $.model
           : $.evolve({ draft: (draft) => (draft ? { ...draft, shortcut } : draft) });
@@ -873,6 +874,7 @@ function ScriptEditorDialog(h: H, m: M, draft: ScriptDraft, model: DataProjectAc
                         ? undefined
                         : DataProjectActionsMessage.PressedShortcutKey({
                             key: press.key,
+                            code: press.code,
                             meta: press.meta,
                             ctrl: press.ctrl,
                             alt: press.alt,

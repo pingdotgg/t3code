@@ -72,3 +72,32 @@ it("names the platform's own shortcut for sending an inline comment, as apps/web
   assert.strictEqual(commentSendShortcut("MacIntel"), "⌘ + Enter");
   assert.strictEqual(commentSendShortcut("Win32"), "Ctrl + Enter");
 });
+
+it("runs a US Mac Option+letter binding from the physical key, dead keys included", () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+alt+e", command: "sidebar.toggle" },
+    { key: "alt+p", command: "rightPanel.toggle" },
+  ]);
+  const handled = new Set(["sidebar.toggle", "rightPanel.toggle"]);
+  const options = { keybindings, platform: "MacIntel" };
+  const optionPress = (key: string, code: string, meta = false) => ({
+    key,
+    code,
+    meta,
+    ctrl: false,
+    shift: false,
+    alt: true,
+  });
+  assert.strictEqual(
+    resolveHandledCommand(optionPress("Dead", "KeyE", true), handled, options),
+    "sidebar.toggle",
+  );
+  assert.strictEqual(
+    resolveHandledCommand(optionPress("´", "KeyE", true), handled, options),
+    "sidebar.toggle",
+  );
+  assert.strictEqual(
+    resolveHandledCommand(optionPress("π", "KeyP"), handled, options),
+    "rightPanel.toggle",
+  );
+});

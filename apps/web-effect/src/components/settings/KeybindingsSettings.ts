@@ -107,6 +107,7 @@ type KeybindingsSettingsModel = typeof KeybindingsSettingsModel.Type;
 
 const KeyPress = {
   key: Schema.String,
+  code: Schema.String,
   meta: Schema.Boolean,
   ctrl: Schema.Boolean,
   alt: Schema.Boolean,
@@ -346,6 +347,7 @@ function KeyRecorder(h: H, m: M, label: string, draft: KeybindingDraft) {
           ? undefined
           : KeybindingsSettingsMessage.PressedKeyInRecorder({
               key: press.key,
+              code: press.code,
               meta: press.meta,
               ctrl: press.ctrl,
               alt: press.alt,
@@ -1148,7 +1150,7 @@ export const KeybindingsSettings = Html.component({
                     : null,
               });
         }
-        const next = keybindingFromKeyPress(press, currentPlatform());
+        const next = keybindingFromKeyPress(press, currentPlatform(), { layoutCharacter: true });
         if (!next) return $;
         const row = findRow($.model, draft.rowId);
         // Giving an unassigned row a shortcut brings back its default condition.

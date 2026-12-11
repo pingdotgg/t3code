@@ -71,6 +71,7 @@ const DetailsScriptEditorMessage = UiSchema.TaggedEnum({
   ToggledDraftFlag: { field: DraftFlag },
   PressedShortcutKey: {
     key: Schema.String,
+    code: Schema.String,
     meta: Schema.Boolean,
     ctrl: Schema.Boolean,
     alt: Schema.Boolean,
@@ -188,7 +189,7 @@ export const DetailsScriptEditor = Html.component({
         const shortcut =
           press.key === "Backspace" || press.key === "Delete"
             ? ""
-            : keybindingFromKeyPress(press, currentPlatform());
+            : keybindingFromKeyPress(press, currentPlatform(), { layoutCharacter: true });
         return shortcut === null ? $ : $.evolve({ draft: (draft) => ({ ...draft, shortcut }) });
       },
       PressedSave: ($) => {
@@ -378,6 +379,7 @@ function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: st
               ? undefined
               : DetailsScriptEditorMessage.PressedShortcutKey({
                   key: press.key,
+                  code: press.code,
                   meta: press.meta,
                   ctrl: press.ctrl,
                   alt: press.alt,

@@ -14,6 +14,7 @@ import {
   resolveShortcutForComposerModifier,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 
 import { isElectron } from "./desktop.ts";
 
@@ -32,6 +33,7 @@ export const keybindingsOf = (
 /** The key fields of an Effect UI `keydown` payload. */
 export interface KeyPressLike {
   readonly key: string;
+  readonly code?: string | undefined;
   readonly meta: boolean;
   readonly ctrl: boolean;
   readonly shift: boolean;
@@ -122,6 +124,7 @@ export function evaluateWhen(node: KeybindingWhenNode | undefined, context: Shor
 function toShortcutEvent(press: KeyPressLike, key: string) {
   return {
     key,
+    ...(press.code ? { code: press.code } : {}),
     metaKey: press.meta,
     ctrlKey: press.ctrl,
     shiftKey: press.shift,
@@ -140,11 +143,11 @@ function matchesPress(
       toShortcutEvent(press, key),
       shortcut,
       platform,
-      undefined,
+      getKeyboardLayoutMap(),
       allowDottedIFallback,
     );
   if (matches(press.key)) return true;
-  // Effect UI's key payload has no `code`, so Shift+[ arrives as "{": retry with the US base key.
+  // A press built without `code` gets Shift+[ as "{": retry with the US base key.
   const unshifted = press.shift ? US_SHIFTED_TO_UNSHIFTED_KEYS.get(press.key) : undefined;
   return unshifted !== undefined && matches(unshifted);
 }

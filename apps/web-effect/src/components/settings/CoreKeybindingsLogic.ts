@@ -13,11 +13,16 @@ import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  duplicateSymbolLetterKey,
   isMacPlatform,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   resolveShortcutForComposerModifier,
+  shortcutKeyFromEvent,
+  type ShortcutEventLike,
+  US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { foldSearchText } from "@t3tools/shared/path";
 
 // Ported from apps/web/src/components/settings/KeybindingsSettings.logic.ts and keybindings.ts.
@@ -602,18 +607,69 @@ const NAMED_KEYS = new Set([
   "arrowright",
 ]);
 
-/** The keybinding string a key press records, or null for a bare modifier. */
+/** apps/web's `shortcutKeyFromEvent`: the layout map recovers a letter Option turned into a glyph. */
+function shortcutKeyFromPress(event: ShortcutEventLike, platform: string): string {
+  const layoutMap = getKeyboardLayoutMap();
+  return (
+    duplicateSymbolLetterKey(event, layoutMap) ??
+    shortcutKeyFromEvent(event, isMacPlatform(platform) && event.altKey ? layoutMap : undefined)
+  );
+}
+
+function recordedLayoutShortcutKey(event: ShortcutEventLike, platform: string): string {
+  const letterKey = duplicateSymbolLetterKey(event, getKeyboardLayoutMap());
+  if (letterKey) return letterKey;
+  const physicalKey = shortcutKeyFromPress(event, platform);
+  const layoutKey = event.key.toLowerCase();
+  if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
+  // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
+  if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {
+    return /^Key[A-Z]$/.test(event.code ?? "")
+      ? (event.code ?? "").slice(3).toLowerCase()
+      : physicalKey;
+  }
+  if (event.altKey) return physicalKey;
+  // Normalize only US shifted glyphs at their US position.
+  const unshiftedKey = event.shiftKey ? US_SHIFTED_TO_UNSHIFTED_KEYS.get(layoutKey) : undefined;
+  return unshiftedKey === physicalKey ? physicalKey : layoutKey;
+}
+
+/**
+ * The keybinding string a key press records, or null for a bare modifier. `layoutCharacter`
+ * records the character the layout types, as apps/web's keybinding and script recorders do.
+ */
 export function keybindingFromKeyPress(
   press: {
     readonly key: string;
+    readonly code?: string | undefined;
     readonly meta: boolean;
     readonly ctrl: boolean;
     readonly alt: boolean;
     readonly shift: boolean;
   },
   platform: string,
+  options?: { readonly layoutCharacter?: boolean },
 ): string | null {
-  const normalized = press.key.toLowerCase();
+  const event: ShortcutEventLike = {
+    key: press.key,
+    code: press.code ?? "",
+    metaKey: press.meta,
+    ctrlKey: press.ctrl,
+    altKey: press.alt,
+    shiftKey: press.shift,
+  };
+  const key = options?.layoutCharacter
+    ? recordedLayoutShortcutKey(event, platform)
+    : shortcutKeyFromPress(event, platform);
+  // A dead letter key (US Mac Option+E) records its letter. Effect UI's key payload has no
+  // AltGraph state, so off macOS Ctrl+Alt stands in for AltGr, which keeps its dead key.
+  const deadLetter =
+    key === "dead" &&
+    (press.alt || press.meta || press.ctrl) &&
+    (isMacPlatform(platform) || !(press.ctrl && press.alt))
+      ? event.code?.match(/^Key([A-Z])$/)?.[1]
+      : undefined;
+  const normalized = (deadLetter ?? key).toLowerCase();
   if (MODIFIER_KEYS.has(normalized)) return null;
   const token =
     normalized === " "

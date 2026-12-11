@@ -13,6 +13,7 @@ import {
   filterKeybindingRows,
   groupKeybindingRows,
   keybindingCommandShortcuts,
+  keybindingFromKeyPress,
   shortcutKeyCaps,
 } from "./CoreKeybindingsLogic.ts";
 
@@ -75,5 +76,38 @@ describe("keybinding rows match apps/web", () => {
       ).map((shortcut) => shortcut.label);
     assert.include(labels("enter"), "⌘Enter");
     assert.include(labels("mod-enter"), "⇧⌘Enter");
+  });
+
+  it("records US Mac Option+E, I, N and U by their letter, and leaves bare and AltGr dead keys", () => {
+    const released = { meta: false, ctrl: false, alt: false, shift: false };
+    for (const options of [undefined, { layoutCharacter: true }]) {
+      assert.strictEqual(
+        keybindingFromKeyPress(
+          { ...released, key: "Dead", code: "KeyE", meta: true, alt: true },
+          MAC,
+          options,
+        ),
+        "mod+alt+e",
+      );
+      // With Cmd held, Safari reports the dead key's spacing accent instead of "Dead".
+      assert.strictEqual(
+        keybindingFromKeyPress(
+          { ...released, key: "´", code: "KeyE", meta: true, alt: true },
+          MAC,
+          options,
+        ),
+        "mod+alt+e",
+      );
+      assert.isNull(
+        keybindingFromKeyPress({ ...released, key: "Dead", code: "KeyE" }, MAC, options),
+      );
+      assert.isNull(
+        keybindingFromKeyPress(
+          { ...released, key: "Dead", code: "KeyE", ctrl: true, alt: true },
+          "Win32",
+          options,
+        ),
+      );
+    }
   });
 });
