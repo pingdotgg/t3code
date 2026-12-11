@@ -961,6 +961,83 @@ function cardHeightRem(input: {
 
 type Slot<Msg> = View.Content<Msg> | string | false | null | undefined;
 
+function EnvironmentItem<Msg>(h: Html.H<Msg>, label: string, flex: string) {
+  return h.span
+    .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
+    .children(
+      LucideIcon(h, Laptop, { size: 14 }).attr("class", "size-3.5 shrink-0 text-icon-muted"),
+      h.span.class("min-w-0 truncate").children(label),
+    );
+}
+
+function AgentsItem<Msg>(h: Html.H<Msg>, driver: string | undefined, dark: boolean) {
+  const provider = ProviderGlyph(h, driver, dark);
+  return provider === null
+    ? null
+    : h.span
+        .attr("aria-hidden", "true")
+        .class("pointer-events-none inline-flex shrink-0 items-center gap-1")
+        .children(provider);
+}
+
+/**
+ * apps/web's outline row lines: the title's line keeps its other items, and every other line
+ * joins one line under it. A group member's layout holds only what differs in its group.
+ */
+function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
+  const { layout, m } = view;
+  const titleLine =
+    CARD_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "middle";
+  const traits = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.filter((token) => token.id !== "projectIcon" && token.id !== "title");
+  const badge = pullRequestBadge(thread, m, view.livePullRequest);
+  const node = (token: SidebarRowToken): Slot<SidebarMessage> => {
+    switch (token.id) {
+      case "pullRequest":
+        return badge !== null && PullRequestBadge(h, m, thread, badge);
+      case "environment":
+        return view.environmentLabel === null
+          ? null
+          : EnvironmentItem(h, view.environmentLabel, SHARED_TEXT);
+      case "agents":
+        return AgentsItem(h, view.driver, view.dark);
+      default:
+        return null;
+    }
+  };
+  const present = (slot: Slot<SidebarMessage>) =>
+    slot !== null && slot !== undefined && slot !== false;
+  const lines = resolveSidebarRowLines({
+    lines: {
+      top: [],
+      middle: traits(layout[titleLine]),
+      bottom: CARD_LINES.filter((line) => line !== titleLine).flatMap((line) =>
+        traits(layout[line]),
+      ),
+    },
+    titleLine: "middle",
+    keepLines: layout.keepLines.length > 0 ? ["bottom"] : [],
+    hasContent: (token) => present(node(token)),
+  });
+  const draw = (tokens: ReadonlyArray<SidebarRowToken> | null) =>
+    (tokens ?? []).map(node).filter(present);
+  return {
+    // The title keeps most of the line: a long machine or model name truncates first.
+    traits: h.span
+      .class("flex max-w-[40%] min-w-0 items-center gap-1.5")
+      .children(...draw(lines.middle)),
+    metaLine:
+      lines.bottom === null
+        ? null
+        : h.div
+            .class(
+              "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-xs text-secondary-label",
+              LINE_BADGE_ROOM,
+            )
+            .children(...draw(lines.bottom)),
+  };
+}
+
 /** What a card draws that the caller decides: its controls, or inert stand-ins in a preview. */
 export interface CardSlots<Msg> {
   readonly title: (className: string) => View.Content<Msg>;
@@ -1048,15 +1125,7 @@ export function CardLines<Msg>(
         if (look.environmentLabel === null) return null;
         return token.form === "compact"
           ? iconOnly(look.environmentLabel, Laptop, "size-3.5 shrink-0 text-icon-muted")
-          : h.span
-              .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
-              .children(
-                LucideIcon(h, Laptop, { size: 14 }).attr(
-                  "class",
-                  "size-3.5 shrink-0 text-icon-muted",
-                ),
-                h.span.class("min-w-0 truncate").children(look.environmentLabel),
-              );
+          : EnvironmentItem(h, look.environmentLabel, flex);
       case "branch": {
         if (!thread.branch) return null;
         const worktree = Boolean(thread.worktreePath?.trim());
@@ -1098,15 +1167,8 @@ export function CardLines<Msg>(
         return slots.pullRequest;
       case "issues":
         return slots.issues;
-      case "agents": {
-        const provider = ProviderGlyph(h, look.driver, look.dark);
-        return provider === null
-          ? null
-          : h.span
-              .attr("aria-hidden", "true")
-              .class("pointer-events-none inline-flex shrink-0 items-center gap-1")
-              .children(provider);
-      }
+      case "agents":
+        return AgentsItem(h, look.driver, look.dark);
       case "spacer":
         // An empty spacer still adds a gap, which would cut a truncated title short.
         return h.span.class(flex, "-ml-1.5");
@@ -1343,6 +1405,8 @@ export function SlimRow(
   const base = rowViewOf(ctx, thread, jumpIndex);
   // A member shows only what differs from the rest of its group.
   const view = outline === null ? base : { ...base, layout: outline.differences.layout };
+  const lines = outline === null ? null : OutlineLines(h, view, thread);
+  const multiline = outline?.differences.multiline === true;
   const { m } = view;
   const state = rowState(view, thread);
   const key = threadKey(thread.ref);
@@ -1354,9 +1418,12 @@ export function SlimRow(
             LucideIcon(h, AlarmClock, { size: 12 }),
             snoozeWakeLabel(thread.snoozedUntil, { now: ctx.derived.now }, m),
           )
-      : section === "settled"
-        ? h.span.class("tabular-nums").children(shortAge(settledTimestamp(thread), ctx.nowMs, m))
-        : TopStatusLabel(h, view, thread, 12);
+      : outline !== null
+        ? // A member keeps the line for its title: no time, and its status as an icon alone.
+          OutlineStatus(h, view, thread)
+        : section === "settled"
+          ? h.span.class("tabular-nums").children(shortAge(settledTimestamp(thread), ctx.nowMs, m))
+          : TopStatusLabel(h, view, thread, 12);
   const action = (
     actionKey: string,
     label: string,
@@ -1407,7 +1474,10 @@ export function SlimRow(
               ),
             ];
   const receded = section === "settled";
-  return trackRowFocus(h.li, key)
+  const row = trackRowFocus(h.li, key);
+  // A member that shows its pull request reads it live while near view, as a card does.
+  const lease = shows(view.layout, "pullRequest") ? rowLease(thread, view.livePullRequest) : null;
+  return (lease === null ? row : row.onMount(lease))
     .key(`${section}:${key}`)
     .class("list-none", outline === null ? "" : "relative ps-5")
     .children(
@@ -1427,72 +1497,110 @@ export function SlimRow(
               ),
             ),
       rowSurface(h, view, state, thread, section)
-        .class(surfaceClass(view, receded), "flex h-9 items-center", "px-2.5")
+        .class(
+          surfaceClass(view, receded),
+          multiline ? "flex flex-col justify-center py-1.5" : "flex h-9 items-center",
+          outline === null ? "px-2.5" : "ps-3 pe-2.5",
+        )
         .children(
-          h.div.class("flex h-7 min-w-0 flex-1 items-center gap-2.5").children(
-            // A folder already names the project, so its rows keep only the indent.
-            ctx.props.projectFolders === true && section === "active"
-              ? h.span.class("size-4 shrink-0")
-              : h.span
-                  .class(
-                    "flex shrink-0 items-center transition-opacity",
-                    view.isActive && !receded
-                      ? ""
-                      : "opacity-40 grayscale group-hover:opacity-100 group-hover:grayscale-0 group-focus-within:opacity-100 group-focus-within:grayscale-0",
-                  )
-                  .children(ProjectBadge(h, state.avatar)),
-            view.hasDraft && DraftIndicator(h, m),
-            view.renameTitle !== null
-              ? RenameField(h, m, view.renameTitle, "slim")
-              : TitleText(
-                  h,
-                  thread,
-                  "flex-1 truncate " +
-                    (receded
-                      ? "text-start text-sm text-sidebar-muted-foreground group-hover:text-foreground group-focus-within:text-foreground"
-                      : view.isActive || view.woke
-                        ? "text-start text-sm text-foreground"
-                        : "text-start text-sm text-sidebar-foreground/90 group-hover:text-foreground"),
-                ),
-            HostPressureIcon(h, view.hostPressureNote),
-            view.attaching && Spinner(h, { size: 12 }),
-            // As apps/web's slim rows: only the items the row layout shows.
-            shows(view.layout, "terminals") && TerminalBadge(h, m, thread, view.runningTerminals),
-            shows(view.layout, "issues") && IssueBadge(h, m, thread, view.issueState),
-            h.span
-              .class(
-                "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end text-xs text-secondary-label",
-                view.jumpLabel !== null ? JUMP_HINT_SLOT_CLASS : "",
-              )
-              .children(
-                h.span
-                  .class(
-                    "inline-flex justify-end tabular-nums transition-opacity",
-                    view.woke ? "" : "group-hover:opacity-0 group-focus-within:opacity-0",
-                  )
-                  .children(
-                    view.woke
-                      ? WokeButton(
-                          h,
-                          m,
-                          key,
-                          SidebarMessage.PressedDismissWoke({ thread: thread.ref }),
-                          12,
-                          m(msg({ context: "thread status: woke from snooze" })`Woke`),
-                        )
-                      : trailing,
+          h.div
+            .class(
+              multiline
+                ? "flex h-6 min-w-0 items-center gap-2.5"
+                : "flex h-7 min-w-0 flex-1 items-center gap-2.5",
+            )
+            .children(
+              // A folder already names the project, so its rows keep only the indent. A group
+              // member shows its project only when the group spans projects.
+              outline !== null
+                ? shows(view.layout, "projectIcon") &&
+                    h.span
+                      .class(
+                        "flex shrink-0 items-center transition-opacity",
+                        receded ? DIMMED_PROJECT_ICON : "",
+                      )
+                      .children(ProjectBadge(h, state.avatar))
+                : ctx.props.projectFolders === true && section === "active"
+                  ? h.span.class("size-4 shrink-0")
+                  : h.span
+                      .class(
+                        "flex shrink-0 items-center transition-opacity",
+                        view.isActive && !receded ? "" : DIMMED_PROJECT_ICON,
+                      )
+                      .children(ProjectBadge(h, state.avatar)),
+              view.hasDraft && DraftIndicator(h, m),
+              view.renameTitle !== null
+                ? RenameField(h, m, view.renameTitle, "slim")
+                : TitleText(
+                    h,
+                    thread,
+                    "flex-1 truncate " +
+                      (receded
+                        ? "text-start text-sm text-sidebar-muted-foreground group-hover:text-foreground group-focus-within:text-foreground"
+                        : view.isActive || view.woke
+                          ? "text-start text-sm text-foreground"
+                          : "text-start text-sm text-sidebar-foreground/90 group-hover:text-foreground"),
                   ),
-                h.span
-                  .class(
-                    "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
-                    // Beside a Woke button rather than over it, as apps/web.
-                    view.woke ? "group-hover:static has-[:focus-visible]:static" : "",
-                  )
-                  .children(actions),
-              ),
-          ),
+              lines !== null && lines.traits,
+              HostPressureIcon(h, view.hostPressureNote),
+              view.attaching && Spinner(h, { size: 12 }),
+              // As apps/web's slim rows: only the items the row layout shows.
+              shows(view.layout, "terminals") && TerminalBadge(h, m, thread, view.runningTerminals),
+              shows(view.layout, "issues") && IssueBadge(h, m, thread, view.issueState),
+              h.span
+                .class(
+                  "relative ml-auto flex h-6 shrink-0 items-center justify-end text-xs text-secondary-label",
+                  outline === null ? "min-w-8" : "",
+                  view.jumpLabel !== null ? JUMP_HINT_SLOT_CLASS : "",
+                )
+                .children(
+                  h.span
+                    .class(
+                      "inline-flex justify-end tabular-nums transition-opacity",
+                      view.woke ? "" : "group-hover:opacity-0 group-focus-within:opacity-0",
+                    )
+                    .children(
+                      view.woke
+                        ? WokeButton(
+                            h,
+                            m,
+                            key,
+                            SidebarMessage.PressedDismissWoke({ thread: thread.ref }),
+                            12,
+                            m(msg({ context: "thread status: woke from snooze" })`Woke`),
+                          )
+                        : trailing,
+                    ),
+                  h.span
+                    .class(
+                      "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
+                      // Beside a Woke button rather than over it, as apps/web. A group member
+                      // shows no time, so its controls take their own room past its traits.
+                      view.woke || outline !== null
+                        ? "group-hover:static has-[:focus-visible]:static"
+                        : "",
+                    )
+                    .children(actions),
+                ),
+            ),
+          multiline && lines?.metaLine,
         ),
     );
+}
+
+const DIMMED_PROJECT_ICON =
+  "opacity-40 grayscale group-hover:opacity-100 group-hover:grayscale-0 group-focus-within:opacity-100 group-focus-within:grayscale-0";
+
+/** A group member's status: its icon alone, or nothing where a lone row would show its age. */
+function OutlineStatus(h: H, view: RowView, thread: SidebarThread) {
+  const top = topStatusOf(view, thread);
+  return top === null || top.icon === "woke"
+    ? null
+    : h.span
+        .attr("role", "img")
+        .attr("aria-label", top.label)
+        .class("inline-flex items-center", top.className)
+        .children(StatusIcon(h, top.icon, 12));
 }
 
 export function SectionHeader(
