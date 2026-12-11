@@ -331,11 +331,10 @@ function PullRequestAuthorChoices({
   if (remembered !== seen) setSeen(remembered);
   const login = value?.toLowerCase() ?? "";
   const selected = selectedPullRequestAuthor(options, remembered, value);
+  const choices = pullRequestAuthorChoices(options, hosted.authors, query);
   const visible = [
     ...(selected ? [selected] : []),
-    ...pullRequestAuthorChoices(options, hosted.authors, query).filter(
-      (option) => option.actor.login.toLowerCase() !== login,
-    ),
+    ...choices.filter((option) => option.actor.login.toLowerCase() !== login),
   ].slice(0, 30);
   const select = (next: string) => next.toLowerCase() !== login && onChange(next || undefined);
   return (
@@ -376,7 +375,7 @@ function PullRequestAuthorChoices({
               </span>
             </MenuRadioItem>
           ))}
-          {visible.length === 0 && !hosted.isPending ? (
+          {choices.length === 0 && !hosted.isPending ? (
             <MenuItem disabled>
               {hosted.error === null
                 ? gt`No authors found`
@@ -463,11 +462,6 @@ function PullRequestLabelChoices({
         aria-label={gt`Search labels`}
       />
       <MenuPrimitive.List>
-        {visible.length === 0 && !hosted.isPending ? (
-          <MenuItem disabled>
-            {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
-          </MenuItem>
-        ) : null}
         {visible.map((option) => {
           const key = option.name.toLowerCase();
           const dot = pullRequestLabelColor(option.color);
@@ -499,6 +493,11 @@ function PullRequestLabelChoices({
             </MenuCheckboxItem>
           );
         })}
+        {choices.length === 0 && !hosted.isPending ? (
+          <MenuItem disabled>
+            {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
+          </MenuItem>
+        ) : null}
       </MenuPrimitive.List>
     </>
   );
