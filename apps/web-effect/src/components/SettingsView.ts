@@ -291,6 +291,7 @@ const DEVICE_ONLY_SECTIONS = new Set([
   // Sharing & access picks its environment on the page itself ("Showing access for").
   "access",
   "about",
+  "open-source-licenses",
 ]);
 
 const SettingsAvailabilityModel = Schema.Struct({

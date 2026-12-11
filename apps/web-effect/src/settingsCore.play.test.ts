@@ -60,6 +60,15 @@ const props = (section: string): SettingsProps => ({
   projects: [],
 });
 
+it.effect("the Open source licenses page shows no settings scope row, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("open-source-licenses"));
+    yield* play.expect(Locator.text("Applying settings for")).toBeAbsent();
+    const threads = yield* HtmlPlay.make(SettingsHarness, props("threads"));
+    yield* threads.expect(Locator.text("Applying settings for")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("a section named like an Object property opens General", () =>
   Effect.gen(function* () {
     for (const section of ["toString", "constructor", "__proto__"]) {
