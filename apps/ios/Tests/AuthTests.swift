@@ -140,6 +140,29 @@ final class AuthTests: XCTestCase {
     }
 
     @MainActor
+    func testDeregisterKeepsDirectAccessAndOfflineWorkUntilSignOut() async throws {
+        let store = Store()
+        defer { store.clear() }
+        let owner = ConnectSession(id: "session", account: Data("owner".utf8))
+        let direct = session("both", cloud: false)
+        let cloud = session("cloud", cloud: true)
+        store.write(try JSONEncoder().encode([cloud, session("both", cloud: true), direct]), store.key)
+        store.write(owner.account, "connect-account")
+        let auth = EnvironmentAuth(storageKey: store.key, read: store.read, write: store.write,
+                                   discard: { store.defaults.set($0, forKey: "discarded") })
+        try await auth.deregistered("both", for: owner)
+        try await auth.deregistered("cloud", for: owner)
+        let kept = try JSONDecoder().decode([EnvironmentAuth.Session].self, from: XCTUnwrap(store.read(store.key)))
+        XCTAssertEqual(kept.map(\.environment), [direct.environment, cloud.environment])
+        XCTAssertEqual(kept.map(\.token), [direct.token, ""])
+        XCTAssertNil(store.defaults.string(forKey: "discarded"))
+        var detached: [SavedEnvironment] = []
+        try await auth.signOut(owner) { detached = $0 }
+        XCTAssertEqual(detached, [direct.environment])
+        XCTAssertEqual(store.defaults.string(forKey: "discarded"), "cloud")
+    }
+
+    @MainActor
     func testDifferentAccountCannotUseOrRemoveCloudRoutesUntilConfirmed() async throws {
         let store = Store()
         defer { store.clear() }

@@ -12,6 +12,23 @@ private extension Data {
     var digest: String { Data(SHA256.hash(data: self)).base64URL }
 }
 
+extension ConnectHostRequest {
+    // The host and phone derive this code independently. See packages/shared/src/hostRequest.ts.
+    var verificationCode: String? {
+        let pem = environmentPublicKey.replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "-----BEGIN PUBLIC KEY-----", with: "")
+            .replacingOccurrences(of: "-----END PUBLIC KEY-----", with: "")
+            .filter { !$0.isWhitespace }
+        guard let der = Data(base64Encoded: pem), !der.isEmpty, der.digest == hostKeyThumbprint else { return nil }
+        let input = "t3-host-request-code-v1:\(requestId):\(hostKeyThumbprint)"
+        let digest = SHA256.hash(data: Data(input.utf8))
+        let bits = digest.prefix(5).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        let code = stride(from: 35, through: 0, by: -5).map { alphabet[Int((bits >> $0) & 31)] }
+        return String(code.prefix(4)) + "-" + String(code.suffix(4))
+    }
+}
+
 struct ProofKey {
     private let key: P256.Signing.PrivateKey
     private let header: String

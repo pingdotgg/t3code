@@ -297,6 +297,21 @@ actor EnvironmentAuth {
         }
     }
 
+    func deregistered(_ id: String, for current: ConnectSession) throws {
+        try requireAccount(current.account)
+        let saved = try sessions()
+        guard let cloud = saved.first(where: { $0.environment.id == id && $0.environment.isCloud }) else { return }
+        routeVersions[id, default: 0] += 1
+        resetRoutes(id)
+        var kept = saved.filter { $0.environment.id != id || !$0.environment.isCloud }
+        if !kept.contains(where: { $0.environment.id == id }) {
+            // Retain the owner of offline work so account switching and sign-out can still clear it.
+            kept.append(Session(environment: cloud.environment, token: "", expires: .distantPast))
+        }
+        for i in kept.indices where kept[i].environment.id == id { kept[i].reviewRoutingPermission = nil }
+        try persist(kept)
+    }
+
     func remove(_ id: String) async throws {
         guard removing.insert(id).inserted else { throw CancellationError() }
         defer {

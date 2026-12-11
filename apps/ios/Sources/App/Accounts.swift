@@ -121,6 +121,18 @@ final class AccountsViewController: UITableViewController {
         refreshConnections()
     }
 
+    func didDeregister(_ id: String) async throws {
+        let wasEnabled = enabled(id)
+        let previous = saved.first { $0.id == id }
+        let active = activeMachine?(id)?.environment
+        if active?.isCloud == true || previous?.isCloud == true { setEnabled(id, false) }
+        try await reloadSaved()
+        if wasEnabled, let direct = saved.first(where: { $0.id == id && !$0.isCloud }),
+           previous?.isCloud == true || active?.isCloud == true {
+            didSave(direct)
+        }
+    }
+
     func didResetCloud(_ direct: [SavedEnvironment]) {
         ReadAloud.stopAll()
         hasCloudRoutes = false

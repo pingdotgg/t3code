@@ -222,6 +222,20 @@ final class ConnectTests: XCTestCase {
         XCTAssertEqual(minted, 3)
     }
 
+    func testHostApprovalChecksThePublicKeyAndBindsTheRequestCode() {
+        // Pinned against packages/shared/src/hostRequest.ts, which the CLI uses.
+        func host(_ key: String) -> ConnectHostRequest {
+            ConnectHostRequest(requestId: "hr_aaaaaaaaaaaaaaaa", status: "pending", environmentId: "mac",
+                               environmentPublicKey: "-----BEGIN PUBLIC KEY-----\\n\(key)\\n-----END PUBLIC KEY-----",
+                               hostKeyThumbprint: "oekVYFTgT6yJmunydRMs3Ael28TqLCrTof_G4NJTaB8",
+                               reported: .init(hostName: "Mac", platform: "darwin", arch: "arm64", version: "1"),
+                               observed: nil, managedTunnelsEnabled: false, createdAt: "", expiresAt: "")
+        }
+        let key = "MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE="
+        XCTAssertEqual(host(key).verificationCode, "364M-ZTD5")
+        XCTAssertNil(host(key.replacingOccurrences(of: "ZuE=", with: "ZuA=")).verificationCode)
+    }
+
     func testRejectsInsecureGrantAndMatchesHostApprovalCode() {
         let grant = ConnectRelay.Grant(
             environmentId: "demo", endpoint: .init(httpBaseUrl: URL(string: "http://host.invalid")!),

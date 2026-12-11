@@ -4,6 +4,31 @@ struct LinkedEnvironment: Decodable {
     let environmentId: String
     let label: String
     let endpoint: ConnectRelay.Endpoint?
+    var linkedAt: String?
+}
+
+struct ConnectHostRequest: Decodable, Sendable, Equatable {
+    struct Reported: Decodable, Sendable, Equatable {
+        let hostName, platform, arch, version: String
+    }
+
+    struct Observed: Decodable, Sendable, Equatable {
+        let city, country, asOrganization: String?
+    }
+
+    let requestId, status, environmentId, environmentPublicKey, hostKeyThumbprint: String
+    let reported: Reported
+    let observed: Observed?
+    let managedTunnelsEnabled: Bool
+    let createdAt, expiresAt: String
+
+    var isLive: Bool {
+        guard status == "pending" || status == "approved",
+              requestId.wholeMatch(of: /^hr_[A-Za-z0-9_-]{16,64}$/) != nil,
+              let end = try? Date(expiresAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: expiresAt.contains(".")))
+        else { return false }
+        return end > .now
+    }
 }
 
 enum ConnectError: LocalizedError {
@@ -67,11 +92,56 @@ struct ConnectRelay {
         self.session = session
     }
 
-    func list(token: String) async throws -> [LinkedEnvironment] {
-        var request = URLRequest(url: origin.appending(path: "v1/environments"))
+    private func authorized(_ url: URL, token: String) -> URLRequest {
+        var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let result: Listing = try await send(request)
+        return request
+    }
+
+    func list(token: String) async throws -> [LinkedEnvironment] {
+        let result: Listing = try await send(authorized(origin.appending(path: "v1/environments"), token: token))
         return result.environments.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    }
+
+    func hostRequests(token: String) async throws -> [ConnectHostRequest] {
+        struct Listing: Decodable { let requests: [ConnectHostRequest] }
+        let result: Listing = try await send(authorized(origin.appending(path: "v1/client/host-requests"), token: token))
+        return result.requests.filter(\.isLive)
+    }
+
+    enum Decision: String { case approve, reject }
+
+    func decide(_ host: ConnectHostRequest, _ decision: Decision, token: String) async throws {
+        guard host.isLive else { throw ConnectError.unavailable }
+        let url = origin.appending(path: "v1/client/host-requests").appending(component: host.requestId)
+            .appending(component: decision.rawValue)
+        var request = authorized(url, token: token)
+        request.httpMethod = "POST"
+        if decision == .approve {
+            guard host.status == "pending", host.verificationCode != nil else { throw ConnectError.badResponse }
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(["hostKeyThumbprint": host.hostKeyThumbprint])
+        }
+        let result: ConnectHostRequest = try await send(request)
+        guard result.requestId == host.requestId, result.environmentId == host.environmentId,
+              result.hostKeyThumbprint == host.hostKeyThumbprint,
+              result.status == (decision == .approve ? "approved" : "rejected") else { throw ConnectError.badResponse }
+    }
+
+    func deregister(_ machine: LinkedEnvironment, token: String) async throws {
+        struct Receipt: Decodable { let ok: Bool }
+        // A machine can register again with the same ID while the confirmation is open.
+        let id = machine.environmentId
+        guard !id.isEmpty, ![".", ".."].contains(id), !id.contains("/"), let linked = machine.linkedAt, !linked.isEmpty,
+              try await list(token: token).contains(where: { $0.environmentId == id && $0.linkedAt == linked }) else {
+            throw ConnectError.unavailable
+        }
+        try Task.checkCancellation()
+        let url = origin.appending(path: "v1/client/environment-links").appending(component: id)
+        var request = authorized(url, token: token)
+        request.httpMethod = "DELETE"
+        let result: Receipt = try await send(request)
+        guard result.ok else { throw ConnectError.badResponse }
     }
 
     func grant(
@@ -139,6 +209,8 @@ struct ConnectRelay {
 @MainActor
 final class ConnectApprovals {
     private var pending: [String: (session: String, grant: ConnectRelay.Grant)] = [:]
+
+    func forget(_ id: String) { pending[id] = nil }
 
     // A pending approval leaves the one-time grant unspent. Only this response
     // lets us safely submit the same grant when the user taps Continue.

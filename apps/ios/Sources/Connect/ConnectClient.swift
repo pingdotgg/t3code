@@ -109,11 +109,11 @@ final class ConnectClient {
         try await auth.switchAccount(change, detach: detach)
     }
 
-    private func token(for current: ConnectSession) async throws -> String {
+    private func token(for current: ConnectSession, refresh: Bool = true) async throws -> String {
         try Task.checkCancellation()
         // Match the other clients. A retry must not reuse a grant request's rejected token.
         guard session == current,
-              let token = try await clerk.auth.getToken(.init(template: "t3-relay", skipCache: true)),
+              let token = try await clerk.auth.getToken(.init(template: "t3-relay", skipCache: refresh)),
               session == current else {
             throw ConnectError.signedOut
         }
@@ -123,10 +123,33 @@ final class ConnectClient {
     func environments(for current: ConnectSession) async throws -> [LinkedEnvironment] {
         try await auth.requireAccount(current.account)
         let result = try await relay.list(token: token(for: current))
+        try Task.checkCancellation()
         guard session == current else { throw ConnectError.signedOut }
         listing = (current, result)
         chooseAccount = false
         return result
+    }
+
+    func hostRequests(for current: ConnectSession) async throws -> [ConnectHostRequest] {
+        try await auth.requireAccount(current.account)
+        let result = try await relay.hostRequests(token: token(for: current, refresh: false))
+        guard session == current else { throw ConnectError.signedOut }
+        return result
+    }
+
+    func decide(_ request: ConnectHostRequest, _ decision: ConnectRelay.Decision, for current: ConnectSession) async throws {
+        try await auth.requireAccount(current.account)
+        try await relay.decide(request, decision, token: token(for: current))
+        guard session == current else { throw ConnectError.signedOut }
+    }
+
+    func deregister(_ machine: LinkedEnvironment, for current: ConnectSession) async throws {
+        try await auth.requireAccount(current.account)
+        try await relay.deregister(machine, token: token(for: current))
+        guard session == current else { throw ConnectError.signedOut }
+        approvals.forget(machine.environmentId)
+        listing?.machines.removeAll { $0.environmentId == machine.environmentId }
+        try await auth.deregistered(machine.environmentId, for: current)
     }
 
     func connect(environmentID: String) async throws -> SavedEnvironment {

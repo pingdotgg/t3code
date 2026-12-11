@@ -1,6 +1,30 @@
 import AuthenticationServices
 import UIKit
 
+private extension ConnectHostRequest {
+    var name: String { visibleApprovalText(reported.hostName).replacingOccurrences(of: "\n", with: " ") }
+
+    func details(email: String?) -> String {
+        let system = [reported.platform, reported.arch, "T3 Code " + reported.version].joined(separator: " · ")
+        var lines = [email, String(localized: "Reported by machine") + " · " + visibleApprovalText(system)].compactMap { $0 }
+        if let observed {
+            let location = [observed.city, observed.country].compactMap { $0 }.joined(separator: ", ")
+            let network = [location, observed.asOrganization].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            if !network.isEmpty { lines.append(String(localized: "Seen from") + " · " + visibleApprovalText(network)) }
+        }
+        if let date = try? Date(createdAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: createdAt.contains("."))) {
+            lines.append(date.formatted(date: .abbreviated, time: .shortened))
+        }
+        if managedTunnelsEnabled { lines.append(String(localized: "Managed tunnel requested")) }
+        if let verificationCode {
+            lines.append("\n" + verificationCode)
+            lines.append(status == "approved" ? String(localized: "Waiting for the machine to connect")
+                         : String(localized: "Add this machine only if it shows the same code."))
+        } else { lines.append(String(localized: "The key does not match. Reject this request.")) }
+        return lines.joined(separator: "\n")
+    }
+}
+
 final class ConnectViewController: UITableViewController {
     private enum Row {
         case signIn
@@ -8,12 +32,18 @@ final class ConnectViewController: UITableViewController {
         case email
         case code
         case environment(LinkedEnvironment)
+        case host(ConnectHostRequest)
+        case retryHosts
     }
 
     private let accounts: AccountsViewController
     private let client = ConnectClient.shared
     private let requests = ConnectRequests()
     private var rows: [Row] = []
+    private var hostRows: [Row] = []
+    private var hostWatch: Task<Void, Never>?
+    private var followLinkUntil = Date.distantPast
+    private var isEmpty: Bool { rows.isEmpty && hostRows.isEmpty }
     private var operation: Task<Void, Never>?
     private var started = false
     private var listing = false
@@ -42,7 +72,7 @@ final class ConnectViewController: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !started else { return }
+        guard !started else { watchRequests(); return }
         started = true
         run(String(localized: "Opening T3 Connect…")) { controller in
             if try await !controller.client.isSignedIn() {
@@ -54,10 +84,56 @@ final class ConnectViewController: UITableViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        hostWatch?.cancel()
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             operation?.cancel()
             requests.cancelAll()
         }
+    }
+
+    private var hosts: [ConnectHostRequest]? {
+        if case .retryHosts = hostRows.first { return nil }
+        return hostRows.compactMap { row in
+            guard case .host(let request) = row else { return nil }
+            return request
+        }
+    }
+
+    private func watchRequests() {
+        hostWatch?.cancel()
+        guard listing, let session = acceptedSession, viewIfLoaded?.window != nil else { return }
+        hostWatch = Task { [weak self] in
+            while !Task.isCancelled, self != nil {
+                await self?.refreshRequests(for: session)
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
+        }
+    }
+
+    private func refreshRequests(for session: ConnectSession) async {
+        func ready() -> Bool {
+            !Task.isCancelled && operation == nil && !requests.busy && acceptedSession == session &&
+                client.session == session && presentedViewController == nil &&
+                view.window?.windowScene?.activationState == .foregroundActive && !tableView.isTracking && !tableView.isDecelerating
+        }
+        guard ready() else { return }
+        let incoming = try? await client.hostRequests(for: session)
+        guard ready() else { return }
+        // A claimed request can disappear before the relay finishes registering the machine.
+        if let incoming, let hosts, hosts.contains(where: { old in !incoming.contains { $0.requestId == old.requestId } }) {
+            followLinkUntil = .now.addingTimeInterval(120)
+        }
+        var machines = client.listedMachines
+        if followLinkUntil > .now, let refreshed = try? await client.environments(for: session) {
+            guard ready() else { return }
+            if refreshed.map(\.environmentId) != machines.map(\.environmentId) {
+                followLinkUntil = .distantPast
+                show(refreshed, email: accountEmail, hosts: incoming)
+                return
+            }
+            machines = refreshed
+        }
+        if incoming != hosts { show(machines, email: accountEmail, hosts: incoming) }
     }
 
     @objc private func reloadList() {
@@ -88,14 +164,16 @@ final class ConnectViewController: UITableViewController {
         try await accounts.reloadSaved()
         try Task.checkCancellation()
         guard client.session == session else { throw ConnectError.signedOut }
-        show(environments, email: client.email)
+        show(environments, email: client.email, hosts: hosts)
     }
 
     private func clearListing(_ message: String) {
         requests.cancelAll()
+        followLinkUntil = .distantPast
         acceptedSession = nil
         accountEmail = nil
         listing = false
+        hostRows = []
         rows = []
         render()
         emptyState(message)
@@ -108,12 +186,13 @@ final class ConnectViewController: UITableViewController {
         accounts.didResetCloud(direct)
     }
 
-    func show(_ environments: [LinkedEnvironment], email: String?) {
+    func show(_ environments: [LinkedEnvironment], email: String?, hosts: [ConnectHostRequest]? = []) {
         listing = true
         accountEmail = email
+        hostRows = hosts?.map(Row.host) ?? [.retryHosts]
         rows = environments.map(Row.environment)
         render()
-        if rows.isEmpty {
+        if isEmpty {
             emptyState(
                 String(localized: "No linked servers"),
                 detail: String(localized: "Turn on T3 Connect in Sharing & access on your computer."),
@@ -124,9 +203,11 @@ final class ConnectViewController: UITableViewController {
 
     private func showSignInOptions() async {
         requests.cancelAll()
+        followLinkUntil = .distantPast
         acceptedSession = nil
         listing = false
         accountEmail = nil
+        hostRows = []
         let providers = await client.socialProviders()
         guard !Task.isCancelled else { return }
         rows = [.signIn] + providers.map { .provider(name: $0.name, strategy: $0.strategy) }
@@ -139,7 +220,8 @@ final class ConnectViewController: UITableViewController {
 
     private func run(_ message: String, _ action: @escaping (ConnectViewController) async throws -> Void) {
         guard operation == nil, !requests.busy else { return }
-        if rows.isEmpty { emptyState(message) }
+        hostWatch?.cancel()
+        if isEmpty { emptyState(message) }
         tableView.allowsSelection = false
         operation = Task { [weak self] in
             guard let self else { return }
@@ -147,6 +229,7 @@ final class ConnectViewController: UITableViewController {
                 self.operation = nil
                 self.tableView.allowsSelection = true
                 self.refreshConnections()
+                self.watchRequests()
             }
             do {
                 try await action(self)
@@ -173,7 +256,7 @@ final class ConnectViewController: UITableViewController {
                 guard !Task.isCancelled else { return }
                 if !self.client.hasSession {
                     await self.showSignInOptions()
-                } else if self.rows.isEmpty {
+                } else if self.isEmpty {
                     self.render()
                     self.emptyState(String(localized: "Could not load servers"), retry: true)
                 }
@@ -198,7 +281,19 @@ final class ConnectViewController: UITableViewController {
         if acceptedSession != nil {
             let signOut = UIAction(title: String(localized: "Sign Out"), image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
                                    attributes: .destructive) { [weak self] _ in self?.confirmSignOut() }
-            actions.append(UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [signOut])))
+            var menu: [UIMenuElement] = []
+            let registered = rows.compactMap { row -> UIAction? in
+                guard case .environment(let machine) = row, machine.linkedAt != nil else { return nil }
+                return UIAction(title: visibleApprovalText(machine.label), subtitle: machine.environmentId, attributes: .destructive) {
+                    [weak self] _ in self?.confirmDeregister(machine)
+                }
+            }
+            if !registered.isEmpty {
+                menu.append(UIMenu(title: String(localized: "Deregister server…"), image: UIImage(systemName: "minus.circle"),
+                                   children: registered))
+            }
+            menu.append(signOut)
+            actions.append(UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: menu)))
         }
         navigationItem.rightBarButtonItems = actions
         refreshConnections()
@@ -319,33 +414,42 @@ final class ConnectViewController: UITableViewController {
         }
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+    override func numberOfSections(in tableView: UITableView) -> Int { hostRows.isEmpty ? 1 : 2 }
+
+    private func items(_ section: Int) -> [Row] { !hostRows.isEmpty && section == 0 ? hostRows : rows }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items(section).count }
 
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard listing, !rows.isEmpty else { return nil }
+        guard listing, !items(section).isEmpty else { return nil }
         let header = UITableViewHeaderFooterView(reuseIdentifier: nil)
         var content = header.defaultContentConfiguration()
-        content.text = String(localized: "Choose one or more machines")
+        if !hostRows.isEmpty && section == 0 {
+            content.text = String(localized: "Machines waiting to join")
+        } else {
+            content.text = String(localized: "Choose one or more machines")
+        }
         content.textProperties.numberOfLines = 0
         header.contentConfiguration = content
         return header
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        rows.isEmpty ? nil : accountEmail
+        isEmpty || section != tableView.numberOfSections - 1 ? nil : accountEmail
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
         cell.backgroundColor = .appBackground
         cell.accessoryView = nil
+        cell.isUserInteractionEnabled = true
         cell.accessoryType = .disclosureIndicator
         cell.accessibilityTraits = .button
         var content = cell.defaultContentConfiguration()
         content.directionalLayoutMargins.top = 14
         content.directionalLayoutMargins.bottom = 14
         content.imageProperties.tintColor = .label
-        switch rows[indexPath.row] {
+        switch items(indexPath.section)[indexPath.row] {
         case .signIn:
             content.text = String(localized: "Sign in with T3 Connect")
             content.image = UIImage(systemName: "person.crop.circle")
@@ -359,6 +463,23 @@ final class ConnectViewController: UITableViewController {
             content.text = String(localized: "Enter the code")
             content.secondaryText = pendingEmail
             content.image = UIImage(systemName: "number")
+        case .retryHosts:
+            content.image = UIImage(systemName: "arrow.clockwise")
+            content.text = String(localized: "Couldn’t load machine requests. Retry")
+            content.textProperties.color = .warningInk
+            content.textProperties.numberOfLines = 0
+        case .host(let host):
+            content.image = UIImage(systemName: "desktopcomputer.badge.plus")
+            content.text = host.name
+            content.textProperties.numberOfLines = 0
+            content.secondaryText = host.status == "approved" ? String(localized: "Waiting for the machine to connect")
+                : String(localized: "Review request")
+            if host.verificationCode == nil {
+                content.secondaryText = String(localized: "The key does not match. Reject this request.")
+                content.secondaryTextProperties.color = .deletionInk
+            }
+            content.secondaryTextProperties.numberOfLines = 0
+            cell.isUserInteractionEnabled = !requests.busy
         case .environment(let environment):
             content.image = UIImage(systemName: "desktopcomputer")
             content.textProperties.numberOfLines = 0
@@ -372,11 +493,13 @@ final class ConnectViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        switch rows[indexPath.row] {
+        switch items(indexPath.section)[indexPath.row] {
         case .signIn: signIn()
         case .provider(_, let strategy): signIn(provider: strategy)
         case .email: enterEmailOrCode(isCode: false)
         case .code: enterEmailOrCode(isCode: true)
+        case .retryHosts: reloadList()
+        case .host(let host): review(host)
         case .environment(let environment):
             let id = environment.environmentId
             if case .connecting = requests.states[id] {
@@ -387,6 +510,50 @@ final class ConnectViewController: UITableViewController {
                 connect(id)
             }
         }
+    }
+
+    private func review(_ host: ConnectHostRequest) {
+        guard let session = acceptedSession, client.session == session, !requests.busy else { return }
+        guard host.isLive else { reloadList(); return }
+        let alert = paneConfirmation(title: host.name, message: host.details(email: accountEmail))
+        func add(_ title: String, _ decision: ConnectRelay.Decision) {
+            alert.addAction(UIAlertAction(title: title, style: decision == .reject ? .destructive : .default) { [weak self] _ in
+                self?.run(title) { page in
+                    try await page.client.decide(host, decision, for: session)
+                    if decision == .approve { page.followLinkUntil = .now.addingTimeInterval(120) }
+                    page.hostRows.removeAll {
+                        guard case .host(let old) = $0 else { return false }
+                        return old.requestId == host.requestId
+                    }
+                    page.refreshConnections()
+                    try await page.loadEnvironments()
+                }
+            })
+        }
+        if host.status == "pending", host.verificationCode != nil { add(String(localized: "Add machine"), .approve) }
+        add(String(localized: "Reject"), .reject)
+        present(alert, animated: true)
+    }
+
+    private func confirmDeregister(_ machine: LinkedEnvironment) {
+        guard let session = acceptedSession, client.session == session, !requests.busy else { return }
+        let id = machine.environmentId
+        let name = visibleApprovalText(machine.label)
+        let identity = [accountEmail, name, id].compactMap { $0 }.joined(separator: "\n")
+        let warning = String(localized: "This removes the server and its managed tunnel from your T3 Connect account. Direct connections and drafts on this phone stay in place.")
+        let alert = paneConfirmation(title: String(localized: "Deregister server?"), message: identity + "\n\n" + warning)
+        let remove = String(localized: "Deregister")
+        alert.addAction(UIAlertAction(title: remove, style: .destructive) { [weak self] _ in
+            self?.run(remove) { page in
+                try await page.client.deregister(machine, for: session)
+                page.requests.cancel(id)
+                try await page.accounts.didDeregister(id)
+                page.rows = page.client.listedMachines.map(Row.environment)
+                page.render()
+                try await page.loadEnvironments()
+            }
+        })
+        present(alert, animated: true)
     }
 
     private func cancel(_ id: String) {
