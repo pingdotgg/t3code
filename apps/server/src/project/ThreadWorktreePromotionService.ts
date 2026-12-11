@@ -611,6 +611,8 @@ const make = Effect.gen(function* () {
           ),
         );
 
+        // A new hold clears a failed launch's guard; a promotion that does not bind restores it.
+        const launchFailure = yield* worktreeSetupTracker.workspaceFailure(threadId);
         // Hold the workspace through binding and any blocking setup script for user promotions.
         const releaseWorkspace =
           caller.kind === "user"
@@ -813,7 +815,14 @@ const make = Effect.gen(function* () {
             leftOutDetail,
           };
           return outcome;
-        }).pipe(Effect.ensuring(releaseWorkspace));
+        }).pipe(
+          Effect.onError(() =>
+            launchFailure === null
+              ? Effect.void
+              : worktreeSetupTracker.failWorkspace(threadId, launchFailure),
+          ),
+          Effect.ensuring(releaseWorkspace),
+        );
       }),
     );
   });
