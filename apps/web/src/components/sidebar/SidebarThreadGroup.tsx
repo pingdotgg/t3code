@@ -264,9 +264,13 @@ export function SidebarThreadGroup(props: {
         transition,
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
       }}
-      {...listeners}
+      // React bubbles events from the portaled menu here; only the heading's own DOM counts.
+      onPointerDown={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) listeners?.onPointerDown?.(event);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
+        if (!event.currentTarget.contains(event.target as Node)) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         // The keyboard menu key reports no pointer position.
         setMenuPoint(

@@ -81,6 +81,18 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
   [
+    "Changed **`a.ts`**: and *[b.ts](/b.ts)*, done",
+    '<p dir="ltr">Changed <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><strong><code data-inline-code="" dir="ltr">a.ts</code></strong>:</span> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><em><a href="/b.ts">b.ts</a></em>,</span> done</p>',
+  ],
+  [
+    "**Moved it into `src/retry.ts`**.",
+    '<p dir="ltr"><strong>Moved it into <code data-inline-code="" dir="ltr">src/retry.ts</code></strong>.</p>',
+  ],
+  [
+    "See „`a.ts`“ and «`b.ts`» now",
+    '<p dir="ltr">See „<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">a.ts</code>“</span> and «<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">b.ts</code>»</span> now</p>',
+  ],
+  [
     "From <A> to <A> keeps /tmp/a.ts",
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
@@ -88,6 +100,19 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
 
 describe("wordsHast", () => {
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
+    [
+      "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
+      '<dl dir="ltr"><dt>T1</dt><dd>D1</dd><dt>T2</dt><dd>D2</dd></dl>',
+    ],
+    [
+      "<dl><dt>Outer<dd><dl><dt>Inner<dd>InnerDef</dl><dt>Next<dd>NextDef</dl>",
+      '<dl dir="ltr"><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>',
+    ],
+  ])("closes list items at the next item in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
