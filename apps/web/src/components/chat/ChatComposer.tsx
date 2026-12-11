@@ -3119,7 +3119,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
-  const composerMenusClosed = composerControlsHidden || hiddenThread;
+  const hideFooterForAnswer = showMobilePendingAnswerActions && speechInput.state.phase === "idle";
+  const composerMenusClosed = composerControlsHidden || hideFooterForAnswer || hiddenThread;
   if (composerMenusClosed && isComposerModelPickerOpen) {
     setIsComposerModelPickerOpen(false);
   }
@@ -3137,7 +3138,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const composerMainSurfaceRef = useComposerRestingTransition(
+  const composerTrayRef = useComposerRestingTransition(
     composerControlsCollapsed,
     restingComposerControlsRef,
     onComposerOverlayHeightChange,
@@ -4437,7 +4438,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     },
   );
-  const hideFooterForAnswer = showMobilePendingAnswerActions && speechInput.state.phase === "idle";
   const showExpandedControls = !isComposerCollapsedMobile && !hideFooterForAnswer;
   const composerForm = (
     <form
@@ -4552,12 +4552,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onPickFiles={addComposerAttachmentsAndFocus}
         />
       ) : null}
-      <div className={composerTrayClassName}>
+      <div
+        className={composerTrayClassName}
+        ref={composerTrayRef}
+        data-inline-resting-controls="true"
+      >
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
-          ref={composerMainSurfaceRef}
-          data-inline-resting-controls="true"
         >
           <div
             ref={composerSurfaceRef}

@@ -42,7 +42,7 @@ function Host({ className, ...props }: ComponentProps<"div">) {
 }
 
 export const composerTrayClassName = cn(
-  "relative rounded-2xl",
+  "relative grid grid-rows-[minmax(0,1fr)_auto] rounded-2xl",
   outlineClasses,
   "after:z-20 after:hidden group-has-data-[composer-banner-surface=attached]/composer-surface:after:block",
   "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)/(--glass-opacity) group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-(--glass-blur) group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-saturate-(--glass-saturation)",
