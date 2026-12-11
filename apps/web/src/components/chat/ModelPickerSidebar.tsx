@@ -47,7 +47,7 @@ function describeUnavailableInstance(
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const RAIL_BUTTON_CLASS_NAME =
-  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-control transition-colors hover:surface-ghost-hover aria-pressed:bg-(--model-picker-selected,var(--accent)) focus-visible:surface-selected-soft focus-visible:outline-none";
+  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-control transition-colors hover:surface-ghost-hover aria-pressed:bg-(--model-picker-selected,var(--accent)) forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-[Highlight] focus-visible:surface-selected-soft focus-visible:outline-none";
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;

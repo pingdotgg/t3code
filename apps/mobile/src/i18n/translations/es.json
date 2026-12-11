@@ -10018,7 +10018,6 @@
     " para su transcripción. Puedes volver a Este dispositivo en cualquier momento."
   ],
   "1409add0e5c69e07": "Usar entorno",
-  "4c038f36c3acf7ca": ["Método en ", ["environment"]],
   "f524249a7d244eac": "Transcribir en",
   "b9ae8ebd3b9b0fa2": "El audio se queda en este dispositivo y se transcribe aquí.",
   "c632156df451dfc8": "Entorno seleccionado anteriormente",
@@ -10031,7 +10030,6 @@
     ["product"],
     " en Ajustes para usar la entrada de voz."
   ],
-  "8826d571202a4a94": "Orden preferido",
   "e24e7413a7f190ff": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo. Android puede usar otro micrófono si no puede enrutar el preferido.",
   "a8d3f1c412a28aa6": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " de ", ["count"]],
@@ -11695,7 +11693,6 @@
   "31bba4f1e8eedc76": "Sincronizando mensajes…",
   "df4264a13829e7f0": "Cargando mensajes…",
   "99176868269d7231": "Más",
-  "d45dc451f6f567a2": "Organizar",
   "ed12ae36a17a12b7": [
     [
       "count",
@@ -14137,5 +14134,28 @@
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
   "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento."
+  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "875130258f1dc96e": [
+    "No se pudo subir '",
+    ["name"],
+    "'. Comprueba la conexión y vuelve a intentarlo."
+  ],
+  "caba0d2991f8a230": "Avanzado",
+  "9915f362476c5c3d": ["Listo en ", ["environment"]],
+  "44393bcb4395f090": ["Recomendado para ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modelos",
+  "bc80ec6e30170e5f": "Transcripción en el dispositivo",
+  "5d91deb6e6c5cb88": "Listo",
+  "b4239818d2052662": "No disponible en este dispositivo",
+  "e88db7d860006478": "Modelos, proveedores en la nube y micrófonos",
+  "514df1d43762b1f4": "Elige un entorno en Transcribir en para gestionar sus modelos y su proveedor en la nube.",
+  "5e35e364facce359": "Micrófonos",
+  "19263db00cd9f2e1": "Modelos, proveedores en la nube, micrófonos y lectura en voz alta",
+  "488fc9e2bd5323f0": ["Descargar ", ["model"]],
+  "af3f008d527296eb": "Detener la entrada de voz",
+  "c582e63ceef6b938": "Script de control (opcional)",
+  "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }

@@ -865,7 +865,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               className={cn(
                 "size-3 shrink-0 text-dim-foreground transition-transform duration-200",
                 wrapLabel && "mt-1",
-                expanded && "rotate-90",
+                expanded
+                  ? "rotate-90"
+                  : "opacity-0 group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
               )}
             />
           ) : null}

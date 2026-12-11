@@ -84,4 +84,5 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(row.getAttribute("aria-current")).toBe("true");
     expect(document.activeElement).toBe(row);
   });
+  await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
 });
