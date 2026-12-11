@@ -219,13 +219,13 @@ it.effect("waits out timed-out Git checks until Git answers", () =>
           const path = yield* Path.Path;
           const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
           assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
-          const settled = yield* Effect.forkChild(scratch.settledScratchRoot);
+          const settled = yield* Effect.forkChild(scratch.settledScratch);
           yield* Deferred.await(secondCheckFailed);
           yield* TestClock.adjust("1 second");
-          assert.deepEqual(
-            yield* Fiber.join(settled),
-            Option.some(path.resolve(baseDir, "scratch")),
-          );
+          assert.deepEqual(yield* Fiber.join(settled), {
+            root: Option.some(path.resolve(baseDir, "scratch")),
+            blockedByRepository: Option.none(),
+          });
         }),
       { vcsProcess: slowAtStartup },
     );

@@ -115,13 +115,18 @@ export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCrea
 
 export type NamedProjectError = NamedProjectFolderError | NamedProjectCreateError;
 
+export interface SettledScratch {
+  readonly root: Option.Option<string>;
+  readonly blockedByRepository: Option.Option<ScratchBlockedByRepository>;
+}
+
 export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
-    /** Like scratchRoot, but waits out failed Git checks until Git answers. */
-    readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly scratchBlockedByRepository: Effect.Effect<Option.Option<ScratchBlockedByRepository>>;
+    /** Like scratchRoot and scratchBlockedByRepository, but waits out failed Git checks until Git answers. */
+    readonly settledScratch: Effect.Effect<SettledScratch>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -315,24 +320,31 @@ const make = Effect.gen(function* () {
     Result.isSuccess(probed)
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
       : Effect.succeedNone;
+  const blockedFromProbe = (
+    probed: Result.Result<string, ScratchUnavailableError>,
+  ): Option.Option<ScratchBlockedByRepository> =>
+    Result.isFailure(probed) && probed.failure.repositoryRoot !== undefined
+      ? Option.some({
+          baseDir: probed.failure.baseDir,
+          repositoryRoot: probed.failure.repositoryRoot,
+        })
+      : Option.none();
   const scratchRoot = scratchProbe.pipe(Effect.flatMap(rootFromProbe));
-  const settledScratchRoot = probe.pipe(
+  const scratchBlockedByRepository = scratchProbe.pipe(Effect.map(blockedFromProbe));
+  const settledScratch = probe.pipe(
     // oxlint-disable-next-line t3code/no-unbounded-retry -- the scratch folder can appear at any time; backs off to a minute until the scope closes
     Effect.retry({ schedule: settledProbeRetry }),
     Effect.orElseSucceed(() =>
       Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir })),
     ),
     Effect.onInterrupt(() => invalidate),
-    Effect.flatMap(rootFromProbe),
-  );
-  const scratchBlockedByRepository = scratchProbe.pipe(
-    Effect.map((probed) =>
-      Result.isFailure(probed) && probed.failure.repositoryRoot !== undefined
-        ? Option.some({
-            baseDir: probed.failure.baseDir,
-            repositoryRoot: probed.failure.repositoryRoot,
-          })
-        : Option.none(),
+    Effect.flatMap((probed) =>
+      rootFromProbe(probed).pipe(
+        Effect.map((root): SettledScratch => ({
+          root,
+          blockedByRepository: blockedFromProbe(probed),
+        })),
+      ),
     ),
   );
 
@@ -553,8 +565,8 @@ const make = Effect.gen(function* () {
 
   return ManagedProjectFolders.of({
     scratchRoot,
-    settledScratchRoot,
     scratchBlockedByRepository,
+    settledScratch,
     ensureScratchProject,
     isScratchProject,
     folderForThread,
