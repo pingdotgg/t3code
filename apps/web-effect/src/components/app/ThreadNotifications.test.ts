@@ -138,3 +138,52 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
     assert.deepStrictEqual(s.current.model.toasted, []);
   }),
 );
+
+it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29053)", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: memoryEnvironmentId };
+    const base = memoryShell.threads[0]!;
+    const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "completion" as const,
+    };
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: null,
+      scopedProjects: null,
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+    s.loaded("shells", env, {
+      ...memoryShell,
+      threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }],
+    }).resolve(
+      CheckPageInView,
+      ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: `completion|${threadKey(thread)}`,
+        variant: "success",
+        title: "Thread completed",
+        description: base.title,
+      }),
+    );
+    // The filter turns on: the shell leaves the thread out and names it hidden.
+    s.loaded("shells", env, { ...memoryShell, threads: [], hiddenThreadIds: new Set([base.id]) });
+    s.subscription(
+      `tag-hidden::${threadKey(thread)}`,
+      ThreadNotificationsMessage.HidThreadByTag({ thread }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(thread)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    assert.deepStrictEqual(s.current.model.toasted, []);
+  }),
+);

@@ -22,6 +22,7 @@ import { AsyncResult } from "effect/reactivity";
 import { EnvironmentId } from "@t3tools/contracts";
 import { type ThreadItem, threadRefOf } from "../../model.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
+import { tagFilterOf, tagFilterShows } from "./appState.ts";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -83,6 +84,7 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   FocusedWindow: {},
   Interacted: {},
   LeftProjectScope: { thread: ScopedThreadRef },
+  HidThreadByTag: { thread: ScopedThreadRef },
 });
 
 /** What a thread showed at the last push: what a new one is compared against. */
@@ -279,7 +281,14 @@ const ThreadNotificationsDef = Html.component({
     /** Each listed thread at the last push, by `threadKey`. */
     seen: Schema.Record(Schema.String, SeenThread),
     /** Threads with an open toast, closed when the filter leaves their project. */
-    toasted: Schema.Array(Schema.Struct({ thread: ScopedThreadRef, projectId: ProjectId })),
+    toasted: Schema.Array(
+      Schema.Struct({
+        thread: ScopedThreadRef,
+        projectId: ProjectId,
+        /** A tag filter now hides its thread, so it closes. */
+        hidden: Schema.optional(Schema.Boolean),
+      }),
+    ),
   }),
   message: ThreadNotificationsMessage,
   events: ThreadNotificationsEvents,
@@ -324,8 +333,14 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
   init: ($) => $.set({ audioUnlocked: false, seen: {}, toasted: [] }),
   update: {
     ReceivedShells: ($) => {
-      const threads = $.queries.shells.flatMap(({ result }) =>
-        AsyncResult.isSuccess(result) ? result.value.threads : [],
+      const shells = $.queries.shells.flatMap(({ args, result }) =>
+        AsyncResult.isSuccess(result) ? [[args.environmentId, result.value] as const] : [],
+      );
+      const filter = tagFilterOf(shells);
+      const threads = shells.flatMap(([, shell]) =>
+        filter === null
+          ? shell.threads
+          : shell.threads.filter((thread) => tagFilterShows(filter, thread)),
       );
       const seen: Record<string, SeenThread> = {};
       for (const thread of threads) {
@@ -346,7 +361,18 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
               : [];
           })
         : [];
-      const step = $.evolve({ seen }).run(...read);
+      // A toast shown before the tag filter hid its thread closes; while hiding, so does one
+      // whose thread left the live list (archived), which the filter cannot judge, as apps/web.
+      const hides = (thread: ScopedThreadRef) =>
+        filter !== null &&
+        (filter.hidden.has(threadKey(thread)) || !filter.live.has(threadKey(thread)));
+      const step = $.evolve({
+        seen,
+        toasted: (toasted) =>
+          filter === null || !toasted.some((entry) => hides(entry.thread))
+            ? toasted
+            : toasted.map((entry) => (hides(entry.thread) ? { ...entry, hidden: true } : entry)),
+      }).run(...read);
       const enabled = $.props.inAppNotifications || $.props.notificationMode !== "off";
       if (!enabled || Object.keys($.model.seen).length === 0) return step;
       // Every thread, other than the open one, that newly finished or started waiting.
@@ -416,6 +442,7 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
     Interacted: ($) => $.evolve({ audioUnlocked: true }).run(UnlockAudio.make({})),
     OpenedThread: ($, { thread }) => $.combine(closeThreadToasts(thread)),
     LeftProjectScope: ($, { thread }) => $.combine(closeThreadToasts(thread)),
+    HidThreadByTag: ($, { thread }) => $.combine(closeThreadToasts(thread)),
   },
   subscriptions: ({ props, model }) => [
     // A toast whose project the sidebar filter leaves closes, as apps/web.
@@ -428,6 +455,15 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
         Subscription.make(
           `left-scope:${threadKey(thread)}`,
           Stream.make(ThreadNotificationsMessage.LeftProjectScope({ thread })),
+        ),
+      ),
+    // So does one whose thread a tag filter now hides.
+    ...model.toasted
+      .filter(({ hidden }) => hidden === true)
+      .map(({ thread }) =>
+        Subscription.make(
+          `tag-hidden:${threadKey(thread)}`,
+          Stream.make(ThreadNotificationsMessage.HidThreadByTag({ thread })),
         ),
       ),
     props.activeThread !== null &&

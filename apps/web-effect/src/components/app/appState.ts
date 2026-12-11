@@ -138,26 +138,9 @@ export function mergeShells(
     const shell = shells.get(env.environmentId);
     return shell === undefined ? [] : [{ env, shell }];
   });
-  const filter = ordered.some(({ shell }) => shell.hiddenThreadIds !== undefined)
-    ? tagFilterOf(ordered)
-    : null;
-  // client-runtime's hiddenThreadKeys across environments: a task delegated from another
-  // environment follows its parent there, and stays hidden while that parent is not loaded.
-  const shown = (threads: ReadonlyArray<ThreadItem>) => {
-    if (filter === null || !threads.some((thread) => thread.delegatedFromThreadId !== undefined)) {
-      return threads;
-    }
-    return threads.filter((thread) => {
-      const environmentId = thread.delegatedFromEnvironmentId;
-      const threadId = thread.delegatedFromThreadId;
-      if (environmentId === undefined || threadId === undefined) return true;
-      if (environmentId === thread.environmentId) return true;
-      const parent = threadKey({ environmentId, threadId });
-      if (filter.live.has(parent) && !filter.hidden.has(parent)) return true;
-      filter.hidden.add(threadKey(threadRefOf(thread)));
-      return false;
-    });
-  };
+  const filter = tagFilterOf(ordered.map(({ env, shell }) => [env.environmentId, shell]));
+  const shown = (threads: ReadonlyArray<ThreadItem>) =>
+    filter === null ? threads : threads.filter((thread) => tagFilterShows(filter, thread));
   const label = <A extends ProjectItem | ThreadItem>(
     items: ReadonlyArray<A>,
     env: EnvironmentEntry,
@@ -172,18 +155,44 @@ export function mergeShells(
   };
 }
 
-function tagFilterOf(
-  ordered: ReadonlyArray<{ readonly env: EnvironmentEntry; readonly shell: ShellState }>,
-) {
+/** Whether a listed row from one environment's shell stays listed across every shell. */
+export const tagFilterShows = (filter: TagFilter, thread: ThreadItem) =>
+  thread.delegatedFromThreadId === undefined || !filter.hidden.has(threadKey(threadRefOf(thread)));
+
+/**
+ * The environments' tag filters across their shells; null while none hides tags. Each shell
+ * hides its own threads; a task delegated from another environment follows its parent there,
+ * and stays hidden while that parent is not loaded, as client-runtime's hiddenThreadKeys.
+ */
+export function tagFilterOf(
+  shells: ReadonlyArray<readonly [EnvironmentId, ShellState]>,
+): TagFilter | null {
+  if (!shells.some(([, shell]) => shell.hiddenThreadIds !== undefined)) return null;
   const hidden = new Set<string>();
   const live = new Set<string>();
-  for (const { env, shell } of ordered) {
-    const { environmentId } = env;
+  for (const [environmentId, shell] of shells) {
     for (const threadId of shell.hiddenThreadIds ?? []) {
       hidden.add(threadKey({ environmentId, threadId }));
     }
     for (const thread of [...shell.threads, ...(shell.unlistedThreads ?? [])]) {
       live.add(threadKey({ environmentId, threadId: thread.id }));
+    }
+  }
+  for (const [environmentId, shell] of shells) {
+    for (const thread of [...shell.threads, ...(shell.archivedThreads ?? [])]) {
+      const parentEnvironment = thread.delegatedFromEnvironmentId;
+      const parentThread = thread.delegatedFromThreadId;
+      if (
+        parentEnvironment === undefined ||
+        parentThread === undefined ||
+        parentEnvironment === environmentId
+      ) {
+        continue;
+      }
+      const parent = threadKey({ environmentId: parentEnvironment, threadId: parentThread });
+      if (hidden.has(parent) || !live.has(parent)) {
+        hidden.add(threadKey({ environmentId, threadId: thread.id }));
+      }
     }
   }
   return { hidden, live };
