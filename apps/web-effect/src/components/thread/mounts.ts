@@ -942,16 +942,8 @@ export const TrackChatCanvas = Mount.makeStream(
             const width = node.clientWidth;
             // A kept-alive thread in the background measures 0; its last layout stands.
             if (width === 0) return;
-            // Written only on change: the style observer below would otherwise see every write.
-            const write = (name: string, value: string) => {
-              if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
-            };
-            write("--chat-canvas-width", `${width}px`);
             const timeline = node.querySelector<HTMLElement>("[data-thread-timeline]");
-            write(
-              "--chat-timeline-gutter",
-              `${timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0}px`,
-            );
+            const gutter = timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0;
             const styles = view.getComputedStyle(node);
             const card = remPx(view, styles.getPropertyValue("--thread-details-panel-width"));
             const pad = remPx(
@@ -970,6 +962,12 @@ export const TrackChatCanvas = Mount.makeStream(
             const below = node.clientHeight - top - 12;
             const tall =
               (Number.isFinite(preview) ? Math.min(below, preview - top - 12) : below) >= 160;
+            // Batch all writes after reads so measuring doesn't force extra layouts.
+            const write = (name: string, value: string) => {
+              if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+            };
+            write("--chat-canvas-width", `${width}px`);
+            write("--chat-timeline-gutter", `${gutter}px`);
             const key = `${fits}:${tall}`;
             if (key !== reported) {
               reported = key;
@@ -1072,7 +1070,7 @@ export const TrackTimelineNavigation = Mount.makeStream(
           // A selection dragged past the top scrolls with no wheel, key or touch event, so that
           // scroll counts while the mouse button that started the selection is held.
           let mouseHeld = false;
-          let lastTop = scroller.scrollTop;
+          let lastTop = 0;
           const release = () => {
             mouseHeld = false;
           };
@@ -1086,12 +1084,14 @@ export const TrackTimelineNavigation = Mount.makeStream(
             );
           };
           const scrolled = () => {
+            if (!mouseHeld) return;
             const top = scroller.scrollTop;
             if (top < lastTop && selectingText()) navigated();
             lastTop = top;
           };
           const pointer = (event: PointerEvent) => {
             mouseHeld = event.button === 0 && event.pointerType === "mouse";
+            if (mouseHeld) lastTop = scroller.scrollTop;
             const onScrollbar =
               event.target === scroller &&
               scroller.getBoundingClientRect().right - event.clientX <=

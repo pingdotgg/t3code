@@ -20,6 +20,8 @@ import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
   assistantShowsMeta,
   formatTime,
+  needsTimelineRowQueries,
+  SimpleTimelineRowCore,
   TimelineRowCore,
   TimelineRowEvents,
   TimelineRowLayers,
@@ -373,7 +375,8 @@ function row(
 ) {
   const layout = timelineLayout(props.rows);
   const continuesSteer = layout.continuesSteer.has(value.id);
-  return TimelineRowCore(h, {
+  const RowComponent = needsTimelineRowQueries(value) ? TimelineRowCore : SimpleTimelineRowCore;
+  return RowComponent(h, {
     key: value.id,
     props: {
       row: value,

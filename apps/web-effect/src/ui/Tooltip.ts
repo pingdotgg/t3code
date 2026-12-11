@@ -1,11 +1,14 @@
 import { Command, Mount, Subscription, UiSchema, View, type Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  Positioning,
   Tooltip as KitTooltip,
   TooltipEvents,
   TooltipProps,
   TooltipProviderProps,
 } from "effect/ui/kit";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -299,8 +302,6 @@ export const Root = Html.component({
 });
 
 const SelfMessage = UiSchema.TaggedEnum({
-  RequestedOpenTooltip: { id: Schema.String },
-  RequestedCloseTooltip: {},
   Claimed: { opened: Schema.Boolean },
   ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean },
   DepartedTrigger: {},
@@ -308,6 +309,14 @@ const SelfMessage = UiSchema.TaggedEnum({
   LeftSafePolygon: {},
   Dismissed: {},
   HoveredTrigger: { hovered: Schema.Boolean, id: Schema.String },
+  FocusedTrigger: { visible: Schema.Boolean, id: Schema.String },
+  BlurredTrigger: {},
+  PressedTrigger: {},
+  ClickedTrigger: {},
+  LeftHoverArea: {},
+  ReturnedToHoverArea: {},
+  CompletedWaitBeforeClosing: {},
+  ChangedPlacement: { placement: Positioning.Placement },
 });
 
 const selfFromHoverIntent = (intent: HoverIntent) =>
@@ -322,11 +331,85 @@ const selfFromHoverIntent = (intent: HoverIntent) =>
 const claimSelf = (id: string, delay: number) =>
   ClaimHover.make({ id, delay }).pipe(Command.map((opened) => SelfMessage.Claimed({ opened })));
 
+const WaitBeforeClosingSelf = Command.make(
+  "WaitBeforeClosingTooltipSelf",
+  { args: { delay: Schema.Number }, mode: "switch" },
+  ({ delay }) => Effect.as(Effect.sleep(delay), SelfMessage.CompletedWaitBeforeClosing()),
+);
+
 const changedSelfHover = (view: HoverGroupView) => SelfMessage.ChangedHover(view);
 
+const flagAttr = (value: boolean | undefined) => (value === true ? "" : undefined);
+
+const TrackSelfTooltip = Mount.makeStream(
+  "TrackSelfTooltip",
+  {
+    args: Schema.Struct({
+      position: Positioning.TrackPositionArgs,
+      trigger: Schema.String,
+    }),
+  },
+  (node: HTMLElement, initial, changes) =>
+    Stream.merge(
+      Stream.callback<typeof SelfMessage.Type>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const controller = new AbortController();
+            const { signal } = controller;
+            let triggerSelector = initial.trigger;
+            let inside = true;
+            const doc = node.ownerDocument;
+            const win = doc.defaultView ?? window;
+            const onMouseDown = (event: MouseEvent) => {
+              const target = event.target instanceof Element ? event.target : null;
+              if (
+                target === null ||
+                (!node.contains(target) && target.closest(triggerSelector) === null)
+              ) {
+                Queue.offerUnsafe(queue, SelfMessage.Dismissed());
+              }
+            };
+            const onKeyDown = (event: KeyboardEvent) => {
+              if (event.key === "Escape") Queue.offerUnsafe(queue, SelfMessage.Dismissed());
+            };
+            const onPointerMove = (event: PointerEvent) => {
+              if (event.pointerType === "touch") return;
+              const target = event.target instanceof Element ? event.target : null;
+              const nowInside =
+                target !== null &&
+                (node.contains(target) || target.closest(triggerSelector) !== null);
+              if (nowInside !== inside) {
+                inside = nowInside;
+                Queue.offerUnsafe(
+                  queue,
+                  nowInside ? SelfMessage.ReturnedToHoverArea() : SelfMessage.LeftHoverArea(),
+                );
+              }
+            };
+            doc.addEventListener("mousedown", onMouseDown, { capture: true, signal });
+            doc.addEventListener("keydown", onKeyDown, { capture: true, signal });
+            win.addEventListener("pointermove", onPointerMove, { passive: true, signal });
+            return {
+              controller,
+              updateTrigger: (next: string) => {
+                triggerSelector = next;
+              },
+            };
+          }),
+          ({ controller }) => Effect.sync(() => controller.abort()),
+        ),
+      ),
+      Positioning.trackPosition(
+        node,
+        initial.position,
+        Stream.map(changes, (next) => next.position),
+      ).pipe(Stream.map((placement) => SelfMessage.ChangedPlacement({ placement }))),
+    ),
+);
+
 /**
- * A tooltip owning its open state and HoverGroup coordination directly over ui-kit's `Tooltip`,
- * avoiding a separate `HoverIntentTooltip` wrapper instance per trigger.
+ * Single-actor tooltip owning trigger interaction, HoverGroup coordination, and lazy top-layer
+ * Positioning directly (no nested KitTooltip child component or TooltipProvider ancestor walk).
  */
 export const Self = Html.component({
   name: "Tooltip",
@@ -337,42 +420,92 @@ export const Self = Html.component({
     self: Schema.optional(Schema.NullOr(Schema.String)),
     traveling: Schema.optional(Schema.Boolean),
     hovered: Schema.optional(Schema.Boolean),
+    focused: Schema.optional(Schema.Boolean),
+    inArea: Schema.optional(Schema.Boolean),
     waiting: Schema.optional(Schema.Boolean),
     replaced: Schema.optional(Schema.Boolean),
+    instant: Schema.optional(Schema.NullOr(Schema.Literals(["focus", "delay", "dismiss"]))),
+    placement: Schema.optional(Schema.NullOr(Positioning.Placement)),
   }),
   message: SelfMessage,
   restore: false,
 }).make({
   init: () => ({ open: false, opened: false }),
   update: {
-    RequestedOpenTooltip: ($, { id }) =>
-      $.model.open || $.props.disabled === true
-        ? $.model
-        : $.evolve({ self: id }).run(claimSelf(id, $.model.hovered === true ? OPEN_DELAY_MS : 0)),
     Claimed: ($, { opened }) =>
       !opened
         ? $.evolve({ waiting: true })
         : $.props.disabled === true
           ? $.model
-          : $.evolve({ open: true, opened: true, waiting: false, replaced: false }),
-    RequestedCloseTooltip: ($) =>
-      $.model.open && $.model.traveling === true
-        ? $.model
-        : $.evolve({ open: false, traveling: false }).run(Command.interrupt(ClaimHover)),
-    HoveredTrigger: ($, { hovered, id }) =>
-      hovered
-        ? $.evolve({ hovered, self: id })
-        : $.model.open
-          ? $.evolve({ hovered, waiting: false, traveling: true }).run(travel(id, true))
-          : $.evolve({ hovered, waiting: false }).run(Command.interrupt(ClaimHover)),
+          : $.evolve({
+              open: true,
+              opened: true,
+              waiting: false,
+              replaced: false,
+              inArea: false,
+            }),
+    HoveredTrigger: ($, { hovered, id }) => {
+      if (hovered) {
+        const next = $.evolve({ hovered: true, self: id });
+        if ($.props.disabled === true) return next;
+        if ($.model.open) return next.run(Command.interrupt(WaitBeforeClosingSelf));
+        return next.run(claimSelf(id, OPEN_DELAY_MS));
+      }
+      if ($.model.open) {
+        return $.evolve({ hovered: false, waiting: false, traveling: true, inArea: true }).run(
+          travel(id, true),
+        );
+      }
+      return $.evolve({ hovered: false, waiting: false }).run(Command.interrupt(ClaimHover));
+    },
+    FocusedTrigger: ($, { visible, id }) => {
+      if (!visible) return $.model;
+      const next = $.evolve({ focused: true, self: id });
+      if ($.props.disabled === true || $.model.open) return next;
+      return next.evolve({ instant: "focus" }).run(claimSelf(id, 0));
+    },
+    BlurredTrigger: ($) => {
+      const next = $.evolve({ focused: false });
+      return $.model.open && $.model.hovered !== true && $.model.inArea !== true
+        ? next
+            .evolve({ open: false, traveling: false, inArea: false })
+            .run(Command.interrupt(WaitBeforeClosingSelf), Command.interrupt(ClaimHover))
+        : next;
+    },
+    PressedTrigger: ($) => $.run(Command.interrupt(ClaimHover)),
+    ClickedTrigger: ($) =>
+      $.model.open
+        ? $.evolve({ open: false, traveling: false, inArea: false, instant: "dismiss" }).run(
+            Command.interrupt(WaitBeforeClosingSelf),
+            Command.interrupt(ClaimHover),
+          )
+        : $.run(Command.interrupt(ClaimHover)),
+    LeftHoverArea: ($) => {
+      if (!$.model.open || $.model.traveling === true) return $.evolve({ inArea: false });
+      const next = $.evolve({ inArea: false });
+      if ($.model.focused === true || $.model.hovered === true) return next;
+      return next.run(WaitBeforeClosingSelf.make({ delay: CLOSE_GRACE_MS }));
+    },
+    ReturnedToHoverArea: ($) =>
+      $.model.open
+        ? $.evolve({ inArea: true }).run(Command.interrupt(WaitBeforeClosingSelf))
+        : $.model,
+    CompletedWaitBeforeClosing: ($) =>
+      $.model.open &&
+      $.model.hovered !== true &&
+      $.model.inArea !== true &&
+      $.model.focused !== true
+        ? $.evolve({ open: false, traveling: false, instant: null })
+        : $.model,
     ChangedHover: ($, { replaced, held }) =>
       $.model.open && replaced
         ? $.evolve({
             open: false,
             traveling: false,
+            inArea: false,
             waiting: $.model.hovered === true,
             replaced: true,
-          })
+          }).run(Command.interrupt(WaitBeforeClosingSelf))
         : $.model.waiting === true && !replaced && !held && $.model.self != null
           ? $.model.hovered === true
             ? $.run(claimSelf($.model.self, 0))
@@ -386,12 +519,25 @@ export const Self = Html.component({
           : $.evolve({ traveling: true }).run(travel($.model.self, true)),
     ReachedPopup: ($) =>
       $.model.self == null
-        ? $.evolve({ traveling: false })
-        : $.evolve({ traveling: false }).run(travel($.model.self, false)),
+        ? $.evolve({ traveling: false, inArea: true }).run(Command.interrupt(WaitBeforeClosingSelf))
+        : $.evolve({ traveling: false, inArea: true }).run(
+            travel($.model.self, false),
+            Command.interrupt(WaitBeforeClosingSelf),
+          ),
     LeftSafePolygon: ($) =>
-      $.model.traveling === true ? $.evolve({ open: false, traveling: false }) : $.model,
+      $.model.traveling === true
+        ? $.evolve({ open: false, traveling: false, inArea: false }).run(
+            Command.interrupt(WaitBeforeClosingSelf),
+          )
+        : $.model,
     Dismissed: ($) =>
-      $.model.traveling === true ? $.evolve({ open: false, traveling: false }) : $.model,
+      $.model.open
+        ? $.evolve({ open: false, traveling: false, inArea: false, instant: "dismiss" }).run(
+            Command.interrupt(WaitBeforeClosingSelf),
+            Command.interrupt(ClaimHover),
+          )
+        : $.model,
+    ChangedPlacement: ($, { placement }) => $.evolve({ placement }),
   },
   subscriptions: ({ model }) =>
     model.self == null || !(model.open || model.waiting === true)
@@ -402,19 +548,24 @@ export const Self = Html.component({
           ),
         ],
   parts: (p, model) => {
+    const shown = model.open && p.props.disabled !== true;
+    const kept = model.opened || p.props.describesTrigger === true;
     const tripId = p.id("hover-intent");
-    const side = p.props.side ?? "top";
-    const align = p.props.align ?? "center";
-    const handOff = p.part("div", (b, replaced: boolean) =>
-      replaced
-        ? b.forward((node) =>
-            node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
-          )
-        : b,
-    );
-    const markTrigger = p.part(["button", "a"], (b) =>
+    const popupId =
+      p.props.describesTrigger === true && p.props.disabled !== true ? p.id("popup") : null;
+    const placement = model.placement ?? null;
+    const side = placement?.side ?? p.props.side ?? "top";
+    const align = placement?.align ?? p.props.align ?? "center";
+
+    const trigger = p.part(["button", "a"], (b) =>
       b
-        .attr("data-hover-intent-trigger", tripId)
+        .attrs({
+          "data-popup-open": flagAttr(shown),
+          "data-trigger-disabled": flagAttr(p.props.disabled),
+          "aria-describedby": popupId ?? undefined,
+          "data-tooltip-trigger": tripId,
+          "data-hover-intent-trigger": tripId,
+        })
         .on("pointerenter", ({ pointerType }) =>
           pointerType === "touch"
             ? undefined
@@ -424,48 +575,99 @@ export const Self = Html.component({
           pointerType === "touch"
             ? undefined
             : SelfMessage.HoveredTrigger({ hovered: false, id: tripId }),
-        ),
+        )
+        .on("mousedown", SelfMessage.PressedTrigger())
+        .on("click", SelfMessage.ClickedTrigger())
+        .on("focus", ({ focusVisible }) =>
+          SelfMessage.FocusedTrigger({ visible: focusVisible, id: tripId }),
+        )
+        .on("blur", SelfMessage.BlurredTrigger()),
     );
-    const trackTrip = p.part("div", (b) =>
-      b.onMount(
-        TrackHoverIntent({
-          trigger: attrSelector("data-hover-intent-trigger", tripId),
-          group: null,
-          submenu: false,
-          hoverId: tripId,
-        }).pipe(Mount.map(selfFromHoverIntent)),
-      ),
-    );
-    return p.child(KitTooltip, {
-      props: {
-        open: model.open && p.props.disabled !== true,
-        disabled: p.props.disabled,
-        delay: 0,
-        closeDelay: CLOSE_GRACE_MS,
-        side,
-        align,
-        sideOffset: p.props.sideOffset ?? SIDE_OFFSET,
-        describesTrigger: p.props.describesTrigger,
-      },
-      onEmit: {
-        RequestedOpen: () => SelfMessage.RequestedOpenTooltip({ id: tripId }),
-        RequestedClose: () => SelfMessage.RequestedCloseTooltip(),
-      },
-      parts: (tooltip) => ({
-        ...tooltip,
-        trigger: View.wrapPart(
-          tooltip.trigger,
-          <B extends View.PartTarget<"button" | "a">>(builder: B) =>
-            tooltip.trigger(markTrigger(builder)),
-        ),
-        popup: View.wrapPart(tooltip.popup, <B extends View.PartTarget<"div">>(builder: B) =>
-          tooltip.open
-            ? trackTrip(tooltip.popup(builder))
-            : handOff(tooltip.popup(builder), model.replaced === true),
-        ),
-        kept: model.opened || p.props.describesTrigger === true,
-      }),
+
+    const positioner = p.part("div", (b) => {
+      const triggerSelector = attrSelector("data-tooltip-trigger", tripId);
+      const tracked = Positioning.trackArgs(
+        {
+          side: p.props.side ?? "top",
+          align: p.props.align ?? "center",
+          sideOffset: p.props.sideOffset ?? SIDE_OFFSET,
+        },
+        {
+          side: "top",
+          anchorSelector: triggerSelector,
+          arrowId: null,
+          offsetAsPadding: true,
+        },
+      );
+      const style = Positioning.positionerStyle(tracked.positionMethod);
+      const decorated = b
+        .attrs({
+          "data-open": flagAttr(shown),
+          "data-closed": flagAttr(!shown),
+          "data-side": side,
+          "data-align": align,
+          role: "presentation",
+          "data-anchor-hidden": flagAttr(shown && placement?.anchorHidden === true),
+        })
+        .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, style)))
+        .popover("manual", shown);
+      return shown
+        ? decorated.onMount(TrackSelfTooltip({ position: tracked, trigger: triggerSelector }))
+        : decorated;
     });
+
+    const popup = p.part("div", (b) => {
+      const base = b.attrs({
+        "data-open": flagAttr(shown),
+        "data-closed": flagAttr(!shown),
+        "data-side": side,
+        "data-align": align,
+        "data-instant": model.instant ?? undefined,
+        ...(popupId === null ? {} : { id: popupId, role: "tooltip" }),
+      });
+      if (shown) {
+        return base.onMount(
+          TrackHoverIntent({
+            trigger: attrSelector("data-hover-intent-trigger", tripId),
+            group: null,
+            submenu: false,
+            hoverId: tripId,
+          }).pipe(Mount.map(selfFromHoverIntent)),
+        );
+      }
+      return model.replaced === true
+        ? base.forward((node) =>
+            node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
+          )
+        : base;
+    });
+
+    const arrow = p.part("div", (b) =>
+      b
+        .attrs({
+          "data-open": flagAttr(shown),
+          "data-closed": flagAttr(!shown),
+          "data-side": side,
+          "data-align": align,
+          "data-instant": model.instant ?? undefined,
+          "aria-hidden": "true",
+          "data-uncentered": flagAttr(placement?.arrowUncentered === true),
+        })
+        .forward((node) =>
+          node.attr("style", withStyle(node.elementAttrs.style, Positioning.arrowStyle(side))),
+        ),
+    );
+
+    return {
+      open: shown,
+      side,
+      align,
+      trigger,
+      positioner,
+      popup,
+      arrow,
+      kept,
+    };
   },
 });
 
