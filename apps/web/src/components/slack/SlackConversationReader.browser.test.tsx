@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   SlackChannelId,
   SlackError,
+  SlackSendUnconfirmed,
   SlackTeamId,
   SlackTs,
   SlackUserId,
@@ -32,6 +33,7 @@ const state = vi.hoisted(() => ({
   read: null as unknown as ReturnType<typeof vi.fn>,
   markSeen: null as unknown as ReturnType<typeof vi.fn>,
   markUnseen: null as unknown as ReturnType<typeof vi.fn>,
+  send: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
 vi.mock(import("~/state/slack"), async () => {
@@ -54,6 +56,17 @@ vi.mock(import("~/state/slack"), async () => {
     } as never,
   };
 });
+vi.mock(import("./slackSend"), async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  const allowed = A.make(true).pipe(A.keepAlive);
+  const denied = A.make(false).pipe(A.keepAlive);
+  return {
+    sendSlackMessage: {
+      label: "send-message",
+      permissionAtom: () => (state.canOperate ? allowed : denied),
+    } as never,
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: { readonly label: string }) =>
@@ -61,7 +74,9 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
       ? state.markSeen
       : command.label === "mark-unseen"
         ? state.markUnseen
-        : vi.fn()) as never,
+        : command.label === "send-message"
+          ? state.send
+          : vi.fn()) as never,
 }));
 vi.mock(import("~/state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
@@ -147,6 +162,7 @@ function setup(initial: Result<SlackConversation> = AsyncResult.success(conversa
   state.read = vi.fn(async () => AsyncResult.success(conversation({ messages: [] })));
   state.markSeen = vi.fn(async () => AsyncResult.success(undefined));
   state.markUnseen = vi.fn(async () => AsyncResult.success(undefined));
+  state.send = vi.fn(() => new Promise(() => {}));
   const registry = AtomRegistry.make();
   const atoms = state.atoms!;
   return {
@@ -729,7 +745,7 @@ it("prepends earlier messages without duplicating any", async () => {
     "Message 3",
     "Message 4",
   ]);
-  expect(screen.container.querySelector("button[disabled]")).toBeNull();
+  expect(screen.container.querySelector("button[disabled]:not(form button)")).toBeNull();
   await expect.element(screen.getByText("Show earlier messages")).not.toBeInTheDocument();
 });
 
@@ -1419,4 +1435,339 @@ it("renders delivery under the viewer's own messages only", async () => {
   );
   await expect.element(screen.getByText("Sending Mine")).toBeVisible();
   expect(screen.getByText("Sending Theirs").elements()).toHaveLength(0);
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+const posted = (seconds: number, text: string, author: SlackPerson = viewer): SlackMessage => ({
+  ts: ts(seconds),
+  author,
+  text,
+  files: [],
+});
+// Any message from after the send counts; this one is always later than the test's clock.
+const later = SlackTs.make("4102444800.000100");
+type ReaderScreen = Awaited<ReturnType<typeof render>>;
+const sendFailure = (error: unknown) => AsyncResult.failure<never, unknown>(Cause.fail(error));
+const articleWith = (container: HTMLElement, text: string) =>
+  [...container.querySelectorAll("article")].filter(
+    (article) => article.querySelector(".chat-markdown")?.textContent === text,
+  );
+
+async function typeAndSend(screen: ReaderScreen, name: string, text: string) {
+  await userEvent.fill(screen.getByRole("textbox", { name }), text);
+  await userEvent.keyboard("{Enter}");
+}
+
+it("sends once on Enter, shows Sending with a still clock, then Sent, and once the conversation has it, the message alone", async () => {
+  const { registry, setConversation } = setup();
+  const answer = deferred<unknown>();
+  state.send = vi.fn(() => answer.promise);
+  await using screen = await render(reader(registry, { placement: "page" }));
+  await typeAndSend(screen, "Message #deploys", "  Ship it ");
+  expect(state.send).toHaveBeenCalledTimes(1);
+  expect(state.send).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, text: "Ship it" },
+  });
+  await expect.element(screen.getByRole("textbox", { name: "Message #deploys" })).toHaveValue("");
+
+  const sending = screen.getByText("Sending", { exact: true });
+  await expect.element(sending).toBeVisible();
+  expect(sending.element().closest("[role=status]")).not.toBeNull();
+  const [pending] = articleWith(screen.container, "Ship it");
+  expect(pending!.querySelector("[class*=lucide-clock]")).not.toBeNull();
+  expect(pending!.querySelector(".animate-spin, [data-slot=spinner]")).toBeNull();
+  expect(getComputedStyle(pending!.querySelector(".chat-markdown")!).opacity).toBe("0.7");
+  expect(pending!.textContent).toContain("You");
+  expect(messageTexts(screen.container).at(-1)).toBe("Ship it");
+
+  using _timers = fakeTimers();
+  await act(() => answer.resolve(AsyncResult.success({ message: posted(10, "Ship it") })));
+  await expect.element(screen.getByText("Sent", { exact: true })).toBeVisible();
+  expect(screen.getByText("Sending", { exact: true }).elements()).toHaveLength(0);
+  const [sent] = articleWith(screen.container, "Ship it");
+  expect(getComputedStyle(sent!.querySelector(".chat-markdown")!).opacity).toBe("1");
+
+  await setConversation(
+    AsyncResult.success(
+      conversation({
+        messages: [message(1), message(2), message(3), message(4), posted(10, "Ship it")],
+      }),
+    ),
+  );
+  expect(articleWith(screen.container, "Ship it")).toHaveLength(1);
+  await expect.element(screen.getByText("Sent", { exact: true })).toBeVisible();
+  await act(() => vi.advanceTimersByTime(3_000));
+  expect(screen.getByText("Sent", { exact: true }).elements()).toHaveLength(0);
+  expect(articleWith(screen.container, "Ship it")).toHaveLength(1);
+  expect(state.send).toHaveBeenCalledTimes(1);
+});
+
+it("sends with the button, and adds a line on Shift+Enter without sending", async () => {
+  const { registry } = setup();
+  await using screen = await render(reader(registry));
+  const textbox = screen.getByRole("textbox", { name: "Message #deploys" });
+  await userEvent.fill(textbox, "First line");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(state.send).not.toHaveBeenCalled();
+  await userEvent.keyboard("second line");
+  await expect.element(textbox).toHaveValue("First line\nsecond line");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(state.send).toHaveBeenCalledTimes(1);
+  expect(state.send).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, text: "First line\nsecond line" },
+  });
+});
+
+it("replies in the open thread", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ ref: threadRef, messages: [message(1), message(2)] })),
+  );
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await typeAndSend(screen, "Reply in thread", "Agreed");
+  expect(state.send).toHaveBeenCalledTimes(1);
+  expect(state.send).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, threadTs: ts(1), text: "Agreed" },
+  });
+  await expect.element(screen.getByRole("button", { name: "Reply" })).toBeDisabled();
+});
+
+it("names a direct message's person in the placeholder and the failure", async () => {
+  const dmId = SlackChannelId.make("D0000000001");
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        ref: { channelId: dmId },
+        conversation: { id: dmId, kind: "dm", name: "Amara Osei", teamId },
+        messages: [by(ada, 1)],
+      }),
+    ),
+  );
+  state.send = vi.fn(async () =>
+    sendFailure(new SlackError({ reason: "failed", message: "refused" })),
+  );
+  await using screen = await render(reader(registry, { conversation: { channelId: dmId } }));
+  await typeAndSend(screen, "Message Amara Osei", "Hi");
+  await expect
+    .element(screen.getByRole("alert").getByText("Your reply to Amara Osei wasn't sent"))
+    .toBeVisible();
+  await expect.element(screen.getByText("Slack refused the message.")).toBeInTheDocument();
+});
+
+it("disables Send for blank text and sends nothing on Enter", async () => {
+  const { registry } = setup();
+  await using screen = await render(reader(registry));
+  const send = screen.getByRole("button", { name: "Send" });
+  await expect.element(send).toBeDisabled();
+  await typeAndSend(screen, "Message #deploys", "   \n ");
+  await expect.element(send).toBeDisabled();
+  expect(state.send).not.toHaveBeenCalled();
+  expect(screen.getByText("Sending", { exact: true }).elements()).toHaveLength(0);
+});
+
+it("keeps a refused message with Not sent and a banner, and Retry sends it again and clears both", async () => {
+  const { registry } = setup();
+  const retried = deferred<unknown>();
+  state.send = vi
+    .fn()
+    .mockResolvedValueOnce(
+      sendFailure(
+        new SlackError({ reason: "rate-limited", message: "busy", retryAfterSeconds: 12 }),
+      ),
+    )
+    .mockReturnValueOnce(retried.promise);
+  await using screen = await render(reader(registry));
+  await typeAndSend(screen, "Message #deploys", "Ship it");
+
+  const alert = screen.getByRole("alert");
+  await expect.element(alert.getByText("Your reply to #deploys wasn't sent")).toBeVisible();
+  await expect
+    .element(alert.getByText("Slack is busy. Try again in 12 seconds."))
+    .toBeInTheDocument();
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+  expect(articleWith(screen.container, "Ship it")).toHaveLength(1);
+  const [failed] = articleWith(screen.container, "Ship it");
+  expect(failed!.querySelector("button")).toBeNull();
+
+  await userEvent.click(alert.getByRole("button", { name: "Retry" }));
+  expect(state.send).toHaveBeenCalledTimes(2);
+  expect(state.send).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { channelId, text: "Ship it" },
+  });
+  await expect.element(screen.getByText("Sending", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByText("Not sent", { exact: true }).elements()).toHaveLength(0);
+
+  await act(() => retried.resolve(AsyncResult.success({ message: posted(10, "Ship it") })));
+  await expect.element(screen.getByText("Sent", { exact: true })).toBeVisible();
+  expect(screen.getByText("Not sent", { exact: true }).elements()).toHaveLength(0);
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(articleWith(screen.container, "Ship it")).toHaveLength(1);
+});
+
+it("Discard removes a refused message and its banner without sending again", async () => {
+  const { registry } = setup();
+  state.send = vi.fn(async () =>
+    sendFailure(new SlackError({ reason: "missing-scope", message: "no scope" })),
+  );
+  await using screen = await render(reader(registry));
+  await typeAndSend(screen, "Message #deploys", "Ship it");
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("Slack hasn't given RuCode access to post here."))
+    .toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(articleWith(screen.container, "Ship it")).toHaveLength(0);
+  expect(messageTexts(screen.container)).toEqual([
+    "Message 1",
+    "Message 2",
+    "Message 3",
+    "Message 4",
+  ]);
+  expect(state.send).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["Slack's unconfirmed answer", new SlackSendUnconfirmed({ message: "not found" })],
+  ["a dropped connection", new Error("socket closed")],
+])(
+  "asks to check the conversation after %s, and clears it without a second send when the message appears",
+  async (_name, error) => {
+    const { registry, setConversation } = setup();
+    state.send = vi.fn(async () => sendFailure(error));
+    await using screen = await render(reader(registry));
+    await typeAndSend(screen, "Message #deploys", "Ship it");
+    const alert = screen.getByRole("alert");
+    await expect.element(alert.getByText("Slack didn't confirm this message")).toBeVisible();
+    await expect
+      .element(alert.getByText("Check the conversation before you retry."))
+      .toBeInTheDocument();
+    await expect.element(alert.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect.element(alert.getByRole("button", { name: "Discard" })).toBeVisible();
+    await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+
+    await setConversation(
+      AsyncResult.success(
+        conversation({
+          messages: [...conversation().messages, { ...posted(0, "Ship it"), ts: later }],
+        }),
+      ),
+    );
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Not sent", { exact: true }).elements()).toHaveLength(0);
+    expect(articleWith(screen.container, "Ship it")).toHaveLength(1);
+    expect(state.send).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("keeps an unconfirmed message when only someone else's message with the same text appears", async () => {
+  const { registry, setConversation } = setup();
+  state.send = vi.fn(async () => sendFailure(new SlackSendUnconfirmed({ message: "not found" })));
+  await using screen = await render(reader(registry));
+  await typeAndSend(screen, "Message #deploys", "Ship it");
+  await expect.element(screen.getByText("Slack didn't confirm this message")).toBeVisible();
+  await setConversation(
+    AsyncResult.success(
+      conversation({
+        messages: [...conversation().messages, { ...posted(0, "Ship it", ada), ts: later }],
+      }),
+    ),
+  );
+  await expect.element(screen.getByText("Slack didn't confirm this message")).toBeVisible();
+  expect(articleWith(screen.container, "Ship it")).toHaveLength(2);
+});
+
+it("keeps the composer usable while a send is in flight, and settles each message on its own answer", async () => {
+  const { registry } = setup();
+  const first = deferred<unknown>();
+  const second = deferred<unknown>();
+  state.send = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await using screen = await render(reader(registry));
+  await typeAndSend(screen, "Message #deploys", "One");
+  const textbox = screen.getByRole("textbox", { name: "Message #deploys" });
+  await expect.element(textbox).toBeEnabled();
+  await typeAndSend(screen, "Message #deploys", "Two");
+  expect(state.send).toHaveBeenCalledTimes(2);
+  expect(state.send).toHaveBeenNthCalledWith(2, {
+    environmentId,
+    input: { channelId, text: "Two" },
+  });
+  expect(messageTexts(screen.container).slice(-2)).toEqual(["One", "Two"]);
+  expect(screen.getByText("Sending", { exact: true }).elements()).toHaveLength(2);
+
+  await act(() => second.resolve(sendFailure(new SlackError({ reason: "failed", message: "no" }))));
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+  expect(screen.getByText("Sending", { exact: true }).elements()).toHaveLength(1);
+  const [one] = articleWith(screen.container, "One");
+  expect(one!.textContent).toContain("Sending");
+
+  await act(() => first.resolve(AsyncResult.success({ message: posted(10, "One") })));
+  await expect.element(screen.getByText("Sent", { exact: true })).toBeVisible();
+  expect(screen.getByText("Sending", { exact: true }).elements()).toHaveLength(0);
+  expect(screen.getByText("Not sent", { exact: true }).elements()).toHaveLength(1);
+});
+
+it("shows the composer in an empty conversation, and the first message sent as its only message", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ messages: [] })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("No messages yet")).toBeVisible();
+  await typeAndSend(screen, "Message #deploys", "Hello there");
+  await expect.element(screen.getByText("No messages yet")).not.toBeInTheDocument();
+  expect(messageTexts(screen.container)).toEqual(["Hello there"]);
+  await expect.element(screen.getByText("Sending", { exact: true })).toBeVisible();
+});
+
+it("shows no composer under a read-only grant", async () => {
+  const { registry } = setup();
+  state.canOperate = false;
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(screen.container.querySelector("textarea, form")).toBeNull();
+});
+
+it("shows no composer while Slack is not connected", async () => {
+  const { registry } = setup();
+  state.activity = activity([], {
+    _tag: "not-connected",
+    reason: "unauthenticated",
+    command: "mcp-gateway",
+  });
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(screen.container.querySelector("textarea, form")).toBeNull();
+});
+
+it("keeps the not-connected state and shows no composer when the read says Slack is signed out", async () => {
+  const { registry } = setup(slackFailure("unauthenticated"));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByRole("button", { name: "Connect Slack" })).toBeVisible();
+  expect(screen.container.querySelector("textarea, form")).toBeNull();
+});
+
+it("keeps a message that wasn't sent when the user opens another conversation and comes back", async () => {
+  const { registry } = setup();
+  state.send = vi.fn(async () => sendFailure(new SlackError({ reason: "failed", message: "no" })));
+  await using screen = await render(reader(registry));
+  await typeAndSend(screen, "Message #deploys", "Ship it");
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+
+  await screen.rerender(reader(registry, { conversation: threadRef }));
+  await expect.element(screen.getByRole("textbox", { name: "Reply in thread" })).toBeVisible();
+  expect(screen.getByText("Not sent", { exact: true }).elements()).toHaveLength(0);
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+
+  await screen.rerender(reader(registry));
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Your reply to #deploys wasn't sent")).toBeVisible();
 });

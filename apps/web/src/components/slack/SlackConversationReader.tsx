@@ -28,11 +28,13 @@ import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SlackComposer, useSlackOutbox } from "./SlackComposer";
 import { SlackConversationActions } from "./SlackConversationActions";
 import { SlackNotConnectedState, SlackReconnectingBanner } from "./SlackConnectionStates";
-import { SlackMessageRun, SlackMessageRunScopeContext } from "./SlackMessageRun";
+import { SlackDeliveryLine, SlackMessageRun, SlackMessageRunScopeContext } from "./SlackMessageRun";
 import { slackDayStartMs, slackReaderItems } from "./slackMessageRuns.logic";
 import { safeLinkUrl } from "./slackMrkdwn";
+import { slackOutboxView } from "./slackOutbox.logic";
 import { slackMentionNames } from "./slackPresentation.logic";
 import { useSlackConversation, type SlackConversationFailure } from "./useSlackConversation";
 
@@ -333,6 +335,26 @@ function SlackConversationReaderBody({
   );
   const people = otherPeople([row?.author, ...messages.map((message) => message.author)], viewerId);
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const outbox = useSlackOutbox({
+    environmentId,
+    conversation: conversationRef,
+    messages,
+    viewerId,
+  });
+  const viewer: SlackPerson = messages.find(
+    (message) => viewerId !== undefined && message.author?.id === viewerId,
+  )?.author ?? {
+    ...(viewerId === undefined ? {} : { id: viewerId }),
+    name: gt("You"),
+    isBot: false,
+  };
+  const shown = slackOutboxView(outbox.items, messages, viewer);
+  const showComposer =
+    outbox.canSend &&
+    viewerId !== undefined &&
+    status?._tag !== "not-connected" &&
+    failure === null &&
+    readable;
 
   const openThread = (message: SlackMessage) => {
     const threadTs = message.threadTs ?? message.ts;
@@ -446,7 +468,7 @@ function SlackConversationReaderBody({
         <MessageSkeleton />
       );
     }
-    if (messages.length === 0) {
+    if (shown.messages.length === 0) {
       return <ReaderMessage title={gt("No messages yet")} />;
     }
     const more = reader.earlierFailed ? (
@@ -467,7 +489,7 @@ function SlackConversationReaderBody({
       </Button>
     );
     const items = slackReaderItems({
-      messages,
+      messages: shown.messages,
       firstUnreadTs: reader.firstUnreadTs,
       timeZone,
     });
@@ -489,6 +511,18 @@ function SlackConversationReaderBody({
                 viewerId={viewerId}
                 placement={placement}
                 {...(isThread ? {} : { onReplyInThread: openThread })}
+                renderDelivery={(message) => {
+                  const delivery = shown.delivery.get(message.ts);
+                  return delivery === undefined ? null : <SlackDeliveryLine state={delivery} />;
+                }}
+                unposted={(message) => {
+                  const delivery = shown.delivery.get(message.ts);
+                  return delivery === "sending"
+                    ? "sending"
+                    : delivery === "failed" || delivery === "unconfirmed"
+                      ? "not-sent"
+                      : undefined;
+                }}
               />
             ),
           )}
@@ -574,6 +608,17 @@ function SlackConversationReaderBody({
           {failure === null ? messageBody() : failureBody(failure)}
         </div>
       </div>
+      {showComposer ? (
+        <SlackComposer
+          placement={placement}
+          isThread={isThread}
+          recipient={title}
+          items={outbox.items}
+          onSend={outbox.send}
+          onRetry={outbox.retry}
+          onDiscard={outbox.discard}
+        />
+      ) : null}
       {placement === "panel" ? (
         <footer className="shrink-0 border-t border-border/60 px-3 py-2.5 empty:hidden">
           {actions("footer")}

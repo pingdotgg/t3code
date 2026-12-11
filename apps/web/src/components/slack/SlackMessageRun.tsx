@@ -6,7 +6,14 @@ import type {
   SlackReaction,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { CheckIcon, LinkIcon, PaperclipIcon, ReplyIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  ClockIcon,
+  LinkIcon,
+  PaperclipIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { createContext, use, type JSX, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -16,6 +23,7 @@ import { cn } from "~/lib/utils";
 import { formatShortTimestamp } from "~/timestampFormat";
 
 import { PersonAvatar, PersonAvatarStack } from "../people/PersonAvatar";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SlackMentionButton } from "./mention/SlackMentionButton";
@@ -27,6 +35,7 @@ import {
   type SlackReaderItem,
 } from "./slackMessageRuns.logic";
 import { safeLinkUrl } from "./slackMrkdwn";
+import type { SlackOutboxState } from "./slackOutbox.logic";
 import { slackTsToIso } from "./slackPresentation.logic";
 
 /** What a run's messages need from the open conversation: mention names, links and the mention flow. */
@@ -201,6 +210,26 @@ function MessageActions({
   );
 }
 
+/** Where one of the viewer's own messages is on its way to Slack. */
+export function SlackDeliveryLine({ state }: { state: SlackOutboxState }) {
+  const gt = useGT();
+  if (state === "failed" || state === "unconfirmed") {
+    return (
+      <Badge variant="error" size="sm" className="mt-1 self-start">
+        <CircleAlertIcon aria-hidden />
+        {gt("Not sent")}
+      </Badge>
+    );
+  }
+  const Icon = state === "sending" ? ClockIcon : CheckIcon;
+  return (
+    <span role="status" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+      <Icon aria-hidden className="size-3" />
+      {state === "sending" ? gt("Sending") : gt("Sent")}
+    </span>
+  );
+}
+
 function MessageFiles({ files }: { files: SlackMessage["files"] }) {
   if (files.length === 0) return null;
   return (
@@ -235,12 +264,15 @@ export function SlackMessageRun({
   placement,
   onReplyInThread,
   renderDelivery,
+  unposted,
 }: {
   run: Extract<SlackReaderItem, { kind: "run" }>;
   viewerId: string | undefined;
   placement: "page" | "panel";
   onReplyInThread?: (message: SlackMessage) => void;
   renderDelivery?: (message: SlackMessage) => ReactNode;
+  /** A message only this client has: it is dimmed while sending and offers no message actions. */
+  unposted?: (message: SlackMessage) => "sending" | "not-sent" | undefined;
 }): JSX.Element {
   const gt = useGT();
   const scope = use(SlackMessageRunScopeContext);
@@ -254,10 +286,14 @@ export function SlackMessageRun({
           viewerId === undefined ||
           message.author?.id === undefined ||
           message.author.id === viewerId;
+        const local = ownMessage ? unposted?.(message) : undefined;
         return (
           <article
             key={message.ts}
-            className="group/message relative -mx-2 flex gap-3 rounded-lg px-2 py-0.5 hover:bg-accent/40 focus-within:bg-accent/40"
+            className={cn(
+              "group/message relative -mx-2 flex gap-3 rounded-lg px-2 py-0.5 hover:bg-accent/40 focus-within:bg-accent/40",
+              local === "sending" && "[&_.chat-markdown]:opacity-70",
+            )}
           >
             {first ? (
               <PersonAvatar
@@ -294,7 +330,9 @@ export function SlackMessageRun({
               ) : null}
               {renderDelivery !== undefined && ownMessage ? renderDelivery(message) : null}
             </div>
-            <MessageActions message={message} onReplyInThread={onReplyInThread} />
+            {local === undefined ? (
+              <MessageActions message={message} onReplyInThread={onReplyInThread} />
+            ) : null}
           </article>
         );
       })}

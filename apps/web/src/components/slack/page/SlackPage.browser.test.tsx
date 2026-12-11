@@ -13,7 +13,6 @@ import {
   type SlackActivityState,
   type SlackConnectionStatus,
   type SlackConversationList,
-  type SlackConversationRef,
   type SlackConversationSummary,
   type SlackListTab,
   type SlackRow,
@@ -52,6 +51,9 @@ const state = vi.hoisted(() => ({
     readonly search: (query: string) => unknown;
   },
   dismiss: null as unknown as ReturnType<typeof vi.fn>,
+  realReader: false,
+  conversation: null as unknown,
+  send: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
 vi.mock(import("~/state/slack"), async () => {
@@ -83,6 +85,7 @@ vi.mock(import("~/state/slack"), async () => {
     }
     return atom;
   };
+  const conversation = A.make(() => state.conversation).pipe(A.keepAlive);
   state.atoms = { activity, list, search };
   return {
     slackEnvironment: {
@@ -95,6 +98,9 @@ vi.mock(import("~/state/slack"), async () => {
       refreshStatus: { label: "refresh-status", permissionAtom: always },
       dismiss: { label: "dismiss", permissionAtom: always },
       undismiss: { label: "undismiss", permissionAtom: always },
+      conversation: () => conversation,
+      markSeen: { label: "mark-seen", permissionAtom: always },
+      markUnseen: { label: "mark-unseen", permissionAtom: always },
     } as never,
   };
 });
@@ -103,8 +109,17 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   useAtomCommand: ((command: { readonly label: string }) =>
     command.label === "dismiss"
       ? state.dismiss
-      : vi.fn(async () => AsyncResult.success(undefined))) as never,
+      : command.label === "send-message"
+        ? state.send
+        : vi.fn(async () => AsyncResult.success(undefined))) as never,
 }));
+vi.mock(import("../slackSend"), async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  const allowed = A.make(true).pipe(A.keepAlive);
+  return {
+    sendSlackMessage: { label: "send-message", permissionAtom: () => allowed } as never,
+  };
+});
 vi.mock(import("./useSlackPageEnvironmentId"), () => ({
   useSlackPageEnvironmentId: () => state.environmentId as EnvironmentId | null,
   useSlackPageEnvironment: () => ({
@@ -112,16 +127,16 @@ vi.mock(import("./useSlackPageEnvironmentId"), () => ({
     unavailable: state.unavailable,
   }),
 }));
-vi.mock(import("../SlackConversationReader"), async () => {
+vi.mock(import("../SlackConversationReader"), async (original) => {
   const { slackConversationKey: key } = await import("@t3tools/contracts");
+  const { SlackConversationReader: Reader } = await original();
   return {
-    SlackConversationReader: ({
-      conversation,
-      placement,
-    }: {
-      readonly conversation: SlackConversationRef;
-      readonly placement: string;
-    }) => <div data-testid="slack-reader">{`${placement} ${key(conversation)}`}</div>,
+    SlackConversationReader: (props: Parameters<typeof Reader>[0]) =>
+      state.realReader ? (
+        <Reader {...props} />
+      ) : (
+        <div data-testid="slack-reader">{`${props.placement} ${key(props.conversation)}`}</div>
+      ),
   } as never;
 });
 
@@ -247,6 +262,9 @@ function setup(initial: Result<SlackActivityState> = activity(activityRows)) {
   state.searchReads = [];
   state.conversations.mockClear();
   state.dismiss = vi.fn(async () => AsyncResult.success(undefined));
+  state.realReader = false;
+  state.conversation = AsyncResult.initial(true);
+  state.send = vi.fn(() => new Promise(() => {}));
   localStorage.removeItem(SLACK_LIST_WIDTH_STORAGE_KEY);
   const registry = AtomRegistry.make();
   const atoms = state.atoms!;
@@ -1219,4 +1237,47 @@ it("adds no notice over the rows when the refresh failed because Slack is not co
   await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
   expect(screen.container.textContent).not.toContain("Couldn't load conversations");
   expect(screen.container.textContent).not.toContain("Try again");
+});
+
+it("keeps a message that wasn't sent in the page reader and out of the conversation list", async () => {
+  const { registry } = setup();
+  const marcusDm = dmRows[0]!;
+  state.realReader = true;
+  state.conversation = AsyncResult.success({
+    ref: marcusDm.ref,
+    conversation: marcusDm.conversation,
+    messages: [
+      {
+        ts: marcusDm.ts,
+        author: { id: SlackUserId.make("U0000000002"), name: "Marcus Lindqvist", isBot: false },
+        text: "Marcus Lindqvist wrote this",
+        files: [],
+      },
+    ],
+    unread: false,
+    permalink: marcusDm.permalink,
+  });
+  state.send = vi.fn(async () => failure(new SlackError({ reason: "failed", message: "refused" })));
+  await using screen = await renderPage(registry);
+  await userEvent.click(tab(screen, "DMs"));
+  await userEvent.click(listItem(screen, "Marcus Lindqvist").querySelector("button")!);
+  const textbox = screen.getByRole("textbox", { name: "Message Marcus Lindqvist" });
+  await expect.element(textbox).toBeVisible();
+  const listReads = state.listReads.length;
+
+  await userEvent.fill(textbox, "Ship it");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("alert").getByText("Your reply to Marcus Lindqvist wasn't sent"))
+    .toBeVisible();
+  expect(state.send).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId: marcusDm.ref.channelId, text: "Ship it" },
+  });
+
+  const rows = [...screen.container.querySelectorAll("[role=listitem]")];
+  expect(rows.map((item) => item.textContent?.includes("Ship it"))).toEqual(rows.map(() => false));
+  expect(listItem(screen, "Marcus Lindqvist").textContent).toContain("Marcus Lindqvist wrote this");
+  expect(state.listReads).toHaveLength(listReads);
 });
