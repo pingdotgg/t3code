@@ -33,10 +33,9 @@ const isUnsupportedSync = (error: PlatformError.PlatformError) => {
   return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
 };
 
-/** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
-export const writeFileStringAtomically = (input: {
+const writeContentsAtomically = (input: {
   readonly filePath: string;
-  readonly contents: string | Iterable<string>;
+  readonly contents: Uint8Array | string | Iterable<string>;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -63,11 +62,13 @@ export const writeFileStringAtomically = (input: {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const file = yield* fs.open(tempPath, { flag: "w" });
-          const encoder = new TextEncoder();
           const contents = input.contents;
-          if (typeof contents === "string") {
-            yield* file.writeAll(encoder.encode(contents));
+          if (contents instanceof Uint8Array) {
+            yield* file.writeAll(contents);
+          } else if (typeof contents === "string") {
+            yield* file.writeAll(new TextEncoder().encode(contents));
           } else {
+            const encoder = new TextEncoder();
             let batch: string[] = [];
             let batchLength = 0;
             for (const chunk of contents) {
@@ -130,3 +131,15 @@ export const writeFileStringAtomically = (input: {
       return yield* lockError;
     }),
   );
+
+/** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
+export const writeFileStringAtomically = (input: {
+  readonly filePath: string;
+  readonly contents: string | Iterable<string>;
+}) => writeContentsAtomically(input);
+
+/** Resolves symlink targets and flushes raw bytes to disk before replacing the target file. */
+export const writeFileBytesAtomically = (input: {
+  readonly filePath: string;
+  readonly contents: Uint8Array;
+}) => writeContentsAtomically(input);

@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 
-import { writeFileStringAtomically } from "./atomicWrite.ts";
+import { writeFileBytesAtomically, writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
@@ -172,6 +172,21 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
           ? ["sync temp file", "rename temp file"]
           : ["sync temp file", "rename temp file", "sync directory"],
       );
+    }),
+  );
+
+  it.effect("writes raw bytes atomically without UTF-8 loss", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const filePath = path.join(root, "corrupt.bin");
+      const raw = new Uint8Array([0x00, 0xff, 0x7b, 0x22, 0x00]);
+
+      yield* writeFileBytesAtomically({ filePath, contents: raw });
+
+      assert.deepStrictEqual(yield* fs.readFile(filePath), raw);
+      assert.deepStrictEqual(yield* fs.readDirectory(root), ["corrupt.bin"]);
     }),
   );
 });
