@@ -3590,26 +3590,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
       const read: Effect.Effect<void> = yield* Effect.cached(
         Effect.gen(function* () {
-          const entries = yield* client.config
-            .get({ location: { directory } })
+          const buffer = yield* connection
+            .compactionBuffer(directory)
             .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
           if (compactionReads.get(key) !== read) return;
-          if (Option.isNone(entries)) {
+          if (Option.isNone(buffer)) {
             compactionReads.delete(key);
             return;
           }
-          let enabled = true;
-          let buffer: number | undefined;
-          for (const entry of entries.value) {
-            if (entry.type === "document" && entry.info.compaction) {
-              enabled = entry.info.compaction.auto ?? enabled;
-              buffer = entry.info.compaction.buffer ?? buffer;
-            }
-          }
-          compactionBuffers.set(
-            key,
-            enabled && buffer !== undefined && buffer >= 0 ? buffer : undefined,
-          );
+          compactionBuffers.set(key, buffer.value);
         }),
       );
       compactionReads.set(key, read);
@@ -4205,7 +4194,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
-      modelDirectories.clear();
       freshModelDirectories.clear();
       modelRefreshes.clear();
       modelStale.clear();
@@ -5211,11 +5199,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      if (!compactionBuffers.has(directoryKey(location.directory))) {
-        yield* readCompaction(location.directory);
-      } else if (!compactionReads.has(directoryKey(location.directory))) {
-        yield* Effect.forkIn(readCompaction(location.directory), sessionScope);
-      }
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(

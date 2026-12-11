@@ -4514,6 +4514,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   it.effect("reports project limits after retrying a failed compaction read", () =>
     Effect.gen(function* () {
       const custom = "/work/opencode2-custom";
+      const measuredTurn = [
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.step.ended", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+          finish: "stop",
+          cost: 0,
+          tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+        }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
       const entries = [
         ...opening,
         out("model.list", { "location[directory]": custom }),
@@ -4530,28 +4542,20 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           permissions: t3Rules,
         }),
         replyData("session.create", sessionInfo({ location: { directory: custom } })),
-        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-        promptAccepted,
-        event("session.step.ended", {
-          sessionID: SESSION,
-          assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
-          finish: "stop",
-          cost: 0,
-          tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
-        }),
-        event("session.execution.succeeded", { sessionID: SESSION }),
+        ...measuredTurn,
+        ...measuredTurn,
       ];
-      let configUnavailable = true;
+      let configReads = 0;
       const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
         version: "2.4.3",
         configDocuments: (directory) => {
           if (directory !== custom) return [];
-          if (configUnavailable) {
-            configUnavailable = false;
+          if (++configReads <= 2) {
             throw new Error("Temporary config read failure");
           }
           return [
-            { type: "document", info: { compaction: { auto: false, buffer: 8000 } } },
+            { type: "document", info: { compaction: { auto: false, buffer: "20%" } } },
+            { type: "document", info: { compaction: { buffer: 8000 } } },
             { type: "document", info: { compaction: { auto: true } } },
           ];
         },
@@ -4568,17 +4572,26 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       });
       assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 160000);
       assert.equal(runtime.getModelContextWindow?.(bigPickle, custom), 48000);
-      const updates = yield* runtime.events.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage != null,
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* runtime.startTurn({ ...turnInput(thread), runtimePolicy: customPolicy });
-      const turns = yield* Fiber.join(updates);
+      const startAndCollectUsage = Effect.fnUntraced(function* () {
+        const updates = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.tokenUsage != null,
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn({ ...turnInput(thread), runtimePolicy: customPolicy });
+        return yield* Fiber.join(updates);
+      });
+      const first = yield* startAndCollectUsage();
+      assert.equal(configReads, 2);
+      for (const event of first) {
+        assert(event.type === "provider_turn.updated");
+        assert.isUndefined(event.providerTurn.tokenUsage?.autoCompactThreshold);
+      }
+      const turns = yield* startAndCollectUsage();
       assert.deepEqual(
         turns.map((event) => {
           assert(event.type === "provider_turn.updated");
