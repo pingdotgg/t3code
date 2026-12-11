@@ -43,7 +43,7 @@ import { flushSync } from "react-dom";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
@@ -92,11 +92,8 @@ function HostLink(props: { readonly href: string; readonly host: string }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <a
-            href={props.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-4"
+          <InlineButton
+            render={<a href={props.href} target="_blank" rel="noopener noreferrer" />}
           />
         }
       >
