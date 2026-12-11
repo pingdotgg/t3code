@@ -21,8 +21,9 @@ function sourceControlHostIcon(host: string): ReactNode {
 }
 
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ origin }: { origin: string }) {
-  const failedCount = failedFaviconCountByOrigin.get(origin) ?? 0;
-  const [, setFailedCount] = useState(failedCount);
+  const [failure, setFailure] = useState<{ origin: string; count: number } | null>(null);
+  const failedCount =
+    failure?.origin === origin ? failure.count : (failedFaviconCountByOrigin.get(origin) ?? 0);
   const brandIcon = sourceControlHostIcon(new URL(origin).hostname);
   const faviconUrl = brandIcon ? null : (faviconUrlsForOrigin(origin)[failedCount] ?? null);
   return (
@@ -40,7 +41,7 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ origin }: { orig
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
           onError={() => {
             failedFaviconCountByOrigin.set(origin, failedCount + 1);
-            setFailedCount(failedCount + 1);
+            setFailure({ origin, count: failedCount + 1 });
           }}
         />
       )}
