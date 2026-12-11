@@ -31,7 +31,11 @@ import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { resolveMarkedText, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  resolveMarkedText,
+  thrownErrorMessage,
+} from "@t3tools/client-runtime/errors";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import * as Environments from "../../services/Environments.ts";
 import { parsePairingUrlFields } from "./connections/pairingFields.ts";
@@ -263,6 +267,30 @@ class RemoveEnvironmentRoute extends Command.Service<RemoveEnvironmentRoute>()(
   );
 }
 
+/** apps/web's pairRouteDirectly: a found address paired over the live T3 Connect session. */
+class PairRouteDirectly extends Command.Service<PairRouteDirectly>()(
+  "settings/ConnectionsSettings/PairRouteDirectly",
+  {
+    args: { environmentId: EnvironmentId, routeId: Schema.String },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, routeId }) =>
+        environments
+          .pairRouteDirectly(environmentId, routeId)
+          .pipe(
+            Effect.mapError(
+              (error) => new ConnectionActionError({ message: errorDisplayMessage(error) ?? "" }),
+            ),
+          );
+    }),
+  );
+}
+
 class ReorderEnvironmentRoutes extends Command.Service<ReorderEnvironmentRoutes>()(
   "settings/ConnectionsSettings/ReorderEnvironmentRoutes",
   {
@@ -458,6 +486,8 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   RequestedCloseRename: {},
   CompletedRename: { error: Schema.NullOr(Schema.String) },
   PressedReorderRoutes: { environmentId: EnvironmentId, routeIds: Schema.Array(Schema.String) },
+  PressedPairDirectly: { environmentId: EnvironmentId, routeId: Schema.String },
+  CompletedPairDirectly: { error: Schema.NullOr(Schema.String) },
   CompletedCopyTraceId: { error: Schema.NullOr(Schema.String) },
   ReceivedPrimaryMachine: {
     machine: EnvironmentMachineKind,
@@ -1676,6 +1706,8 @@ export const ConnectionsSettings = Html.component({
     pendingT3ConnectRemoval: Schema.NullOr(
       Schema.Struct({ environmentId: EnvironmentId, label: Schema.String }),
     ),
+    /** The route being paired directly, so its button reads Pairing… and the others wait. */
+    pairingRouteId: Schema.NullOr(Schema.String),
     /** A route removal or local-environment relaunch waiting on the confirm dialog. */
     confirming: ConfirmDialog.State(ConfirmSubject),
     /** apps/web's RenameEnvironmentDialog; its draft is null until edited, so it follows the name. */
@@ -1794,6 +1826,7 @@ export const ConnectionsSettings = Html.component({
         linkMintable: {},
         relayManaged: [],
         pendingT3ConnectRemoval: null,
+        pairingRouteId: null,
         confirming: null,
         renaming: null,
       }).run(
@@ -2494,6 +2527,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           }),
         );
       },
+      PressedPairDirectly: ($, { environmentId, routeId }) =>
+        $.model.pairingRouteId !== null
+          ? $.model
+          : $.evolve({ pairingRouteId: routeId }).run(
+              PairRouteDirectly.make({ environmentId, routeId }).pipe(
+                actionResult((error) =>
+                  ConnectionsSettingsMessage.CompletedPairDirectly({ error }),
+                ),
+              ),
+            ),
+      CompletedPairDirectly: ($, { error }) => {
+        const step = $.evolve({ pairingRouteId: null });
+        if (error === null) return step;
+        return step.send(
+          Toast.Owner,
+          Toast.add({
+            id: "pair-route-directly",
+            variant: "error",
+            title: messagesFor($.reads.i18n.locale)(msg("Could not pair directly")),
+            ...(error === "" ? {} : { description: error }),
+          }),
+        );
+      },
       PressedReorderRoutes: ($, { environmentId, routeIds }) =>
         $.run(
           ReorderEnvironmentRoutes.make({ environmentId, routeIds }).pipe(
@@ -2983,6 +3039,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             grants: model.grants[environmentId],
             busy: model.busy === environmentId,
             now: model.now,
+            pairingRouteId: model.pairingRouteId,
           },
           {
             onOpenMenu: ConnectionsSettingsMessage.RequestedOpenRowMenu({
@@ -3024,6 +3081,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 routeId,
                 question,
               }),
+            onPairDirectly: (routeId) =>
+              ConnectionsSettingsMessage.PressedPairDirectly({ environmentId, routeId }),
           },
           m,
         );
@@ -3395,6 +3454,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       SetEnvironmentPinned.layer,
       RemoveEnvironmentRoute.layer,
       ReorderEnvironmentRoutes.layer,
+      PairRouteDirectly.layer,
       RenameEnvironment.layer,
       LoadSessionGrants.layer,
       SetEnvironmentIcon.layer,

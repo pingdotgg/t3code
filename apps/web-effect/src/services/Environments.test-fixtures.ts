@@ -103,6 +103,7 @@ export const makeMemory = (
             current.filter((entry) => entry.environmentId !== environmentId),
           );
         }),
+        pairRouteDirectly: Effect.fn("Environments.pairRouteDirectly")(function* () {}),
         removeRoute: Effect.fn("Environments.removeRoute")(function* () {}),
         reorderRoutes: Effect.fn("Environments.reorderRoutes")(function* () {}),
         setLabel: Effect.fn("Environments.setLabel")(function* () {}),

@@ -16,6 +16,7 @@ import {
   ThreadCommandQueue,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
+import type { ConnectionPersistenceError } from "@t3tools/client-runtime/platform";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   Connection,
@@ -31,6 +32,9 @@ import {
   environmentMcpUrl,
   hasRelayRoute,
   isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
+  signsInThroughConnect,
   presentConnectionDiagnosis,
   presentConnectionState,
   connectionCatalogDisplayUrl,
@@ -115,6 +119,10 @@ export const EnvironmentRoute = Schema.Struct({
   inUse: Schema.Boolean,
   refused: Schema.Boolean,
   removable: Schema.Boolean,
+  /** Paired with a code minted over T3 Connect, so a T3 Connect sign-out removes it. */
+  pairedDirectly: Schema.optional(Schema.Boolean),
+  /** An address T3 Connect found that this device can pair, over its live T3 Connect session. */
+  directPairable: Schema.optional(Schema.Boolean),
   /** client-runtime's connectionRouteKind: relay, loopback, lan, tailnet, vpn, ssh or public. */
   kind: Schema.optional(
     Schema.Literals(["relay", "loopback", "lan", "tailnet", "vpn", "ssh", "public"]),
@@ -310,6 +318,11 @@ export class Environments extends Context.Service<
     readonly sessionGrants: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<SessionGrants, SessionGrantsError>;
+    /** Pairs a route T3 Connect found with a code minted over the live T3 Connect session. */
+    readonly pairRouteDirectly: (
+      environmentId: EnvironmentId,
+      routeId: string,
+    ) => Effect.Effect<void, ConnectionAttemptError | ConnectionPersistenceError>;
     /** Forgets one route; removing the last one removes the environment, as `remove` does. */
     readonly removeRoute: (
       environmentId: EnvironmentId,
@@ -492,6 +505,9 @@ export function presentEntry(
     state.phase === "connected" && Option.isSome(activeTarget)
       ? connectionRouteId(activeTarget.value)
       : null;
+  const activeSignsInThroughConnect = signsInThroughConnect(
+    routes.find((route) => connectionRouteId(route.target) === activeRouteId),
+  );
   const diagnosis =
     entry.enabled && state.phase !== "connected"
       ? presentConnectionDiagnosis(
@@ -547,6 +563,8 @@ export function presentEntry(
         inUse: routeId === activeRouteId,
         refused: state.refusedRouteIds.includes(routeId),
         removable: canRemoveRoute(routes, route),
+        pairedDirectly: isPairedOverConnect(route),
+        directPairable: activeSignsInThroughConnect && isRelayLearnedRoute(route),
         kind: connectionRouteKind(route),
         tailnetHttps:
           connectionRouteKind(route) === "tailnet" &&
@@ -941,6 +959,12 @@ const make = Effect.gen(function* () {
     }),
     remove: Effect.fn("Environments.remove")(function* (environmentId: EnvironmentId) {
       yield* registry.remove(environmentId);
+    }),
+    pairRouteDirectly: Effect.fn("Environments.pairRouteDirectly")(function* (
+      environmentId: EnvironmentId,
+      routeId: string,
+    ) {
+      yield* onboarding.pairDirectly({ environmentId, routeId });
     }),
     removeRoute: Effect.fn("Environments.removeRoute")(function* (
       environmentId: EnvironmentId,

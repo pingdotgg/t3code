@@ -114,6 +114,8 @@ export interface SavedRowState {
   readonly grants: SessionGrantsResult | null | undefined;
   readonly busy: boolean;
   readonly now: number;
+  /** The route this page is pairing directly, if any. */
+  readonly pairingRouteId?: string | null | undefined;
 }
 
 export interface SavedRowActions<M> {
@@ -131,6 +133,7 @@ export interface SavedRowActions<M> {
   readonly onCopyDiagnostics: (text: string) => M;
   readonly onAddRoute: M;
   readonly onRemoveRoute: (routeId: string, question: string) => M;
+  readonly onPairDirectly: (routeId: string) => M;
   /** The routes' new preference order, preferred first. */
   readonly onReorderRoutes: (routeIds: ReadonlyArray<string>) => M;
 }
@@ -407,7 +410,7 @@ export const SavedRow = <M>(
       diagnosis !== null && state.diagnosisOpen
         ? DiagnosisPanel(h, env.label, diagnosis, env.relayOnly === true, actions, m)
         : null,
-      state.routesOpen ? RoutesPanel(h, env, actions, m) : null,
+      state.routesOpen ? RoutesPanel(h, env, actions, state.pairingRouteId ?? null, m) : null,
       state.permissionsOpen ? PermissionsPanel(h, env, state.grants, m) : null,
     );
 };
@@ -560,6 +563,7 @@ const RoutesPanel = <M>(
   h: Html.H<M>,
   env: EnvironmentEntry,
   actions: SavedRowActions<M>,
+  pairingRouteId: string | null,
   m: Messages,
 ) =>
   h.div.class("mt-2 border-t border-border/50 py-2").children(
@@ -584,49 +588,60 @@ const RoutesPanel = <M>(
                 : actions.onReorderRoutes(movedRoute(order, from, index));
             })
             .children(
-              h.div
-                .class("min-w-0 flex-1")
-                .children(
-                  h.p
-                    .class("flex items-center gap-1.5 text-xs font-medium text-foreground")
-                    .children(
-                      routeLabel,
-                      route.inUse
-                        ? h.span
-                            .class(
-                              "rounded-sm bg-success/12 px-1 text-2xs font-normal text-success-foreground",
-                            )
-                            .children(m(msg("In use")))
-                        : null,
-                      route.refused
-                        ? h.span
-                            .class(
-                              "rounded-sm bg-destructive/8 px-1 text-2xs font-normal text-destructive-foreground",
-                            )
-                            .children(m(msg("Sign-in refused")))
+              h.div.class("min-w-0 flex-1").children(
+                h.p
+                  .class("flex items-center gap-1.5 text-xs font-medium text-foreground")
+                  .children(
+                    routeLabel,
+                    route.inUse
+                      ? h.span
+                          .class(
+                            "rounded-sm bg-success/12 px-1 text-2xs font-normal text-success-foreground",
+                          )
+                          .children(m(msg("In use")))
+                      : null,
+                    route.refused
+                      ? h.span
+                          .class(
+                            "rounded-sm bg-destructive/8 px-1 text-2xs font-normal text-destructive-foreground",
+                          )
+                          .children(m(msg("Sign-in refused")))
+                      : null,
+                  ),
+                route.address === null
+                  ? null
+                  : h.p.class("truncate text-2xs text-muted-foreground").children(
+                      route.learned
+                        ? `${route.address} · ${m(msg("found automatically"))}`
+                        : route.address,
+                      route.pairedDirectly === true
+                        ? [
+                            " · ",
+                            Tooltip.Trigger(h, {
+                              key: `paired-directly:${route.routeId}`,
+                              label: m(
+                                msg("Removed when you sign out of T3 Connect or switch accounts."),
+                              ),
+                              render: (trigger) =>
+                                trigger(h.button.attr("type", "button")).children(
+                                  m(msg("paired directly")),
+                                ),
+                            }),
+                          ]
                         : null,
                     ),
-                  route.address === null
-                    ? null
-                    : h.p
-                        .class("truncate text-2xs text-muted-foreground")
-                        .children(
-                          route.learned
-                            ? `${route.address} · ${m(msg("found automatically"))}`
-                            : route.address,
-                        ),
-                  route.refused && route.address !== null
-                    ? h.p
-                        .class("text-2xs text-muted-foreground")
-                        .children(
-                          m(
-                            msg(
-                              "The host refused this device's sign-in. Pair this address again with Add route.",
-                            ),
+                route.refused && route.address !== null
+                  ? h.p
+                      .class("text-2xs text-muted-foreground")
+                      .children(
+                        m(
+                          msg(
+                            "The host refused this device's sign-in. Pair this address again with Add route.",
                           ),
-                        )
-                    : null,
-                ),
+                        ),
+                      )
+                  : null,
+              ),
               h.button
                 .attr("type", "button")
                 .attr(
@@ -645,6 +660,30 @@ const RoutesPanel = <M>(
                       : undefined,
                 )
                 .children(LucideIcon(h, GripVertical, { size: 14 })),
+              route.directPairable === true
+                ? Tooltip.Trigger(h, {
+                    key: `pair-directly:${route.routeId}`,
+                    label: m(
+                      msg(
+                        "Pair this address so it keeps working without T3 Connect. The host lists this device under Sharing & access.",
+                      ),
+                    ),
+                    render: (trigger) =>
+                      Button(h, {
+                        size: "xs",
+                        variant: "ghost-muted",
+                        disabled: pairingRouteId !== null,
+                        element: trigger(h.button),
+                        onPress: actions.onPairDirectly(route.routeId),
+                      })
+                        .attr("aria-busy", pairingRouteId === route.routeId ? "true" : undefined)
+                        .children(
+                          pairingRouteId === route.routeId
+                            ? m(msg("Pairing…"))
+                            : m(msg("Pair directly")),
+                        ),
+                  })
+                : null,
               route.removable
                 ? Tooltip.Trigger(h, {
                     key: `remove-route:${route.routeId}`,
