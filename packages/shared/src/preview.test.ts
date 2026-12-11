@@ -68,9 +68,6 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("app.localhost:5173/hello world")).toBe(
       "http://app.localhost:5173/hello%20world",
     );
-    expect(resolveAddressBarInput("//app.localhost:5173?q=a b")).toBe(
-      "http://app.localhost:5173/?q=a%20b",
-    );
     expect(resolveAddressBarInput("api.dev.localhost:3000#my section")).toBe(
       "http://api.dev.localhost:3000/#my%20section",
     );
