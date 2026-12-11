@@ -95,7 +95,7 @@ export interface CodexAccount {
 
 // The workspace comes from the usage probe, which can fail on its own, so a missing one is
 // unknown rather than different.
-export function codexAccountChanged(previous: CodexAccount, current: CodexAccount): boolean {
+function codexAccountChanged(previous: CodexAccount, current: CodexAccount): boolean {
   return (
     previous.key !== current.key ||
     (previous.workspaceId !== undefined &&
@@ -104,12 +104,39 @@ export function codexAccountChanged(previous: CodexAccount, current: CodexAccoun
   );
 }
 
-export function confirmCodexAccount(
-  previous: CodexAccount | null | undefined,
-  current: CodexAccount | null,
-): CodexAccount | null {
-  if (!current || current.workspaceId !== undefined || !previous) return current;
-  return previous.key === current.key ? { ...current, workspaceId: previous.workspaceId } : current;
+export interface CodexAccountState {
+  /** The account sessions last started under; a signed-out gap keeps it. */
+  readonly sessionAccount: CodexAccount | undefined;
+  readonly signedIn: boolean;
+}
+
+export const initialCodexAccountState: CodexAccountState = {
+  sessionAccount: undefined,
+  signedIn: false,
+};
+
+// `current` is null when signed out and undefined when the check failed, which changes nothing.
+// Signing out or signing in to a different account releases sessions.
+export function nextCodexAccountState(
+  state: CodexAccountState,
+  current: CodexAccount | null | undefined,
+): { readonly state: CodexAccountState; readonly release: boolean } {
+  if (current === undefined) return { state, release: false };
+  if (current === null) {
+    return { state: { ...state, signedIn: false }, release: state.signedIn };
+  }
+  const previous = state.sessionAccount;
+  const sameKey = previous?.key === current.key;
+  return {
+    state: {
+      sessionAccount:
+        sameKey && current.workspaceId === undefined
+          ? { ...current, workspaceId: previous.workspaceId }
+          : current,
+      signedIn: true,
+    },
+    release: previous !== undefined && codexAccountChanged(previous, current),
+  };
 }
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 
@@ -551,17 +578,13 @@ export const CodexDriver: ProviderDriver<
       );
       // Running sessions keep the account they started with, so a different account restarts
       // them. Every check counts, whichever refresh ran it.
-      let confirmedAccount: CodexAccount | null | undefined;
+      let accountState = initialCodexAccountState;
       yield* Stream.concat(Stream.fromEffect(snapshot.getSnapshot), snapshot.streamChanges).pipe(
         Stream.runForEach((provider) =>
           Effect.gen(function* () {
-            const account = yield* accountOf(provider);
-            if (account === undefined) return;
-            const previous = confirmedAccount;
-            confirmedAccount = confirmCodexAccount(previous, account);
-            if (previous && account && codexAccountChanged(previous, account)) {
-              yield* auth.reportExternalChange!;
-            }
+            const next = nextCodexAccountState(accountState, yield* accountOf(provider));
+            accountState = next.state;
+            if (next.release) yield* auth.reportExternalChange!;
           }),
         ),
         Effect.ignoreCause({ log: true }),

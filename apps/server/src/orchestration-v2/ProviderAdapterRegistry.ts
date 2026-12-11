@@ -148,7 +148,14 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                       current.some((generation, index) => generation !== startedOn[index]),
                     ),
                   );
-                  return { ...runtime, credentialsChanged };
+                  return {
+                    ...runtime,
+                    // Adapters replace their session snapshot as metadata changes.
+                    get providerSession() {
+                      return runtime.providerSession;
+                    },
+                    credentialsChanged,
+                  };
                 });
                 return open.pipe(
                   Effect.mapError((cause) =>

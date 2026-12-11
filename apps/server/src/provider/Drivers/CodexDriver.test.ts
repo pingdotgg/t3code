@@ -40,7 +40,12 @@ import {
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
-import { CodexDriver, codexAccountChanged, confirmCodexAccount } from "./CodexDriver.ts";
+import {
+  CodexDriver,
+  type CodexAccount,
+  initialCodexAccountState,
+  nextCodexAccountState,
+} from "./CodexDriver.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -925,29 +930,64 @@ it.layer(layerTest)("CodexDriver", (it) => {
   );
 });
 
-it.each([
+const accountA = (workspaceId?: string): CodexAccount => ({
+  key: "chatgpt|a@example.com|",
+  workspaceId,
+});
+const accountB: CodexAccount = { key: "chatgpt|b@example.com|", workspaceId: "ws-b" };
+const apiKey = (digest: string): CodexAccount => ({
+  key: `apiKey||${digest}`,
+  workspaceId: undefined,
+});
+
+it.each<{ name: string; checks: ReadonlyArray<CodexAccount | null | undefined>; reports: number }>([
   {
     name: "a workspace found once its probe recovers",
-    workspaces: [undefined, "ws-1"],
+    checks: [accountA(), accountA("ws-1")],
     reports: 0,
   },
   {
     name: "a workspace missing after one probe failed",
-    workspaces: ["ws-1", undefined, "ws-1"],
+    checks: [accountA("ws-1"), accountA(), accountA("ws-1")],
     reports: 0,
   },
   {
     name: "a different workspace after a failed probe",
-    workspaces: ["ws-1", undefined, "ws-2"],
+    checks: [accountA("ws-1"), accountA(), accountA("ws-2")],
     reports: 1,
   },
-])("Codex account changes count $name as $reports changes", ({ workspaces, reports }) => {
-  let confirmed: ReturnType<typeof confirmCodexAccount> | undefined;
+  {
+    name: "signing out and in to another account",
+    checks: [accountA("ws-1"), null, accountB],
+    reports: 2,
+  },
+  {
+    name: "a failed check between the same account",
+    checks: [accountA("ws-1"), undefined, accountA("ws-1")],
+    reports: 0,
+  },
+  {
+    name: "signing out and back in to the same account",
+    checks: [accountA("ws-1"), null, null, accountA("ws-1")],
+    reports: 1,
+  },
+  {
+    name: "a rotated API key",
+    checks: [apiKey("one"), apiKey("one"), apiKey("two")],
+    reports: 1,
+  },
+  {
+    name: "starting signed out",
+    checks: [null, accountA("ws-1")],
+    reports: 0,
+  },
+])("Codex account checks release sessions $reports times for $name", ({ checks, reports }) => {
+  let state = initialCodexAccountState;
   let changes = 0;
-  for (const workspaceId of workspaces) {
-    const account = { key: "chatgpt|a@example.com|", workspaceId };
-    if (confirmed && codexAccountChanged(confirmed, account)) changes += 1;
-    confirmed = confirmCodexAccount(confirmed, account);
+  for (const account of checks) {
+    const next = nextCodexAccountState(state, account);
+    state = next.state;
+    if (next.release) changes += 1;
   }
   expect(changes).toBe(reports);
 });
