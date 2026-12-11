@@ -63,6 +63,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -80,6 +81,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import { ContentBlock as AcpContentBlock } from "effect-acp/schema-v1";
 
 import {
   formatReadToolLabel,
@@ -2407,36 +2409,53 @@ const AcpDirectedMessagePatch = Schema.Struct({
   content: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))),
 });
 const decodeAcpDirectedMessage = Schema.decodeUnknownOption(AcpDirectedMessagePatch);
-const decodeAcpDirectedText = Schema.decodeUnknownOption(
-  Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })),
-);
+const AcpDirectedContent = Schema.Array(AcpContentBlock);
+const decodeAcpDirectedContent = Schema.decodeUnknownOption(AcpDirectedContent);
+const encodeAcpDirectedContent = Schema.encodeEffect(Schema.fromJsonString(AcpDirectedContent));
 type AcpDirectedMessage = Omit<typeof AcpDirectedMessagePatch.Type, "content"> & {
   /** Undefined until supplied, null for content this projection cannot represent. */
   readonly text?: string | null;
+  readonly contentFingerprint?: string | undefined;
 };
 
-function applyAcpDirectedMessage(
+type AcpDirectedMessageUpdate = AcpDirectedMessage & { readonly hasContent: boolean };
+
+const applyAcpDirectedMessage = Effect.fnUntraced(function* (
   messages: Map<string, AcpDirectedMessage>,
   { sessionId, update }: EffectAcpSchema.SessionNotification,
-): AcpDirectedMessage | undefined {
+): Effect.fn.Return<AcpDirectedMessageUpdate | undefined> {
   if (update.sessionUpdate !== "_t3_unknown" || update.originalSessionUpdate !== "session_message")
     return undefined;
   const decoded = decodeAcpDirectedMessage(update.raw);
   if (Option.isNone(decoded)) return undefined;
   const { content, ...patch } = decoded.value;
-  const key = JSON.stringify([sessionId, patch.messageId]);
+  const key = `${sessionId.length}:${sessionId}${patch.messageId}`;
   const previous = messages.get(key);
-  const blocks = decodeAcpDirectedText(content ?? []);
-  const text =
-    content === undefined
-      ? previous?.text
-      : Option.isSome(blocks)
-        ? blocks.value.map((block) => block.text).join("\n")
-        : null;
-  const message = { ...previous, ...patch, ...(text !== undefined ? { text } : {}) };
-  messages.set(key, message);
-  return message;
-}
+  const message = { ...previous, ...patch };
+  if (content === undefined) {
+    messages.set(key, message);
+    return { ...message, hasContent: false };
+  }
+  const blocks = decodeAcpDirectedContent(content ?? []);
+  const text = Option.isSome(blocks)
+    ? blocks.value
+        .map(acpContentBlockDisplayText)
+        .filter((value) => value !== undefined)
+        .join("\n")
+    : null;
+  // Two attachments can have the same display label and different payloads.
+  let contentFingerprint: string | undefined;
+  if (Option.isSome(blocks) && blocks.value.some((block) => block.type !== "text")) {
+    const json = yield* encodeAcpDirectedContent(blocks.value).pipe(Effect.orDie);
+    const bytes = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode(json)),
+    );
+    contentFingerprint = Hex.encode(new Uint8Array(bytes));
+  }
+  const replacement = { ...message, text, contentFingerprint };
+  messages.set(key, replacement);
+  return { ...replacement, hasContent: true };
+});
 
 function subagentAssistantItemId(subagent: ActiveAcpSubagent, messageId?: string | null) {
   return `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? "result"}`;
@@ -2455,9 +2474,12 @@ interface AcpNativeChildSession {
   owner: ActiveAcpTurn | undefined;
   readonly pending: Array<{
     notification: EffectAcpSchema.SessionNotification;
-    message: AcpDirectedMessage | undefined;
+    message: AcpDirectedMessageUpdate | undefined;
   }>;
-  readonly projectedReplyLinks: Map<string, string>;
+  readonly projectedReplyLinks: Map<
+    string,
+    { readonly recipientId: string; readonly contentFingerprint: string | undefined }
+  >;
 }
 
 function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry): string {
@@ -6054,7 +6076,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const projectNativeChildFrame = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
-          message: AcpDirectedMessage | undefined,
+          message: AcpDirectedMessageUpdate | undefined,
         ): Effect.fn.Return<void> {
           const child = nativeChild(notification.sessionId);
           const owner = nativeChildOwner(notification.sessionId);
@@ -6074,25 +6096,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const update = notification.update;
           if (message !== undefined && owner === child) {
-            const { messageId, text, recipientMessageId } = message;
+            const { messageId, recipientMessageId } = message;
             if (
               message.senderSessionId === notification.sessionId &&
               message.recipientSessionId === child.parentSessionId &&
-              recipientMessageId != null &&
-              text != null
+              recipientMessageId != null
             ) {
               // ACP message IDs are unique within a session, including assistant snapshots.
               const itemId = subagentAssistantItemId(subagent, messageId);
               const previousText = subagent.assistantMessages.get(itemId);
+              // A content-less patch may follow an assistant snapshot with newer text.
+              const content = message.hasContent ? message.text : (previousText ?? message.text);
+              const text = content === null ? "" : content;
               if (
-                previousText !== undefined ||
-                child.projectedReplyLinks.has(messageId) ||
-                text.length > 0
+                text !== undefined &&
+                (previousText !== undefined ||
+                  child.projectedReplyLinks.has(messageId) ||
+                  text.length > 0)
               ) {
                 if (previousText !== text) {
                   yield* emitSubagentAssistant(subagent, text, "replace", messageId);
                 }
-                child.projectedReplyLinks.set(messageId, recipientMessageId);
+                child.projectedReplyLinks.set(messageId, {
+                  recipientId: recipientMessageId,
+                  contentFingerprint:
+                    content === message.text ? message.contentFingerprint : undefined,
+                });
               }
             } else {
               child.projectedReplyLinks.delete(messageId);
@@ -6125,19 +6154,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!followsAgentWorkState || flavor.extractSubagentSessionEvent === undefined)
             return false;
           const root = yield* Ref.get(activeSessionId);
-          const message = applyAcpDirectedMessage(nativeDirectedMessages, notification);
+          const message = yield* applyAcpDirectedMessage(nativeDirectedMessages, notification);
           const sender =
             message?.senderSessionId == null
               ? undefined
               : nativeChildren.get(message.senderSessionId);
           const senderMessageId = message?.senderMessageId;
           const senderSubagent = sender?.subagent;
+          const projectedReply =
+            senderMessageId == null ? undefined : sender?.projectedReplyLinks.get(senderMessageId);
           if (
             message?.recipientSessionId === notification.sessionId &&
             sender?.parentSessionId === notification.sessionId &&
             senderMessageId != null &&
             senderSubagent !== undefined &&
-            sender.projectedReplyLinks.get(senderMessageId) === message.messageId &&
+            projectedReply?.recipientId === message.messageId &&
+            projectedReply.contentFingerprint === message.contentFingerprint &&
             message.text != null &&
             senderSubagent.assistantMessages.get(
               subagentAssistantItemId(senderSubagent, senderMessageId),

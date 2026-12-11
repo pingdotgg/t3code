@@ -2618,6 +2618,26 @@ describe("AcpRegistryAdapterV2", () => {
           incoming("c9", "Clear to empty array"),
           message(child, "c9", { content: [] }),
           message(root, "parent-c9", { content: [] }),
+          outgoing("c10", "Old snapshot"),
+          incoming("c10", "Old snapshot"),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c10",
+            content: text("Newest snapshot"),
+          }),
+          message(child, "c10", { _meta: { revision: 2 } }),
+          message(root, "parent-c10", { content: text("Newest snapshot") }),
+          outgoing("c11", "Replaced by image"),
+          incoming("c11", "Replaced by image"),
+          message(child, "c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+          }),
+          message(root, "parent-c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+          }),
+          message(root, "parent-c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AQ==" }],
+          }),
           childState(root, child, "idle"),
           claudeFrames.idle("end_turn"),
         ],
@@ -2641,14 +2661,29 @@ describe("AcpRegistryAdapterV2", () => {
       }
       assert.deepEqual(
         [...assistantMessages.values()],
-        ["B", "Revised", "", "", "Snapshot", "Revised", "", "Same reply text", "", ""],
+        [
+          "B",
+          "Revised",
+          "",
+          "",
+          "Snapshot",
+          "Revised",
+          "",
+          "Same reply text",
+          "",
+          "",
+          "Newest snapshot",
+          "[ACP image (image/png)]",
+        ],
       );
-      assert.isFalse(
-        events.some(
+      assert.equal(
+        events.filter(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.title === "Unsupported ACP update: session_message",
-        ),
+        ).length,
+        1,
+        "the parent-only image replacement remains visible as a warning",
       );
     }).pipe(Effect.provide(layerTest)),
   );
