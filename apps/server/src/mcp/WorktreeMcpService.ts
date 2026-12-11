@@ -319,9 +319,8 @@ const make = Effect.gen(function* () {
             Effect.provideServiceEffect(
               GitVcsDriver.RepositoryHooks,
               projectCommandsNow.pipe(
-                Effect.map(
-                  (policy): GitVcsDriver.RepositoryHooksPolicy =>
-                    policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
+                Effect.map((policy): GitVcsDriver.RepositoryHooksPolicy =>
+                  policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
                 ),
               ),
             ),
