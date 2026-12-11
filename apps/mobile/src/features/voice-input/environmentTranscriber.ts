@@ -6,21 +6,13 @@ import {
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import type { SpeechAudioEncoding } from "@t3tools/contracts";
-import { decodeSpeechPcm16 } from "@t3tools/shared/speech";
+import type { SpeechPcm } from "@t3tools/shared/speech";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
-  /** `supportsPcm16` comes from the environment; older ones need Float32 uploads. */
-  readonly prepare: (
-    signal: AbortSignal,
-  ) => Promise<{ readonly locale: string; readonly supportsPcm16: boolean }>;
+  readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly decode: (uri: string) => Promise<Uint8Array>;
-  readonly upload: (
-    pcm: Uint8Array,
-    audioEncoding: SpeechAudioEncoding,
-    signal: AbortSignal,
-  ) => Promise<string>;
+  readonly upload: (pcm: SpeechPcm, signal: AbortSignal) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -35,11 +27,9 @@ export function createEnvironmentTranscriber(input: {
     async prepare({ signal }) {
       check(signal);
       let locale = "auto";
-      let supportsPcm16 = false;
       const ready = input.prepare(signal).then((resolved) => {
         check(signal);
-        locale = resolved.locale;
-        supportsPcm16 = resolved.supportsPcm16;
+        locale = resolved;
       });
       void ready.catch(() => {});
       return {
@@ -62,13 +52,7 @@ export function createEnvironmentTranscriber(input: {
               message: m(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
-          const text = supportsPcm16
-            ? await input.upload(decoded, "pcm16", signal)
-            : await input.upload(
-                new Uint8Array(decodeSpeechPcm16(decoded).buffer),
-                "float32",
-                signal,
-              );
+          const text = await input.upload({ s16le: decoded }, signal);
           check(signal);
           return text;
         },

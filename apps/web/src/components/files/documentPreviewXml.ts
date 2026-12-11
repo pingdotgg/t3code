@@ -159,9 +159,14 @@ export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string
   return node.children
     .map((child) => {
       const value = part(child);
-      if (child.name !== "rt" || !value.trim()) return value;
+      const rtc = child.name === "rtc";
+      if ((child.name !== "rt" && !rtc) || !value.trim()) return value;
+      if (rtc && child.children.some((c) => c.name === "rp")) return value;
       const at = parts.indexOf(child);
-      return parts[at - 1]?.name === "rp" || parts[at + 1]?.name === "rp" ? value : `(${value})`;
+      const before = parts[at - 1]?.name === "rp";
+      const after = parts[at + 1]?.name === "rp";
+      // A lone <rp> beside an <rtc> closes or opens the <rt> brackets next to it.
+      return (rtc ? before && after : before || after) ? value : `(${value})`;
     })
     .join("");
 }

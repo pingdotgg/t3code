@@ -514,7 +514,7 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
 it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
-    expect(yield* speech.status).toMatchObject({ supportsPcm16: true });
+    expect(yield* speech.status).toMatchObject({ supportsStreamPcm16: true });
     const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
       audioEncoding: "pcm16",
       partialText: false,
@@ -523,6 +523,26 @@ it.effect("decodes negotiated PCM16 and leaves out partial text the client decli
     expect(update).toEqual({ revision: 1, text: null });
     expect([...native.feed.mock.lastCall![0]]).toEqual([0.5, -1]);
     expect(yield* stream.finish).toBe("hello");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("matches straight and curly apostrophes in exact dictionary entries", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    native.transcribe.mockResolvedValueOnce({
+      text: "Read o’reilly at mac donald's near king's cross.",
+    });
+    expect(
+      yield* speech.transcribe(pcm(), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCustomWords: [
+          { term: "O'Reilly", aliases: [] },
+          { term: "McDonald’s", aliases: ["mac donald’s"] },
+          { term: "King’s Cross", aliases: [] },
+        ],
+      }),
+    ).toBe("Read O'Reilly at McDonald’s near King’s Cross.");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

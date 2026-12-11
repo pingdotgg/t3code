@@ -266,9 +266,8 @@ effectIt.live("transcribes chunked audio longer than five minutes", () =>
           method: "POST",
           headers: { "content-type": "application/octet-stream" },
           body: encodeSpeechPcmRequest(
-            new Uint8Array(new Int16Array([16384, -32768]).buffer),
+            { s16le: new Uint8Array(new Int16Array([16384, -32768]).buffer) },
             DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-            "pcm16",
           ),
         }),
       );
@@ -391,7 +390,6 @@ effectIt.effect(
       expect(yield* Effect.promise(() => keys.json())).toEqual({
         openai: true,
         xai: false,
-        supportsPcm16: true,
       });
       const setReference = (key: unknown) =>
         call("xai/key", {
