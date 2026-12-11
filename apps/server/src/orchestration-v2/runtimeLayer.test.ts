@@ -12683,22 +12683,51 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           }
           yield* TestClock.adjust("1 second");
           const endedAt = yield* DateTime.now;
-          yield* events.write({
-            events: [
-              {
-                id: EventId.make(`recovery:buffered-terminal:${scenario}`),
-                type: "run.updated",
-                threadId,
-                occurredAt: endedAt,
-                payload: {
-                  ...wake,
-                  status: wakeFails ? "failed" : "completed",
-                  completedAt: endedAt,
-                },
+          const terminalEvents = [
+            {
+              id: EventId.make(`recovery:buffered-terminal:${scenario}`),
+              type: "run.updated" as const,
+              threadId,
+              occurredAt: endedAt,
+              payload: {
+                ...wake,
+                status: wakeFails ? ("failed" as const) : ("completed" as const),
+                completedAt: endedAt,
               },
-              ...(wakeFails ? [limitError(wake, endedAt, expectedResetAt)] : []),
-            ],
-          });
+            },
+            ...(wakeFails ? [limitError(wake, endedAt, expectedResetAt)] : []),
+          ];
+          if (pendingResume !== null) {
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            const scopeId = active.checkpointScopes[0]!.id;
+            yield* events.writeWithEffects({
+              commandId: CommandId.make(`recovery:buffered-terminal:${scenario}`),
+              events: terminalEvents,
+              effects: [
+                {
+                  id: `effect:checkpoint.capture:${wake.id}`,
+                  commandId: CommandId.make(`recovery:buffered-capture:${scenario}`),
+                  threadId,
+                  request: { type: "checkpoint.capture", runId: wake.id, scopeId },
+                },
+              ],
+            });
+            // A completed buffered wake awaiting checkpoint capture must still defer recovery
+            // without consuming the continuation command ID.
+            yield* orchestrator.dispatch(pendingResume);
+            const duringCapture = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(
+              duringCapture.runs.map(({ status }) => status),
+              ["failed", "queued", "completed"],
+            );
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["checkpoint.capture"],
+              reason: "checkpoint capture settled in fixture",
+            });
+          } else {
+            yield* events.write({ events: terminalEvents });
+          }
           yield* orchestrator.resumeQueuedRuns;
         } else {
           yield* dispatchWake("server", "before-arm");
