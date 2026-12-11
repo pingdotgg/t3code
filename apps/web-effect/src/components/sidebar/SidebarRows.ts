@@ -1706,7 +1706,7 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
   const draggable = sortable && ctx.props.shortcutsDisabled !== true;
   const li = h.li
     .key(`heading:${heading.id}`)
-    .class("group/heading flex h-9 shrink-0 list-none items-center gap-1 pt-1");
+    .class("group/heading relative flex h-9 shrink-0 list-none items-center pt-1");
   return (
     (
       draggable
@@ -1752,7 +1752,8 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
           .attr("data-sidebar-row", heading.id)
           .on("keydown", treeKeyOf(heading.id), { preventDefault: true })
           .class(
-            "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
+            "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             active
               ? "text-sidebar-foreground"
               : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
@@ -1770,20 +1771,32 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
                 .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
                 .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
             h.span
-              .class("text-xs font-normal text-secondary-label tabular-nums")
+              .class(
+                "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/heading:opacity-0 not-any-pointer-coarse:group-any-hover/heading:opacity-0",
+                menuOpen ? "not-any-pointer-coarse:opacity-0" : "",
+              )
               .children(`${members.length}${heading.partial ? "+" : ""}`),
           ),
-        Button(h, {
-          variant: "ghost-muted",
-          size: "icon-xs",
-          element: h.button.on("click", ({ x, y }) =>
-            SidebarMessage.OpenedGroupMenu({ groupId: group.id, section, x, y }),
+        // Sits over the count, which hides while this shows. The open menu takes the hover.
+        h.span
+          .class(
+            "absolute top-1 right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/heading:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
+            menuOpen ? "opacity-100" : "",
+          )
+          .children(
+            Button(h, {
+              variant: "ghost-muted",
+              size: "icon-xs",
+              element: h.button.on("click", ({ x, y }) =>
+                SidebarMessage.OpenedGroupMenu({ groupId: group.id, section, x, y }),
+              ),
+            })
+              .attr("data-sidebar-action-for", heading.id)
+              .attr("aria-label", ctx.m(msg`Group actions for ${{ name: group.name }}`))
+              .attr("aria-haspopup", "menu")
+              .attr("aria-expanded", menuOpen ? "true" : "false")
+              .children(LucideIcon(h, Ellipsis, { size: 16 })),
           ),
-        })
-          .attr("aria-label", ctx.m(msg`Group actions for ${{ name: group.name }}`))
-          .attr("aria-haspopup", "menu")
-          .attr("aria-expanded", menuOpen ? "true" : "false")
-          .children(LucideIcon(h, Ellipsis, { size: 16 })),
         draggable && groupDragImage(h, group.name, members.length),
       )
   );

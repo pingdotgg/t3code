@@ -7,6 +7,15 @@
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 
+/* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
+@custom-variant any-hover {
+  @media (any-hover: hover) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
 /* Outside the inline theme so utilities reference the variables and Settings -> Appearance can
    override them at runtime, as in apps/web. */
 @theme {
