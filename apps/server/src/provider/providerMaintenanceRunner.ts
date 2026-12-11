@@ -107,6 +107,7 @@ const needsOpenCodeServerRestart = (providers: ReadonlyArray<ServerProvider>) =>
 const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceRunner.runCommand")(
   function* (input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly env?: NodeJS.ProcessEnv;
@@ -122,11 +123,12 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
           ...input.env,
         };
         if (input.homebrew && environment.HOMEBREW_CURLRC === undefined) {
-          const fileSystem = yield* FileSystem.FileSystem;
           // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
           environment.HOMEBREW_CURLRC = yield* Effect.gen(function* () {
-            const path = yield* fileSystem.makeTempFileScoped({ prefix: "t3-homebrew-curl-" });
-            yield* fileSystem.writeFileString(
+            const path = yield* input.fileSystem.makeTempFileScoped({
+              prefix: "t3-homebrew-curl-",
+            });
+            yield* input.fileSystem.writeFileString(
               path,
               "connect-timeout = 30\nspeed-limit = 1\nspeed-time = 120\n",
             );
@@ -365,12 +367,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   ) =>
     runProviderMaintenanceCommandWithSpawner({
       spawner,
+      fileSystem,
       command: update.executable,
       args: update.args,
       homebrew: update.lockKey === HOMEBREW_UPDATE_LOCK_KEY,
       onProgress,
       ...(update.env ? { env: update.env } : {}),
-    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+    });
   const siblingInstances = Effect.fn("ProviderMaintenanceRunner.siblingInstances")(function* (
     instanceId: ProviderInstanceId,
     provider: ProviderDriverKind,
