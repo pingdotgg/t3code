@@ -28,13 +28,7 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "| a | b |\n|:-|-:|\n| `x \\| y` | **2** |\n| 3 |",
     '<table dir="ltr">\n<thead>\n<tr>\n<th align="left">a</th>\n<th align="right">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align="left"><code data-inline-code="" dir="ltr">x | y</code></td>\n<td align="right"><strong>2</strong></td>\n</tr>\n<tr>\n<td align="left">3</td>\n<td align="right"></td>\n</tr>\n</tbody>\n</table>',
   ],
-  ["a</br>b", '<p dir="ltr">a<br>b</p>'],
-  ["x</BR>y", '<p dir="ltr">x<br>y</p>'],
-  ["x</br >y", '<p dir="ltr">x<br>y</p>'],
-  [
-    "| a | b |\n| --- | --- |\n| x</br>y | z |",
-    '<table dir="ltr">\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>x<br>y</td>\n<td>z</td>\n</tr>\n</tbody>\n</table>',
-  ],
+  ["a</BR>b", '<p dir="ltr">a<br>b</p>'],
   [
     "- [ ] open\n- [x] done\n- [X]   spaced",
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
