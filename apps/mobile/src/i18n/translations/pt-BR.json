@@ -3595,6 +3595,10 @@
   "26b95e1b582381ed": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "08ace06c89b1257e": "Concluir login",
   "702686f194689cec": "Não perguntar novamente",
+  "688280f8a1e75025": "Desativar",
+  "6a8ce5846e51d3bd": ["Desativar ", ["server"], " para os agentes no T3 Code"],
+  "2f534072153fe558": "Desativado",
+  "a10f79215faceff5": [["preview"], ", desativado"],
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Esta conexão não consegue ler arquivos do host. Pareie novamente com um novo link para vê-lo.",
   "bd07c6957afd1119": "Não foi possível carregar o trabalho do subagente.",
@@ -14096,5 +14100,15 @@
   "52e6b006b1dede88": "Movendo para worktree",
   "3db70727fe49e7da": "Movido para novo worktree",
   "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
-  "c7af90c204e2faee": "Falha no script de setup."
+  "c7af90c204e2faee": "Falha no script de setup.",
+  "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
+  "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
+  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desativado neste app."],
+  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
+  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
+  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento."
 }

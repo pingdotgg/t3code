@@ -103,6 +103,48 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it.each([
+    [
+      "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
+      '<dl dir="ltr"><dt>T1</dt><dd>D1</dd><dt>T2</dt><dd>D2</dd></dl>',
+    ],
+    [
+      "<dl><dt>Outer<dd><dl><dt>Inner<dd>InnerDef</dl><dt>Next<dd>NextDef</dl>",
+      '<dl dir="ltr"><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>',
+    ],
+  ])("closes list items at the next item in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
+    [
+      "<table><tr><td>a<td>b<tr><td>c<td>d</table>",
+      '<table dir="ltr"><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>',
+    ],
+    [
+      "<table><tr><th>Name<th>Role<tr><td><table><tr><td>x<td>y</table><td>Lead</table>",
+      '<table dir="ltr"><tbody><tr><th>Name</th><th>Role</th></tr><tr><td><table><tbody><tr><td>x</td><td>y</td></tr></tbody></table></td><td>Lead</td></tr></tbody></table>',
+    ],
+  ])("closes table cells and rows at the next one in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
+    [
+      "<p align=center><img src=https://img.shields.io/badge/ci-passing-green?style=flat alt=CI></p>",
+      '<p align="center"><img src="https://img.shields.io/badge/ci-passing-green?style=flat" alt="CI"></p>',
+    ],
+    [
+      "<div><a href=https://example.com/runs?status=failed>Failed runs</a></div>",
+      '<div><a href="https://example.com/runs?status=failed">Failed runs</a></div>',
+    ],
+  ])(
+    "reads an unquoted attribute value with = as an HTML parser does in %j",
+    (unquoted, quoted) => {
+      expect(wordsHtml(unquoted)).toBe(wordsHtml(quoted));
+    },
+  );
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
