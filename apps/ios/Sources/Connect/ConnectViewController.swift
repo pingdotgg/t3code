@@ -68,9 +68,6 @@ final class ConnectViewController: UITableViewController {
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reloadList), for: .valueChanged)
         refreshControl = refresh
-        // Hosted sign-in can return before the app is active enough to refresh the list.
-        NotificationCenter.default.addObserver(self, selector: #selector(watchRequests),
-                                               name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -102,22 +99,27 @@ final class ConnectViewController: UITableViewController {
         }
     }
 
-    @objc private func watchRequests() {
+    private func watchRequests(afterLoad: Bool = false) {
         hostWatch?.cancel()
         guard listing, let session = acceptedSession, operation == nil, viewIfLoaded?.window != nil else { return }
         hostWatch = Task { [weak self] in
+            var initial = afterLoad
             while !Task.isCancelled, self != nil {
-                await self?.refreshRequests(for: session)
+                await self?.refreshRequests(for: session, initial: initial)
+                initial = false
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
             }
         }
     }
 
-    private func refreshRequests(for session: ConnectSession) async {
+    private func refreshRequests(for session: ConnectSession, initial: Bool) async {
         func ready() -> Bool {
-            !Task.isCancelled && operation == nil && !requests.busy && acceptedSession == session &&
-                client.session == session && presentedViewController == nil &&
-                view.window?.windowScene?.activationState == .foregroundActive && !tableView.isTracking && !tableView.isDecelerating
+            guard !Task.isCancelled, operation == nil, !requests.busy, acceptedSession == session,
+                  client.session == session, !tableView.isTracking, !tableView.isDecelerating,
+                  let scene = view.window?.windowScene else { return false }
+            // Hosted sign-in can still be dismissing when its initial account listing arrives.
+            if initial { return scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive }
+            return presentedViewController == nil && scene.activationState == .foregroundActive
         }
         guard ready() else { return }
         let incoming = try? await client.hostRequests(for: session)
@@ -232,7 +234,7 @@ final class ConnectViewController: UITableViewController {
                 self.operation = nil
                 self.tableView.allowsSelection = true
                 self.refreshConnections()
-                self.watchRequests()
+                self.watchRequests(afterLoad: true)
             }
             do {
                 try await action(self)
