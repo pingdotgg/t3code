@@ -148,7 +148,7 @@ describe("IssueTrackerConnections", () => {
 
   it.effect("does not report a tracker that could not be reached once as a rejected key", () => {
     const secrets = new Map([["issue-tracker-bGluZWFy-token", "work"]]);
-    let probes = 0;
+    let failures = 1;
     const tracker = {
       kind: LINEAR,
       standalone: {
@@ -158,7 +158,7 @@ describe("IssueTrackerConnections", () => {
       },
       // The first connection after idle times out; the next one answers.
       probeCredential: () =>
-        ++probes === 1
+        failures-- > 0
           ? Effect.fail(
               new IssueTrackerError({
                 tracker: LINEAR,
@@ -197,6 +197,11 @@ describe("IssueTrackerConnections", () => {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       expect((yield* connections.list).trackers).toMatchObject([
         { tracker: LINEAR, connected: true, account: "user-work" },
+      ]);
+      // Still unreachable after the retry: the key could not be checked, which is not a refusal.
+      failures = 2;
+      expect((yield* connections.list).trackers).toMatchObject([
+        { tracker: LINEAR, connected: true, account: null, unverified: true },
       ]);
     }).pipe(Effect.provide(layer));
   });
