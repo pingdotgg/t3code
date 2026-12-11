@@ -62,4 +62,27 @@ describe("AppearanceSettings search jumps", () => {
       assert.isUndefined(s.model.open["typography-advanced"]);
     }),
   );
+
+  it.effect("reopens the fold on a repeat jump after the user folded it", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(AppearanceSettings, props);
+      s.keepPending("client").keepPending("device").keepPending("theme");
+      const jump = () => {
+        s.props((current) => ({ ...current, searchTarget: "panel-animations" }));
+        const key = s.subscriptions.find((entry) => entry.includes("search-jump"));
+        assert.isDefined(key);
+        s.subscription(
+          key ?? "",
+          CoreFormMessage.ChangedFold({ id: "appearance-advanced", open: true }),
+        );
+        assert.isTrue(s.model.open["appearance-advanced"]);
+        s.props((current) => ({ ...current, searchTarget: "" }));
+        assert.isUndefined(s.subscriptions.find((entry) => entry.includes("search-jump")));
+      };
+      jump();
+      s.send(CoreFormMessage.ToggledFold({ id: "appearance-advanced" }));
+      assert.isFalse(s.model.open["appearance-advanced"]);
+      jump();
+    }),
+  );
 });

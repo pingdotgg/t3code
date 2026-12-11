@@ -115,6 +115,7 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { formatShortTimestamp } from "../../lib/time.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
 
 class RescanSourceControl extends Command.Service<RescanSourceControl>()(
   "settings-agents/RescanSourceControl",
@@ -311,6 +312,11 @@ class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
   );
 }
 
+// apps/web opens Advanced when a settings search lands on a row inside it.
+const ADVANCED_TARGETS: FoldTargets<"advanced"> = [
+  ["advanced", ["follow-change-request-templates", "source-control-writer-model"]],
+];
+
 const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   PressedRescan: {},
   FocusedWindow: {},
@@ -386,6 +392,7 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   ReceivedTimestampFormat: { timestampFormat: TimestampFormat },
   ToggledFollowTemplates: { enabled: Schema.Boolean },
   ToggledAdvanced: {},
+  JumpedIntoAdvanced: {},
   ToggledAutoPull: { enabled: Schema.Boolean },
   ToggledRemoveAgentCredits: { enabled: Schema.Boolean },
   PickedMergeMethod: { value: Schema.String },
@@ -2523,10 +2530,7 @@ export const SourceControlSettings = Html.component({
         copiedCode: false,
         timestampFormat: "locale",
         addingTrackerAccount: null,
-        // apps/web opens Advanced when a settings search lands on a row inside it.
-        advancedOpen:
-          $.props.searchTarget === "follow-change-request-templates" ||
-          $.props.searchTarget === "source-control-writer-model",
+        advancedOpen: foldsHoldingTarget($.props.searchTarget, ADVANCED_TARGETS).length > 0,
         error: null,
       }).run(
         FetchProviderModels.make({}).pipe(
@@ -2983,6 +2987,8 @@ export const SourceControlSettings = Html.component({
       ToggledFollowTemplates: ($, { enabled }) =>
         $.run(...saveCommands($, { writingStyle: { followChangeRequestTemplates: enabled } })),
       ToggledAdvanced: ($) => $.evolve({ advancedOpen: (open) => !open }),
+      JumpedIntoAdvanced: ($) =>
+        $.model.advancedOpen ? $.model : $.evolve({ advancedOpen: true }),
       ToggledAutoPull: ($, { enabled }) => $.run(...saveCommands($, { defaultAutoPull: enabled })),
       ToggledRemoveAgentCredits: ($, { enabled }) =>
         $.run(...saveCommands($, { removeAgentCreditsOnMerge: enabled })),
@@ -3002,7 +3008,10 @@ export const SourceControlSettings = Html.component({
       },
       DismissedError: ($) => $.evolve({ error: null }),
     },
-    subscriptions: () => [
+    subscriptions: ({ props }) => [
+      openFoldsOnSearchJump(props.searchTarget, ADVANCED_TARGETS, () =>
+        SourceControlSettingsMessage.JumpedIntoAdvanced(),
+      ),
       HtmlSubscription.onWindow("focus", () => SourceControlSettingsMessage.FocusedWindow()),
       Subscription.make(
         "timestamp-format",

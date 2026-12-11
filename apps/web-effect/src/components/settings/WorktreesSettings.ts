@@ -36,6 +36,7 @@ import {
   RetentionInput,
 } from "./DataUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
 import { LoadSettingsWriteGrant } from "./SettingsWriteGrant.ts";
 import { Alert, Input, Settings, Switch, Textarea } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
@@ -128,6 +129,7 @@ export const WorktreesSettingsMessage = UiSchema.TaggedEnum({
   LeftRetention: { key: RetentionKey },
   EscapedRetention: { key: RetentionKey },
   ToggledAdvanced: { fold: Schema.String },
+  JumpedIntoFold: { fold: Schema.String },
   ReceivedProjectCleanupSupport: { supported: Schema.Boolean },
   ReceivedWorktreesDirectorySupport: { supported: Schema.Boolean },
   ReceivedManagedPolicy: { policy: Schema.NullOr(ManagedPolicySummary) },
@@ -258,6 +260,12 @@ const withPatch = (model: WorktreesSettingsModel, patch: DataSettingsPatch) => (
   pendingPatches: [...model.pendingPatches, patch],
 });
 
+// apps/web opens an Advanced fold when a settings search lands on a row inside it.
+const FOLD_TARGETS: FoldTargets<string> = [
+  ["creation", ["worktree-submodules"]],
+  ["cleanup", ["storage-worktrees", "storage-worktree-keep-when"]],
+];
+
 export const WorktreesSettings = Html.component({
   name: "WorktreesSettings",
   props: SettingsSectionProps,
@@ -275,13 +283,7 @@ export const WorktreesSettings = Html.component({
         retentionDrafts: {},
         retentionResets: 0,
         // apps/web opens an Advanced fold when a settings search lands on a row inside it.
-        openFolds: [
-          ...($.props.searchTarget === "worktree-submodules" ? ["creation"] : []),
-          ...($.props.searchTarget === "storage-worktrees" ||
-          $.props.searchTarget === "storage-worktree-keep-when"
-            ? ["cleanup"]
-            : []),
-        ],
+        openFolds: foldsHoldingTarget($.props.searchTarget, FOLD_TARGETS),
         projectCleanupSupported: true,
         worktreesDirectorySupported: true,
         storageCleanupSupported: true,
@@ -348,6 +350,10 @@ export const WorktreesSettings = Html.component({
           openFolds: (open) =>
             open.includes(fold) ? open.filter((entry) => entry !== fold) : [...open, fold],
         }),
+      JumpedIntoFold: ($, { fold }) =>
+        $.model.openFolds.includes(fold)
+          ? $.model
+          : $.evolve({ openFolds: (open) => [...open, fold] }),
       UpdatedDraft: ($, { key, value }) =>
         $.evolve({
           drafts: (d) => ({
@@ -426,7 +432,10 @@ export const WorktreesSettings = Html.component({
         );
       },
     },
-    subscriptions: () => [
+    subscriptions: ({ props }) => [
+      openFoldsOnSearchJump(props.searchTarget, FOLD_TARGETS, (fold) =>
+        WorktreesSettingsMessage.JumpedIntoFold({ fold }),
+      ),
       dataSettingsSubscription<WorktreesSettingsMessage>(
         (settings) => WorktreesSettingsMessage.ReceivedSettings({ settings }),
         (message) => WorktreesSettingsMessage.FailedSettings({ message }),

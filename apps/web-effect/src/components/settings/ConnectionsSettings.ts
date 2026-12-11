@@ -114,6 +114,7 @@ import {
 } from "./connections/environmentPin.ts";
 import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
 import {
   Alert,
   Autocomplete,
@@ -209,6 +210,12 @@ const SavedMachineSchema = Schema.Struct({
 });
 
 const Fold = Schema.Literals(["load-balancing", "pull-request-sharing"]);
+
+// apps/web's FoldedSettingsSection: a search jump to a folded section opens it.
+const FOLD_TARGETS: FoldTargets<typeof Fold.Type> = [
+  ["load-balancing", ["load-balancing"]],
+  ["pull-request-sharing", ["pull-request-routing"]],
+];
 
 const EnvironmentsView = Schema.Literals(["map", "list"]);
 
@@ -597,6 +604,7 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   },
   CompletedPullRequestRouting: { error: Schema.NullOr(Schema.String) },
   ToggledFold: { fold: Fold },
+  JumpedIntoFold: { fold: Fold },
   PannedMap: { x: Schema.Number, y: Schema.Number },
   ZoomedMap: { factor: Schema.Number },
   BoxedMap: { ids: Schema.Array(Schema.String) },
@@ -1812,7 +1820,7 @@ export const ConnectionsSettings = Html.component({
         loadBalancingWeights: {},
         pullRequestRouting: {},
         savingRouting: false,
-        folds: [],
+        folds: foldsHoldingTarget($.props.searchTarget, FOLD_TARGETS),
         panX: 0,
         panY: 0,
         ticked: [],
@@ -1834,7 +1842,10 @@ export const ConnectionsSettings = Html.component({
           Command.map((request) => ConnectionsSettingsMessage.ReceivedConnectPrefill({ request })),
         ),
       ),
-    subscriptions: ({ model }) => [
+    subscriptions: ({ model, props }) => [
+      openFoldsOnSearchJump(props.searchTarget, FOLD_TARGETS, (fold) =>
+        ConnectionsSettingsMessage.JumpedIntoFold({ fold }),
+      ),
       HtmlSubscription.onMediaQuery("(min-width: 48rem)", (roomForMap) =>
         ConnectionsSettingsMessage.ChangedRoomForMap({ roomForMap }),
       ),
@@ -2644,6 +2655,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           folds: (folds) =>
             folds.includes(fold) ? folds.filter((value) => value !== fold) : [...folds, fold],
         }),
+      JumpedIntoFold: ($, { fold }) =>
+        $.model.folds.includes(fold) ? $.model : $.evolve({ folds: (folds) => [...folds, fold] }),
       PannedMap: ($, { x, y }) => $.evolve({ panX: x, panY: y }),
       ZoomedMap: ($, { factor }) => {
         const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, $.model.zoom * factor));

@@ -1573,9 +1573,9 @@ export const AppearanceSettings = makeCoreSettingsForm({
   name: "AppearanceSettings",
   server: false,
   theme: true,
-  foldTargets: {
-    "typography-advanced": ["separate-fonts", "font-smoothing"],
-    "appearance-advanced": ["panel-animations", "environment-identification", "composer-context"],
-  },
+  foldTargets: [
+    ["typography-advanced", ["separate-fonts", "font-smoothing"]],
+    ["appearance-advanced", ["panel-animations", "environment-identification", "composer-context"]],
+  ],
   view: AppearanceSettingsView,
 });

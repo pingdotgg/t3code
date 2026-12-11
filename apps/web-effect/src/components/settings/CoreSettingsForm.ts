@@ -64,6 +64,7 @@ import {
   CoreThemeSyntax,
 } from "../../domain/settings/CoreThemes.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
 import { Alert, Settings, Skeleton } from "../../ui/index.ts";
 
 /**
@@ -785,15 +786,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
   /** Follow T3 Connect's sign-in state, for rows that offer sign-in. */
   readonly cloudAuth?: boolean;
   /** apps/web's AdvancedSettings `targetIds`: each fold opens when a search jump names a row in it. */
-  readonly foldTargets?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly foldTargets?: FoldTargets<string>;
   readonly view: (h: CoreFormH, context: CoreFormContext) => C;
 }) {
-  const foldsTargeting = (searchTarget: string | undefined): Record<string, boolean> =>
-    Object.fromEntries(
-      Object.entries(options.foldTargets ?? {})
-        .filter(([, targets]) => searchTarget !== undefined && targets.includes(searchTarget))
-        .map(([id]) => [id, true]),
-    );
   return Html.component({
     name: options.name,
     props: CoreFormProps,
@@ -860,7 +855,12 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         const step = $.set({
           server: null,
           serverError: null,
-          open: foldsTargeting($.props.searchTarget),
+          open: Object.fromEntries(
+            foldsHoldingTarget($.props.searchTarget, options.foldTargets ?? []).map((id) => [
+              id,
+              true,
+            ]),
+          ),
           drafts: {},
           savingServer: false,
           microphones: [],
@@ -1234,16 +1234,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         DismissedStatus: ($) => $.evolve({ status: null, error: null }),
       },
       subscriptions: ({ props }) => [
-        // Keyed by the target, so a repeat jump to the same row reopens a fold closed since.
-        Object.keys(foldsTargeting(props.searchTarget)).length > 0 &&
-          Subscription.make(
-            `fold-target:${props.searchTarget}`,
-            Stream.fromIterable(
-              Object.keys(foldsTargeting(props.searchTarget)).map((id) =>
-                CoreFormMessage.ChangedFold({ id, open: true }),
-              ),
-            ),
-          ),
+        openFoldsOnSearchJump(props.searchTarget, options.foldTargets ?? [], (id) =>
+          CoreFormMessage.ChangedFold({ id, open: true }),
+        ),
         options.theme &&
           Subscription.make(
             "system-dark",

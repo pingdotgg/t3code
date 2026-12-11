@@ -48,6 +48,7 @@ import {
   type DurationUnit,
 } from "./DataSnoozeEditor.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
 import { Alert, Input, Settings, Switch, Textarea } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
 import { resolvePastedPath } from "@t3tools/shared/path";
@@ -84,10 +85,9 @@ export const ThreadsSettingsModel = Schema.Struct({
 export type ThreadsSettingsModel = typeof ThreadsSettingsModel.Type;
 
 /** Search targets inside the Advanced fold, which opens when a search lands on one. */
-const ADVANCED_TARGETS: ReadonlySet<string> = new Set([
-  "thread-title-instructions",
-  "response-streaming",
-]);
+const ADVANCED_TARGETS: FoldTargets<"advanced"> = [
+  ["advanced", ["thread-title-instructions", "response-streaming"]],
+];
 
 /** Saves a server settings patch; the page reports a failure in its banner. */
 class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
@@ -109,6 +109,7 @@ class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
 
 export const ThreadsSettingsMessage = UiSchema.TaggedEnum({
   ToggledAdvanced: {},
+  JumpedIntoAdvanced: {},
   ReceivedSettings: { settings: SettingsDataApi.DataServerSettings },
   FailedSettings: { message: Schema.String },
   ChangedSetting: { patch: SettingsDataApi.DataSettingsPatch },
@@ -344,10 +345,11 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       drafts: {},
       snooze: EMPTY_SNOOZE_ROWS,
       models: [],
-      advancedOpen: ADVANCED_TARGETS.has($.props.searchTarget ?? ""),
+      advancedOpen: foldsHoldingTarget($.props.searchTarget, ADVANCED_TARGETS).length > 0,
     }).run(FetchProviderModels.make({})),
   update: {
     ToggledAdvanced: ($) => $.evolve({ advancedOpen: (open) => !open }),
+    JumpedIntoAdvanced: ($) => ($.model.advancedOpen ? $.model : $.evolve({ advancedOpen: true })),
     SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
     FailedFetchProviderModels: ($, { message }) =>
       $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
@@ -510,7 +512,10 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       return $.set(snoozeModel($, rows, presets)).run(saveSettings({ snoozePresets: presets }));
     },
   },
-  subscriptions: () => [
+  subscriptions: ({ props }) => [
+    openFoldsOnSearchJump(props.searchTarget, ADVANCED_TARGETS, () =>
+      ThreadsSettingsMessage.JumpedIntoAdvanced(),
+    ),
     dataSettingsSubscription<ThreadsSettingsMessage>(
       (settings) => ThreadsSettingsMessage.ReceivedSettings({ settings }),
       (message) => ThreadsSettingsMessage.FailedSettings({ message }),
