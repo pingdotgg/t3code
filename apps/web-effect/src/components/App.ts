@@ -285,6 +285,17 @@ class MoveWorkspaceFocus extends Command.Service<MoveWorkspaceFocus>()("t3/MoveW
   );
 }
 
+/**
+ * apps/web FirstRunGate, once every environment has loaded or stopped trying: Home over an empty
+ * workspace. Its hosted first run never opens the wizard: its home says how to add a machine.
+ */
+const opensWelcome = (state: AppState) =>
+  state.route._tag === "Home" &&
+  state.authState !== "hosted-static" &&
+  state.shellsBootstrapped &&
+  state.projects.length === 0 &&
+  state.threads.length <= 1;
+
 /** apps/web FirstRunGate: an empty workspace whose onboarding never finished opens Welcome. */
 class OpenWelcomeOnFirstRun extends Command.Service<OpenWelcomeOnFirstRun>()(
   "t3/OpenWelcomeOnFirstRun",
@@ -821,9 +832,13 @@ export const AppNoDeps = Html.component({
         });
         // A linked thread opens directly once this client reaches its environment itself.
         const direct = linkedRedirect({ ...$.model, environments }, $.model.route);
-        return direct === null
-          ? step
-          : step.run(Router.replace(AppRoute, direct).pipe(Command.asNoop));
+        if (direct !== null) {
+          return step.run(Router.replace(AppRoute, direct).pipe(Command.asNoop));
+        }
+        // The last environment to stop loading can be what leaves the workspace empty.
+        return opensWelcome(stateOf(ready, $.queries))
+          ? step.run(OpenWelcomeOnFirstRun.make({}))
+          : step;
       },
       ReceivedShells: ($) => {
         const state = stateOf($.model, $.queries);
@@ -834,15 +849,7 @@ export const AppNoDeps = Html.component({
             ? mostRecentProject(state)
             : null;
         const step = $.model.error === null ? $ : $.evolve({ error: null });
-        // apps/web's hosted first run never opens the wizard: its home says how to add a machine.
-        if (
-          landing === null &&
-          currentRoute._tag === "Home" &&
-          $.model.authState !== "hosted-static" &&
-          state.connectionStatus === "live" &&
-          state.projects.length === 0 &&
-          state.threads.length <= 1
-        ) {
+        if (landing === null && opensWelcome(state)) {
           return step.run(OpenWelcomeOnFirstRun.make({}));
         }
         return landing === null

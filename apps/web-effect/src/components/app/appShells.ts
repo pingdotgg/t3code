@@ -227,7 +227,11 @@ export const otherConfigArgs = (model: Pick<AppModel, "authState" | "environment
 export type AppState = AppModel &
   Shells &
   AppSettings &
-  ServerConfigs & { readonly shells: Shells };
+  ServerConfigs & {
+    readonly shells: Shells;
+    /** apps/web's allEnvironmentShellsBootstrapped: an empty workspace may say so. */
+    readonly shellsBootstrapped: boolean;
+  };
 
 /** The `shells` query's args: one entry per environment, once signed in. */
 export const shellArgs = (model: Pick<AppModel, "authState" | "environments">) =>
@@ -300,6 +304,30 @@ export function shellsOf(
   return value;
 }
 
+/**
+ * apps/web's allEnvironmentShellsBootstrapped: the saved environments are known, the primary among
+ * them when one is expected, and each switched-on one has its shell or has stopped trying (an
+ * environment reads as available until its supervisor publishes, and the first retries still count).
+ */
+export function shellsBootstrapped(
+  results: Component.KeyedResults<typeof LiveShells>,
+  model: Pick<AppModel, "environments" | "environmentsReady">,
+): boolean {
+  if (!model.environmentsReady) return false;
+  if (EXPECTS_PRIMARY && !model.environments.some((env) => env.primary)) return false;
+  return model.environments.every(
+    (env) =>
+      env.enabled === false ||
+      results.some(
+        (entry) =>
+          entry.args.environmentId === env.environmentId && AsyncResult.isSuccess(entry.result),
+      ) ||
+      env.phase === "offline" ||
+      env.phase === "blocked" ||
+      (env.phase === "backoff" && (env.attempt ?? 0) > 2),
+  );
+}
+
 /** App's state for `update` and the view: the Model and the merged shells. */
 export const stateOf = (
   model: AppModel,
@@ -317,6 +345,7 @@ export const stateOf = (
     ...settingsOf(queries.clientSettings),
     ...serverConfigsOf(queries.config, queries.environmentConfigs),
     shells,
+    shellsBootstrapped: shellsBootstrapped(queries.shells, model),
   };
 };
 

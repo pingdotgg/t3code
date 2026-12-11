@@ -1121,7 +1121,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           });
         }
       }
-      return model.connectionStatus === "live" && model.projects.length === 0
+      return model.shellsBootstrapped && model.projects.length === 0
         ? noProjectsHero(h, m, model.scratchEnvironmentId !== null)
         : null;
     },
