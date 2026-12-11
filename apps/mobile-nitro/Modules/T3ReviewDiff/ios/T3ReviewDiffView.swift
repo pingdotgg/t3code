@@ -1504,11 +1504,6 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       family: style.uiFontFamily, size: style.fileHeaderStatusFontSize, weight: style.fileHeaderStatusFontWeight, monospaced: false)
   }
 
-  private var emptyStateFont: UIFont {
-    reviewDiffFont(
-      family: style.uiFontFamily, size: style.emptyStateFontSize, weight: style.emptyStateFontWeight, monospaced: false)
-  }
-
   private lazy var horizontalPanGesture: UIPanGestureRecognizer = {
     let gesture = UIPanGestureRecognizer(target: self, action: #selector(handleHorizontalPan(_:)))
     gesture.delegate = self
@@ -2088,8 +2083,8 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     theme.background.setFill()
     context.fill(rect)
 
+    // Rows arrive after the view mounts; the screens draw their own empty states.
     if rows.isEmpty {
-      drawEmptyState(rect)
       return
     }
 
@@ -2152,15 +2147,6 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       "scannedRows": lastRowIndex - firstRowIndex + 1,
       "totalRows": rows.count,
     ])
-  }
-
-  private func drawEmptyState(_ rect: CGRect) {
-    let message = "No native diff rows"
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: emptyStateFont,
-      .foregroundColor: theme.mutedText,
-    ]
-    message.draw(at: CGPoint(x: 16, y: rect.minY + 16), withAttributes: attributes)
   }
 
   private func drawRow(_ row: ReviewDiffNativeRow, rowIndex: Int, context: CGContext) {
