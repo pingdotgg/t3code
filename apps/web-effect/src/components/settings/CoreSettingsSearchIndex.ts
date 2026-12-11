@@ -288,6 +288,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "thread-groups",
+    title: msg("Thread groups"),
+    to: "labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta group related threads sidebar machines")],
+  },
+  {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
     to: "chat",

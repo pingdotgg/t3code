@@ -43,6 +43,7 @@ function SectionLink(h: CoreFormH, section: string, label: string) {
 }
 
 type BooleanServerKey =
+  | "threadGroupsEnabled"
   | "guestSharingEnabled"
   | "workflowsEnabled"
   | "mcpGatewayEnabled"
@@ -120,6 +121,24 @@ function LabsSettingsView(
                 ),
               ]
             : [],
+        }),
+        Settings.Row(h, {
+          id: "thread-groups",
+          title: settingTitle("thread-groups", m),
+          badge: layers("threadGroupsEnabled"),
+          disabled: unavailable,
+          description: m(
+            msg(
+              "Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.",
+            ),
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "threadGroupsEnabled",
+            m(msg("Thread groups")),
+            model.savingServer,
+          ),
         }),
         // Signed out of T3 Connect, the row offers to sign in instead of its switch.
         cloudAuthStatus === "signed-out"

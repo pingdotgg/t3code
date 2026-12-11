@@ -27,6 +27,7 @@ import {
   ThreadIssueLink,
   ThreadPullRequestLink,
   TurnItemId,
+  ThreadGroup,
 } from "@t3tools/contracts";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -147,6 +148,8 @@ export type ProjectItem = typeof ProjectItem.Type;
 
 export const ThreadItem = Schema.Struct({
   id: ThreadId,
+  /** Its thread group, while its machine has Labs → Thread groups on. */
+  group: Schema.optional(ThreadGroup),
   environmentId: EnvironmentId,
   environmentLabel: Schema.optional(Schema.NullOr(Schema.String)),
   projectId: ProjectId,
@@ -613,6 +616,7 @@ const projectShellProject = (environmentId: EnvironmentId, project: ShellProject
 
 const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): ThreadItem => ({
   id: thread.id,
+  ...(thread.group ? { group: thread.group } : {}),
   environmentId,
   projectId: thread.projectId,
   title: thread.title,
@@ -718,6 +722,27 @@ const byNewest = (a: ThreadItem, b: ThreadItem) => b.updatedAt.localeCompare(a.u
  * Projects shells for the sidebar, reusing the row of every project and thread whose source
  * object is unchanged: client-runtime keeps unchanged rows' identity across shell pushes.
  */
+const ungroupedThreads = new WeakMap<ShellThread, ShellThread>();
+
+/**
+ * client-runtime's environmentThreadsAtom: while a machine has Thread groups off, its threads
+ * read as having no group. One copy for each thread, so rows keep their identity.
+ */
+export function withoutThreadGroups(
+  snapshot: OrchestrationV2ShellSnapshot,
+): OrchestrationV2ShellSnapshot {
+  if (!snapshot.threads.some((thread) => thread.group)) return snapshot;
+  return {
+    ...snapshot,
+    threads: snapshot.threads.map((thread) => {
+      if (!thread.group) return thread;
+      let copy = ungroupedThreads.get(thread);
+      if (!copy) ungroupedThreads.set(thread, (copy = { ...thread, group: null }));
+      return copy;
+    }),
+  };
+}
+
 export function makeShellProjector(
   environmentId: EnvironmentId,
 ): (snapshot: OrchestrationV2ShellSnapshot) => ShellState {

@@ -37,6 +37,7 @@ import {
   extractModelOptions,
   extractServerSummary,
   makeShellProjector,
+  withoutThreadGroups,
   projectThreadDetail,
   type ProjectFileEntry,
   type ProviderModelOption,
@@ -377,9 +378,19 @@ const make = Effect.gen(function* () {
   const shellStream: Stream.Stream<ShellState> = Stream.unwrap(
     Effect.map(rpc.environmentId, (environmentId) => {
       const project = makeShellProjector(environmentId);
+      // Off until the config loads, as client-runtime's threadGroupsEnabledAtom.
+      const groupsEnabled = Stream.concat(
+        Stream.make(false),
+        serverConfig.config.pipe(
+          Stream.map((config) => config.settings.threadGroupsEnabled === true),
+        ),
+      ).pipe(Stream.changes);
       return queue.snapshots(environmentId).pipe(
         Stream.filterMap((snapshot) => Result.fromOption(snapshot, () => undefined)),
-        Stream.map(project),
+        Stream.zipLatest(groupsEnabled),
+        Stream.map(([snapshot, enabled]) =>
+          project(enabled ? snapshot : withoutThreadGroups(snapshot)),
+        ),
       );
     }),
   );
