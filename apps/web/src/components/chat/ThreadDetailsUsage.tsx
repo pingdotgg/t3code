@@ -481,11 +481,11 @@ export function UsageRow({
           <span className="shrink-0 text-muted-foreground [&>svg]:size-4">{icon}</span>
           <span className="w-14.5 shrink-0 truncate">{label}</span>
           {fill !== null ? (
-            <span className="relative h-1 min-w-0 flex-1 rounded-full bg-muted-foreground/20">
+            <span className="relative h-1 min-w-0 flex-1 rounded-full bg-muted-foreground/20 forced-colors:outline">
               {fill > 0 ? (
                 <span
                   className={cn(
-                    "absolute inset-y-0 left-0 rounded-full",
+                    "absolute inset-y-0 left-0 rounded-full forced-colors:bg-[Highlight]",
                     tone === "error"
                       ? "bg-error"
                       : tone === "warning"
