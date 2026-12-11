@@ -158,7 +158,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 /**
  * `runId`'s last reply on a thread there, or `fallbackRunId`'s when it left none, read whole
- * unless `maxChars` caps it. A failed run prefers its own error over an earlier reply. Led by a note
+ * unless `maxChars` caps it. With a fallback, blank replies count as none. A failed run prefers its own error over an earlier reply. Led by a note
  * when its provider reported running another model than it asked for.
  */
 export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(function* (
@@ -187,6 +187,10 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
   let fallbackRun: OrchestratorMcpThreadRun | undefined;
   let remainingItems = 0;
   let tailProbed = false;
+  const isReply = (item: OrchestratorMcpThreadTimelineItem) =>
+    item.type === "assistant_message" &&
+    (runId === null || item.runId === runId) &&
+    (fallbackRunId === undefined || (item.text ?? "").trim() !== "");
   while (true) {
     const read = yield* forwarding.readThread(scope, remote.environmentId, {
       threadId: remote.threadId,
@@ -199,10 +203,7 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
       afterPosition,
     });
     run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
-    reply =
-      read.items.findLast(
-        (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-      ) ?? reply;
+    reply = read.items.findLast(isReply) ?? reply;
     if (fallbackRunId !== undefined) {
       fallbackRun ??= read.recentRuns.find((candidate) => candidate.runId === fallbackRunId);
       fallback =
@@ -231,9 +232,7 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
           maxCharsPerItem: pageChars,
           afterPosition: tailPosition,
         });
-        const tailReply = tail.items.findLast(
-          (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-        );
+        const tailReply = tail.items.findLast(isReply);
         if (!tail.hasMore && tailReply !== undefined) {
           reply = tailReply;
           break;

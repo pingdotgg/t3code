@@ -483,7 +483,7 @@ it.live("a watch survives a restart and still reports what settled while the ser
   Effect.gen(function* () {
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
     const target = ThreadId.make("thread:migration");
-    const beforeRestart = yield* Effect.scoped(
+    yield* Effect.scoped(
       Effect.gen(function* () {
         const env = yield* makeHere(database);
         yield* seedCaller(env);
@@ -491,12 +491,13 @@ it.live("a watch survives a restart and still reports what settled while the ser
         const { runId } = yield* sendWatched(env, target, "Run the migration.");
         // Settled, but the caller is still busy, so no notice goes before the server stops.
         yield* finishRun(env, target, runId, "Migration applied.");
-        return yield* env.threads.getThreadEventSequence(callerId);
       }),
     );
     yield* Effect.scoped(
       Effect.gen(function* () {
         const env = yield* makeHere(database);
+        // Taken once recovery runs, so only a notice sent after the restart counts.
+        const beforeRestart = yield* env.threads.getThreadEventSequence(callerId);
         yield* endCallerTurn(env);
         const [notice] = yield* noticesWhen(env, 1, beforeRestart);
         expect(notice?.notification).toMatchObject({ outcome: "completed" });
@@ -565,6 +566,8 @@ it.live("cancelling a watch or stopping the caller ends it without touching the 
       expect(notice?.text).not.toContain("Late notice.");
       expect(notice?.text).not.toContain("Done anyway.");
       expect(notice?.text).not.toContain("Also done.");
+      // The stopped watch ended before this notice went: no later notice for it.
+      expect((yield* watchRows(database)).map((row) => row.threadId)).not.toContain(stopped);
       // Neither watched thread was stopped: their runs finished as their providers said.
       const runs = (yield* env.orchestrator.getThreadProjection(stopped)).runs;
       expect(runs.find((run) => run.id === stoppedRun.runId)?.status).toBe("completed");

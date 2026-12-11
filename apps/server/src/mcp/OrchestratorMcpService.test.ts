@@ -538,6 +538,7 @@ describe("OrchestratorMcpService", () => {
       const taskId = NodeId.make("node:mcp-next-task");
       let finished = false;
       let firstRun = false;
+      let childWaiting = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         ({
@@ -561,7 +562,12 @@ describe("OrchestratorMcpService", () => {
       const childRun = () => ({
         id: RunId.make("run:mcp-next-child"),
         ordinal: 1,
-        status: finished && !firstRun ? ("completed" as const) : ("running" as const),
+        status:
+          finished && !firstRun
+            ? ("completed" as const)
+            : childWaiting
+              ? ("waiting" as const)
+              : ("running" as const),
         // A task's first run is untagged; the child's fork node names the task.
         ...(firstRun ? {} : { delegatedTaskId: taskId }),
       });
@@ -646,6 +652,13 @@ describe("OrchestratorMcpService", () => {
         assert.notProperty(asking, "next");
         // Still its task, whose completion wakes the parent: no completion watch on top.
         assert.equal(asking.taskId, taskId);
+        pendingRequest = null;
+        childWaiting = true;
+        const waitingChild = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.equal(waitingChild.status, "waiting");
+        assert.equal(waitingChild.taskId, taskId);
+        assert.notProperty(waitingChild, "next");
+        childWaiting = false;
 
         // A question answered by message does not stop the child.
         pendingRequest = "message";

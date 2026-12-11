@@ -104,6 +104,8 @@ interface WatchRow extends WatchTarget {
 }
 
 type WatchKey = Pick<WatchRow, "callerThreadId" | "environmentId" | "threadId" | "runId">;
+/** One registration of a watch: a late wait that renews it makes another. */
+type Registration = WatchKey & Pick<WatchRow, "callerRunId" | "callerSequence">;
 
 /** One wait on the watched thread; a linked environment caps it lower. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -142,18 +144,18 @@ export const notifyRefusal = (
 
 /**
  * `notifyOnCompletion`: one message to the calling thread once the run it started on another
- * thread settles, held in the caller's environment and never owning the watched thread. Every
- * watch that settles while the caller is busy shares the message sent once its turn ends,
- * split only when too long for one.
+ * thread settles, held in the caller's environment and never owning the watched thread. Once
+ * its turn ends, the caller gets one message for every result ready by then, split only when too
+ * long for one. A linked result read after that comes in its own message.
  */
 export class ThreadCompletionWatches extends Context.Service<
   ThreadCompletionWatches,
   {
     /**
      * Watches `target` for the calling thread, unless `taskId` or the linked run is the caller's
-     * own task, whose completion already wakes it ("own"). Watching a run again changes nothing,
-     * but a late wait (`again`) revives one cancelled or dropped unsent. False once its notice was
-     * sent, cancelled or dropped, or the task's result was delivered.
+     * own task ("own"). Watching a run again changes nothing, but a late wait (`again`) renews
+     * an unsent one for the caller's current run. False once its notice was sent, cancelled or
+     * dropped, or the task's result was delivered.
      */
     readonly watch: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -214,8 +216,8 @@ export const leaveNotifyHere =
       : Effect.succeed(withoutNotify(params));
 
 /** What a started call says when its watch could not be stored: the work runs either way. */
-const UNWATCHED_NEXT =
-  "Started, but its completion message could not be set up. Do not start it again: to hear back, call t3_thread_wait with its threadId, runId and notifyOnCompletion: true.";
+const unwatchedNext = (environmentId: EnvironmentId | undefined) =>
+  `Started, but its completion message could not be set up. Do not start it again: to hear back, call t3_thread_wait with ${environmentId === undefined ? "" : `environmentId "${environmentId}", `}its threadId, runId and notifyOnCompletion: true.`;
 
 /**
  * The result of a call that started `runId` on a thread, watched for the caller when it asked.
@@ -247,7 +249,7 @@ export const watchStarted = Effect.fnUntraced(function* <
   if (owed === false) return started;
   return {
     ...started,
-    next: owed === undefined ? UNWATCHED_NEXT : ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+    next: owed === undefined ? unwatchedNext(environmentId) : ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   };
 });
 
@@ -485,8 +487,8 @@ const fitting = (rows: ReadonlyArray<WatchRow>) => {
 
 const noticeMessageId = (commandId: CommandId) => MessageId.make(`message:${commandId}`);
 
-const keyOf = (row: WatchKey) =>
-  `${row.callerThreadId}\n${row.environmentId}\n${row.threadId}\n${row.runId}`;
+const keyOf = (row: Registration) =>
+  `${row.callerThreadId}\n${row.environmentId}\n${row.threadId}\n${row.runId}\n${row.callerRunId}\n${row.callerSequence}`;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -1093,16 +1095,22 @@ const make = Effect.gen(function* () {
   });
 
   const follow = Effect.fn("ThreadCompletionWatches.follow")(
-    function* (key: WatchKey) {
+    function* (key: Registration) {
       while (true) {
         const found = yield* readRow(key);
         if (Option.isNone(found)) return;
         const row = found.value;
+        // Renewed by a late wait: that registration's follower has it now.
+        if (row.callerRunId !== key.callerRunId || row.callerSequence !== key.callerSequence) {
+          return;
+        }
         // Claimed: the delivery that claimed it, or a restart, sends it.
         if (row.deliveryCommandId !== null) return;
         if (row.notice === null) {
           if (!(yield* callerTakes(row.callerThreadId, [row])).takes(row)) {
-            const unsent = sql`${keyIs(row)} AND delivery_command_id IS NULL`;
+            // Only this registration: a renewal since the read keeps its row.
+            const unsent = sql`${keyIs(row)} AND delivery_command_id IS NULL
+              AND caller_run_id = ${row.callerRunId} AND caller_sequence = ${row.callerSequence}`;
             yield* lockFor(row.callerThreadId)(closeRows(unsent));
             return;
           }
@@ -1123,10 +1131,10 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
 
-  // A follower already running for the watch keeps it; a replayed watch never cuts it off. It is
-  // the server's, as after a restart: the asking call's mode limit would refuse its notice once
-  // the caller's modes are raised. The administrator's ceiling still applies.
-  const restart = (row: WatchKey) =>
+  // A follower already running for the registration keeps it; a replayed watch never cuts it off.
+  // It is the server's, as after a restart: the asking call's mode limit would refuse its notice
+  // once the caller's modes are raised. The administrator's ceiling still applies.
+  const restart = (row: Registration) =>
     FiberMap.run(followers, keyOf(row), { onlyIfMissing: true })(
       follow(row).pipe(Effect.provideService(DispatchModeLimit, undefined)),
     ).pipe(Effect.asVoid);
@@ -1201,7 +1209,9 @@ const make = Effect.gen(function* () {
       if (owed !== undefined) return owed && ("own" as const);
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       const key = { ...target, callerThreadId };
-      // A retried launch or send names a run already watched, maybe already closed: kept as is.
+      // A retried launch or send names a run already watched, maybe already closed: kept as is. A
+      // late wait renews it unless a notice was claimed for it, so a Stop or archive since the
+      // first registration no longer ends it.
       const [row] = yield* lockFor(callerThreadId)(
         sql`
           INSERT INTO thread_completion_watches (
@@ -1217,13 +1227,19 @@ const make = Effect.gen(function* () {
               ? sql`(caller_thread_id, environment_id, thread_id, run_id) DO UPDATE
                   SET delivered_at = NULL, caller_run_id = excluded.caller_run_id,
                     caller_sequence = excluded.caller_sequence
-                  WHERE delivered_at IS NOT NULL AND delivery_command_id IS NULL`
+                  WHERE delivery_command_id IS NULL`
               : sql`DO NOTHING`
           }
         `.pipe(
           Effect.andThen(
-            sql<{ readonly delivered: number; readonly deliveryCommandId: string | null }>`
-              SELECT delivered_at IS NOT NULL AS "delivered", delivery_command_id AS "deliveryCommandId"
+            sql<{
+              readonly delivered: number;
+              readonly deliveryCommandId: string | null;
+              readonly callerRunId: string;
+              readonly callerSequence: number;
+            }>`
+              SELECT delivered_at IS NOT NULL AS "delivered", delivery_command_id AS "deliveryCommandId",
+                caller_run_id AS "callerRunId", caller_sequence AS "callerSequence"
               FROM thread_completion_watches WHERE ${keyIs(key)}
             `,
           ),
@@ -1234,7 +1250,11 @@ const make = Effect.gen(function* () {
         row.deliveryCommandId === null ? null : CommandId.make(row.deliveryCommandId);
       // Its notice may have landed before its row says so.
       if ((yield* landedNotices(callerThreadId, [commandId])).size > 0) return false;
-      yield* restart(key);
+      yield* restart({
+        ...key,
+        callerRunId: RunId.make(row.callerRunId),
+        callerSequence: row.callerSequence,
+      });
       return true;
     }).pipe(storageFailure);
   });
