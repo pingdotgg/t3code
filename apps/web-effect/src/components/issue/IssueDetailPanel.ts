@@ -2,7 +2,7 @@ import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect
 import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { foldSearchText } from "@t3tools/shared/path";
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { matchingIssueLabels } from "@t3tools/client-runtime/issue-selection";
 import {
   IssueCandidates,
@@ -1572,7 +1572,10 @@ export const IssueDetailPanel = Html.component({
                             h.span
                               .class("shrink-0 font-mono text-muted-foreground tabular-nums")
                               .children(`#${pr.number}`),
-                            h.span.class("min-w-0 flex-1 truncate").children(pr.title),
+                            h.span
+                              .class("min-w-0 flex-1 truncate")
+                              .attr("dir", textDirection(pr.title))
+                              .children(pr.title),
                             pr.closesIssue
                               ? Badge(h, { variant: "outline", size: "sm" }).children(
                                   m(msg("Closes this issue")),
