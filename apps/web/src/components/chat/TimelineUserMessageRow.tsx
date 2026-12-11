@@ -453,6 +453,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             ref={revealRef}
             hidden={!expanded}
             className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+            data-user-message-body="true"
             data-thread-find-text="true"
           >
             <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />

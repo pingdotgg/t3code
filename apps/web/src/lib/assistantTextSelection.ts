@@ -133,16 +133,17 @@ function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | n
   return null;
 }
 
-export function captureAssistantTextSelection(
+function captureSourceSelectionRange(
   viewport: HTMLElement,
   selection: Selection | null,
-): { source: HTMLElement; selector: AssistantTextSelector; range: Range } | null {
+  sourceSelector: string,
+): { source: HTMLElement; range: Range } | null {
   if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0).cloneRange();
   const first = selectedTextBoundary(range, range.commonAncestorContainer, false);
   const last = selectedTextBoundary(range, range.commonAncestorContainer, true);
   if (first === null || last === null) return null;
-  const source = first.parentElement?.closest<HTMLElement>("[data-assistant-citation-source]");
+  const source = first.parentElement?.closest<HTMLElement>(sourceSelector);
   if (!source || !viewport.contains(source)) return null;
 
   // Paragraph selection can end at the next block's offset 0 or a parent
@@ -154,7 +155,27 @@ export function captureAssistantTextSelection(
   else range.setStart(first, first === range.startContainer ? range.startOffset : 0);
   if (endFormula) range.setEndAfter(endFormula);
   else range.setEnd(last, last === range.endContainer ? range.endOffset : last.length);
-  if (!isUsableRange(source, range)) return null;
+  return isUsableRange(source, range) ? { source, range } : null;
+}
+
+export function captureUserTextSelection(
+  viewport: HTMLElement,
+  selection: Selection | null,
+): { source: HTMLElement; range: Range } | null {
+  return captureSourceSelectionRange(viewport, selection, "[data-user-message-body]");
+}
+
+export function captureAssistantTextSelection(
+  viewport: HTMLElement,
+  selection: Selection | null,
+): { source: HTMLElement; selector: AssistantTextSelector; range: Range } | null {
+  const captured = captureSourceSelectionRange(
+    viewport,
+    selection,
+    "[data-assistant-citation-source]",
+  );
+  if (!captured) return null;
+  const { source, range } = captured;
 
   const stream = readAssistantText(source);
   let rawStart: number | null = null;

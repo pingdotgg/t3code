@@ -1205,61 +1205,69 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   }
 }
 
+function serializeRangeToMarkdownPayload(range: Range): MarkdownClipboardPayload | null {
+  if (range.collapsed) return null;
+  const doc = range.startContainer.ownerDocument ?? document;
+  const container = doc.createElement("div");
+  cloneWithListMarkers(range, container);
+  // The indentation typed at a line start only shows; pasted, it would turn lines into code.
+  for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
+    indentation.remove();
+  }
+  const ancestor = range.commonAncestorContainer;
+  const ancestorElement =
+    ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+  const diagramSource = ancestorElement
+    ?.closest("[data-markdown-mermaid]")
+    ?.getAttribute("data-markdown-copy");
+  if (diagramSource != null) {
+    const text = diagramSource.trim();
+    if (!text) return null;
+    container.replaceChildren(mermaidSourceHtml(diagramSource));
+    return { text, html: sanitizedHtmlFrom(container) };
+  }
+  // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
+  const math = mathWrapperOf(ancestorElement);
+  if (math) {
+    return {
+      text: math.getAttribute("data-markdown-copy")?.trim() ?? "",
+      html: `<meta charset="utf-8">${mathSourceElement(math).outerHTML}`,
+    };
+  }
+  // A range inside one code element clones only its text, which would otherwise be escaped as prose.
+  if (ancestorElement?.closest("pre, code")) {
+    const text = range.toString();
+    if (!text) return null;
+    return { text, html: sanitizedHtmlFrom(container) };
+  }
+  // A range spanning exactly one callout's text clones its contents but not the callout.
+  const callout = ancestorElement?.closest(`[${ALERT_ATTRIBUTE}]`);
+  if (callout && range.toString().trim() === (callout.textContent ?? "").trim()) {
+    const wrapper = callout.cloneNode(false) as Element;
+    wrapper.append(...container.childNodes);
+    container.replaceChildren(wrapper);
+  }
+  const text = serializeRenderedMarkdownFragment(container);
+  if (!text) return null;
+  return { text, html: sanitizedHtmlFrom(container) };
+}
+
+export function serializeSelectionRangeToMarkdown(range: Range): string | null {
+  const payload = serializeRangeToMarkdownPayload(range);
+  const text = payload?.text.trim() ?? "";
+  return text.length > 0 ? payload!.text : null;
+}
+
 export function chatMarkdownClipboardPayload(
   selection: Selection,
 ): MarkdownClipboardPayload | null {
   const texts: string[] = [];
   const htmls: string[] = [];
   for (let index = 0; index < selection.rangeCount; index += 1) {
-    const range = selection.getRangeAt(index);
-    if (range.collapsed) continue;
-    const container = document.createElement("div");
-    cloneWithListMarkers(range, container);
-    // The indentation typed at a line start only shows; pasted, it would turn lines into code.
-    for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
-      indentation.remove();
-    }
-    const ancestor = range.commonAncestorContainer;
-    const ancestorElement =
-      ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
-    const diagramSource = ancestorElement
-      ?.closest("[data-markdown-mermaid]")
-      ?.getAttribute("data-markdown-copy");
-    if (diagramSource != null) {
-      const text = diagramSource.trim();
-      if (!text) continue;
-      texts.push(text);
-      container.replaceChildren(mermaidSourceHtml(diagramSource));
-      htmls.push(sanitizedHtmlFrom(container));
-      continue;
-    }
-    // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
-    const math = mathWrapperOf(ancestorElement);
-    if (math) {
-      texts.push(math.getAttribute("data-markdown-copy")?.trim() ?? "");
-      htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
-      continue;
-    }
-    // A range inside one code element clones only its text, which would otherwise be escaped as prose.
-    if (ancestorElement?.closest("pre, code")) {
-      const text = range.toString();
-      if (text) {
-        texts.push(text);
-        htmls.push(sanitizedHtmlFrom(container));
-      }
-      continue;
-    }
-    // A range spanning exactly one callout's text clones its contents but not the callout.
-    const callout = ancestorElement?.closest(`[${ALERT_ATTRIBUTE}]`);
-    if (callout && range.toString().trim() === (callout.textContent ?? "").trim()) {
-      const wrapper = callout.cloneNode(false) as Element;
-      wrapper.append(...container.childNodes);
-      container.replaceChildren(wrapper);
-    }
-    const text = serializeRenderedMarkdownFragment(container);
-    if (!text) continue;
-    texts.push(text);
-    htmls.push(sanitizedHtmlFrom(container));
+    const payload = serializeRangeToMarkdownPayload(selection.getRangeAt(index));
+    if (!payload) continue;
+    texts.push(payload.text);
+    htmls.push(payload.html);
   }
   if (texts.length === 0) return null;
   return { text: texts.join("\n\n"), html: htmls.join("") };
