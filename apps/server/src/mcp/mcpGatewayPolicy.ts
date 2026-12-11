@@ -52,21 +52,18 @@ const fillsTemplate = (template: string, value: string) => {
       fallbackVars.push(name);
     }
   }
-  if (fallbackVars.length === 0) {
-    return testTemplateAssignment(template, matches, new Set(), value);
-  }
-  if (fallbackVars.length <= MAX_FALLBACK_ASSIGNMENT_VARS) {
-    const count = 1 << fallbackVars.length;
-    for (let mask = 0; mask < count; mask += 1) {
-      const emptyVars = new Set<string>();
-      for (let bit = 0; bit < fallbackVars.length; bit += 1) {
-        if ((mask & (1 << bit)) !== 0) emptyVars.add(fallbackVars[bit]!);
-      }
-      if (testTemplateAssignment(template, matches, emptyVars, value)) return true;
+  // Every variable set is always tried. Past the limit the unset combinations are not, so such
+  // a route is revoked rather than kept on a looser match.
+  if (testTemplateAssignment(template, matches, new Set(), value)) return true;
+  if (fallbackVars.length > MAX_FALLBACK_ASSIGNMENT_VARS) return false;
+  const count = 1 << fallbackVars.length;
+  for (let mask = 1; mask < count; mask += 1) {
+    const emptyVars = new Set<string>();
+    for (let bit = 0; bit < fallbackVars.length; bit += 1) {
+      if ((mask & (1 << bit)) !== 0) emptyVars.add(fallbackVars[bit]!);
     }
-    return false;
+    if (testTemplateAssignment(template, matches, emptyVars, value)) return true;
   }
-  // Too many fallback choices to try: an unmatched route is revoked, never kept.
   return false;
 };
 
