@@ -2634,8 +2634,6 @@
   "7f4410b72f4ab572": ["Bêta : ", ["feature"]],
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
-  "1c1929d5704758d3": "Environnements associés",
-  "c7bf5f50c9f01bd4": "Permet aux agents d’une machine de travailler sur vos autres machines, et aux leurs de travailler sur celle-ci. Activez l’option sur chaque machine. Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
@@ -8928,7 +8926,6 @@
   "8596c2ed86e11334": "Réponse du flux vocal non valide.",
   "f821e2d5a7b9f13b": "La connexion vocale s’est fermée. Veuillez enregistrer à nouveau.",
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
-  "83d4b58f3b272668": "Les enregistrements vocaux sont limités à cinq minutes.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
@@ -13407,6 +13404,7 @@
   "ac6e291d0364e865": ["Impossible de vérifier les versions (", ["status"], "). Réessayez."],
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
   "caa740edef55246a": "La recherche de mises à jour a expiré. Réessayez.",
+  "a9030c9eba6d00fd": "associer une machine",
   "843add799b088347": "taille de police",
   "96cc94129a2d07b1": "code",
   "6478d64cbee44450": "diffs",
@@ -13445,7 +13443,6 @@
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",
-  "a9030c9eba6d00fd": "associer une machine",
   "1760c55a7a195c2c": "cache de clonage",
   "60ad652f22ef4e9c": "zack",
   "95809247698f98a0": "holographic memory",
@@ -13863,10 +13860,16 @@
   ],
   "3c7d6219554ab7dc": "Trop de pièces jointes.",
   "7a107d22578ec4fd": ["Référence de ", ["label"], " dans ", ["source"]],
-  "6de8e51516a62beb": ["Arrêt du workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
-  "c601a451642efad7": ["Arrêt de l’agent ", ["label"]],
-  "30fce0881e60f363": ["Arrêter l’agent ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
@@ -14312,6 +14315,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Arrêt du workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
+  "c601a451642efad7": ["Arrêt de l’agent ", ["label"]],
+  "30fce0881e60f363": ["Arrêter l’agent ", ["label"]],
   "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "270bc6ec122a3a2f": "Réorientation en attente : l’agent la lira une fois la commande en cours terminée",
   "f79d0bbc0cdc88f6": "Réorientation",
@@ -14872,15 +14879,5 @@
   "6d2b4dd6d68b94fa": ["Thème sombre ", ["theme"]],
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
-  "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
-      }
-    ]
-  ]
+  "fc81bc22e1922b68": ["Apparence ", ["mode"]]
 }

@@ -76,7 +76,6 @@ vi.mock("../settings/components/SettingsSection", () => ({
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
     environment: { capabilities: { peerLinks: true } },
-    settings: { linkedEnvironmentsEnabled: true },
   }),
 }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));

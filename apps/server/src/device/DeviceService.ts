@@ -475,6 +475,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   // later readiness check or agent-config error cannot mask a stale device list.
   const failedListings = new Map<DeviceHostId, ListingFailure>();
   const listingRevisions = new Map<DeviceHostId, number>();
+  // A listing that started before the last published one must not replace it: it can
+  // predate a boot and show the booted emulator as its stopped AVD again.
+  let listingStarts = 0;
+  const publishedListingStarts = new Map<DeviceHostId, number>();
 
   const recordListingFailure = (
     host: DeviceHost.DeviceHost["Service"],
@@ -673,6 +677,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       `${session.hostId}\u0000${session.deviceId}\u0000${session.threadId}\u0000${session.openedAt}`;
     const before = new Set((yield* SynchronizedRef.get(stateRef)).state.sessions.map(sessionKey));
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
+    const listingStart = ++listingStarts;
     const {
       devices,
       detail,
@@ -689,6 +694,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       Effect.gen(function* () {
         if (!(yield* readDeviceSettings).enabled || !host || hosts.get(ready.hostId) !== host)
           return (yield* SynchronizedRef.get(stateRef)).state;
+        if (listingStart < (publishedListingStarts.get(ready.hostId) ?? 0))
+          return (yield* SynchronizedRef.get(stateRef)).state;
+        publishedListingStarts.set(ready.hostId, listingStart);
         listingRevisions.set(ready.hostId, (listingRevisions.get(ready.hostId) ?? 0) + 1);
         if (
           incompletePlatforms.length > 0 ||
@@ -1547,6 +1555,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }
       for (const id of listingRevisions.keys()) {
         if (!unchanged(id)) listingRevisions.delete(id);
+      }
+      for (const id of publishedListingStarts.keys()) {
+        if (!unchanged(id)) publishedListingStarts.delete(id);
       }
       for (const id of discoveryDetails.keys()) {
         if (!unchanged(id)) discoveryDetails.delete(id);

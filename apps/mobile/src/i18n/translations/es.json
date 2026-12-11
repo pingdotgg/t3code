@@ -2621,8 +2621,6 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
-  "1c1929d5704758d3": "Entornos vinculados",
-  "c7bf5f50c9f01bd4": "Permite que los agentes de una máquina trabajen en tus otras máquinas, y los de ellas en esta. Actívalo en cada máquina. Mientras esté desactivado, no se inicia nada nuevo a través de un vínculo; las tareas en curso terminan.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "6bcab932555ed08c": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
@@ -8885,7 +8883,6 @@
   "8596c2ed86e11334": "Respuesta no válida del flujo de voz.",
   "f821e2d5a7b9f13b": "La conexión de voz se cerró. Vuelve a grabar.",
   "08a665e9d68c0120": "No se pudo conectar con la transcripción en directo.",
-  "83d4b58f3b272668": "Las grabaciones de voz están limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "No se pudo enviar el audio del micrófono.",
   "2aa7bc5b038bc9b2": "No se pudo terminar la transcripción en directo.",
   "35bce3e0c031e2f9": "Falló la compactación del contexto",
@@ -13365,6 +13362,7 @@
   ],
   "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
   "caa740edef55246a": "Se agotó el tiempo de búsqueda de actualizaciones. Inténtalo de nuevo.",
+  "a9030c9eba6d00fd": "vincular máquina",
   "843add799b088347": "tamaño de fuente",
   "96cc94129a2d07b1": "código",
   "6478d64cbee44450": "diffs",
@@ -13403,7 +13401,6 @@
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",
-  "a9030c9eba6d00fd": "vincular máquina",
   "1760c55a7a195c2c": "caché de clones",
   "60ad652f22ef4e9c": "zack",
   "95809247698f98a0": "holographic memory",
@@ -13820,10 +13817,16 @@
   ],
   "3c7d6219554ab7dc": "Demasiados adjuntos.",
   "7a107d22578ec4fd": ["Referencia de ", ["label"], " en ", ["source"]],
-  "6de8e51516a62beb": ["Deteniendo el flujo de trabajo ", ["label"]],
-  "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
-  "c601a451642efad7": ["Deteniendo el agente ", ["label"]],
-  "30fce0881e60f363": ["Detener el agente ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agente gestionado por el proveedor. Su trabajo aparece en la transcripción.",
   "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
   "1d6d80b2f96bbc4e": ["Abre una vista de solo lectura del hilo de este agente en ", ["label"]],
@@ -14266,6 +14269,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Deteniendo el flujo de trabajo ", ["label"]],
+  "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
+  "c601a451642efad7": ["Deteniendo el agente ", ["label"]],
+  "30fce0881e60f363": ["Detener el agente ", ["label"]],
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "270bc6ec122a3a2f": "Redirección esperando a que el agente la lea cuando termine el comando en ejecución",
   "f79d0bbc0cdc88f6": "Redirigido",
@@ -14831,15 +14838,5 @@
   "6d2b4dd6d68b94fa": ["Tema oscuro ", ["theme"]],
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
-  "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
-      }
-    ]
-  ]
+  "fc81bc22e1922b68": ["Apariencia ", ["mode"]]
 }

@@ -37,7 +37,8 @@ Ordinary coding tasks need no T3 tools.
 
 - \`t3_environment_links\` lists linked machines. Pass \`environmentId\` to work there; project, thread, run, and model IDs then belong to that environment. Pass \`threadId\` explicitly. Work stays within your modes and the link's access.
 - To delegate there, set \`target.environmentId\` on \`delegate_task\`. It matches this project's repository unless \`target.projectId\` names one. Discover providers with \`orchestrator_capabilities\` using that environment. Remote worktree isolation and attachments are not supported.
-- When a named machine is not linked, call \`t3_environment_link\` with a \`hint\` from the user's words, or its \`environmentId\` when known. The user grants access in a card. Wait for its result without polling or asking for pairing codes. If link tools are missing, direct the user to Settings → Labs → Linked environments.
+- When a named machine is not linked, call \`t3_environment_link\` with a \`hint\` from the user's words, or its \`environmentId\` when known. The user grants access in a card. Wait for its result without polling or asking for pairing codes.
+- To continue this thread on another machine, use \`t3_thread_handoff\`, not a delegate.
 - Reuse \`clientRequestId\` and the same arguments, including \`environmentId\`, when retrying a launch or delegation. New work gets a new key.
 - Name remote threads by title rather than a local thread link; that link would open in this environment.`,
   `### Visuals and preview

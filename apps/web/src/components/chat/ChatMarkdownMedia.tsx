@@ -1,5 +1,6 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -42,12 +43,19 @@ export function markdownImageCopy(alt: string, src: string, title: string | unde
     .replaceAll("\\", "\\\\")
     .replaceAll("[", "\\[")
     .replaceAll("]", "\\]")
+    .replaceAll("<", "\\<")
+    // Alt text is plain, so its emphasis and code marks were literal.
+    .replace(/[*_`~]/g, "\\$&")
     .replace(CHARACTER_REFERENCE, "\\&");
   const titleSuffix =
     title === undefined
       ? ""
       : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(CHARACTER_REFERENCE, "\\&")}"`;
-  return markdownImageSource(escapedAlt, src, titleSuffix);
+  // A raw line break in alt or title would end the paragraph or start a new block once pasted back.
+  return markdownImageSource(escapedAlt, src, titleSuffix).replace(
+    /[\r\n]/g,
+    (lineBreak) => `&#${lineBreak.charCodeAt(0)};`,
+  );
 }
 
 /** Builds an image from alt that is already Markdown source, such as a link's label. */
@@ -57,14 +65,20 @@ export function markdownImageSource(altSource: string, src: string, titleSuffix 
 
 // Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
 function markdownDestination(src: string): string {
-  if (!/[\s<>()]/.test(src)) return src;
-  const escaped = src
-    .replaceAll("\\", "\\\\")
-    .replaceAll("<", "\\<")
-    .replaceAll(">", "\\>")
-    .replaceAll("\n", "%0A")
-    .replaceAll("\r", "%0D");
-  return `<${escaped}>`;
+  // Renderers keep escapes inside a drive path literally, so it keeps its backslashes as written.
+  const windowsPath = isWindowsAbsolutePath(src);
+  // A literal character reference would be decoded once the copy is pasted back, and `&amp;`
+  // survives both `decodeString` and the drive-path rule that keeps `\&` a literal backslash.
+  const referenced = src.replace(CHARACTER_REFERENCE, "&amp;");
+  const escaped = windowsPath
+    ? // `\>` inside `<...>` keeps the closer open, so angle brackets become character references.
+      referenced.replaceAll("<", "&#60;").replaceAll(">", "&#62;")
+    : referenced.replaceAll("\\", "\\\\").replaceAll("<", "\\<").replaceAll(">", "\\>");
+  const destination = escaped.replaceAll("\n", "%0A").replaceAll("\r", "%0D");
+  // A drive path ending in `\` would escape the closer; `&#92;` restores the same character.
+  const closed =
+    windowsPath && destination.endsWith("\\") ? `${destination.slice(0, -1)}&#92;` : destination;
+  return /[\s<>()]/.test(src) ? `<${closed}>` : closed;
 }
 
 function parseImageDimension(value: string | number | undefined): number {
