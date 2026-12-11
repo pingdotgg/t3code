@@ -15724,7 +15724,11 @@
   "27c561953cf60eb0": "Kunde inte läsa in arkiverade trådar",
   "e15dec65e9af7991": "Inga arkiverade trådar",
   "d0091af66f464127": "Kontrollerar anslutna miljöer.",
-  "733f2678bd120c7e": "Arkiverade trådar visas här.",
+  "8236217d6803a116": "Trådar du arkiverar går att söka efter här och kan återställas när som helst.",
+  "478049513e5dde48": "Arkivera en tråd",
+  "f0e943bdf993c7da": "Från dess meny i sidofältet.",
+  "96e36e0333af5535": "Klara trådar",
+  "ce399c8daf2eb57c": "Rensad från Klara.",
   "5792186af998d39a": [
     "Arkiverad ",
     {
@@ -17864,6 +17868,7 @@
   "f1e5c1be1ac92361": "Godkänn",
   "fcb5f3c4d4753326": "Den här anslutningen kan inte godkänna kommandon. Använd en klient som får använda terminalen.",
   "8e312c92e9aaa529": "Välj ett projekt för att hantera dess namn, ikon, utcheckningar och åtgärder.",
+  "1fc8349c3ff7e61a": "Dina projekt",
   "067beea7d8f6e2c9": "Visa alla miljöer",
   "eb576a5feda7b535": "Öppna",
   "e134599f9e75ef5e": "Accentfärgens nyans",

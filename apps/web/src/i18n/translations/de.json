@@ -15864,7 +15864,11 @@
   "27c561953cf60eb0": "Archivierte Threads konnten nicht geladen werden",
   "e15dec65e9af7991": "Keine archivierten Threads",
   "d0091af66f464127": "Verbundene Umgebungen werden geprüft.",
-  "733f2678bd120c7e": "Archivierte Threads erscheinen hier.",
+  "8236217d6803a116": "Threads, die du archivierst, bleiben hier durchsuchbar und können jederzeit wiederhergestellt werden.",
+  "478049513e5dde48": "Einen Thread archivieren",
+  "f0e943bdf993c7da": "Über sein Menü in der Seitenleiste.",
+  "96e36e0333af5535": "Erledigte Threads",
+  "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
   "5792186af998d39a": [
     "Archiviert ",
     {
@@ -18047,6 +18051,7 @@
   "f1e5c1be1ac92361": "Genehmigen",
   "fcb5f3c4d4753326": "Über diese Verbindung lassen sich keine Befehle genehmigen. Verwende einen Client, der das Terminal verwenden darf.",
   "8e312c92e9aaa529": "Wähle ein Projekt, um Name, Symbol, Checkouts und Aktionen zu verwalten.",
+  "1fc8349c3ff7e61a": "Deine Projekte",
   "067beea7d8f6e2c9": "Alle Umgebungen anzeigen",
   "eb576a5feda7b535": "Öffnen",
   "e134599f9e75ef5e": "Farbton der Akzentfarbe",

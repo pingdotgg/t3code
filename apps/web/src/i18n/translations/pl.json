@@ -17146,7 +17146,11 @@
   "27c561953cf60eb0": "Nie udało się wczytać zarchiwizowanych wątków",
   "e15dec65e9af7991": "Brak zarchiwizowanych wątków",
   "d0091af66f464127": "Sprawdzanie połączonych środowisk.",
-  "733f2678bd120c7e": "Zarchiwizowane wątki pojawią się tutaj.",
+  "8236217d6803a116": "Zarchiwizowane wątki można tu wyszukiwać i przywrócić w dowolnym momencie.",
+  "478049513e5dde48": "Zarchiwizuj wątek",
+  "f0e943bdf993c7da": "Z jego menu na pasku bocznym.",
+  "96e36e0333af5535": "Dokończone wątki",
+  "ce399c8daf2eb57c": "Usunięte z Dokończonych.",
   "5792186af998d39a": [
     "Zarchiwizowano ",
     {
@@ -19388,6 +19392,7 @@
   "f1e5c1be1ac92361": "Zatwierdź",
   "fcb5f3c4d4753326": "To połączenie nie może zatwierdzać poleceń. Użyj klienta, który może korzystać z terminala.",
   "8e312c92e9aaa529": "Wybierz projekt, aby zarządzać jego nazwą, ikoną, checkoutami i akcjami.",
+  "1fc8349c3ff7e61a": "Twoje projekty",
   "067beea7d8f6e2c9": "Pokaż wszystkie środowiska",
   "eb576a5feda7b535": "Otwórz",
   "e134599f9e75ef5e": "Odcień koloru akcentu",
