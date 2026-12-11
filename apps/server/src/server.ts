@@ -266,6 +266,8 @@ import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
+import * as SpacetimeConnector from "./spacetime/SpacetimeConnector.ts";
+import { runSpacetimeTunnelHost } from "./spacetime/SpacetimeTunnelHost.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
@@ -628,10 +630,16 @@ const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
 );
 
+const layerSpacetimeConnector = SpacetimeConnector.layer.pipe(
+  Layer.provide(ServerSecretStore.layer),
+);
+
 const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   layerRelayClient,
+  layerSpacetimeConnector,
   CloudManagedEndpointRuntime.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(layerSpacetimeConnector),
     Layer.provide(layerRelayClient),
     Layer.provide(
       Layer.unwrap(
@@ -1140,6 +1148,29 @@ const layerMakeServer = Layer.unwrap(
           }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
+    const layerSpacetimeTunnel = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const flags = yield* FeatureFlags.FeatureFlags;
+        const connector = yield* SpacetimeConnector.SpacetimeConnector;
+        // Like T3 Connect's tunnel, it lets devices elsewhere in, which a policy may refuse.
+        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
+          if (!flags.spacetimeTunnels) return;
+          return yield* Effect.logWarning("The managed policy turns Spacetime tunnels off");
+        }
+        yield* Effect.gen(function* () {
+          yield* awaitActivation;
+          const address = (yield* HttpServer.HttpServer).address;
+          if (typeof address === "string" || !("port" in address)) return;
+          const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
+          // A relay-made Spacetime tunnel serves this origin, whatever the flag says now.
+          yield* connector.setLocalOrigin(localOrigin);
+          // Without a relay: a tunnel database this host makes itself (`t3 pair --spacetime`).
+          if (flags.spacetimeTunnels && flags.spacetimeUrl !== "") {
+            yield* runSpacetimeTunnelHost({ server: flags.spacetimeUrl, localOrigin });
+          }
+        }).pipe(Effect.forkScoped);
+      }),
+    );
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
@@ -1388,6 +1419,7 @@ const layerMakeServer = Layer.unwrap(
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
+      layerSpacetimeTunnel,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );

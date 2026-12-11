@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { withTunnelAccess } from "@t3tools/spacetime-tunnel/protocol";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -46,6 +47,7 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
+import { readTunnelClientAccess } from "../spacetime/SpacetimeTunnelHost.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
@@ -528,6 +530,13 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
 );
 
+const spacetimeFlag = Flag.Boolean("spacetime").pipe(
+  Flag.withDescription(
+    "Pair through this server's Spacetime tunnel (experimental, needs the spacetime_tunnels feature flag).",
+  ),
+  Flag.withDefault(false),
+);
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
   scopes: authScopesFlag(AuthStandardClientScopes),
@@ -535,6 +544,7 @@ export const pairCommand = Command.make("pair", {
   label: labelFlag,
   tailscale: tailscaleFlag,
   tailscaleServePort: tailscaleServePortFlag,
+  spacetime: spacetimeFlag,
 }).pipe(
   Command.withDescription(
     "Mint a pairing token for a running T3 Code server and print it as a QR code.",
@@ -565,7 +575,16 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
-      if (flags.tailscale) {
+      let tunnelAccess: { readonly server: string; readonly token: string } | undefined;
+      if (flags.spacetime) {
+        const config = yield* makePairServerConfig({ target, logLevel });
+        const tunnel = yield* readTunnelClientAccess(config.stateDir);
+        pairingBaseUrl = tunnel.origin;
+        tunnelAccess = tunnel.access;
+        notes.push(
+          "This link also holds the token that lets a device into the tunnel database. Share it only with the device you are pairing.",
+        );
+      } else if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
         if (!ManagedLimits.allowsRemoteClients(policy)) {
@@ -605,7 +624,10 @@ export const pairCommand = Command.make("pair", {
         ttl: flags.ttl,
         label: flags.label,
       });
-      const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const pairingUrl =
+        tunnelAccess === undefined
+          ? buildPairingUrl(pairingBaseUrl, issued.credential)
+          : withTunnelAccess(buildPairingUrl(pairingBaseUrl, issued.credential), tunnelAccess);
 
       yield* Console.log(
         formatPairOutput({

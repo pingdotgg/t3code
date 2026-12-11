@@ -81,6 +81,7 @@ import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
+import * as SpacetimeTunnels from "../environments/SpacetimeTunnels.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
@@ -548,6 +549,17 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
         ),
       );
     }
+    yield* SpacetimeTunnels.current.pipe(
+      Effect.flatMap((spacetime) =>
+        spacetime.removeHost({ userId: input.userId, environmentId: input.environmentId }),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not delete the environment's Spacetime tunnels", {
+          environmentId: input.environmentId,
+          error: error.message,
+        }),
+      ),
+    );
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
     const forceDisconnect = input.forceDisconnect === true;
     const deprovisioned = yield* managedEndpointProvider.deprovision({

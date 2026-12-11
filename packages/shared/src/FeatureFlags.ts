@@ -17,6 +17,10 @@ const config = Config.all({
   tanstackSource: Config.Boolean("tanstack_source").pipe(Config.withDefault(false)),
   /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),
+  /** Serves this host through a SpacetimeDB tunnel database alongside T3 Connect's tunnel. */
+  spacetimeTunnels: Config.Boolean("spacetime_tunnels").pipe(Config.withDefault(false)),
+  /** The SpacetimeDB server a host with `spacetime_tunnels` creates its tunnel database on. */
+  spacetimeUrl: Config.String("spacetime_url").pipe(Config.withDefault("http://127.0.0.1:3000")),
 });
 
 export type FeatureFlagValues = Config.Success<typeof config>;

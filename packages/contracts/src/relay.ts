@@ -171,8 +171,14 @@ export const RelayManagedEndpointProviderKind = Schema.Literals([
   "manual",
   "cloudflare_tunnel",
   "t3_relay",
+  // Experimental (`spacetime_tunnels` flag): traffic goes through SpacetimeDB databases.
+  "spacetime_tunnel",
 ]);
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
+
+/** Whether the relay runs this endpoint's tunnel, as opposed to an address the host gave it. */
+export const isManagedTunnelProviderKind = (kind: RelayManagedEndpointProviderKind) =>
+  kind === "cloudflare_tunnel" || kind === "spacetime_tunnel";
 
 export const RelayManagedEndpoint = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,
@@ -190,11 +196,21 @@ export const RelayManagedEndpointOrigin = Schema.Struct({
 });
 export type RelayManagedEndpointOrigin = typeof RelayManagedEndpointOrigin.Type;
 
+/** Where a SpacetimeDB tunnel lives: the server, and a database on it. */
+export const RelaySpacetimeLocation = Schema.Struct({
+  server: TrimmedNonEmptyString,
+  database: TrimmedNonEmptyString,
+});
+export type RelaySpacetimeLocation = typeof RelaySpacetimeLocation.Type;
+
 export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
   providerKind: RelayManagedEndpointProviderKind,
+  /** For `spacetime_tunnel`, the host's SpacetimeDB token. */
   connectorToken: TrimmedNonEmptyString,
   tunnelId: Schema.optional(TrimmedNonEmptyString),
   tunnelName: Schema.optional(TrimmedNonEmptyString),
+  /** For `spacetime_tunnel`: the host's control database, where the relay sends it requests. */
+  spacetime: Schema.optional(RelaySpacetimeLocation),
 });
 export type RelayManagedEndpointRuntimeConfig = typeof RelayManagedEndpointRuntimeConfig.Type;
 
@@ -889,6 +905,10 @@ export const RelayEnvironmentConnectResponse = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   credential: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
+  /** For a `spacetime_tunnel` endpoint: how this device signs in to its tunnel database. */
+  spacetime: Schema.optional(
+    Schema.Struct({ server: TrimmedNonEmptyString, token: TrimmedNonEmptyString }),
+  ),
 });
 export type RelayEnvironmentConnectResponse = typeof RelayEnvironmentConnectResponse.Type;
 

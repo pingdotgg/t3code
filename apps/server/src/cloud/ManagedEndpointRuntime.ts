@@ -28,6 +28,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SpacetimeConnector from "../spacetime/SpacetimeConnector.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
@@ -48,6 +49,10 @@ export type CloudManagedEndpointRuntimeStatus =
       readonly pid: number;
       readonly tunnelId?: string;
       readonly tunnelName?: string;
+    }
+  | {
+      readonly status: "running";
+      readonly providerKind: "spacetime_tunnel";
     }
   | {
       readonly status: "unsupported";
@@ -254,6 +259,7 @@ export const make = Effect.gen(function* () {
   const relayClient = yield* RelayClient.RelayClient;
   const relayClientLedger = yield* RelayClientLedger.RelayClientLedger;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const spacetimeConnector = yield* Effect.serviceOption(SpacetimeConnector.SpacetimeConnector);
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
@@ -891,6 +897,13 @@ export const make = Effect.gen(function* () {
   };
 
   reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (config) {
+    // Experimental: a SpacetimeDB tunnel runs in this process instead of as cloudflared.
+    const spacetimeRunning =
+      spacetimeConnector._tag === "Some" && (yield* spacetimeConnector.value.apply(config));
+    if (spacetimeRunning) {
+      yield* stopActive;
+      return { status: "running", providerKind: "spacetime_tunnel" };
+    }
     if (!config || config.providerKind !== "cloudflare_tunnel") {
       yield* stopActive;
       return config

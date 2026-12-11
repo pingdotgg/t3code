@@ -1,7 +1,8 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
-import type {
-  RelayManagedEndpoint,
-  RelayManagedEndpointProviderKind,
+import {
+  isManagedTunnelProviderKind,
+  type RelayManagedEndpoint,
+  type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -14,7 +15,7 @@ export function isManagedTunnelActive(
   return (
     linkState.linkRevoked !== true &&
     localManagedTunnel &&
-    (relayProviderKind === undefined || relayProviderKind === "cloudflare_tunnel")
+    (relayProviderKind === undefined || isManagedTunnelProviderKind(relayProviderKind))
   );
 }
 

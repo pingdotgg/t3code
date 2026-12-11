@@ -10,6 +10,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { isElectron } from "../env";
+import { spacetimeTunnelAssetUrl } from "../spacetimeTunnels";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentProjectClonesAtom } from "./projectClones";
 import { environmentSession } from "./session";
@@ -28,6 +29,7 @@ const localMediaEnvironment = Atom.make((get) => {
 export const assetEnvironment = createAssetEnvironmentAtoms(
   connectionAtomRuntime,
   localMediaEnvironment,
+  spacetimeTunnelAssetUrl,
 );
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({

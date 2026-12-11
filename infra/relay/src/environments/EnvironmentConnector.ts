@@ -34,6 +34,7 @@ import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -45,6 +46,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as SpacetimeTunnels from "./SpacetimeTunnels.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { isManagedEndpointHostname } from "../deploymentConfig.ts";
@@ -381,6 +383,7 @@ const make = Effect.gen(function* () {
     makeEnvironmentHttpApiClient(httpBaseUrl).pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+  const spacetimeTunnels = yield* SpacetimeTunnels.current;
   const resolveManagedEndpoint = Effect.fn("relay.environment_connector.resolve_managed_endpoint")(
     function* (input: {
       readonly operation: "connect" | "status";
@@ -406,6 +409,38 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** The endpoint to report, and a client for the host that answers there. */
+  const routeToHost = Effect.fn("relay.environment_connector.route_to_host")(function* (input: {
+    readonly operation: "connect" | "status";
+    readonly userId: string;
+    readonly link: EnvironmentLinks.RelayLinkedEnvironmentRecord;
+    readonly allocation: ManagedEndpointAllocations.ManagedEndpointAllocation | null;
+  }) {
+    if (input.link.endpoint.providerKind === "spacetime_tunnel") {
+      // A Spacetime host has no public address; the relay reaches it through its control database.
+      const client = yield* spacetimeTunnels
+        .hostClient({ userId: input.userId, environmentId: input.link.environmentId })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentMintRequestFailed({
+                environmentId: input.link.environmentId,
+                operation: input.operation,
+                cause,
+              }),
+          ),
+        );
+      return {
+        endpoint: input.link.endpoint,
+        environmentClient: yield* makeEnvironmentHttpApiClient(
+          input.link.endpoint.httpBaseUrl,
+        ).pipe(Effect.provideService(HttpClient.HttpClient, client)),
+      };
+    }
+    const endpoint = yield* resolveManagedEndpoint(input);
+    return { endpoint, environmentClient: yield* makeEnvironmentClient(endpoint.httpBaseUrl) };
+  });
+
   return EnvironmentConnector.of({
     status: Effect.fn("relay.environment_connector.status")(function* (input) {
       yield* Effect.annotateCurrentSpan({
@@ -426,8 +461,9 @@ const make = Effect.gen(function* () {
           reason: "environment_link_not_found",
         });
       }
-      const endpoint = yield* resolveManagedEndpoint({
+      const { endpoint, environmentClient } = yield* routeToHost({
         operation: "status",
+        userId: input.userId,
         link,
         allocation,
       });
@@ -480,7 +516,6 @@ const make = Effect.gen(function* () {
         );
       const checkedAt = DateTime.formatIso(now);
       const traceId = yield* currentTraceId;
-      const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
       const responseOption = yield* environmentClient.connect.health({ payload: { proof } }).pipe(
         withoutRedirects,
         Effect.match({
@@ -589,11 +624,23 @@ const make = Effect.gen(function* () {
           reason: "environment_link_not_found",
         });
       }
-      const endpoint = yield* resolveManagedEndpoint({
+      const { endpoint, environmentClient } = yield* routeToHost({
         operation: "connect",
+        userId: input.userId,
         link,
         allocation,
       });
+      // The client's own tunnel opens while the host mints its credential.
+      const tunnel =
+        link.endpoint.providerKind === "spacetime_tunnel"
+          ? yield* spacetimeTunnels
+              .openTunnel({
+                userId: input.userId,
+                environmentId: link.environmentId,
+                clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+              })
+              .pipe(Effect.forkChild)
+          : null;
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
       const nonce = yield* random.uuidV4().pipe(
@@ -644,7 +691,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
       const decoded = yield* environmentClient.connect
         .t3MintCredential({ payload: { proof } })
         .pipe(
@@ -690,6 +736,25 @@ const make = Effect.gen(function* () {
           environmentId: input.environmentId,
           operation: "connect",
         });
+      }
+      if (tunnel !== null) {
+        const opened = yield* Fiber.join(tunnel).pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentMintRequestFailed({
+                environmentId: input.environmentId,
+                operation: "connect",
+                cause,
+              }),
+          ),
+        );
+        return {
+          environmentId: link.environmentId,
+          endpoint: opened.endpoint,
+          credential: decoded.credential,
+          expiresAt: decoded.expiresAt,
+          spacetime: opened.access,
+        };
       }
       return {
         environmentId: link.environmentId,

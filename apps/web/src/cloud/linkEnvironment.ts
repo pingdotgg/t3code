@@ -18,6 +18,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import {
+  isManagedTunnelProviderKind,
   type RelayEnvironmentLinkResponse,
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
@@ -65,7 +66,7 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
       .pipe(
         Effect.mapError(relayClientRpcError(m(msg("Could not check relay client availability.")))),
       );
-    if (status.status === "available") return;
+    if (status.status === "available" || status.status === "not_needed") return;
     if (status.status === "unsupported") {
       return yield* new CloudEnvironmentLinkError({
         message: m(
@@ -186,7 +187,11 @@ function ensureLinkedEnvironmentMatches(input: {
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  // A host with the experimental `spacetime_tunnels` flag gets a Spacetime tunnel instead.
+  const matches = isManagedTunnelProviderKind(input.expectedProviderKind)
+    ? isManagedTunnelProviderKind(input.link.endpoint.providerKind)
+    : input.link.endpoint.providerKind === input.expectedProviderKind;
+  if (!matches) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });

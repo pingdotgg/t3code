@@ -184,6 +184,11 @@
       "entry": ["test/fixtures/*.ts"],
       "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
     },
+    "packages/spacetime-tunnel": {
+      "includeEntryExports": true,
+      // `spacetime generate` writes the bindings as a complete set.
+      "ignore": ["src/bindings/**"],
+    },
     "packages/issue-tracker-linear": {
       // graphqlgen reads its config; the generated operations export every selection's class.
       "entry": ["graphql.config.ts"],

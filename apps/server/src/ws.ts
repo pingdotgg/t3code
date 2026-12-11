@@ -3754,7 +3754,10 @@ export const layerWsRpc = (
               ),
             ),
           ),
-        [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
+        [WS_METHODS.cloudGetRelayClientStatus]: (_input) =>
+          featureFlags.spacetimeTunnels
+            ? Effect.succeed({ status: "not_needed" as const })
+            : relayClient.resolve,
         [WS_METHODS.cloudInstallRelayClient]: (_input) =>
           Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>
             relayClient

@@ -1,0 +1,15 @@
+{
+  "name": "@t3tools/spacetime-tunnel-module",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "spacetime build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "spacetimedb": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3"
+  }
+}
