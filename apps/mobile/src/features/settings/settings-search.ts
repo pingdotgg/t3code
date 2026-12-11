@@ -1,6 +1,7 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-react-native";
 
+import { WHATS_NEW_URL } from "../updates/releaseConfig";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
@@ -209,8 +210,12 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
-    msg({ context: "settings search keyword" })`what's new`,
-    msg({ context: "settings search keyword" })`release notes`,
+    ...(WHATS_NEW_URL
+      ? [
+          msg({ context: "settings search keyword" })`what's new`,
+          msg({ context: "settings search keyword" })`release notes`,
+        ]
+      : []),
     msg({ context: "settings search keyword" })`diagnostics`,
     msg({ context: "settings search keyword" })`client storage`,
     msg({ context: "settings search keyword" })`cache`,

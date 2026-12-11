@@ -150,9 +150,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   };
 }
 
-function readPersistedState(): UiState {
+function readPersistedState(): UiState | undefined {
   if (typeof window === "undefined") {
-    return initialState;
+    return undefined;
   }
   try {
     const raw = window.localStorage.getItem(PERSISTED_STATE_KEY);
@@ -164,11 +164,11 @@ function readPersistedState(): UiState {
         }
         return parsePersistedState(JSON.parse(legacyRaw) as PersistedUiState);
       }
-      return initialState;
+      return undefined;
     }
     return parsePersistedState(JSON.parse(raw) as PersistedUiState);
   } catch {
-    return initialState;
+    return undefined;
   }
 }
 
@@ -374,8 +374,11 @@ interface UiStateStore extends UiState {
   ) => void;
 }
 
+const restoredState = readPersistedState();
+export const hadPersistedUiState = restoredState !== undefined;
+
 export const useUiStateStore = create<UiStateStore>((set) => ({
-  ...readPersistedState(),
+  ...(restoredState ?? initialState),
   markThreadVisited: (threadId, visitedAt) =>
     set((state) => markThreadVisited(state, threadId, visitedAt)),
   markThreadUnread: (threadId, latestTurnCompletedAt) =>

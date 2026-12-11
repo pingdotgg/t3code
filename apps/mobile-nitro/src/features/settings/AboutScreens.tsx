@@ -9,6 +9,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { WHATS_NEW_URL } from "../../releaseConfig.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
@@ -95,7 +96,7 @@ export function AboutScreen() {
           onPress={() => navigation.push("Legal", undefined)}
         />
       </GroupedSection>
-      <WhatsNewSection />
+      {WHATS_NEW_URL === null ? null : <WhatsNewSection />}
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
           {[...presentations.entries()].map(([environmentId, presentation]) => (

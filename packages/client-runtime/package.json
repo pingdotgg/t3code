@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./whats-new": "./src/whatsNew.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",

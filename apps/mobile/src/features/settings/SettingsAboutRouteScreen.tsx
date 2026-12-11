@@ -21,7 +21,8 @@ import {
 } from "../updates/app-updates";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { openLatestWhatsNew, WHATS_NEW_URL } from "../updates/whatsNew";
+import { WHATS_NEW_URL } from "../updates/releaseConfig";
+import { openLatestWhatsNew } from "../updates/whatsNew";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsSection } from "./components/SettingsSection";

@@ -43,8 +43,11 @@ export function presentSheet(
     searchPlaceholder,
     onSearchTextChanged,
     () => {
-      release();
-      onDismiss();
+      try {
+        onDismiss();
+      } finally {
+        release();
+      }
     },
     onConfirm,
   );

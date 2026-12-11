@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import { decideWhatsNewLaunch, decideWhatsNewOpen } from "@t3tools/shared/whatsNew";
 import * as Schema from "effect/Schema";
 import { lazy, Suspense, useEffect } from "react";
 
@@ -8,18 +7,13 @@ import { APP_VERSION, WHATS_NEW_URL } from "~/branding";
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
 import { readLocalStorageValue } from "~/hooks/useLocalStorage";
 import { useQuietThreadShell } from "~/state/entities";
+import { hadPersistedUiState } from "~/uiStateStore";
 import {
-  fetchWhatsNewManifest,
-  markWhatsNewSeen,
-  openWhatsNewDialog,
   readWhatsNewLastSeen,
-  setPendingWhatsNew,
   useWhatsNewPolicy,
   WHATS_NEW_AFTER_UPDATES_KEY,
-  WHATS_NEW_EXISTING_INSTALL,
-  WHATS_NEW_SURFACE,
+  whatsNew,
   whatsNewDialogAtom,
-  whatsNewPendingAtom,
 } from "~/whatsNew";
 
 const LazyWhatsNewDialog = lazy(() =>
@@ -56,62 +50,37 @@ export function WhatsNewCoordinator() {
   const policy = useWhatsNewPolicy();
   const routeThreadRef = useThreadRouteRef();
   const routeThread = useQuietThreadShell(routeThreadRef);
-  const thread =
-    routeThreadRef === null
-      ? "none"
-      : routeThread === null
-        ? "loading"
-        : threadRuntimeIsActive(routeThread.runtime)
-          ? "busy"
-          : "idle";
-  const pending = useAtomValue(whatsNewPendingAtom);
+  const busy =
+    routeThreadRef !== null && (routeThread === null || threadRuntimeIsActive(routeThread.runtime));
+  const pending = useAtomValue(whatsNew.pendingAtom);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads stored versions and fetches the manifest once per launch
   useEffect(() => {
     if (WHATS_NEW_URL === null || !policy.known || policy.off) return;
-    const lastSeen = readWhatsNewLastSeen();
-    if (lastSeen === null && !WHATS_NEW_EXISTING_INSTALL) {
-      markWhatsNewSeen();
-      return;
-    }
-    if (!readAfterUpdates()) return;
-    let cancelled = false;
-    void fetchWhatsNewManifest(WHATS_NEW_URL).then((manifest) => {
-      if (cancelled) return;
-      const decision = decideWhatsNewLaunch({
-        lastSeen,
-        existingInstall: WHATS_NEW_EXISTING_INSTALL,
-        current: APP_VERSION,
-        manifest,
-        surface: WHATS_NEW_SURFACE,
-      });
-      if (decision.kind === "show" && manifest) {
-        setPendingWhatsNew({ ...decision.selection, releasesUrl: manifest.releasesUrl });
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    const controller = new AbortController();
+    void whatsNew.check(
+      {
+        lastSeenAppVersion: readWhatsNewLastSeen(),
+        existingInstall: hadPersistedUiState,
+        enabled: readAfterUpdates(),
+      },
+      controller.signal,
+    );
+    return () => controller.abort();
   }, [policy.known, policy.off]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-decides on window focus, page visibility, popups, and other tabs' storage writes
   useEffect(() => {
-    if (pending === null) return;
+    if (pending === null || !policy.known) return;
     const tryOpen = () => {
-      const decision = decideWhatsNewOpen({
-        enabled: !policy.off && readAfterUpdates(),
-        lastSeen: readWhatsNewLastSeen(),
-        current: APP_VERSION,
-        appFocused: document.visibilityState === "visible" && document.hasFocus(),
-        // The dialog itself may still be loading, so its atom counts before its popup mounts.
-        popupOpen: request !== null || document.querySelector(OPEN_POPUP_SELECTOR) !== null,
-        thread,
-      });
-      if (decision === "wait") return;
-      setPendingWhatsNew(null);
-      if (decision === "drop") return;
-      markWhatsNewSeen();
-      openWhatsNewDialog(pending);
+      whatsNew.presentPending(
+        !policy.off && readAfterUpdates() && readWhatsNewLastSeen() !== APP_VERSION,
+        busy ||
+          request !== null ||
+          document.visibilityState !== "visible" ||
+          !document.hasFocus() ||
+          document.querySelector(OPEN_POPUP_SELECTOR) !== null,
+      );
     };
     tryOpen();
     window.addEventListener("focus", tryOpen);
@@ -132,7 +101,7 @@ export function WhatsNewCoordinator() {
       portals.disconnect();
       retained.disconnect();
     };
-  }, [pending, request, thread, policy.off]);
+  }, [pending, request, busy, policy.known, policy.off]);
 
   if (request === null) return null;
   return (
