@@ -260,10 +260,9 @@ function involvementClause(involvement: IssueInvolvement): string | null {
 const sameText = (a: string | null | undefined, b: string) =>
   a != null && a.trim().toLowerCase() === b.trim().toLowerCase();
 
-const matchesUser = (user: JiraApi.JiraUser, named: string) =>
-  user.accountId === named ||
-  sameText(user.displayName, named) ||
-  sameText(user.emailAddress, named);
+const findUser = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
+  users.find((user) => user.accountId === named) ??
+  users.find((user) => sameText(user.displayName, named) || sameText(user.emailAddress, named));
 
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraApi> = Effect.gen(
   function* () {
@@ -309,9 +308,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
     ) {
       if (site.mode === JiraApi.DATA_CENTER) {
         const { users } = yield* jira.assignable(target, { query: named }, site);
-        return users.find((user) => matchesUser(user, named));
+        return findUser(users, named);
       }
-      const byName = (yield* jira.findUsers(named, site)).find((user) => matchesUser(user, named));
+      const byName = findUser(yield* jira.findUsers(named, site), named);
       // A picker search past the pages read sends an account id, which user search does not match.
       if (byName !== undefined || /[\s@]/u.test(named)) return byName;
       const { users } = yield* jira.assignable(target, { accountId: named }, site);
@@ -331,10 +330,14 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         return yield* JiraApi.fail(operation, "failed", "A Jira issue has one assignee at most.");
       }
       const { users } = yield* jira.assignable(target, undefined, site);
-      // Jira hides users after paging, so the pages read never prove someone is missing.
-      const found =
-        users.find((user) => matchesUser(user, first)) ??
-        (yield* assignableBeyondPages(target, first, site));
+      const listed = findUser(users, first);
+      if (listed?.accountId === first) return first;
+      // The default Data Center list can omit a username selected through search.
+      const searched =
+        site.mode === JiraApi.DATA_CENTER || listed === undefined
+          ? yield* assignableBeyondPages(target, first, site)
+          : undefined;
+      const found = searched?.accountId === first ? searched : (listed ?? searched);
       if (found === undefined) {
         return yield* JiraApi.fail(
           operation,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { IssueTrackerAccountId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -63,6 +64,7 @@ interface Seen {
   readonly query: URLSearchParams;
   readonly authorization: string | undefined;
   readonly redirect: RequestRedirect | undefined;
+  readonly signal: AbortSignal;
   readonly body: unknown;
 }
 
@@ -77,7 +79,7 @@ function fakeJira(
   const requests: Seen[] = [];
   const http = Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request, _url, _signal, fiber) =>
+    HttpClient.make((request, _url, signal, fiber) =>
       Effect.sync(() => {
         const url = new URL(request.url);
         for (const [key, value] of request.urlParams.params) {
@@ -91,6 +93,7 @@ function fakeJira(
           query: url.searchParams,
           authorization: request.headers.authorization,
           redirect: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect,
+          signal,
           body: body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null,
         };
         requests.push(seen);
@@ -536,6 +539,44 @@ describe("JiraIssueTracker", () => {
       }),
   );
 
+  it.effect("rejects an HTML sign-in page returned by a Cloud comment POST", () =>
+    Effect.gen(function* () {
+      let answer = new Response("<html>Sign in</html>", {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/issue/ENG-1": () =>
+          issue("ENG-1", { project: { key: "ENG", projectTypeKey: "software" } }),
+        "POST /rest/api/3/issue/ENG-1/comment": () => answer,
+      });
+      const api = yield* tracker;
+      const comment = { ...target, key: "ENG-1", body: "A comment" };
+      expect(yield* api.comment(comment).pipe(Effect.flip)).toMatchObject({
+        reason: "unauthenticated",
+        detail: expect.stringContaining("sign-in proxy"),
+      });
+      answer = new Response(null, { status: 204 });
+      yield* api.comment(comment);
+    }),
+  );
+
+  it.effect("releases an unread comment response before returning success", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-1": () =>
+          issue("ENG-1", { project: { key: "ENG", projectTypeKey: "software" } }),
+        "POST /rest/api/3/issue/ENG-1/comment": () =>
+          new Response(new ReadableStream(), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          }),
+      });
+      const api = yield* tracker;
+      yield* api.comment({ ...target, key: "ENG-1", body: "A comment" });
+      expect(requests.at(-1)?.signal.aborted).toBe(true);
+    }),
+  );
+
   it.effect("reads Jira Data Center through its v2 project list and offset-based search", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira(
@@ -654,7 +695,10 @@ describe("JiraIssueTracker", () => {
           "GET /jira/rest/api/2/user/assignable/search": ({ query }) => {
             if (query.get("issueKey") === "ENG-9") {
               expect(query.has("project")).toBe(false);
-              return [{ name: "editor", displayName: "Editor" }];
+              return [
+                { name: "alice", displayName: "editor", emailAddress: "alice@jira.example.test" },
+                { name: "editor", displayName: "Actual Editor" },
+              ];
             }
             expect(query.get("project")).toBe("ENG");
             expect(query.has("issueKey")).toBe(false);
@@ -725,7 +769,7 @@ describe("JiraIssueTracker", () => {
       expect(requests.filter(({ path }) => path.endsWith("/OPS/issuetypes"))).toHaveLength(2);
       const eng = { ...target, key: "ENG-9" };
       expect(yield* api.listCandidates({ ...eng, query: "Editor" })).toMatchObject({
-        assignees: [{ id: "editor" }],
+        assignees: [{ id: "alice" }, { id: "editor" }],
       });
       expect(yield* api.update({ ...eng, assignees: ["theo"] }).pipe(Effect.flip)).toMatchObject({
         reason: "failed",
@@ -734,6 +778,10 @@ describe("JiraIssueTracker", () => {
       expect(requests.some(({ method }) => method === "PUT")).toBe(false);
       yield* api.update({ ...eng, assignees: ["editor"] });
       expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "editor" } } });
+      yield* api.update({ ...eng, assignees: ["Actual Editor"] });
+      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "editor" } } });
+      yield* api.update({ ...eng, assignees: ["alice@jira.example.test"] });
+      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "alice" } } });
       yield* api.update({ ...eng, assignees: [], body: "Updated", labels: [] });
       expect(requests.at(-1)?.body).toEqual({
         fields: { description: "Updated", labels: [], assignee: { name: null } },
@@ -816,6 +864,69 @@ describe("JiraIssueTracker", () => {
         yield* api.comment({ ...eng, body: "Internal after reload" });
         expect(requests.at(-1)?.body).toEqual({ body: "Internal after reload", public: false });
       }),
+  );
+
+  it.effect("looks up a selected username absent from the default Data Center candidate page", () =>
+    Effect.gen(function* () {
+      const alice = { name: "alice", displayName: "editor" };
+      const editor = { name: "editor", displayName: "Actual Editor" };
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /jira/rest/api/2/jql/autocompletedata/suggestions": () => ({ results: [] }),
+          "GET /jira/rest/api/2/user/assignable/search": ({ query }) =>
+            query.get("username") === "editor" ? [alice, editor] : [alice],
+          "PUT /jira/rest/api/2/issue/ENG-1": () => undefined,
+        },
+        DATA_CENTER,
+      );
+      const api = yield* tracker;
+      const eng = { ...target, key: "ENG-1" };
+      expect(yield* api.listCandidates({ ...eng, query: "editor" })).toMatchObject({
+        assignees: [{ id: "alice" }, { id: "editor" }],
+      });
+      requests.length = 0;
+      yield* api.update({ ...eng, assignees: ["editor"] });
+      expect(requests.slice(0, -1).map(({ query }) => query.get("username"))).toEqual([
+        "",
+        "editor",
+      ]);
+      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "editor" } } });
+    }),
+  );
+
+  it.effect("preserves the comment retry deadline with or without cached project type", () =>
+    Effect.gen(function* () {
+      let limited = true;
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /jira/rest/api/2/issue/ENG-1": () => issue("ENG-1"),
+          "GET /jira/rest/api/2/issue/ENG-1/comment": () => ({ comments: [], total: 0 }),
+          "GET /jira/rest/api/2/project/ENG": () =>
+            limited
+              ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+              : { projectTypeKey: "software" },
+          "POST /jira/rest/api/2/issue/ENG-1/comment": () => undefined,
+        },
+        DATA_CENTER,
+      );
+      const api = yield* tracker;
+      const eng = { ...target, key: "ENG-1" };
+      const checkRetry = Effect.gen(function* () {
+        requests.length = 0;
+        const before = yield* Clock.currentTimeMillis;
+        const error = yield* api.comment({ ...eng, body: "Retry later" }).pipe(Effect.flip);
+        const after = yield* Clock.currentTimeMillis;
+        expect(error.reason).toBe("rate-limited");
+        expect(error.retryAt).toBeGreaterThanOrEqual(before + 60_000);
+        expect(error.retryAt).toBeLessThanOrEqual(after + 60_000);
+        expect(requests.map(({ method }) => method)).toEqual(["GET", "GET"]);
+      });
+      yield* checkRetry;
+      limited = false;
+      expect((yield* api.getIssue(eng)).commentAudiences).toBe(false);
+      limited = true;
+      yield* checkRetry;
+    }),
   );
 
   it.effect(

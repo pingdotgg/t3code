@@ -270,6 +270,9 @@ function retryAt(value: string | undefined, now: number): number | undefined {
   return Number.isSafeInteger(seconds) ? now + seconds * 1_000 : undefined;
 }
 
+const isHtml = (response: HttpClientResponse.HttpClientResponse) =>
+  /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "");
+
 type Query = Readonly<Record<string, string | number | undefined>>;
 export interface AssignableTarget {
   readonly project: string;
@@ -373,7 +376,7 @@ export class JiraApi extends Context.Service<
 >()("@t3tools/issue-tracker-jira/server/JiraApi") {}
 
 export const make = Effect.gen(function* () {
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const host = yield* IssueTrackerHost.IssueTrackerHost;
   const ordinaryProjects = yield* Cache.make({
     lookup: (_key: string) => Effect.succeed(false),
@@ -404,7 +407,7 @@ export const make = Effect.gen(function* () {
       );
     }
     if (response.status === 401) {
-      if (/^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "")) {
+      if (isHtml(response)) {
         return yield* fail(
           operation,
           "unauthenticated",
@@ -498,19 +501,23 @@ export const make = Effect.gen(function* () {
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response, site.mode);
       }
-      if (
-        !cloud &&
-        (response.headers["x-ausername"] === "anonymous" ||
-          /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? ""))
-      ) {
+      if (!cloud && (response.headers["x-ausername"] === "anonymous" || isHtml(response))) {
         return yield* fail(
           operation,
           "unauthenticated",
           "Jira did not accept the personal access token.",
         );
       }
+      const voidResult = schema.ast === Schema.Void.ast;
+      if (cloud && voidResult && response.status !== 204 && isHtml(response)) {
+        return yield* fail(
+          operation,
+          "unauthenticated",
+          "Jira returned an HTML sign-in page. Check your Jira Cloud site URL and any sign-in proxy in front of it.",
+        );
+      }
       const decoded =
-        schema.ast === Schema.Void.ast || response.status === 204
+        voidResult || response.status === 204
           ? Schema.decodeUnknownEffect(schema)(undefined)
           : HttpClientResponse.schemaBodyJson(schema)(response);
       return yield* decoded.pipe(
@@ -519,6 +526,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     }).pipe(
+      Effect.scoped,
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
     );
@@ -644,6 +652,7 @@ export const make = Effect.gen(function* () {
         site,
       }).pipe(Effect.result);
       if (lookup._tag === "Failure") {
+        if (lookup.failure.reason === "rate-limited") return yield* lookup.failure;
         const ordinary = yield* Cache.getOption(ordinaryProjects, cacheKey);
         if (Option.getOrElse(ordinary, () => false)) return false;
         return yield* lookup.failure;
@@ -799,7 +808,9 @@ export const make = Effect.gen(function* () {
           { cause },
         );
       const serviceDesk = yield* commentAudiences(issue.key, issue.fields.project, site).pipe(
-        Effect.mapError(unknownAudience),
+        Effect.mapError((error) =>
+          error.reason === "rate-limited" ? error : unknownAudience(error),
+        ),
       );
       if (serviceDesk === null) return yield* unknownAudience();
       if (!serviceDesk && audience === "internal") {
