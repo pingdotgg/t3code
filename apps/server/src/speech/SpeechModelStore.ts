@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import type { HttpClientError } from "effect/http";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -20,7 +19,10 @@ import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "../os-jank.ts";
 import type { SpeechModel } from "./model.ts";
 
-type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256">;
+/** `filename` is the path inside the Hugging Face repository; `url` replaces that source. */
+export type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
+  readonly url?: string;
+};
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
   "SpeechModelDownloadError",
@@ -57,12 +59,12 @@ export class SpeechModelStore extends Context.Service<
     >;
     /**
      * Installs catalog files already on this machine as symlinks, never copies.
-     * `source` is a file or a folder to search; returns the ids it installed.
+     * `source` is a file or a folder to search; returns the files it installed.
      */
     readonly link: (
       models: ReadonlyArray<ModelFile>,
       source: string,
-    ) => Effect.Effect<ReadonlyArray<string>, PlatformError>;
+    ) => Effect.Effect<ReadonlyArray<ModelFile>, PlatformError>;
     /** The outside file a linked model points at. */
     readonly linkedFrom: (model: ModelFile) => Effect.Effect<string | undefined>;
     /** Removes T3 Code's file or link; a linked file itself is left in place. */
@@ -72,7 +74,7 @@ export class SpeechModelStore extends Context.Service<
 
 const DOWNLOAD_ATTEMPTS = 3;
 const PARTIAL_FILENAME =
-  /\.gguf\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
+  /\.(?:gguf|tar\.gz|zip)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
 
 const LINK_SEARCH_DEPTH = 5;
 const LINK_SEARCH_ENTRIES = 5_000;
@@ -92,7 +94,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
     }
   }
-  const modelPath = (model: ModelFile) => path.join(directory, model.filename);
+  const modelPath = (model: ModelFile) => path.join(directory, path.basename(model.filename));
   const appDataDirectories =
     platform === "darwin"
       ? [path.join(home, "Library", "Application Support")]
@@ -112,7 +114,7 @@ const make = Effect.gen(function* () {
       model.filename,
     ),
     ...appDataDirectories.map((appData) =>
-      path.join(appData, "com.pais.handy", "models", model.filename),
+      path.join(appData, "com.pais.handy", "models", path.basename(model.filename)),
     ),
   ];
   // Files whose digest failed, by identity, so status polls stop calling them ready.
@@ -239,17 +241,24 @@ const make = Effect.gen(function* () {
 
   const link: SpeechModelStore["Service"]["link"] = Effect.fn("SpeechModelStore.link")(
     function* (models, source) {
-      const root = path.resolve(
-        yield* expandHomePath(source.trim()).pipe(
+      const resolve = (input: string) =>
+        expandHomePath(input).pipe(
+          Effect.map((expanded) => path.resolve(expanded)),
           Effect.provideService(Path.Path, path),
           Effect.provideService(HostProcess.HomeDirectory, home),
-        ),
-      );
+        );
+      const literal = yield* resolve(source);
+      // A pasted path often carries stray edge whitespace; a name that really has it wins.
+      const root =
+        (yield* statFile(literal)) || source.trim() === source
+          ? literal
+          : yield* resolve(source.trim());
       yield* fs.makeDirectory(directory, { recursive: true });
-      const linked: string[] = [];
+      // By file, since several files can come from one repository.
+      const linked = new Set<ModelFile>();
       for (const { file, size } of yield* filesUnder(root)) {
         for (const model of models) {
-          if (model.size !== size || linked.includes(model.id)) continue;
+          if (model.size !== size || linked.has(model)) continue;
           const finalPath = modelPath(model);
           // Pointing at T3 Code's own model folder must not replace a file with a link to itself.
           if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
@@ -279,10 +288,10 @@ const make = Effect.gen(function* () {
           yield* fs
             .writeFileString(`${finalPath}.verified`, marker, { mode: 0o600 })
             .pipe(Effect.ignore);
-          linked.push(model.id);
+          linked.add(model);
         }
       }
-      return linked;
+      return [...linked];
     },
   );
 
@@ -296,13 +305,17 @@ const make = Effect.gen(function* () {
         const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
         if (linked.length > 0) return finalPath;
       }
-      const partialPath = `${finalPath}.${yield* random.uuidV4()}.part`;
-      const url = `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
+      // A fixed name lets a later download, or one after a restart, resume the bytes received.
+      const partialPath = `${finalPath}.part`;
+      const url =
+        model.url ??
+        `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
       return yield* Effect.gen(function* () {
-        for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+        // Transport and disk failures resume from the partial file; a bad response does not.
+        // Only attempts that receive nothing count against the budget.
+        for (let failures = 0; ;) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
-          // Transport and disk failures resume from the partial file; a bad response does not.
           const downloaded = yield* fetchInto(
             model,
             url,
@@ -311,11 +324,16 @@ const make = Effect.gen(function* () {
             progress.onProgress,
           ).pipe(
             Effect.catchIf(
-              (error) => attempt < DOWNLOAD_ATTEMPTS && error._tag !== "SpeechModelDownloadError",
-              () => Effect.succeed(-1),
+              (error) => error._tag !== "SpeechModelDownloadError",
+              (error) => Effect.succeed(error),
             ),
           );
           if (downloaded === model.size) break;
+          const received = Number((yield* statFile(partialPath))?.size ?? 0);
+          failures = received > offset ? 0 : failures + 1;
+          if (failures < DOWNLOAD_ATTEMPTS) continue;
+          if (typeof downloaded === "number") break;
+          return yield* downloaded;
         }
         progress.onVerificationStart?.();
         const complete = yield* expectedFile(model, partialPath);
@@ -330,10 +348,11 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
         return finalPath;
       }).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : fs.remove(partialPath, { force: true }).pipe(Effect.ignore),
+        // Bytes that do not match the catalog are discarded; an error status keeps them.
+        Effect.tapError((error) =>
+          error._tag === "SpeechModelDownloadError" && error.reason !== "status"
+            ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
+            : Effect.void,
         ),
       );
     },
@@ -363,6 +382,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(file, { force: true });
       yield* fs.remove(`${file}.verified`, { force: true });
       yield* fs.remove(`${file}.source`, { force: true });
+      yield* fs.remove(`${file}.part`, { force: true });
     }),
   });
 });

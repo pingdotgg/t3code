@@ -56,7 +56,7 @@ function isSameCaptureTarget(a: CaptureTarget, b: CaptureTarget): boolean {
   return a.environmentId === b.environmentId && a.threadId === b.threadId;
 }
 
-export function resolveExistingSnapShotTarget(
+function resolveExistingSnapShotTarget(
   target: CaptureTarget,
   routeThreadRef: ScopedThreadRef | null,
 ): CaptureTarget | null {
@@ -64,7 +64,7 @@ export function resolveExistingSnapShotTarget(
   if (typeof target === "string") {
     const draftSession = store.getDraftSession(target);
     if (draftSession?.promotedTo) return draftSession.promotedTo;
-    return draftSession ? target : null;
+    return draftSession ? target : store.getPromotedDraftRedirect(target);
   }
   const targetIsCurrentRoute =
     routeThreadRef !== null &&
@@ -91,7 +91,7 @@ export function resolveSnapShotAttachmentTarget(
 
 const NEXT_PAINT_FALLBACK_MS = 100;
 
-export async function beginSnapShotAnimationWhenReady(
+async function beginSnapShotAnimationWhenReady(
   id: string,
   target: Promise<CaptureTarget | null>,
   pendingStarts: Set<string>,
@@ -107,7 +107,7 @@ export async function beginSnapShotAnimationWhenReady(
   }
 }
 
-export function dismissFailedSnapShot(
+function dismissFailedSnapShot(
   id: string | undefined,
   soundedIds: Set<string>,
   pendingStarts: Set<string>,
@@ -176,7 +176,11 @@ export async function deliverSnapShot(
   const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
   if (!compressed.ok) {
     finishSnapShotAnimation(item.id);
-    throw new Error(m(msg("The captured window is too large to attach.")));
+    throw new Error(
+      compressed.reason === "unreadable"
+        ? m(msg`'${{ name: original.name }}' could not be read as an image.`)
+        : m(msg("The captured window is too large to attach.")),
+    );
   }
   const file = compressed.file;
   await readComposerImageBytes(file);
@@ -386,8 +390,13 @@ export function SnapShotCoordinator() {
           try {
             // Pending captures may have arrived without a requested event; pin before reading.
             resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);
+            // The draft may be sent while the capture is read, so resolve its target again.
             await deliverSnapShot(bridge, item, () =>
-              resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target),
+              resolveSnapShotAttachmentTarget(
+                questionPinsRef.current,
+                item.id,
+                resolveExistingSnapShotTarget(target, routeThreadRef) ?? target,
+              ),
             );
             captureTargetsRef.current.delete(item.id);
             questionPinsRef.current.delete(item.id);
@@ -402,10 +411,7 @@ export function SnapShotCoordinator() {
                 type: "error",
                 title: m(msg("Snapshot failed")),
                 description: m(
-                  msg("Capture {id}: {error}", {
-                    id: item.id,
-                    error: thrownErrorMessage(error, m) ?? m(msg("Try the capture again.")),
-                  }),
+                  msg`Capture ${{ id: item.id }}: ${{ error: thrownErrorMessage(error, m) ?? m(msg("Try the capture again.")) }}`,
                 ),
               }),
             );

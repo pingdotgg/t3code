@@ -313,11 +313,86 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/rows/RowSource.js b/dist/rows/RowSource.js
+index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940411259d8 100644
+--- a/dist/rows/RowSource.js
++++ b/dist/rows/RowSource.js
+@@ -13,6 +13,8 @@ var RowSource = class {
+ 	#deletionRows = [];
+ 	#additionRows = [];
+ 	#additionLines = [];
++	#readDeletionRows = /* @__PURE__ */ new Map();
++	#readAdditionRows = /* @__PURE__ */ new Map();
+ 	#rowsById;
+ 	#tokens = /* @__PURE__ */ new Map();
+ 	#tokenRows = /* @__PURE__ */ new WeakMap();
+@@ -24,6 +26,8 @@ var RowSource = class {
+ 	/** Binds the rows of a highlight result, keeping the editor's tokens. */
+ 	setHighlightRows({ deletionRows, additionRows, additionLines, lineIds }) {
+ 		this.#deletionRows = deletionRows;
++		this.#readDeletionRows = /* @__PURE__ */ new Map();
++		this.#readAdditionRows = /* @__PURE__ */ new Map();
+ 		if (lineIds != null) {
+ 			const rowsById = /* @__PURE__ */ new Map();
+ 			for (let line = 0; line < additionLines.length; line++) {
+@@ -80,7 +84,7 @@ var RowSource = class {
+ 	* lines as plain text until it is highlighted again.
+ 	*/
+ 	deletionRow(model, lineIndex) {
+-		const row = this.#deletionRows[lineIndex];
++		const row = readRow(this.#deletionRows, this.#readDeletionRows, lineIndex);
+ 		if (row?.type === "element") return row;
+ 		const text = cleanLastNewline(model.diff.deletionLines[lineIndex] ?? "");
+ 		const plain = this.#plainDeletionRows.get(lineIndex);
+@@ -110,7 +114,7 @@ var RowSource = class {
+ 			const original = rowsById.get(lineId);
+ 			if (original != null && original.text === text) return original.row;
+ 		} else {
+-			const row = this.#additionRows[lineIndex];
++			const row = readRow(this.#additionRows, this.#readAdditionRows, lineIndex);
+ 			if (row?.type === "element" && this.#additionLines[lineIndex] === text) return row;
+ 		}
+ 		const plain = this.#plainRows.get(lineId);
+@@ -123,6 +127,19 @@ var RowSource = class {
+ 		return row;
+ 	}
+ };
++/**
++* Reads a highlight row once per bound result. A worker's rows decode on
++* every read, so an unchanged line would otherwise be a new object each
++* render and the layout would rewrite its markup.
++*/
++function readRow(rows, read, lineIndex) {
++	let row = read.get(lineIndex);
++	if (row === void 0) {
++		row = rows[lineIndex];
++		if (row !== void 0) read.set(lineIndex, row);
++	}
++	return row;
++}
+ function areTokensEqual(a, b) {
+ 	if (a === b) return true;
+ 	if (a.length !== b.length) return false;
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
-index 48568bd6f669ba4826de17ba03caad466e1f0000..f27123f7c812c728ee8393792665ba288141771c 100644
+index 48568bd6f669ba4826de17ba03caad466e1f0000..9c45bcd30c4423e9f28513cb5782d1518be3cff5 100644
 --- a/dist/utils/parsePatchFiles.js
 +++ b/dist/utils/parsePatchFiles.js
-@@ -339,7 +339,7 @@ function parsePatchFiles(data, options = {}) {
+@@ -93,7 +93,13 @@ function _processFile(fileDiffString, { cacheKey, disableLineMatching = false, i
+ 			if (currentFile.deletionLines.length === 1 && oldFile?.contents === "") currentFile.deletionLines.length = 0;
+ 			for (const line of lines) {
+ 				if (line.startsWith("diff --git")) {
+-					const filenameMatch = line.trim().match(GIT_DIFF_HEADER_FILENAMES);
++					const header = trimLineEnd(line);
++					const samePath = header.slice(13, header.length / 2 + 5);
++					if (header === `diff --git a/${samePath} b/${samePath}`) {
++						currentFile.name = detachString(samePath);
++						continue;
++					}
++					const filenameMatch = header.match(GIT_DIFF_HEADER_FILENAMES);
+ 					if (filenameMatch == null) {
+ 						if (throwOnError) throw Error("parsePatchContent: invalid git diff header");
+ 						else console.error("parsePatchContent: invalid git diff header", line);
+@@ -339,7 +345,7 @@ function parsePatchFiles(data, options = {}) {
  	return patches;
  }
  function decodeDiffFileName(value, stripGitPrefix = false) {

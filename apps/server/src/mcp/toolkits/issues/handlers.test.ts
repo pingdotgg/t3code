@@ -158,6 +158,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     issueLayer ??
       Layer.mock(IssueService.IssueService)({
         detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
         projectScope: (projectId) =>
           Effect.succeed({
             projectId,
@@ -260,7 +261,7 @@ describe("issue toolkit handlers", () => {
             projectLayer,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-              list: Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
+              list: () => Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
             }),
             Layer.succeed(
               IssueTrackerRegistry.IssueTrackerRegistry,
@@ -275,6 +276,72 @@ describe("issue toolkit handlers", () => {
         _tag: "Success",
         success: { url, displayKey: "ENG-7", title: "Seven", body: "Repro steps" },
       });
+    }),
+  );
+
+  it.effect("files an issue in the bound Linear team an agent names", () =>
+    Effect.gen(function* () {
+      const tracker = IssueTrackerKind.make("linear");
+      const host = "linear.app";
+      const filedIn = yield* Ref.make<ReadonlyArray<string>>([]);
+      const linear: StandaloneIssueTrackerApi = {
+        kind: tracker,
+        capabilities: detail.capabilities,
+        standalone: {
+          tracker,
+          displayName: "Linear",
+          host,
+          scopeNoun: "team",
+          credential: { label: "Personal API key", helpUrl: null },
+        },
+        parseIssueUrl: () => null,
+        probeCredential: () => Effect.succeed({ account: "user", scopes: [] }),
+        getViewer: () => Effect.succeed("user"),
+        listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+        getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+        getIssue: () => Effect.die("unused"),
+        create: ({ scope }) =>
+          Ref.update(filedIn, (teams) => [...teams, scope]).pipe(
+            Effect.as({
+              key: `${scope}-1`,
+              url: `https://linear.app/acme/issue/${scope}-1`,
+              displayKey: `${scope}-1`,
+            }),
+          ),
+      };
+      const issueLayer = IssueService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            projectLayer,
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+            Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+              list: () =>
+                Effect.succeed(
+                  new Map([[PROJECT_ID, { tracker, scope: "ENG", additionalScopes: ["OPS"] }]]),
+                ),
+            }),
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([linear]),
+            ),
+          ),
+        ),
+      );
+      const harness = yield* makeHarness([], issueLayer);
+
+      expect(
+        yield* harness.call("create_issue", { title: "Backup ran twice", scope: "ops" }),
+      ).toMatchObject({ tracker, scope: "OPS", key: "OPS-1" });
+      expect(yield* harness.call("create_issue", { title: "Label typo" })).toMatchObject({
+        scope: "ENG",
+        key: "ENG-1",
+      });
+      const unbound = yield* harness
+        .call("create_issue", { title: "Flaky test", scope: "QA" })
+        .pipe(Effect.flip);
+      expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
+      expect(unbound.message).toContain("Use one of: ENG, OPS.");
+      expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
     }),
   );
 
@@ -339,17 +406,34 @@ describe("issue toolkit handlers", () => {
     }),
   );
 
-  it.effect("links by key through the thread's project and reads the URL from the tracker", () =>
+  it.effect("reads but refuses to link an issue another project only lends its tracker for", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("link_issue", { key: "7" });
-      expect(result.url).toBe(detail.url);
-      expect((yield* Ref.get(harness.links))[0]?.url).toBe(detail.url);
-      // Named by key and never read: the identity has no URL rather than an empty one, so it can
-      // be handed to another issue tool as it is.
-      const unlinked = yield* harness.call("unlink_issue", { key: "7" });
-      expect(unlinked).toMatchObject({ key: "7", wasLinked: false });
-      expect(unlinked).not.toHaveProperty("url");
+      const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          detail: () => Effect.succeed(lent),
+          linkMetadata: () => Effect.succeed(lent),
+          resolveUrl: (url) =>
+            Effect.succeed({
+              projectId: ProjectId.make("other"),
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "acme/api",
+              key: url.split("/").at(-1)!,
+              writable: false,
+            }),
+        }),
+      );
+      const url = "https://github.com/acme/api/issues/5";
+      expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
+      for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
+        expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "link",
+        });
+      }
+      expect(yield* Ref.get(harness.links)).toEqual([]);
     }),
   );
 

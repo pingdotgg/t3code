@@ -34,17 +34,19 @@ function setup() {
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
+  const session = Atom.make(0);
   const queries = Atom.family((cursor: string | null) =>
-    Atom.make(
-      Effect.tryPromise({
+    Atom.make((get) => {
+      get(session);
+      return Effect.tryPromise({
         try: () =>
           new Promise<PullRequestDiffResult>((resolve, reject) => {
             requests.push({ cursor, resolve, reject });
           }),
         catch: (cause) =>
           new PullRequestOperationError({ operation: "diff", detail: "Connection lost", cause }),
-      }),
-    ).pipe(Atom.keepAlive),
+      });
+    }).pipe(Atom.keepAlive),
   );
   mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
     queries(target.input.cursor ?? null),
@@ -75,6 +77,9 @@ function setup() {
   );
   return {
     requests,
+    reconnect() {
+      act(() => registry.set(session, registry.get(session) + 1));
+    },
     remount() {
       act(() =>
         root.render(
@@ -103,18 +108,6 @@ function setup() {
     },
   };
 }
-
-it("reuses the parsed snapshot when a new route reads the same query result", async () => {
-  using parse = vi.spyOn(reviewModel, "buildReviewParsedDiff");
-  using screen = setup();
-  await screen.succeed(0, patch("first.ts"));
-  const parsed = screen.current.parsed;
-  const parses = parse.mock.calls.length;
-  screen.remount();
-  expect(screen.current.parsed).toBe(parsed);
-  expect(parse).toHaveBeenCalledTimes(parses);
-  expect(screen.requests).toHaveLength(1);
-});
 
 function setupEntry() {
   vi.useFakeTimers();
@@ -192,19 +185,6 @@ function setupEntry() {
   };
 }
 
-it("commits the loading shell and waits for the opening transition before building the diff", () => {
-  using screen = setupEntry();
-  expect(screen.events).toEqual(["shell-commit"]);
-  screen.event("transitionStart");
-  screen.frame();
-  screen.frame();
-  screen.event("transitionEnd", true);
-  expect(screen.prepare).not.toHaveBeenCalled();
-  screen.event("transitionEnd");
-  expect(screen.events).toEqual(["shell-commit", "prepare", "body-commit"]);
-  expect(screen.container.textContent).toBe("first.ts,neighbor.ts");
-});
-
 it.each(["unanimated", "missing-completion"] as const)(
   "opens the diff after a %s presentation without stranding the shell",
   (presentation) => {
@@ -274,19 +254,22 @@ it.each(["failed", "loaded"] as const)(
   },
 );
 
-it("holds further pages back until a pull to refresh has reread page one", async () => {
+it("keeps diff pages from mixing revisions when the connection returns", async () => {
   using screen = setup();
-  await screen.succeed(0, patch("first.ts", "second"));
-
-  // The pull's refetch starts a tick later, so page one still looks settled here.
-  act(() => void screen.current.onPullRefresh());
-  expect(screen.current.patch).toContain("first.ts");
-  expect(screen.current.canLoadMore).toBe(false);
+  await screen.succeed(0, patch("first.ts", "second", "before-reconnect"));
   act(() => screen.current.loadMore());
-  await act(async () => {});
-  expect(screen.requests.map((request) => request.cursor)).toEqual([null, null]);
+  await screen.succeed(1, patch("second.ts", null, "before-reconnect"));
 
-  await screen.succeed(1, patch("first.ts", "second", "pushed"));
-  expect(screen.current.patch).toContain("+pushed");
-  expect(screen.current.canLoadMore).toBe(true);
+  screen.reconnect();
+  expect(screen.requests.map((request) => request.cursor)).toEqual([
+    null,
+    "second",
+    null,
+    "second",
+  ]);
+  await screen.succeed(2, patch("first.ts", "second", "after-reconnect"));
+  await screen.succeed(3, patch("second.ts", null, "after-reconnect"));
+
+  expect(screen.current.patch).toContain("+after-reconnect");
+  expect(screen.current.patch).not.toContain("+before-reconnect");
 });

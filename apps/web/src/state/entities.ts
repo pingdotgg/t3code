@@ -1,5 +1,6 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
+import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -104,7 +105,10 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
 
-/** Providers are left out; read them with `useEnvironmentProviders()`. */
+/**
+ * Providers and host pressure are left out; read them with `useEnvironmentProviders()` and
+ * `environmentHostPressureAtom`.
+ */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
 }
@@ -168,9 +172,13 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
-/** Every thread shell, held through streaming ticks; see quietThreadShellAtom. */
-export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+/** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
+export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    live
+      ? environmentThreadShells.visibleThreadShellsAtom
+      : environmentThreadShells.quietThreadShellsAtom,
+  );
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
@@ -305,6 +313,12 @@ export function readProjects(): ReadonlyArray<EnvironmentProject> {
   return appAtomRegistry.get(environmentProjects.projectsAtom);
 }
 
+export function subscribeProjects(
+  listener: (projects: ReadonlyArray<EnvironmentProject>) => void,
+): () => void {
+  return appAtomRegistry.subscribe(environmentProjects.projectsAtom, listener);
+}
+
 export function waitForProject(
   ref: ScopedProjectRef,
   timeoutMs = 10_000,
@@ -360,6 +374,19 @@ export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Pro
   });
 }
 
+/** Waits for removal from the live store; delete replies arrive before the shell stream. */
+export function waitForThreadShellRemoval(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentThreadShells.threadShellAtom(ref),
+    predicate: (thread) => thread === null,
+    timeoutMs,
+  });
+}
+
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
   const configs = useServerConfigs();
   return (
@@ -383,6 +410,14 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .threadAutoSettleOptOut === true
+  );
+}
+
+/** Whether the environment's Labs → Thread groups setting is on. */
+export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings
+      .threadGroupsEnabled === true
   );
 }
 
@@ -464,6 +499,53 @@ export function useThreadRelationshipShells(
   ref: ScopedThreadRef,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
+}
+
+const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+const EMPTY_SUBAGENT_SHELLS_ATOM = Atom.make(EMPTY_SUBAGENT_SHELLS);
+
+export function useDescendantSubagentShells(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_SUBAGENT_SHELLS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(ref),
+  );
+}
+
+const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
+const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
+
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const reopened = new Set<NodeId>();
+    const seen = new Set<string>();
+    const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents ?? [];
+    // Follow-ups share a child thread, so only its newest task shows the live work.
+    for (const task of tasks.toReversed()) {
+      const child = task.remoteChild;
+      if (child === undefined || seen.has(threadKey(child))) continue;
+      seen.add(threadKey(child));
+      const shell = get(environmentThreadShells.quietThreadShellAtom(child));
+      if (
+        task.completedAt !== null &&
+        shell?.connectionPhase === "connected" &&
+        delegatedChildIsWorking(shell.source)
+      ) {
+        reopened.add(task.id);
+      }
+    }
+    return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
+  }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
+});
+
+/** Remote tasks that finished but whose thread on a connected environment is at work again. */
+export function useReopenedRemoteTasks(ref: ScopedThreadRef | null): ReadonlySet<NodeId> {
+  return useAtomValue(
+    ref === null ? EMPTY_NODE_ID_SET_ATOM : reopenedRemoteTasksAtomFamily(threadKey(ref)),
+  );
 }
 
 interface SubagentChild {

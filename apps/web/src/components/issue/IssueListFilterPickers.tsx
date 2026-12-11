@@ -1,13 +1,15 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListState,
-  ProjectId,
+import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type IssueInvolvement,
+  type IssueListState,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { T, useGT, plural, part } from "gt-react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -25,6 +27,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
+import { useDebouncedValue } from "~/state/queries";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -34,10 +37,11 @@ import {
   type PullRequestFilterOption,
 } from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
-
-const VISIBLE_CHOICES = 30;
-const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+import {
+  issueFilterAssigneeChoices,
+  issueFilterLabelChoices,
+  matchesIssueFilterQuery,
+} from "./IssueListFilterPickers.logic";
 
 /** Every issue list filter behind one button, as the pull request page keeps its own. */
 export function IssueFiltersMenu(props: {
@@ -82,26 +86,26 @@ export function IssueFiltersMenu(props: {
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
-          label={gt("State", { $context: "issue state filter" })}
+          label={gt({ context: "issue state filter" })`State`}
           value={props.state}
           options={props.stateOptions}
           onChange={props.onState}
         />
         <PullRequestFilterRadioSubmenu
-          label={gt("Involvement")}
+          label={gt`Involvement`}
           value={props.involvement}
           options={props.involvementOptions}
           onChange={props.onInvolvement}
         />
         {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
-          <MenuSub>
+          <ProjectsSubmenu searchable={props.projects.length > PROJECT_SEARCH_THRESHOLD}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />
-              <span className="flex-1">{gt("Projects")}</span>
+              <span className="flex-1">{gt`Projects`}</span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
                 {props.hiddenProjects.size === 0
-                  ? gt("All projects")
-                  : gt("{hidden} hidden", { hidden: props.hiddenProjects.size })}
+                  ? gt`All projects`
+                  : gt`${{ hidden: props.hiddenProjects.size }} hidden`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -111,45 +115,65 @@ export function IssueFiltersMenu(props: {
                 onChange={props.onHiddenProjects}
               />
             </MenuSubPopup>
-          </MenuSub>
+          </ProjectsSubmenu>
         ) : null}
         <MenuSeparator />
-        <MenuSub>
-          <MenuSubTrigger>
-            <TagIcon aria-hidden className="size-3.5" />
-            <span className="flex-1">
-              <T>Labels</T>
-            </span>
-            <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-              {props.labels.length === 0
-                ? gt("Any", { $context: "no label filter" })
-                : props.labels.length === 1
-                  ? props.labels[0]
-                  : gt("{count, plural, one {{count} label} other {{count} labels}}", {
-                      count: props.labels.length,
-                    })}
-            </span>
-          </MenuSubTrigger>
-          <MenuSubPopup>
-            <LabelChoices scopes={scopes} value={props.labels} onChange={props.onLabels} />
-          </MenuSubPopup>
-        </MenuSub>
-        <MenuSub>
-          <MenuSubTrigger>
-            <UserIcon aria-hidden className="size-3.5" />
-            <span className="flex-1">
-              <T>Assignee</T>
-            </span>
-            <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-              {props.assignee ?? gt("Anyone", { $context: "no assignee filter" })}
-            </span>
-          </MenuSubTrigger>
-          <MenuSubPopup>
-            <AssigneeChoices scopes={scopes} value={props.assignee} onChange={props.onAssignee} />
-          </MenuSubPopup>
-        </MenuSub>
+        <MenuPrimitive.FilterProvider filter={null}>
+          <MenuSub>
+            <MenuSubTrigger>
+              <TagIcon aria-hidden className="size-3.5" />
+              <span className="flex-1">
+                <T>Labels</T>
+              </span>
+              <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+                {props.labels.length === 0
+                  ? gt({ context: "no label filter" })`Any`
+                  : props.labels.length === 1
+                    ? props.labels[0]
+                    : gt`${plural(
+                        { count: props.labels.length },
+                        {
+                          one: part`${{ count: props.labels.length }} label`,
+                          other: part`${{ count: props.labels.length }} labels`,
+                        },
+                      )}`}
+              </span>
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              <LabelChoices scopes={scopes} value={props.labels} onChange={props.onLabels} />
+            </MenuSubPopup>
+          </MenuSub>
+        </MenuPrimitive.FilterProvider>
+        <MenuPrimitive.FilterProvider filter={null}>
+          <MenuSub>
+            <MenuSubTrigger>
+              <UserIcon aria-hidden className="size-3.5" />
+              <span className="flex-1">
+                <T>Assignee</T>
+              </span>
+              <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+                {props.assignee ?? gt({ context: "no assignee filter" })`Anyone`}
+              </span>
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              <AssigneeChoices scopes={scopes} value={props.assignee} onChange={props.onAssignee} />
+            </MenuSubPopup>
+          </MenuSub>
+        </MenuPrimitive.FilterProvider>
       </MenuPopup>
     </Menu>
+  );
+}
+
+const PROJECT_SEARCH_THRESHOLD = 8;
+
+/** A searchable submenu needs its own filter scope, as Labels and Assignee have. */
+function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
+  const submenu = <MenuSub>{props.children}</MenuSub>;
+  return props.searchable ? (
+    <MenuPrimitive.FilterProvider filter={null}>{submenu}</MenuPrimitive.FilterProvider>
+  ) : (
+    submenu
   );
 }
 
@@ -161,21 +185,14 @@ function ProjectChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const visible = props.projects.filter((project) => matches(needle, project.title));
+  const visible = props.projects.filter((project) =>
+    matchesIssueFilterQuery(needle, project.title),
+  );
   const pairsOf = (keys: Iterable<string>) =>
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
   const allShown = props.hidden.size === 0;
-  return (
+  const choices = (
     <>
-      {props.projects.length > 8 ? (
-        <MenuSearchInput
-          autoFocus
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt("Search projects")}
-          aria-label={gt("Search projects")}
-        />
-      ) : null}
       <MenuCheckboxItem
         checked={allShown}
         onCheckedChange={(shown) =>
@@ -186,11 +203,11 @@ function ProjectChoices(props: {
       >
         <span className="flex min-w-0 items-center gap-2">
           <LayersIcon aria-hidden className="size-3.5" />
-          <span className="min-w-0 flex-1 truncate">{gt("Show all")}</span>
+          <span className="min-w-0 flex-1 truncate">{gt`Show all`}</span>
         </span>
       </MenuCheckboxItem>
       <MenuSeparator />
-      {visible.length === 0 ? <MenuItem disabled>{gt("No matching projects.")}</MenuItem> : null}
+      {visible.length === 0 ? <MenuItem disabled>{gt`No matching projects.`}</MenuItem> : null}
       {visible.map((project) => {
         const key = pullRequestProjectKey(project);
         return (
@@ -213,6 +230,20 @@ function ProjectChoices(props: {
       })}
     </>
   );
+  if (props.projects.length <= PROJECT_SEARCH_THRESHOLD) return choices;
+  return (
+    <>
+      <MenuSearchInput
+        autoFocus
+        render={<MenuPrimitive.Input />}
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        placeholder={gt`Search projects`}
+        aria-label={gt`Search projects`}
+      />
+      <MenuPrimitive.List>{choices}</MenuPrimitive.List>
+    </>
+  );
 }
 
 function LabelChoices(props: {
@@ -223,60 +254,55 @@ function LabelChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
-  const needle = query.trim().toLowerCase();
-  const found = known.labels.filter((label) => matches(needle, label.name, label.description));
-  // Chosen labels lead, so one the tracker's first page lacks can still be seen and cleared.
-  const visible = [
-    ...props.value
-      .filter((name) => !found.some((label) => label.name === name))
-      .map((name) => ({ name, color: null })),
-    ...found,
-  ].slice(0, VISIBLE_CHOICES);
+  const visible = issueFilterLabelChoices(known.labels, props.value, query);
   return (
     <>
       <MenuSearchInput
         autoFocus
+        render={<MenuPrimitive.Input />}
         busy={known.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search labels")}
-        aria-label={gt("Search labels")}
+        placeholder={gt`Search labels`}
+        aria-label={gt`Search labels`}
       />
-      {visible.length === 0 && !known.isPending ? (
-        <MenuItem disabled>
-          {known.error === null ? <T>No labels found</T> : <T>The labels could not be read</T>}
-        </MenuItem>
-      ) : null}
-      {visible.map((label) => {
-        const dot = pullRequestLabelColor(label.color);
-        return (
-          <MenuCheckboxItem
-            key={label.name}
-            checked={props.value.includes(label.name)}
-            onCheckedChange={(next) =>
-              props.onChange(
-                next
-                  ? [...props.value, label.name].slice(0, 20)
-                  : props.value.filter((name) => name !== label.name),
-              )
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden
-                className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
-                {...(dot ? { style: { backgroundColor: dot } } : {})}
-              />
-              <span className="min-w-0 flex-1 truncate">{label.name}</span>
-            </span>
-          </MenuCheckboxItem>
-        );
-      })}
-      {known.truncated ? (
-        <MenuItem disabled>
-          <T>More labels exist than are listed here.</T>
-        </MenuItem>
-      ) : null}
+      <MenuPrimitive.List>
+        {visible.length === 0 && !known.isPending ? (
+          <MenuItem disabled>
+            {known.error === null ? <T>No labels found</T> : <T>The labels could not be read</T>}
+          </MenuItem>
+        ) : null}
+        {visible.map((label) => {
+          const dot = pullRequestLabelColor(label.color);
+          return (
+            <MenuCheckboxItem
+              key={label.name}
+              checked={props.value.includes(label.name)}
+              onCheckedChange={(next) =>
+                props.onChange(
+                  next
+                    ? [...props.value, label.name].slice(0, 20)
+                    : props.value.filter((name) => name !== label.name),
+                )
+              }
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden
+                  className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
+                  {...(dot ? { style: { backgroundColor: dot } } : {})}
+                />
+                <span className="min-w-0 flex-1 truncate">{label.name}</span>
+              </span>
+            </MenuCheckboxItem>
+          );
+        })}
+        {known.truncated ? (
+          <MenuItem disabled>
+            <T>More labels exist than are listed here.</T>
+          </MenuItem>
+        ) : null}
+      </MenuPrimitive.List>
     </>
   );
 }
@@ -289,53 +315,69 @@ function AssigneeChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
-  const needle = query.trim().toLowerCase();
-  const found = known.assignees.filter((actor) => matches(needle, actor.login, actor.name));
-  const visible = [
-    ...(props.value !== undefined && !found.some((actor) => actor.login === props.value)
-      ? [{ login: props.value, name: null }]
-      : []),
-    ...found,
-  ].slice(0, VISIBLE_CHOICES);
+  const trimmed = query.trim();
+  const searchQuery = trimmed.length <= ISSUE_CANDIDATES_QUERY_MAX_LENGTH ? trimmed : "";
+  const debouncedQuery = useDebouncedValue(searchQuery, 250);
+  const searched = useIssueFilterCandidates(
+    searchQuery.length > 0 && debouncedQuery.length > 0
+      ? known.assigneeSearch.map((target) => ({
+          ...target,
+          input: { ...target.input, query: debouncedQuery },
+        }))
+      : [],
+  );
+  const current = searchQuery.length > 0 && searchQuery === debouncedQuery;
+  const visible = issueFilterAssigneeChoices(
+    known.assignees,
+    props.value,
+    query,
+    current ? searched.assignees : [],
+  );
+  const searching =
+    searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+  const error = known.error ?? (current ? searched.error : null);
   return (
     <>
       <MenuSearchInput
         autoFocus
-        busy={known.isPending}
+        render={<MenuPrimitive.Input />}
+        busy={known.isPending || searching}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search people")}
-        aria-label={gt("Search people")}
+        placeholder={gt`Search people`}
+        aria-label={gt`Search people`}
       />
-      <MenuRadioGroup
-        value={props.value ?? ""}
-        onValueChange={(next) => props.onChange(next || undefined)}
-      >
-        <MenuRadioItem value="">
-          <span className="flex min-w-0 items-center gap-2">
-            <LayersIcon aria-hidden className="size-3.5" />
-            <T context="no assignee filter">Anyone</T>
-          </span>
-        </MenuRadioItem>
-        {visible.map((actor) => (
-          <MenuRadioItem key={actor.login} value={actor.login}>
-            <span className="min-w-0 flex-1 truncate">
-              {actor.login}
-              {actor.name ? <span className="text-muted-foreground"> · {actor.name}</span> : null}
+      <MenuPrimitive.List>
+        <MenuRadioGroup
+          value={props.value ?? ""}
+          onValueChange={(next) => props.onChange(next || undefined)}
+        >
+          <MenuRadioItem value="">
+            <span className="flex min-w-0 items-center gap-2">
+              <LayersIcon aria-hidden className="size-3.5" />
+              <T context="no assignee filter">Anyone</T>
             </span>
           </MenuRadioItem>
-        ))}
-      </MenuRadioGroup>
-      {visible.length === 0 && !known.isPending && known.error !== null ? (
-        <MenuItem disabled>
-          <T>The people could not be read</T>
-        </MenuItem>
-      ) : null}
-      {known.truncated ? (
-        <MenuItem disabled>
-          <T>More people exist than are listed here.</T>
-        </MenuItem>
-      ) : null}
+          {visible.map((actor) => (
+            <MenuRadioItem key={actor.login} value={actor.login}>
+              <span className="min-w-0 flex-1 truncate">
+                {actor.login}
+                {actor.name ? <span className="text-muted-foreground"> · {actor.name}</span> : null}
+              </span>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+        {visible.length === 0 && !known.isPending && !searching && error !== null ? (
+          <MenuItem disabled>
+            <T>The people could not be read</T>
+          </MenuItem>
+        ) : null}
+        {known.truncated ? (
+          <MenuItem disabled>
+            <T>More people exist than are listed here.</T>
+          </MenuItem>
+        ) : null}
+      </MenuPrimitive.List>
     </>
   );
 }

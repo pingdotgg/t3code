@@ -1,6 +1,7 @@
 import type { RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { canonicalRepositoryPath, normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Cache from "effect/Cache";
@@ -51,14 +52,47 @@ function isLocalRemoteUrl(url: string): boolean {
   return colonIndex === -1 || (slashIndex !== -1 && slashIndex < colonIndex);
 }
 
-function parseRemoteFetchUrls(stdout: string): Map<string, string> {
+// `github:owner/repo` reads as scp syntax with a dotless host; an explicit `https://gitlab/` does not.
+function isInsteadOfShorthand(url: string): boolean {
+  return (
+    !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) &&
+    parseGitRemoteHost(url)?.hostname.includes(".") === false
+  );
+}
+
+const isRecognizedRemote = (url: string) =>
+  (sourceControlDefinitions.recognizeRemote(url)?.kind ?? "unknown") !== "unknown";
+
+// `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
+// A recognized configured URL wins unless it is a shorthand like `github:` rewritten to a forge.
+function parseConfiguredRemoteUrls(config: string): Map<string, string> {
+  const urls = new Map<string, string>();
+  for (const line of config.split("\n")) {
+    const match = /^remote\.([^ ]+)\.url (.+)$/u.exec(line);
+    // Git fetches from the first of several configured URLs.
+    if (match?.[1] && match[2] && !urls.has(match[1])) urls.set(match[1], match[2]);
+  }
+  return urls;
+}
+
+function parseRemoteFetchUrls(
+  stdout: string,
+  configuredUrls: ReadonlyMap<string, string>,
+): Map<string, string> {
   const remotes = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/)) {
     // Git uses a tab before the URL and one space before the direction; both can occur in URLs.
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
-    const match = /^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
+    const match = /^([^\t]+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
     if (!match) continue;
-    const [, remoteName = "", remoteUrl = "", direction = ""] = match;
+    const [, remoteName = "", fetchUrl = "", direction = ""] = match;
+    const configuredUrl = configuredUrls.get(remoteName);
+    const remoteUrl =
+      configuredUrl !== undefined &&
+      isRecognizedRemote(configuredUrl) &&
+      !(isInsteadOfShorthand(configuredUrl) && isRecognizedRemote(fetchUrl))
+        ? configuredUrl
+        : fetchUrl;
     if (
       direction !== "fetch" ||
       remoteName.length === 0 ||
@@ -67,7 +101,8 @@ function parseRemoteFetchUrls(stdout: string): Map<string, string> {
     ) {
       continue;
     }
-    remotes.set(remoteName, remoteUrl);
+    // The identity names the remote, not the login used to reach it.
+    remotes.set(remoteName, withoutRemoteUrlCredentials(remoteUrl));
   }
   return remotes;
 }
@@ -332,20 +367,24 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
-  const [remoteResult, resolvedResult] = yield* Effect.all(
-    [runGit(["remote", "-v"]), runGit(["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"])],
+  const [remoteResult, configResult] = yield* Effect.all(
+    [
+      runGit(["remote", "-v"]),
+      runGit(["config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"]),
+    ],
     { concurrency: "unbounded" },
   );
   if (remoteResult._tag === "None" || remoteResult.value.code !== 0) {
     return null;
   }
 
-  const remotes = parseRemoteFetchUrls(remoteResult.value.stdout);
-  // Exits 1 when no remote has a mark.
+  // Exits 1 when no key matches.
   const resolved =
-    resolvedResult._tag === "Some" && resolvedResult.value.code === 0
-      ? resolvedResult.value.stdout
-      : "";
+    configResult._tag === "Some" && configResult.value.code === 0 ? configResult.value.stdout : "";
+  const remotes = parseRemoteFetchUrls(
+    remoteResult.value.stdout,
+    parseConfiguredRemoteUrls(resolved),
+  );
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) return null;
   const originUrl = remotes.get("origin");

@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
-const refB = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-A"));
 const diff = (threadRef: typeof refA) =>
   ({ kind: "panel-tab", threadRef, surface: { kind: "diff", id: "diff" } }) as const;
 

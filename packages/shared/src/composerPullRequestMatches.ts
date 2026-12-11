@@ -1,5 +1,6 @@
 import type { ThreadPullRequestKey, ThreadPullRequestLink } from "@t3tools/contracts";
 
+import { foldPullRequestCompletionSearch } from "./pullRequestComposerTrigger.ts";
 import { visibleThreadPullRequests } from "./threadPullRequests.ts";
 
 export interface ComposerPullRequestMatch extends ThreadPullRequestKey {
@@ -46,13 +47,18 @@ export function filterComposerPullRequestMatches<
 }): ReadonlyArray<Entry | Linked> {
   const repository = input.repository.trim().toLowerCase();
   const { keyOf } = input;
-  const linked = (input.linked ?? []).filter((entry) => String(entry.number).includes(input.query));
+  // Compare numerically so a zero-padded query like "0042" still finds #42.
+  const queryNumber = /^\d+$/u.test(input.query) ? Number(input.query) : Number.NaN;
+  const isExactMatch = (entry: ComposerPullRequestMatch) => entry.number === queryNumber;
+  const matchesQuery = (entry: ComposerPullRequestMatch) =>
+    isExactMatch(entry) || String(entry.number).includes(input.query);
+  const linked = (input.linked ?? []).filter(matchesQuery);
   const linkedKeys = new Set(linked.map(keyOf));
   const matchingEntries = input.entries.filter(
     (entry) =>
       entry.projectId === input.projectId &&
       entry.repository.trim().toLowerCase() === repository &&
-      String(entry.number).includes(input.query),
+      matchesQuery(entry),
   );
   const uniqueEntries = new Map<string, Entry | Linked>();
   for (const entry of [...matchingEntries, ...linked]) {
@@ -60,7 +66,6 @@ export function filterComposerPullRequestMatches<
       uniqueEntries.set(keyOf(entry), entry);
     }
   }
-  const isExactMatch = (entry: ComposerPullRequestMatch) => String(entry.number) === input.query;
   const isLinked = (entry: Entry | Linked) => linkedKeys.has(keyOf(entry));
   const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
   // Hermes has no ES2023 array methods, so sort a fresh array.
@@ -90,12 +95,13 @@ export function withLinkedComposerPullRequestsFirst<
 }): ReadonlyArray<Entry | Linked> {
   const { keyOf } = input;
   const matchesByKey = new Map(input.matches.map((entry) => [keyOf(entry), entry]));
-  const words = input.query.toLowerCase().split(/\s+/u).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/u).filter(Boolean);
   const linked = input.linked.flatMap((entry): Array<Entry | Linked> => {
     const match = matchesByKey.get(keyOf(entry));
     if (match !== undefined) return [match];
-    const text =
-      `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch}`.toLowerCase();
+    const text = foldPullRequestCompletionSearch(
+      `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch}`,
+    );
     return words.every((word) => text.includes(word)) ? [entry] : [];
   });
   const linkedKeys = new Set(linked.map(keyOf));

@@ -144,16 +144,8 @@ const make = Effect.gen(function* () {
           FiberSet.run(refreshes),
         );
       }
-      const repositoryScopeIds = new Set(
-        projection.checkpoints.flatMap((checkpoint) =>
-          checkpoint.runId === input.runId ? [checkpoint.scopeId] : [],
-        ),
-      );
-      const cwds = projection.checkpointScopes.flatMap((scope) =>
-        typeof scope.repositoryPath === "string" && repositoryScopeIds.has(scope.id)
-          ? [scope.cwd]
-          : [],
-      );
+      const refresh = yield* projections.getCheckpointRefresh(input.threadId, input.runId);
+      const cwds = refresh.scopes.flatMap((scope) => (scope.hasCheckpointForRun ? [scope.cwd] : []));
       if (cwds.length > 0) yield* observer.refreshRepositories({ threadId: input.threadId, cwds });
     }).pipe(Effect.catchCause(failStep("refresh-workspace")));
     yield* Effect.gen(function* () {
@@ -211,6 +203,7 @@ const make = Effect.gen(function* () {
   );
 
   return RunFinalizationService.of({ finalize, abandon });
+
 });
 
 export const layer = Layer.effect(RunFinalizationService, make);
@@ -275,7 +268,7 @@ export const layerObserver = Layer.effect(
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
           const [, local] = yield* Effect.all(
-            [workspaceEntries.refresh(cwd), vcsStatus.refreshLocalStatus(cwd)],
+            [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },
           );
           const thread = yield* projections.getThreadShell(threadId);

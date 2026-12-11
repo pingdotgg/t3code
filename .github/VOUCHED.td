@@ -46,6 +46,7 @@ github:jamesx0416
 github:jappyjan
 github:jasonLaster
 github:JoeEverest
+github:jschachter
 github:justsomelegs
 github:kridaydave
 github:lgwacker
@@ -64,6 +65,7 @@ github:naMqe-h
 github:nateEc
 github:naveed949
 github:navidnadali
+-github:ndycode GitHub flagged the account on Actions, so CI cannot run on its PRs and none can be merged
 github:nexxeln
 github:nmggithub
 github:Noojuno

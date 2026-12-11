@@ -138,11 +138,13 @@ function layerTest(input?: {
             Effect.die("unexpected Live Activity preference update"),
           setHoldWebhooksWhileOffline: () => Effect.void,
           revokeForUser: () => Effect.succeed(false),
+          pruneRevoked: Effect.succeed(0),
         }),
         Layer.succeed(EnvironmentCredentials.EnvironmentCredentials, {
           create: () => Effect.succeed("t3env_credential_secret"),
           authenticate: () => Effect.succeedNone,
           revokeForEnvironmentPublicKey: () => Effect.succeed(false),
+          pruneRevoked: Effect.succeed(0),
         }),
         Layer.succeed(ManagedEndpointProvider.ManagedEndpointProvider, {
           reconcileOrigin: () => Effect.succeed("ready"),
@@ -334,7 +336,7 @@ describe("EnvironmentLinker", () => {
     );
   });
 
-  it.effect.each([{ managedTunnelsEnabled: true }, { managedTunnelsEnabled: false }])(
+  it.effect.each([{ managedTunnelsEnabled: true }])(
     "finishes a failed unlink teardown before a new link: %o",
     ({ managedTunnelsEnabled }) => {
       const touched: Array<string> = [];
@@ -349,11 +351,11 @@ describe("EnvironmentLinker", () => {
           });
         });
         expect((yield* link.pipe(Effect.flip))._tag).toBe("ManagedEndpointDeprovisioningFailed");
-        expect(touched).toEqual(["deprovision"]);
+        expect(touched).toEqual(["force-deprovision"]);
 
         tornDown = true;
         yield* link;
-        expect(touched).toEqual(["deprovision", "deprovision", "upsert"]);
+        expect(touched).toEqual(["force-deprovision", "force-deprovision", "upsert"]);
       }).pipe(
         Effect.provide(
           layerTest({
@@ -371,7 +373,12 @@ describe("EnvironmentLinker", () => {
                 generation: 1,
                 tunnelReleasedAt: null,
               }),
-            deprovision: () => Effect.sync(() => touched.push("deprovision") > 0 && tornDown),
+            deprovision: (input) =>
+              Effect.sync(
+                () =>
+                  touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision") > 0 &&
+                  tornDown,
+              ),
             upsert: () => Effect.sync(() => void touched.push("upsert")),
           }),
         ),

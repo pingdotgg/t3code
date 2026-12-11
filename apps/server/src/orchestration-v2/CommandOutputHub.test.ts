@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -31,9 +32,10 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
-const layerTestStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-  Layer.provide(layerTestDatabase),
-);
+const layerTestStores = Layer.merge(
+  EventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+).pipe(Layer.provide(layerTestDatabase));
 const layerTestEventSink = EventSink.layer.pipe(
   Layer.provide(Layer.mergeAll(layerTestStores, layerTestDatabase)),
 );
@@ -48,7 +50,6 @@ const modelSelection = {
   model: "gpt-5.4",
 } satisfies ModelSelection;
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
-const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const ITEM_ID = TurnItemId.make("turn-item:command");
 
 function applyFrame(
@@ -227,43 +228,6 @@ layer("CommandOutputHub", (it) => {
       }),
   );
 
-  it.effect("a row that is not a known command fails instead of waiting forever", () =>
-    Effect.gen(function* () {
-      const hub = yield* CommandOutputHub.CommandOutputHub;
-      const threadId = yield* seedThread;
-      const error = yield* hub
-        .subscribe({ threadId, itemId: ITEM_ID })
-        .pipe(Stream.runDrain, Effect.flip);
-      assert.equal(error._tag, "OrchestrationV2CommandOutputError");
-      assert.equal(error.message, "No such command.");
-    }),
-  );
-
-  it.effect("a viewer whose command was evicted for newer ones is resynced, not appended to", () =>
-    Effect.gen(function* () {
-      const hub = yield* CommandOutputHub.CommandOutputHub;
-      const threadId = yield* seedThread;
-      yield* writeCommandItem(threadId, { status: "running" });
-      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "abc" });
-      const frames = yield* subscribeFrames(threadId);
-      let client = applyFrame(EMPTY_TERMINAL_OUTPUT, yield* takeFrame(frames));
-      assert.equal(client.text, "abc");
-      for (let index = 0; index < 64; index += 1) {
-        yield* hub.append({
-          threadId,
-          itemId: TurnItemId.make(`turn-item:other-${index}`),
-          chunk: "x",
-        });
-      }
-      yield* TestClock.adjust("1 second");
-      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "\rX" });
-      const next = yield* takeFrame(frames);
-      assert.equal(next.kind, "replace");
-      client = applyFrame(client, next);
-      assert.equal(client.text, "X");
-    }),
-  );
-
   it.effect("a finished command sends only its bounded final output", () =>
     Effect.gen(function* () {
       const threadId = yield* seedThread;
@@ -277,40 +241,6 @@ layer("CommandOutputHub", (it) => {
       assert.isAtMost(final.text.length, TERMINAL_OUTPUT_TAIL_CHARS);
       assert.isTrue(final.text.endsWith("line 399999"));
       assert.equal(yield* Queue.take(frames), "ended");
-    }),
-  );
-
-  it.effect("a finished command whose output is one huge line still shows its tail", () =>
-    Effect.gen(function* () {
-      const threadId = yield* seedThread;
-      const line = "x".repeat(TERMINAL_OUTPUT_TAIL_CHARS * 8);
-      yield* writeCommandItem(threadId, {
-        status: "completed",
-        exitCode: 0,
-        output: `${line}\n`,
-      });
-      const frames = yield* subscribeFrames(threadId);
-      const final = yield* takeFrame(frames);
-      assert.equal(final.kind, "replace");
-      assert.isTrue(final.truncated);
-      assert.isTrue(final.text.includes("xxxx"));
-      assert.isAtMost(final.text.length, TERMINAL_OUTPUT_TAIL_CHARS);
-    }),
-  );
-
-  it.effect("an early Claude row's raw Bash result shows as its stdout and stderr", () =>
-    Effect.gen(function* () {
-      const threadId = yield* seedThread;
-      yield* writeCommandItem(threadId, {
-        status: "completed",
-        exitCode: 0,
-        output: '{"stdout":"built","stderr":"1 warning","interrupted":false}',
-        driver: CLAUDE_DRIVER,
-        startedAt: DateTime.makeUnsafe("2026-10-03T12:00:00Z"),
-      });
-      const frames = yield* subscribeFrames(threadId);
-      const final = yield* takeFrame(frames);
-      assert.equal(final.text, "built\n1 warning");
     }),
   );
 

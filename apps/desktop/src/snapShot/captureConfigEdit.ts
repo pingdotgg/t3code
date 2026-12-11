@@ -122,19 +122,35 @@ export function niriConfigConflict(source: string, appId: string, keys: string) 
   );
 }
 
-function removeNodes(source: string, ranges: { start: number; end: number }[]) {
+function removeNodes(source: string, ranges: { start: number; end: number; kept?: string }[]) {
   let result = source;
   for (const range of [...ranges].sort((a, b) => b.start - a.start)) {
     const lineStart = source.lastIndexOf("\n", range.start - 1) + 1;
     const nextLine = source.indexOf("\n", range.end);
     const lineEnd = nextLine < 0 ? source.length : nextLine;
     const wholeLine =
-      !source.slice(lineStart, range.start).trim() && !source.slice(range.end, lineEnd).trim();
+      !range.kept &&
+      !source.slice(lineStart, range.start).trim() &&
+      !source.slice(range.end, lineEnd).trim();
     result =
       result.slice(0, wholeLine ? lineStart : range.start) +
+      (range.kept ?? "") +
       result.slice(wholeLine ? Math.min(lineEnd + 1, source.length) : range.end);
   }
   return result;
+}
+
+// A top-level return must end the chunk, so appending a binding after it would break the config.
+// Block depth, not indentation, decides scope. Long brackets are rejected before this runs.
+function luaTopLevelReturn(source: string) {
+  const code = source.replace(/--[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, " ");
+  let depth = 0;
+  for (const [word] of code.matchAll(/\b(?:function|if|do|repeat|end|until|return)\b/g)) {
+    if (word === "return" && depth === 0) return true;
+    if (word === "end" || word === "until") depth--;
+    else if (word !== "return") depth++;
+  }
+  return false;
 }
 
 export function editCaptureConfig(
@@ -144,7 +160,7 @@ export function editCaptureConfig(
   operation: "install" | "remove",
   requestedKeys?: string,
 ) {
-  if (format === "hyprland-lua" && (/^\s*return\b/m.test(source) || /\[=*\[/.test(source)))
+  if (format === "hyprland-lua" && (/\[=*\[/.test(source) || luaTopLevelReturn(source)))
     throw new Error(
       "This Lua config needs a manual edit. Choose your bindings file or use manual setup in Advanced.",
     );

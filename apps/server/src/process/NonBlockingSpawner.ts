@@ -24,11 +24,51 @@ const directoryTails = new Map<string, Promise<unknown>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
-const access = async (path: string, mode: number) => {
+// The `#!` interpreter of a script, which execve fails on as it would on the script itself.
+const shebangInterpreter = async (path: string) => {
+  const file = await NodeFSP.open(path, "r").catch(() => undefined);
+  if (file === undefined) return undefined;
+  try {
+    const buffer = Buffer.alloc(256);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    if (bytesRead < 2 || buffer[0] !== 0x23 || buffer[1] !== 0x21) return undefined;
+    // Kept as bytes: the kernel reads the path undecoded.
+    const isBlank = (byte: number | undefined) => byte === 0x20 || byte === 0x09;
+    let start = 2;
+    while (start < bytesRead && isBlank(buffer[start])) start++;
+    let end = start;
+    while (end < bytesRead && !isBlank(buffer[end]) && buffer[end] !== 0x0a) end++;
+    return end === start ? undefined : Buffer.from(buffer.subarray(start, end));
+  } catch {
+    return undefined;
+  } finally {
+    await file.close();
+  }
+};
+
+const access = async (path: string, mode: number, cwd: string | undefined) => {
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
     await NodeFSP.access(path, mode);
+    if (mode !== NodeFS.constants.X_OK) return undefined;
+    // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
+    const stats = await NodeFSP.stat(path);
+    if (stats.isDirectory()) {
+      return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
+    }
+    // Opening a FIFO would wait for a writer.
+    if (!stats.isFile()) return undefined;
+    const interpreter = await shebangInterpreter(path);
+    if (interpreter === undefined) return undefined;
+    const resolved =
+      cwd === undefined || interpreter[0] === 0x2f
+        ? interpreter
+        : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
+    await NodeFSP.access(resolved, mode);
+    if ((await NodeFSP.stat(resolved)).isDirectory()) {
+      return Object.assign(new Error(`access '${resolved.toString()}'`), { code: "EACCES" });
+    }
     return undefined;
   } catch (error) {
     return error as NodeJS.ErrnoException;
@@ -41,9 +81,9 @@ const access = async (path: string, mode: number) => {
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
-const check = (directory: string, path: string, mode: number) => {
+const check = (directory: string, path: string, mode: number, cwd?: string) => {
   const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
-    access(path, mode),
+    access(path, mode, cwd),
   );
   directoryTails.set(directory, result);
   void result.then(() => {
@@ -79,6 +119,21 @@ const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "E
   });
 };
 
+// Node throws ENOTDIR synchronously, without the command, and Effect's spawner maps the throw.
+const notDirectoryFailure = (command: ChildProcess.StandardCommand) =>
+  PlatformError.systemError({
+    _tag: "BadResource",
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),
+    syscall: "spawn",
+    cause: Object.assign(new Error("spawn ENOTDIR"), {
+      errno: -20,
+      code: "ENOTDIR",
+      syscall: "spawn",
+    }),
+  });
+
 // The error of the `FileSystem.access(cwd)` Effect's Node spawner runs before it spawns.
 const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
   PlatformError.systemError({
@@ -99,8 +154,8 @@ const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
 
 /**
  * Fails as a native spawn does when the command is missing or not executable: callers read
- * that error to tell a CLI that is not installed from one that failed. execvp reports EACCES
- * when a candidate exists but cannot be run, and ENOENT otherwise.
+ * that error to tell a CLI that is not installed from one that failed. When PATH is exhausted,
+ * execvp reports EACCES if any candidate was denied, or the last lookup error otherwise.
  */
 const findExecutable = Effect.fnUntraced(function* (
   command: ChildProcess.StandardCommand,
@@ -114,18 +169,21 @@ const findExecutable = Effect.fnUntraced(function* (
     : (childPath(command.options) ?? DEFAULT_PATH)
         .split(":")
         .map((entry) => `${fromCwd(entry || ".")}/${command.command}`);
-  let denied = false;
+  let failure: "ENOENT" | "EACCES" | "ENOTDIR" = "ENOENT";
   for (const candidate of candidates) {
     const error = yield* check(
       candidate.slice(0, candidate.lastIndexOf("/")) || "/",
       candidate,
       NodeFS.constants.X_OK,
+      cwd,
     );
+    const code = error?.code;
     // Any other errno is left for `env` to report through its exit code.
-    if (error === undefined || (error.code !== "ENOENT" && error.code !== "EACCES")) return;
-    denied ||= error.code === "EACCES";
+    if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
+    if (failure !== "EACCES") failure = code;
   }
-  return yield* spawnFailure(command, denied ? "EACCES" : "ENOENT");
+  if (failure === "ENOTDIR") return yield* notDirectoryFailure(command);
+  return yield* spawnFailure(command, failure);
 });
 
 const make = Effect.gen(function* () {
@@ -138,7 +196,14 @@ const make = Effect.gen(function* () {
   const prepareStandard = Effect.fnUntraced(function* (input: ChildProcess.StandardCommand) {
     const { cwd: givenCwd, shell, ...options } = input.options;
     // Effect rejects a shell command with arguments, and a NUL, itself.
-    if ((shell && input.args.length > 0) || input.command.includes("\0")) return input;
+    if (
+      (shell && input.args.length > 0) ||
+      [input.command, ...input.args].some((arg) =>
+        (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg).includes("\0"),
+      )
+    ) {
+      return input;
+    }
     // Node's shell mode on Unix, spelled out so the trampoline can run it.
     const command = shell
       ? ChildProcess.make(typeof shell === "string" ? shell : "/bin/sh", ["-c", input.command])
@@ -150,6 +215,10 @@ const make = Effect.gen(function* () {
     if (givenCwd !== undefined && cwd !== undefined) {
       const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
+      // Resolving `.` fails as the child's chdir would: ENOTDIR on a file, EACCES unsearchable.
+      const chdirError = yield* check(cwd, `${cwd}/.`, NodeFS.constants.F_OK);
+      if (chdirError?.code === "ENOTDIR") return yield* notDirectoryFailure(command);
+      if (chdirError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
     yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);
     return ChildProcess.make(trampoline.command, trampoline.args, options);

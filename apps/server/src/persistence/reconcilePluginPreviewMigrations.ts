@@ -41,11 +41,41 @@ import Migration102 from "./Migrations/102_ThreadItemCounts.ts";
 import Migration103 from "./Migrations/103_IssueTrackerAdditionalScopes.ts";
 import Migration104 from "./Migrations/104_ProjectionProjectsTrackedFolders.ts";
 import Migration105 from "./Migrations/105_TaskFolders.ts";
+import Migration106 from "./Migrations/106_WorktreePathKeyIndex.ts";
+import Migration107 from "./Migrations/107_DeferredSlashCommandIndex.ts";
+import Migration108 from "./Migrations/108_AgentFeedback.ts";
+import Migration109 from "./Migrations/109_IssueTrackerAccounts.ts";
+import Migration110 from "./Migrations/110_Workflows.ts";
+import Migration111 from "./Migrations/111_SupersededRunAttemptIndex.ts";
+import Migration112 from "./Migrations/112_LayoutCommandApprovals.ts";
+import Migration113 from "./Migrations/113_WorkflowSkippedRuns.ts";
+import Migration114 from "./Migrations/114_WorkflowRunIndexes.ts";
+import Migration115 from "./Migrations/115_WorkflowRunTags.ts";
+import Migration116 from "./Migrations/116_ForkHistoryMembership.ts";
+import Migration117 from "./Migrations/117_WorkflowMailSender.ts";
+import Migration118 from "./Migrations/118_WorkflowPools.ts";
+import Migration119 from "./Migrations/119_WorkflowRunSubject.ts";
+import Migration120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
+import Migration121 from "./Migrations/121_AgentFeedbackErrorCode.ts";
+import Migration122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
+import Migration123 from "./Migrations/123_WorkflowRunTagIndex.ts";
+import Migration124 from "./Migrations/124_PullRequestThreadIndex.ts";
+import Migration125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
+import Migration126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
+import Migration127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
+import Migration128 from "./Migrations/128_RunRestartContinuationIndex.ts";
+import Migration129 from "./Migrations/129_PendingSettleScripts.ts";
+import Migration130 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import Migration131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
+import Migration132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
+import Migration133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
+import Migration135 from "./Migrations/135_ScheduledTaskGateScript.ts";
 
 // These unmerged preview builds used main's next slots. Recognize their exact
 // histories and schemas; never reinterpret an unknown build's migration ledger.
 // 96 and 99 are ledgers this branch itself wrote before upstream filled those slots.
-const legacyStarts: ReadonlyArray<number> = [67, 69, 76, 77, 80, 81, 82, 83, 88, 96, 99];
+const legacyStarts: ReadonlyArray<number> = [67, 69, 76, 77, 80, 81, 82, 83, 88, 96, 99, 106];
 const legacyNames = ["PluginInstallations", "PluginEventCursors", "PluginSettings"] as const;
 const legacySchemas = [
   [
@@ -115,6 +145,36 @@ const upstream = [
   [103, "IssueTrackerAdditionalScopes", Migration103],
   [104, "ProjectionProjectsTrackedFolders", Migration104],
   [105, "TaskFolders", Migration105],
+  [106, "WorktreePathKeyIndex", Migration106],
+  [107, "DeferredSlashCommandIndex", Migration107],
+  [108, "AgentFeedback", Migration108],
+  [109, "IssueTrackerAccounts", Migration109],
+  [110, "Workflows", Migration110],
+  [111, "SupersededRunAttemptIndex", Migration111],
+  [112, "LayoutCommandApprovals", Migration112],
+  [113, "WorkflowSkippedRuns", Migration113],
+  [114, "WorkflowRunIndexes", Migration114],
+  [115, "WorkflowRunTags", Migration115],
+  [116, "ForkHistoryMembership", Migration116],
+  [117, "WorkflowMailSender", Migration117],
+  [118, "WorkflowPools", Migration118],
+  [119, "WorkflowRunSubject", Migration119],
+  [120, "PeerLinkReachabilityErrors", Migration120],
+  [121, "AgentFeedbackErrorCode", Migration121],
+  [122, "WorkflowOpenedRunReceipts", Migration122],
+  [123, "WorkflowRunTagIndex", Migration123],
+  [124, "PullRequestThreadIndex", Migration124],
+  [125, "WorkflowRunReferenceLookup", Migration125],
+  [126, "ScheduledTaskPendingOutcome", Migration126],
+  [127, "ScheduledRunPromptIndex", Migration127],
+  [128, "RunRestartContinuationIndex", Migration128],
+  [129, "PendingSettleScripts", Migration129],
+  [130, "CleanMessageSearchIndex", Migration130],
+  [131, "WorkflowRunResultPreviews", Migration131],
+  [132, "DropCommandReceiptSequenceIndex", Migration132],
+  [133, "StripStoredToolOutputImageBytes", Migration133],
+  [134, "RefreshLinkLabelSearchText", Migration134],
+  [135, "ScheduledTaskGateScript", Migration135],
 ] as const;
 const normalize = (sql: string) => sql.trim().replace(/\s+/g, " ").toLowerCase();
 const badState = () =>

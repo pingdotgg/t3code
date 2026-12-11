@@ -34,7 +34,8 @@ export const RelayObservability = Effect.gen(function* () {
     name: relayResourceNameForStage("t3-code-relay-traces", stage),
     kind: "otel:traces:v1",
     description: "T3 Code relay Worker HTTP request spans.",
-    retentionDays: 30,
+    // Spans carry user ids; this keeps them inside the 30 days we promise for deleting account data.
+    retentionDays: 28,
     useRetentionPeriod: true,
   });
 
@@ -87,6 +88,19 @@ export const RelayObservability = Effect.gen(function* () {
     ),
   });
 
+  // Read by the database health cron for Hyperdrive pool sizes.
+  const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+  const analyticsToken = yield* Cloudflare.ApiToken.AccountApiToken("RelayAnalyticsToken", {
+    name: relayResourceNameForStage("t3-code-relay-analytics-read", stage),
+    policies: [
+      {
+        effect: "allow",
+        permissionGroups: ["Account Analytics Read"],
+        resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+      },
+    ],
+  });
+
   const mobileSourceMaps = yield* Cloudflare.R2.Bucket("MobileSourceMapsBucket", {
     name: mobileSourceMapsBucketName(stage),
     // R2 refuses to delete a non-empty bucket, which would half tear down every non-prod stage.
@@ -112,6 +126,7 @@ export const RelayObservability = Effect.gen(function* () {
     mobileMetrics,
     mobileTelemetryIngestToken,
     mobileSourceMaps,
+    analyticsToken,
   } as const;
 });
 

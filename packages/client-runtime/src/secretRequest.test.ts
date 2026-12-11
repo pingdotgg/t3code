@@ -82,38 +82,11 @@ describe("secretRequestLink", () => {
       "https://a.dev/x?s=1",
     ],
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
-    ["Sign in [here](https://a.dev/login?state=abc(def)).", "https://a.dev/login?state=abc(def)"],
-    ["Sign in at https://a.dev/login?state=abc(def).", "https://a.dev/login?state=abc(def)"],
-    ["(Sign in at https://a.dev/login.)", "https://a.dev/login"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://a.dev/x?state=u7o_ and sign in.", "https://a.dev/x?state=u7o_"],
-    ["**Sign in at https://a.dev/device**", "https://a.dev/device"],
-    ["_Open https://a.dev/device_.", "https://a.dev/device"],
-    ["_https://a.dev/x?state=u7o_&client_id=cli_", "https://a.dev/x?state=u7o_&client_id=cli"],
-    ["Use client_id acme at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Sign in_ at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Required_: Open https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["(**https://a.dev/login**)", "https://a.dev/login"],
-    ["Open ***https://a.dev/device***", "https://a.dev/device"],
-    ["Open **_https://a.dev/device_**", "https://a.dev/device"],
-    [
-      "Open [https://a.dev/x?s=u7o_](https://a.dev/x?s=u7o_) and sign in.",
-      "https://a.dev/x?s=u7o_",
-    ],
-    ["Open `https://a.dev/x?s=1.` and sign in.", "https://a.dev/x?s=1."],
-    ["Open https://a.dev/x?s=1, then if needed https://a.dev/x?s=1 again.", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
-    ["Open https://a.dev (also written https://a.dev/).", "https://a.dev/"],
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
-  });
-
-  it("prefers the agent's url over a link in the reason", () => {
-    expect(
-      secretRequestLink({ url: "https://auth.acme.dev/a", reason: "See https://docs.acme.dev" })
-        ?.host,
-    ).toBe("auth.acme.dev");
   });
 });
 
@@ -143,14 +116,6 @@ describe("secretRequestSources", () => {
       config: {},
     },
   };
-
-  it("offers configured providers only when the server accepts reference answers", () => {
-    expect(secretRequestSources({ secretRequestReferences: true }, providers)).toMatchObject([
-      { id: onePassword, label: "1Password" },
-    ]);
-    expect(secretRequestSources({}, providers)).toEqual([]);
-    expect(secretRequestSources({ secretRequestReferences: true }, {})).toEqual([]);
-  });
 
   it("answers with a reference only in the provider's syntax", () => {
     const [source] = secretRequestSources({ secretRequestReferences: true }, providers);

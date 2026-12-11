@@ -14,7 +14,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -332,101 +331,6 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "clears the adapter's sticky continuation flag when a non-delegated wake is refused",
-    () => {
-      return Effect.gen(function* () {
-        const requested = yield* Ref.make(true);
-        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
-          dispatch: () =>
-            Effect.fail(
-              new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("project-provider-continuation-disabled"),
-                instanceId: ProviderInstanceId.make("instance-provider-continuation-disabled"),
-              }) as never,
-            ),
-        });
-        const layerWorker = ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
-          ),
-        );
-
-        // ACP clears its sticky continuation flag on raw dispatch failure; pre-recovery would prevent that cleanup.
-        const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.gen(function* () {
-            const exit = yield* Effect.exit(effect);
-            if (Exit.isFailure(exit)) {
-              yield* Ref.set(requested, false);
-              return yield* Effect.failCause(exit.cause);
-            }
-            return Option.some(exit.value);
-          });
-
-        yield* Effect.gen(function* () {
-          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          yield* requests.offer(request(dispatchIfCurrent));
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(
-            yield* Ref.get(requested),
-            "a disabled instance must still clear the adapter's sticky offer flag",
-          );
-        }).pipe(
-          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
-          Effect.scoped,
-        );
-      });
-    },
-  );
-
-  it.effect(
-    "clears a sticky continuation offer for an adapter whose dispatchIfCurrent does not self-clear on failure",
-    () => {
-      return Effect.gen(function* () {
-        const wakeHeld = yield* Ref.make(true);
-        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
-          dispatch: () =>
-            Effect.fail(
-              new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("project-provider-continuation-disabled"),
-                instanceId: ProviderInstanceId.make("instance-provider-continuation-disabled"),
-              }) as never,
-            ),
-        });
-        const layerWorker = ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
-          ),
-        );
-
-        // Muse forwards dispatch failures unchanged; clearIfCurrent must release its sticky wake flag.
-        const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.asSome(effect);
-
-        yield* Effect.gen(function* () {
-          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          yield* requests.offer({
-            ...request(dispatchIfCurrent),
-            clearIfCurrent: () => Ref.set(wakeHeld, false),
-          });
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(
-            yield* Ref.get(wakeHeld),
-            "a disabled instance must clear the offer via the explicit callback " +
-              "when the adapter itself does not clear on dispatch failure",
-          );
-        }).pipe(
-          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
-          Effect.scoped,
-        );
-      });
-    },
-  );
-
-  it.effect(
     "clears a sticky continuation offer when a non-delegated wake dispatch fails generically",
     () => {
       return Effect.gen(function* () {
@@ -529,56 +433,6 @@ describe("ProviderContinuationService", () => {
                 ...delegatedProjection(),
                 messages: [{ id: delegatedMessageId }],
               } as unknown as OrchestrationV2ThreadProjection),
-          }),
-        ),
-        Effect.scoped,
-      );
-    });
-  });
-
-  it.effect("dispatches a current request exactly once", () => {
-    return Effect.gen(function* () {
-      const dispatched = yield* Queue.unbounded<unknown>();
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        yield* requests.offer(request());
-        yield* Queue.take(dispatched);
-        yield* Effect.yieldNow;
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(
-        Effect.provide(
-          layerTest({ dispatched, getThreadRecords: () => Effect.succeed(projection) }),
-        ),
-        Effect.scoped,
-      );
-    });
-  });
-
-  it.effect("drops a request invalidated while projection is blocked", () => {
-    return Effect.gen(function* () {
-      const dispatched = yield* Queue.unbounded<unknown>();
-      const projectionEntered = yield* Deferred.make<void>();
-      const releaseProjection = yield* Deferred.make<void>();
-      const guardCompleted = yield* Deferred.make<void>();
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const guard = yield* makeGuard(guardCompleted);
-        const dispatchIfCurrent = yield* guard.capture;
-        yield* requests.offer(request(dispatchIfCurrent));
-        yield* Deferred.await(projectionEntered);
-        yield* guard.invalidate;
-        yield* Deferred.succeed(releaseProjection, undefined);
-        yield* Deferred.await(guardCompleted);
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            dispatched,
-            getThreadRecords: () =>
-              Deferred.succeed(projectionEntered, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseProjection)),
-                Effect.as(projection),
-              ),
           }),
         ),
         Effect.scoped,

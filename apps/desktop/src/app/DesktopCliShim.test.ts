@@ -53,11 +53,12 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
       `if [ "$1" = --appimage-extract ]; then cp -R '${image}' squashfs-root; exit 0; fi`,
       '[ "$1" = --appimage-mount ] || exit 9',
       '[ -n "$APPIMAGE_EXTRACT_AND_RUN" ] && exit 8',
-      `echo $$ >'${root}/mounter.pid'`,
-      canMount ? `echo '${image}'` : 'echo "Cannot mount AppImage"; exit 1',
       // Like the FUSE runtime, any of these unmounts. fd 3 reports to the test when it is open.
+      // Trapped before the mount is announced, or the test's probe can arrive first and be lost.
       "trap 'echo unmounted >&3 2>/dev/null; exit 0' TERM HUP INT",
       "trap 'echo mounted >&3 2>/dev/null' WINCH",
+      `echo $$ >'${root}/mounter.pid'`,
+      canMount ? `echo '${image}'` : 'echo "Cannot mount AppImage"; exit 1',
       "while :; do sleep 0.05; done",
       "",
     ].join("\n"),
@@ -66,96 +67,76 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   return { root, image, appImage, shim };
 };
 
-// Stays up after a signal until the test lets it finish, like a server shutting down.
-const SLOW_SERVER = [
-  "#!/bin/sh",
-  "trap 'echo stopping >&3; read go; echo stopped >&3; exit 0' TERM HUP",
-  "echo ready",
-  "while :; do sleep 0.05; done",
-  "",
-].join("\n");
-
-// The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
-const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
-
-const lines = (stream: NodeJS.ReadableStream) => {
-  const seen: Array<string> = [];
-  const waiters: Array<() => void> = [];
-  let buffer = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk: string) => {
-    buffer += chunk;
-    const parts = buffer.split("\n");
-    buffer = parts.pop()!;
-    seen.push(...parts);
-    for (const wake of waiters.splice(0)) wake();
-  });
-  const until = async (match: (line: string) => boolean) => {
-    for (;;) {
-      const line = seen.find(match);
-      if (line !== undefined) return line;
-      await new Promise<void>((resolve) => waiters.push(resolve));
-    }
-  };
-  return { seen, until };
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
+const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+
 describe("renderCliShim", () => {
-  it.skipIf(!hasSetsid).each(["SIGTERM", "SIGHUP"] as const)(
-    "keeps the AppImage mounted until the server exits after %s to the process group",
-    async (signal) => {
-      const { root, shim } = fakeAppImage(true, SLOW_SERVER);
-      const child = NodeChildProcess.spawn(shim, [], {
-        detached: true,
-        env: { PATH: process.env.PATH },
-        stdio: ["pipe", "pipe", "ignore", "pipe"],
-      });
-      let mounter: number | undefined;
-      try {
-        const stdout = lines(child.stdout!);
-        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
-        const exited = new Promise((resolve) => child.on("close", resolve));
-        await stdout.until((line) => line === "ready");
-        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
-
-        // Ctrl-C in a terminal, a closed SSH session, or a service manager signals the whole group.
-        process.kill(-child.pid!, signal);
-        // The shell runs pending traps in ascending signal number, and WINCH outnumbers TERM and
-        // HUP, so a mounter that also got the group signal unmounts before it answers this probe.
-        process.kill(mounter, "SIGWINCH");
-        const mount = await events.until((line) => line === "mounted" || line === "unmounted");
-        expect(mount).toBe("mounted");
-
-        await events.until((line) => line === "stopping");
-        child.stdin!.end("go\n");
-        await exited;
-        expect(events.seen.slice(-2)).toEqual(["stopped", "unmounted"]);
-      } finally {
-        for (const pid of [-child.pid!, mounter]) {
-          if (pid === undefined) continue;
-          try {
-            process.kill(pid, "SIGKILL");
-          } catch {}
-        }
-      }
-    },
-  );
-
-  it("extracts the AppImage where it cannot be mounted", () => {
-    const { shim } = fakeAppImage(false);
-    const result = run(shim, ["--version"], { APPIMAGE_EXTRACT_AND_RUN: "1" });
-    expect(result.status).toBe(3);
-    expect(result.stdout).toMatch(
-      /squashfs-root\/resources\/app\.asar\/apps\/server\/dist\/bin\.mjs/,
-    );
-  });
-
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
   it("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
     expect(result.stdout).toContain(`appimage=${appImage}`);
+    const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
+    expect(closedStdin.status).toBe(3);
+  });
+
+  // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
+  // leaves both ignoring it on top of the TERM the shim ignores.
+  it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
+    const root = tempRoot();
+    const image = NodePath.join(root, "image");
+    // The CLI empties the mount, as the server's files leave it once the image is unmounted.
+    writeExecutable(NodePath.join(image, "t3code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
+    const runtime = NodePath.join(root, "runtime");
+    writeExecutable(
+      runtime,
+      [
+        "#!/bin/sh",
+        "trap '' HUP TERM",
+        `echo $$ >'${root}/runtime.pid'`,
+        `echo '${image}'`,
+        "while :; do sleep 60; done",
+        "",
+      ].join("\n"),
+    );
+    const appImage = NodePath.join(root, "T3 Code.AppImage");
+    writeExecutable(
+      appImage,
+      [
+        "#!/bin/sh",
+        '[ "$1" = --appimage-mount ] || exit 9',
+        "trap '' HUP",
+        `echo $$ >'${root}/wrapper.pid'`,
+        `'${runtime}' &`,
+        "wait",
+        "",
+      ].join("\n"),
+    );
+    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+    const pids: Array<number> = [];
+    try {
+      expect(run(shim, ["--version"]).status).toBe(3);
+      for (const name of ["wrapper.pid", "runtime.pid"]) {
+        pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
+      }
+      expect(pids.filter(isAlive)).toEqual([]);
+      expect(NodeFS.existsSync(image)).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
   });
 
   it("keeps the install's T3 home under sudo, unless one is set", () => {

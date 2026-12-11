@@ -1,0 +1,114 @@
+import { field } from "../unknownField.ts";
+
+export interface ClaudeAutoMemoryRestore {
+  readonly filePath: string;
+  /** What the newest removed write left on disk; anything else means another session wrote since. */
+  readonly expected: string;
+  /** The content before the oldest removed write, or null when that write created the file. */
+  readonly restore: string | null;
+}
+
+const stringOrUndefined = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+function fileWrite(result: unknown) {
+  const filePath = stringOrUndefined(field(result, "filePath"));
+  if (filePath === undefined) return undefined;
+  const originalFile = field(result, "originalFile");
+  const before = originalFile === null ? null : stringOrUndefined(originalFile);
+  const written = stringOrUndefined(field(result, "content"));
+  if (written !== undefined && before !== undefined) return { filePath, before, after: written };
+  const oldString = stringOrUndefined(field(result, "oldString"));
+  const newString = stringOrUndefined(field(result, "newString"));
+  if (typeof before !== "string" || oldString === undefined || newString === undefined) {
+    return undefined;
+  }
+  const after =
+    field(result, "replaceAll") === true
+      ? before.replaceAll(oldString, () => newString)
+      : before.replace(oldString, () => newString);
+  return { filePath, before, after };
+}
+
+// Claude Code stamps a note's frontmatter `modified:` line on every write, after the content the
+// transcript records.
+const withoutModifiedStamp = (content: string) => {
+  if (!content.startsWith("---\n")) return content;
+  const end = content.indexOf("\n---", 3);
+  if (end === -1) return content;
+  return content.slice(0, end).replace(/^[ \t]*modified:[^\n]*$/gm, "") + content.slice(end);
+};
+
+export function isUnchangedSinceRemovedWrite(
+  current: string | undefined,
+  restore: ClaudeAutoMemoryRestore,
+): boolean {
+  return (
+    current !== undefined &&
+    withoutModifiedStamp(current) === withoutModifiedStamp(restore.expected)
+  );
+}
+
+/**
+ * Claude Code's auto-memory is written with ordinary Write/Edit calls, so the transcript records
+ * each write's prior content. Walks the active branch from `headUuid` back to `cursorUuid`
+ * (exclusive; null walks to the session start) and returns how to undo the memory writes on it.
+ */
+export function claudeAutoMemoryRestores(input: {
+  readonly transcriptLines: ReadonlyArray<string>;
+  readonly headUuid: string | undefined;
+  readonly cursorUuid: string | null;
+  readonly isMemoryPath: (filePath: string) => boolean;
+}): ReadonlyArray<ClaudeAutoMemoryRestore> {
+  const entries = new Map<string, unknown>();
+  let lastUuid: string | undefined;
+  for (const line of input.transcriptLines) {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const uuid = stringOrUndefined(field(entry, "uuid"));
+    if (uuid === undefined || field(entry, "isSidechain") === true) continue;
+    entries.set(uuid, entry);
+    lastUuid = uuid;
+  }
+
+  const removed: Array<NonNullable<ReturnType<typeof fileWrite>>> = [];
+  const visited = new Set<string>();
+  let uuid = input.headUuid ?? lastUuid;
+  while (uuid !== undefined && uuid !== input.cursorUuid && !visited.has(uuid)) {
+    visited.add(uuid);
+    const entry = entries.get(uuid);
+    if (entry === undefined) break;
+    const write = fileWrite(field(entry, "toolUseResult"));
+    if (write !== undefined && input.isMemoryPath(write.filePath)) removed.push(write);
+    uuid =
+      stringOrUndefined(field(entry, "parentUuid")) ??
+      stringOrUndefined(field(entry, "logicalParentUuid"));
+  }
+  // Without reaching the cursor the walk cannot tell removed turns from kept ones.
+  if (input.cursorUuid !== null && uuid !== input.cursorUuid) return [];
+
+  const restores = new Map<string, ClaudeAutoMemoryRestore>();
+  // Another session wrote between two removed writes; undo only the removed writes after it.
+  const interleaved = new Set<string>();
+  for (const write of removed) {
+    if (interleaved.has(write.filePath)) continue;
+    const newer = restores.get(write.filePath);
+    if (
+      newer !== undefined &&
+      (newer.restore === null ||
+        withoutModifiedStamp(newer.restore) !== withoutModifiedStamp(write.after))
+    ) {
+      interleaved.add(write.filePath);
+      continue;
+    }
+    restores.set(write.filePath, {
+      filePath: write.filePath,
+      expected: newer?.expected ?? write.after,
+      restore: write.before,
+    });
+  }
+  return [...restores.values()];
+}

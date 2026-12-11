@@ -1,10 +1,14 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
+  SEND_TO_USER_TOOL_NAME,
+  sentMessageFromToolItem,
   type ToolOutputImage,
 } from "@t3tools/shared/toolOutput";
 
@@ -28,6 +32,14 @@ export function openCodeToolOutput(
 
 // Search results stay on the timeline wire, so keep their text a preview.
 const SEARCH_PREVIEW_MAX_CHARS = 8_000;
+
+const searchPreview = (output: string) =>
+  output.slice(
+    0,
+    splitsSurrogatePair(output, SEARCH_PREVIEW_MAX_CHARS)
+      ? SEARCH_PREVIEW_MAX_CHARS - 1
+      : SEARCH_PREVIEW_MAX_CHARS,
+  );
 
 type ToolItemBase = Omit<
   Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
@@ -82,6 +94,18 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
   return undefined;
 }
 
+// Native apply_patch takes only patch text; the changed paths arrive in completed metadata.
+function applyPatchChanges(metadata: unknown) {
+  const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
+  return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
+    const operation = recordString(file, "type")?.trim();
+    const path = recordString(file, "filePath")?.trim();
+    if (operation === undefined || path === undefined) return [];
+    const movePath = recordString(file, "movePath")?.trim();
+    return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
+  });
+}
+
 function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   for (const key of keys) {
@@ -123,10 +147,10 @@ export function openCodeCommandFailed(toolName: string, completedMetadata: unkno
   );
 }
 
-/** Code Mode reports nested calls with their input but no result, so pages are found by input. */
-export function openCodeCodeModeHtmlRenders(
+function openCodeCodeModeToolCalls(
   completedMetadata: unknown,
   mcpServerName: string,
+  toolName: string,
 ): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
   if (typeof completedMetadata !== "object" || completedMetadata === null) return [];
   const toolCalls = (completedMetadata as Record<string, unknown>)["toolCalls"];
@@ -134,13 +158,133 @@ export function openCodeCodeModeHtmlRenders(
   return toolCalls.flatMap((call: unknown, index) => {
     if (typeof call !== "object" || call === null) return [];
     const { tool, status, input } = call as Record<string, unknown>;
-    return tool === `${mcpServerName}.${HTML_RENDER_TOOL_NAME}` &&
+    return tool === `${mcpServerName}.${toolName}` &&
       status === "completed" &&
       typeof input === "object" &&
       input !== null
       ? [{ index, input: input as Record<string, unknown> }]
       : [];
   });
+}
+
+/** Code Mode reports nested calls with their input but no result, so pages are found by input. */
+export function openCodeCodeModeHtmlRenders(
+  completedMetadata: unknown,
+  mcpServerName: string,
+): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
+  return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, HTML_RENDER_TOOL_NAME);
+}
+
+/** Code Mode reports nested calls with their input but no result, so sent messages are found by input. */
+export function openCodeCodeModeSentMessages(
+  completedMetadata: unknown,
+  mcpServerName: string,
+): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
+  return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, SEND_TO_USER_TOOL_NAME);
+}
+
+const MAX_JSON_STRING_UNWRAP_DEPTH = 4;
+
+function stripSentMessageFromJsonText(
+  text: string,
+  seen: ReadonlySet<string>,
+  depth = 0,
+): { readonly changed: false } | { readonly changed: true; readonly text: string | undefined } {
+  if (depth >= MAX_JSON_STRING_UNWRAP_DEPTH) return { changed: false };
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[") && !trimmed.startsWith('"')) {
+    return { changed: false };
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "string") {
+      const inner = stripSentMessageFromJsonText(parsed, seen, depth + 1);
+      if (!inner.changed) return { changed: false };
+      return {
+        changed: true,
+        text: inner.text === undefined ? undefined : JSON.stringify(inner.text),
+      };
+    }
+    const stripped = stripSentMessageFromValue(parsed, seen, depth + 1);
+    if (stripped === parsed) return { changed: false };
+    return {
+      changed: true,
+      text: stripped === undefined ? undefined : JSON.stringify(stripped),
+    };
+  } catch {
+    return { changed: false };
+  }
+}
+
+function stripSentMessageFromValue(value: unknown, seen: ReadonlySet<string>, depth = 0): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value)) {
+    const next = value
+      .map((entry) => stripSentMessageFromValue(entry, seen, depth))
+      .filter((entry) => entry !== undefined);
+    if (next.length === value.length && next.every((entry, index) => entry === value[index])) {
+      return value;
+    }
+    return next.length === 0 ? undefined : next;
+  }
+  const record = value as Record<string, unknown>;
+  if (record.type === "text" && typeof record.text === "string") {
+    const strippedText = stripSentMessageFromJsonText(record.text, seen, depth);
+    if (strippedText.changed) {
+      if (strippedText.text !== undefined) {
+        return Object.fromEntries(
+          Object.entries(record).map(([key, entry]) => [
+            key,
+            key === "text" ? strippedText.text : entry,
+          ]),
+        );
+      }
+      const hasSiblings = Object.keys(record).some((key) => key !== "type" && key !== "text");
+      if (!hasSiblings) return undefined;
+      return Object.fromEntries(
+        Object.entries(record).map(([key, entry]) => [key, key === "text" ? "" : entry]),
+      );
+    }
+    return value;
+  }
+  let changed = false;
+  const entries: Array<readonly [string, unknown]> = [];
+  for (const [key, entry] of Object.entries(record)) {
+    if (key === "sentMessage" && typeof entry === "string" && seen.has(entry)) {
+      changed = true;
+      continue;
+    }
+    const isEnvelopeKey = key === "structuredContent" || key === "result" || key === "content";
+    // compactDynamicToolOutput decodes JSON strings under these keys, so suppression must too.
+    const strippedText =
+      isEnvelopeKey && typeof entry === "string"
+        ? stripSentMessageFromJsonText(entry, seen, depth + 1)
+        : undefined;
+    const stripped = strippedText?.changed
+      ? strippedText.text
+      : isEnvelopeKey
+        ? stripSentMessageFromValue(entry, seen, depth)
+        : entry;
+    if (stripped !== entry) changed = true;
+    if (stripped !== undefined) {
+      entries.push([key, stripped]);
+    }
+  }
+  if (!changed) return value;
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+/** Remove a duplicate returned sentMessage from Code Mode text output while preserving other fields/images. */
+export function stripOpenCodeReturnedSentMessage(
+  toolName: string,
+  output: string | undefined,
+  seenSentMessages: ReadonlySet<string>,
+): string | undefined {
+  if (output === undefined || seenSentMessages.size === 0) return output;
+  const returned = sentMessageFromToolItem({ toolName, output });
+  if (returned === undefined || !seenSentMessages.has(returned)) return output;
+  const stripped = stripSentMessageFromJsonText(output, seenSentMessages);
+  return stripped.changed ? stripped.text : output;
 }
 
 export function openCodeToolTurnItem(
@@ -171,30 +315,44 @@ export function openCodeToolTurnItem(
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
         (base.status === "failed" && output?.trim() ? output : undefined);
+      const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
+      // Clients read the diff of a lone add or delete change as raw file contents.
+      const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
+      const changes = lone ? [] : files;
       return {
         ...base,
         type: "file_change",
-        fileName: recordString(input, "filePath", "path", "file") ?? tool.name,
+        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
+        ...(changes.length === 0 ? {} : { changes }),
       };
     }
     case "file_search": {
-      const pattern = recordString(input, "pattern", "query", "path", "filePath");
-      const searchRoot = (recordString(input, "path", "filePath") ?? pattern)?.trim();
+      const query = recordString(input, "pattern", "query");
+      const path = recordString(input, "path", "filePath");
+      const pattern = query ?? path;
+      const searchRoot = (path ?? pattern)?.trim();
+      // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
+      const isListing = tool.name.toLowerCase().includes("glob");
       return {
         ...base,
         title:
-          formatSearchToolLabel({ input, ...(pattern === undefined ? {} : { pattern }) }) ??
-          base.title,
+          formatSearchToolLabel(
+            isListing && query !== undefined
+              ? { globPattern: query, path }
+              : { input, ...(pattern === undefined ? {} : { pattern }) },
+          ) ?? base.title,
         type: "file_search",
         ...(pattern === undefined ? {} : { pattern }),
         ...(!output?.trim() || searchRoot === undefined
           ? {}
           : {
               results: [
-                { fileName: searchRoot, preview: output.slice(0, SEARCH_PREVIEW_MAX_CHARS) },
+                ...((isListing ? undefined : parseGrepOutput(output, searchRoot)) ?? [
+                  { fileName: searchRoot, preview: searchPreview(output) },
+                ]),
               ],
             }),
       };
@@ -212,7 +370,7 @@ export function openCodeToolTurnItem(
               results: [
                 {
                   ...(url === undefined ? {} : { url }),
-                  snippet: output.slice(0, SEARCH_PREVIEW_MAX_CHARS),
+                  snippet: searchPreview(output),
                 },
               ],
             }),

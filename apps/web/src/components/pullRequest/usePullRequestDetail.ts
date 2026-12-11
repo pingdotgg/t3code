@@ -4,6 +4,7 @@ import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-r
 import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type PullRequestActivity,
   type PullRequestListEntry,
   type PullRequestRef,
   type ProjectId,
@@ -24,6 +25,7 @@ import {
 import {
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
+  samePullRequestReadExceptStamps,
 } from "./pullRequestDetail.logic";
 
 // Query atoms key on JSON order, so the panel and the row prefetch must build the ref here.
@@ -41,6 +43,29 @@ export function pullRequestPanelReference(target: {
   };
 }
 
+const internedReferences = new Map<string, PullRequestRef>();
+
+/**
+ * One object per pull request reference. Parents rebuild the reference on unrelated updates, and
+ * every comment's reaction bar, form and resolve button closes over it.
+ */
+export function internPullRequestReference(reference: PullRequestRef): PullRequestRef {
+  const key = JSON.stringify([
+    reference.projectId,
+    reference.host ?? null,
+    reference.repository,
+    reference.number,
+    reference.expectedAccountId ?? null,
+    reference.allowStale ?? null,
+  ]);
+  const interned = internedReferences.get(key);
+  if (interned !== undefined) return interned;
+  // Losing old entries only costs those pull requests one extra render.
+  if (internedReferences.size >= 500) internedReferences.clear();
+  internedReferences.set(key, reference);
+  return reference;
+}
+
 export function pullRequestRefKey(reference: PullRequestRef) {
   return `${reference.projectId}:${reference.host ?? ""}:${reference.repository}#${reference.number}`;
 }
@@ -53,14 +78,16 @@ export function usePullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
   listEntry: PullRequestListEntry | null,
+  options?: { readonly loadActivity?: boolean },
 ) {
+  const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
   const activityQuery = useEnvironmentQuery(
-    pullRequestEnvironment.activity({ environmentId, input: reference }),
+    loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
   const serverConfigs = useServerConfigs();
   const supportsChecks =
@@ -107,9 +134,22 @@ export function usePullRequestDetail(
   } else if (detailQuery.data !== null && detailQuery.data !== cachedDetail) {
     setCachedDetail(detailQuery.data);
   }
-  const observedSummary = useSharedPullRequestSummary(environmentId, reference);
+  const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
+    restoreDetail: true,
+  });
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const activity = activityQuery.data;
+  // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
+  const [retainedActivity, setRetainedActivity] = useState<{
+    readonly key: string;
+    readonly data: PullRequestActivity | null;
+  }>(() => ({ key: scopeKey, data: activityQuery.data }));
+  const currentRetainedActivity = retainedActivity.key === scopeKey ? retainedActivity.data : null;
+  if (retainedActivity.key !== scopeKey) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  } else if (activityQuery.data !== null && activityQuery.data !== retainedActivity.data) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  }
+  const activity = activityQuery.data ?? currentRetainedActivity;
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({
     live: liveDetail,
     cached: cachedDetail,
@@ -198,6 +238,14 @@ export function usePullRequestDetail(
           commits: activity?.commits ?? [],
           reactions: activity?.reactions ?? [],
         };
+  // Keep the shown detail through refreshes that only restamp it, so the panel's tree can skip
+  // re-rendering. Code that orders local edits against observations reads `observedAt` instead.
+  const [shownDetail, setShownDetail] = useState(detail);
+  const stableDetail =
+    detail !== shownDetail && samePullRequestReadExceptStamps(shownDetail, detail)
+      ? shownDetail
+      : detail;
+  if (stableDetail !== shownDetail) setShownDetail(stableDetail);
   return {
     canWriteSourceControl,
     detailQuery,
@@ -205,6 +253,7 @@ export function usePullRequestDetail(
     activity,
     sharedSummary,
     coreDetail,
-    detail,
+    detail: stableDetail,
+    observedAt: detail?.observedAt,
   };
 }

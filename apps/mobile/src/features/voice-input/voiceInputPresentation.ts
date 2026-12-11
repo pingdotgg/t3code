@@ -1,4 +1,4 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -42,7 +42,7 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg("Preparing", { $context: "voice input status" })),
+        statusLabel: resolve(msg({ context: "voice input status" })`Preparing`),
         confirmationEnabled: false,
       };
     case "recording": {
@@ -53,9 +53,7 @@ export function resolveVoiceComposerPresentation(
         showsSend: false,
         statusKind: "active",
         statusLabel: resolve(
-          msg("Recording {time}", {
-            time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
-          }),
+          msg`Recording ${{ time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` }}`,
         ),
         confirmationEnabled: true,
       };
@@ -67,8 +65,22 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg("Transcribing", { $context: "voice input status" })),
+        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
         confirmationEnabled: false,
       };
   }
+}
+
+/**
+ * A send tapped during dictation waits for the transcript to reach the draft. Any other way out
+ * of dictation (cancel, failure, no speech, a stale draft) drops it so the old draft never sends.
+ */
+export function resolvePendingDictationSend(input: {
+  readonly phase: VoiceInputPhase;
+  readonly committed: boolean;
+  readonly sameOwner: boolean;
+}): "wait" | "send" | "clear" {
+  if (!input.sameOwner || input.phase === "error") return "clear";
+  if (input.phase !== "idle") return "wait";
+  return input.committed ? "send" : "clear";
 }

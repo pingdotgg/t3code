@@ -48,6 +48,8 @@ export interface ComposerEditorProps {
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly selection?: ComposerEditorSelection;
   readonly placeholder?: string;
+  /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. */
+  readonly placeholderHint?: string;
   readonly autoFocus?: boolean;
   readonly editable?: boolean;
   /** Blocks user edits while preserving focus, selection, and the software keyboard. */
@@ -69,6 +71,8 @@ export interface ComposerEditorProps {
   readonly readResetGeneration?: () => number;
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
   readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
+  /** iOS: change in pasted images still loading natively, +n on paste and -n once they settle. */
+  readonly onPasteImagesPending?: (delta: number) => void;
   readonly onContextPress?: (reference: {
     readonly source: string;
     readonly start: number;

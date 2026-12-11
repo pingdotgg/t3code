@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -6,7 +7,23 @@ import {
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
 
-it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
+async function startWorker() {
+  const worker = new EventTarget();
+  let receive = (_result: BinaryWorkerResult) => {};
+  vi.stubGlobal(
+    "self",
+    Object.assign(worker, { postMessage: (result: BinaryWorkerResult) => receive(result) }),
+  );
+  vi.resetModules();
+  await import("./binaryPreview.worker");
+  return (input: BinaryWorkerRequest) =>
+    new Promise<BinaryWorkerResult>((resolve) => {
+      receive = resolve;
+      worker.dispatchEvent(new MessageEvent("message", { data: input }));
+    });
+}
+
+it.each([ARCHIVE_ENTRY_MAX_BYTES + 1])(
   "only copies previewable TAR payloads with a %i-byte entry",
   async (size) => {
     const encode = (value: string) => new TextEncoder().encode(value);
@@ -47,20 +64,8 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
       offset += 512 + Math.ceil(entry.bytes.length / 512) * 512;
     }
 
-    const worker = new EventTarget();
-    let receive = (_result: BinaryWorkerResult) => {};
-    vi.stubGlobal(
-      "self",
-      Object.assign(worker, { postMessage: (result: BinaryWorkerResult) => receive(result) }),
-    );
     try {
-      vi.resetModules();
-      await import("./binaryPreview.worker");
-      const request = (input: BinaryWorkerRequest) =>
-        new Promise<BinaryWorkerResult>((resolve) => {
-          receive = resolve;
-          worker.dispatchEvent(new MessageEvent("message", { data: input }));
-        });
+      const request = await startWorker();
       using copies = vi.spyOn(Uint8Array.prototype, "slice");
       expect(
         await request({ type: "open", kind: "archive", name: "mixed.tar", bytes: bytes.buffer }),
@@ -104,3 +109,40 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
     }
   },
 );
+
+it.each([
+  { name: "backup.gz", magic: "ustar\x0000", tar: true },
+  { name: "notes.gz", magic: "ustar\x0000", tar: false },
+])("opens $name as a TAR only when its first header holds: $tar", async ({ name, magic, tar }) => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048).fill(tar ? 0 : 97);
+  if (tar) {
+    bytes.set(encode("notes.txt"), 0);
+    bytes.set(encode("00000000003\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    bytes.set(encode(magic), 257);
+    const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(encode("hi\n"), 512);
+  } else bytes.set(encode(magic), 257);
+  const gzipped = NodeZlib.gzipSync(bytes);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name,
+        bytes: gzipped.buffer.slice(gzipped.byteOffset, gzipped.byteOffset + gzipped.byteLength),
+      }),
+    ).toMatchObject({
+      type: "archive",
+      entries: [tar ? { path: "notes.txt", size: 3 } : { path: "notes", size: 2048 }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

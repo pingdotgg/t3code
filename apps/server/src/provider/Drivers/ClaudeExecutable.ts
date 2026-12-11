@@ -23,6 +23,29 @@ const PACKAGE_ENTRY_CANDIDATES = [
   ["..", "Packages", "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe", "claude.exe"],
 ] as const;
 
+/**
+ * pnpm installs global packages under a content-hashed directory, so only its launcher
+ * records where the package lives: a line `@"%~dp0\..\global\v11\<hash>\node_modules\...\claude.exe"  %*`.
+ */
+const PNPM_LAUNCHER_TARGET = /^@"%~dp0\\([^"%\r\n]+)"[ \t]+%\*[ \t]*\r?$/m;
+const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
+  "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+
+function readLauncherTarget(shimPath: string): string | undefined {
+  let contents: string;
+  try {
+    contents = NodeFS.readFileSync(shimPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const target = PNPM_LAUNCHER_TARGET.exec(contents)?.[1];
+  if (target === undefined) return undefined;
+  const executable = NodePath.win32.join(NodePath.win32.dirname(shimPath), target);
+  return executable.toLowerCase().endsWith(CLAUDE_PACKAGE_EXECUTABLE_SUFFIX)
+    ? executable
+    : undefined;
+}
+
 export type ExecutableFileCheck = (filePath: string) => boolean;
 
 function isExistingFile(filePath: string): boolean {
@@ -50,7 +73,9 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
 
     const resolveExecutable = yield* SpawnExecutableResolution;
     const isFile = yield* ClaudeExecutableFileCheck;
-    const resolved = resolveExecutable(binaryPath, platform, environment) ?? binaryPath;
+    const resolved =
+      (yield* Effect.promise(async () => resolveExecutable(binaryPath, platform, environment))) ??
+      binaryPath;
     const extension = NodePath.win32.extname(resolved).toLowerCase();
     if (!WINDOWS_SHIM_EXTENSIONS.has(extension)) {
       return resolved;
@@ -63,6 +88,10 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
         return candidate;
       }
     }
+    const launcherTarget = readLauncherTarget(resolved);
+    if (launcherTarget !== undefined && isFile(launcherTarget)) {
+      return launcherTarget;
+    }
 
     yield* Effect.logWarning(
       "Claude launcher shim resolved but no known package entry was found next to it; the Claude Agent SDK cannot spawn launcher scripts directly.",
@@ -71,3 +100,33 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
     return binaryPath;
   },
 );
+
+/**
+ * Returns an effect reading the real path of the installed Claude binary.
+ * Updates repoint the installed link to a new version file, so comparing this
+ * detects when a live CLI process was started from an older version.
+ */
+export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
+  binaryPath: string,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<Effect.Effect<string | undefined>> {
+  const platform = yield* HostProcess.Platform;
+  const resolveExecutable = yield* SpawnExecutableResolution;
+  return Effect.promise(async () => {
+    try {
+      const resolved = await resolveExecutable(binaryPath, platform, environment);
+      return resolved === undefined ? undefined : await NodeFS.promises.realpath(resolved);
+    } catch {
+      return undefined;
+    }
+  });
+});
+
+/**
+ * Reports whether an update replaced the program a live CLI process started
+ * from. An unreadable path on either side reports no update.
+ */
+export const claudeProgramWasReplaced = (
+  startedFrom: string | undefined,
+  now: string | undefined,
+): boolean => startedFrom !== undefined && now !== undefined && startedFrom !== now;

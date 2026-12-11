@@ -47,7 +47,11 @@ export function ThreadChipHoverCard(props: {
       footer={
         supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
           <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
-            <ThreadPullRequestsMiniList pullRequests={shell.pullRequests} />
+            <ThreadPullRequestsMiniList
+              environmentId={shell.environmentId}
+              projectId={shell.projectId}
+              pullRequests={shell.pullRequests}
+            />
           </div>
         ) : null
       }
@@ -79,9 +83,7 @@ export function ThreadChipHoverCard(props: {
         <div className="flex min-w-0 items-start gap-2 text-warning">
           <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
           <div className="min-w-0 flex-1 wrap-break-word">
-            {gt(
-              "On another machine, so this machine's agent can't read it. Remove it or switch back to send.",
-            )}
+            {gt`On another machine, so this machine's agent can't read it. Remove it or switch back to send.`}
           </div>
         </div>
       ) : null}

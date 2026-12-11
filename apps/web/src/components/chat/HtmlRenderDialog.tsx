@@ -23,7 +23,7 @@ export function HtmlRenderDialog(props: {
   const gt = useGT();
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previewRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
   const measureBox = (box: HTMLDivElement) => {
@@ -44,14 +44,13 @@ export function HtmlRenderDialog(props: {
         showCloseButton={false}
         bottomStickOnMobile={false}
         className="row-start-1"
-        initialFocus={closeButtonRef}
+        initialFocus={previewRef}
       >
-        <DialogTitle className="sr-only">{gt("Expanded {title} preview", { title })}</DialogTitle>
+        <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
         {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
         <div className="relative w-[min(92vw,1176px)]">
           <Button
-            ref={closeButtonRef}
-            aria-label={gt("Close")}
+            aria-label={gt`Close`}
             size="icon-xs"
             variant="media-close"
             className="absolute right-0 -top-10 z-20"
@@ -63,11 +62,13 @@ export function HtmlRenderDialog(props: {
             <div ref={measureBox}>
               <div style={{ zoom, height }}>
                 <HtmlRenderDocument
+                  frameRef={previewRef}
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
-                  className="block size-full"
+                  className="block size-full outline-none"
                   onContentHeight={setContentHeight}
+                  onUnhandledEscape={props.onClose}
                 />
               </div>
             </div>
@@ -76,7 +77,7 @@ export function HtmlRenderDialog(props: {
             <span className="truncate">{title}</span>
             <div className="flex shrink-0 items-center gap-1">
               <Button
-                aria-label={gt("Zoom out")}
+                aria-label={gt`Zoom out`}
                 size="icon-sm"
                 variant="overlay"
                 disabled={zoom === 0.5}
@@ -85,7 +86,7 @@ export function HtmlRenderDialog(props: {
                 <MinusIcon />
               </Button>
               <Button
-                aria-label={gt("Reset zoom")}
+                aria-label={gt`Reset zoom`}
                 size="sm"
                 variant="overlay"
                 onClick={() => setZoom(1)}
@@ -93,7 +94,7 @@ export function HtmlRenderDialog(props: {
                 {Math.round(zoom * 100)}%
               </Button>
               <Button
-                aria-label={gt("Zoom in")}
+                aria-label={gt`Zoom in`}
                 size="icon-sm"
                 variant="overlay"
                 disabled={zoom === 2}

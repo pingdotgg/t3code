@@ -10,7 +10,6 @@ import { msg, T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { REVIEW_MONO_FONT_FAMILY } from "../review/reviewDiffRendering";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Sheet } from "../../components/ui/Sheet";
 import { Button } from "../../components/ui/Button";
@@ -64,7 +63,7 @@ export function TerminalContextSheet(props: {
     props.onAttach();
   };
   return (
-    <Sheet title={gt("Terminal output")} onClose={props.onClose}>
+    <Sheet title={gt`Terminal output`} onClose={props.onClose}>
       <ScrollView
         nestedScrollEnabled
         className="flex-1"
@@ -80,7 +79,7 @@ export function TerminalContextSheet(props: {
               /* oxlint-disable react/no-array-index-key -- Selection is addressed by line number in this captured terminal snapshot. */ <Pressable
                 key={index}
                 accessibilityRole="button"
-                accessibilityLabel={gt("Line {number}: {line}", { number: index + 1, line })}
+                accessibilityLabel={gt`Line ${{ number: index + 1 }}: ${{ line }}`}
                 accessibilityState={{ selected: index >= range.start && index <= range.end }}
                 onPress={() => {
                   if (anchor === null) {
@@ -97,18 +96,10 @@ export function TerminalContextSheet(props: {
                     : "flex-row gap-3 px-3 py-2"
                 }
               >
-                <Text
-                  className="w-8 text-right text-sm text-foreground-muted"
-                  style={{ fontFamily: REVIEW_MONO_FONT_FAMILY }}
-                >
+                <Text className="w-8 text-right font-mono text-sm text-foreground-muted">
                   {index + 1}
                 </Text>
-                <Text
-                  className="flex-1 text-sm text-foreground"
-                  style={{ fontFamily: REVIEW_MONO_FONT_FAMILY }}
-                >
-                  {line || " "}
-                </Text>
+                <Text className="flex-1 font-mono text-sm text-foreground">{line || " "}</Text>
               </Pressable>
             ) /* oxlint-enable react/no-array-index-key */,
           )}
@@ -124,7 +115,7 @@ export function TerminalContextSheet(props: {
           </Text>
         ) : null}
         <Button
-          label={gt("Attach selected output")}
+          label={gt`Attach selected output`}
           tone="primary"
           fullWidth
           disabled={!selectedText.trim() || tooLarge}

@@ -99,7 +99,7 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
     }),
   );
 
-  it.effect("preserves role attribution when truncating imported history", () =>
+  it.effect("drops older turns once a newer turn is truncated", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
       const handoff = yield* service.prepareLegacyImport({
@@ -108,55 +108,49 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
         toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
         toProviderInstanceId: ProviderInstanceId.make("codex"),
         items: [
-          importedItem({
-            role: "user",
-            id: "long",
-            text: `${"x".repeat(35_000)} retained final words`,
-            ordinal: 1,
-          }),
-        ],
-        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-      });
-
-      assert.isAtMost(handoff.summaryText.length, 32_000);
-      assert.include(handoff.summaryText, "User:\n... retained final words");
-      assert.notMatch(handoff.summaryText, /\n+x+ retained final words/);
-    }),
-  );
-
-  it.effect("retains the newest oversized import even when it has no whitespace", () =>
-    Effect.gen(function* () {
-      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const handoff = yield* service.prepareLegacyImport({
-        threadId: ThreadId.make("thread:legacy-context"),
-        targetRunId: RunId.make("run:first-v2"),
-        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
-        toProviderInstanceId: ProviderInstanceId.make("codex"),
-        items: [
+          importedItem({ role: "user", id: "older", text: "OLDER_TURN", ordinal: 1 }),
           importedItem({
             role: "assistant",
-            id: "older",
-            text: "older message",
-            ordinal: 1,
-          }),
-          importedItem({
-            role: "user",
-            id: "long-single-token",
-            text: `${"🧪".repeat(20_000)}LATEST_SINGLE_TOKEN`,
+            id: "truncated",
+            text: `${"x".repeat(35_000)} final words`,
             ordinal: 2,
           }),
         ],
         createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
       });
 
-      assert.include(
-        handoff.history?.omittedItemIds ?? [],
-        TurnItemId.make("turn-item:long-single-token"),
+      assert.include(handoff.summaryText, "Assistant:\n... final words");
+      assert.notInclude(handoff.summaryText, "OLDER_TURN");
+    }),
+  );
+});
+
+it.layer(layerTest)("ContextHandoffService token cap", (it) => {
+  it.effect("retains a long reply within the configured token cap", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const replyText = "Detailed plan.\n".repeat(1_400);
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claude"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items: [
+          importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
+          importedItem({ role: "assistant", id: "long-reply", text: replyText, ordinal: 2 }),
+        ],
+      });
+      assert.deepEqual(
+        handoff.history?.messages.map((message) => message.text),
+        ["Write a plan", replyText],
       );
-      assert.isAtMost(handoff.summaryText.length, 32_000);
-      assert.include(handoff.summaryText, "User:\n... ");
-      assert.include(handoff.summaryText, "LATEST_SINGLE_TOKEN");
-      assert.notInclude(handoff.summaryText, "\ufffd");
+      assert.equal(handoff.history?.omittedItems, 0);
     }),
   );
 });
@@ -243,21 +237,6 @@ it.effect("caps the side chat context block without summarizing discarded parent
   }).pipe(Effect.provide(layerTest)),
 );
 
-it("covers the run range of a very long delta", () => {
-  const runs = [
-    { id: RunId.make("run:long-delta-early"), ordinal: 2 },
-    { id: RunId.make("run:long-delta-late"), ordinal: 5 },
-  ];
-  const items = Array.from({ length: 150_000 }, (_, index) => ({
-    runId: runs[index % 2]!.id,
-  }));
-
-  assert.deepEqual(
-    ContextHandoffService.visibleDeltaRunOrdinals({ runs }, [...items, { runId: null }]),
-    { from: 2, to: 5 },
-  );
-});
-
 it.effect("inherited history stops at a missing fork ancestor", () =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -293,11 +272,149 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     };
     const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
+        getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
       },
       thread,
     );
     assert.deepEqual(items, []);
+  }),
+);
+
+const clearNow = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const clearAncestorId = ThreadId.make("thread:ancestor-before-clear");
+const clearSourceId = ThreadId.make("thread:source-with-clear");
+const clearAncestorRunId = RunId.make("run:ancestor-1");
+
+function clearRun(id: RunId, threadId: ThreadId, ordinal: number, freshContext?: boolean) {
+  return {
+    id,
+    threadId,
+    ordinal,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    providerThreadId: ProviderThreadId.make(`pt:${id}`),
+    userMessageId: MessageId.make(`msg:${id}`),
+    rootNodeId: null as never,
+    activeAttemptId: null,
+    status: "completed" as const,
+    queuePosition: null,
+    requestedAt: clearNow,
+    startedAt: clearNow,
+    completedAt: clearNow,
+    checkpointId: null,
+    contextHandoffId: null,
+    ...(freshContext ? { freshContext: true } : {}),
+  };
+}
+
+function clearUserItem(
+  id: string,
+  threadId: ThreadId,
+  runId: RunId,
+  text: string,
+  ordinal: number,
+  scheduledTaskId?: string,
+) {
+  return {
+    ...importedItem({ role: "user", id, text, ordinal }),
+    threadId,
+    runId,
+    ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+  } as OrchestrationV2TurnItem;
+}
+
+function clearThread(
+  id: ThreadId,
+  forkedFrom: OrchestrationV2AppThread["forkedFrom"],
+): OrchestrationV2AppThread {
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    id,
+    projectId: ProjectId.make("project:clear-fork"),
+    title: id,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: clearAncestorId },
+    forkedFrom,
+    createdAt: clearNow,
+    updatedAt: clearNow,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    deletedAt: null,
+  };
+}
+
+/** Portable fork history of a source forked from an ancestor, through its last run. */
+const readClearFork = Effect.fn(function* (
+  sourceRuns: ReadonlyArray<ReturnType<typeof clearRun>>,
+  sourceItems: ReadonlyArray<OrchestrationV2TurnItem>,
+) {
+  const sourceThread = clearThread(clearSourceId, {
+    type: "run",
+    threadId: clearAncestorId,
+    runId: clearAncestorRunId,
+  });
+  const fork = clearThread(ThreadId.make("thread:clear-fork"), {
+    type: "run",
+    threadId: clearSourceId,
+    runId: sourceRuns.at(-1)!.id,
+  });
+  const store = {
+    getForkSourceRunIds: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
+      ),
+    getThreadRecords: (threadId: ThreadId) =>
+      Effect.succeed(
+        (threadId === clearAncestorId
+          ? {
+              thread: clearThread(clearAncestorId, null),
+              runs: [clearRun(clearAncestorRunId, clearAncestorId, 1)],
+              attempts: [],
+              turnItems: [
+                clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1),
+              ],
+            }
+          : {
+              thread: sourceThread,
+              runs: sourceRuns,
+              attempts: [],
+              turnItems: sourceItems,
+            }) as never,
+      ),
+  };
+  const items = yield* ContextHandoffService.readForkHistoryItems(
+    store as never,
+    { thread: sourceThread, runs: sourceRuns, attempts: [] } as never,
+    sourceRuns.at(-1)!,
+    fork,
+  );
+  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+});
+
+it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>
+  Effect.gen(function* () {
+    const before = RunId.make("run:source-1");
+    const clear = RunId.make("run:source-2-clear");
+    const texts = yield* readClearFork(
+      [clearRun(before, clearSourceId, 1), clearRun(clear, clearSourceId, 2, true)],
+      [
+        clearUserItem("old", clearSourceId, before, "before clear", 1),
+        clearUserItem("new", clearSourceId, clear, "after clear", 2),
+      ],
+    );
+    assert.deepEqual(texts, ["after clear"]);
   }),
 );
