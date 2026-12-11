@@ -168,6 +168,7 @@ import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
+  retryAttachmentUpload,
   startAttachmentUpload,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
@@ -885,10 +886,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
+  const inlineFileIdSet = (() => {
+    if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
+    const contextIds = new Set(collectInlineContextIds(prompt));
+    return new Set(
+      composerFiles
+        .filter((file) => contextIds.has(toKindScopedComposerContextId("file", file.id)))
+        .map((file) => file.id),
+    );
+  })();
   const composerVideos = composerFiles.filter((file) =>
     isPreviewableComposerVideo(file, environmentId),
   );
-  const composerOtherFiles = composerOtherFilesForPresentation(composerFiles, environmentId);
+  const composerOtherFiles = composerOtherFilesForPresentation(
+    composerFiles,
+    environmentId,
+    inlineFileIdSet,
+  );
   const composerTerminalContexts = composerDraft.terminalContexts;
   const composerPreviewAnnotations = composerDraft.previewAnnotations;
   const composerReviewComments = composerDraft.reviewComments;
@@ -947,6 +961,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ({ attachment }) => isQueuedFileAttachment(attachment) && attachment.id === fileId,
       )?.attachment;
       if (queuedFile && isQueuedFileAttachment(queuedFile)) onFileOpen(queuedFile);
+    },
+    retryFileUpload: (fileId: string) => {
+      const file = composerFiles.find((candidate) => candidate.id === fileId);
+      if (!file || !canOperateThread) return;
+      retryAttachmentUpload({ environmentId, image: file, draftTarget: attachmentDraftTarget });
     },
     openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
     expandVideo: (fileId: string) => {

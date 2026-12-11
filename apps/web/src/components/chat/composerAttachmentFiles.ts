@@ -222,8 +222,11 @@ export function isPreviewableComposerVideo(
 export function composerOtherFilesForPresentation(
   files: ReadonlyArray<ComposerFileAttachment>,
   environmentId: EnvironmentId,
+  inlineFileIds: ReadonlySet<string>,
 ): ComposerFileAttachment[] {
-  return files.filter((file) => !isPreviewableComposerVideo(file, environmentId));
+  return files.filter(
+    (file) => !isPreviewableComposerVideo(file, environmentId) && !inlineFileIds.has(file.id),
+  );
 }
 
 /** A file the environment already stores does not upload again, so a smaller route limit skips it. */

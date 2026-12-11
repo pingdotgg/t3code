@@ -482,9 +482,8 @@ export function ComposerAttachmentFileList({
   const messages = useMessages();
   const locale = useFormattingLocale();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
-  // About four rows show; more scroll inside the list so the composer keeps its height.
   return (
-    <div className="mb-3 flex max-h-32 flex-col gap-1 overflow-y-auto overscroll-y-contain">
+    <div className="mb-3 flex flex-col gap-1">
       {files.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
@@ -495,7 +494,7 @@ export function ComposerAttachmentFileList({
         return (
           <div
             key={file.id}
-            className="flex min-w-0 shrink-0 items-center gap-2 py-1 text-sm text-foreground"
+            className="flex min-w-0 items-center gap-2 py-1 text-sm text-foreground"
           >
             <PierreEntryIcon pathValue={file.name} kind="file" theme={resolvedTheme} />
             <button
