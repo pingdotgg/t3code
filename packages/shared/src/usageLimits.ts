@@ -928,10 +928,14 @@ export function resetCountdown(
   return { kind: "in", ms: resetsAt - now };
 }
 
-function formatMinor(amount: number, { currency, exponent }: ServerProviderUsageSpend): string {
+function formatMinor(
+  amount: number,
+  { currency, exponent }: ServerProviderUsageSpend,
+  locale: string,
+): string {
   const value = amount / 10 ** exponent;
   try {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
       minimumFractionDigits: exponent,
@@ -943,10 +947,10 @@ function formatMinor(amount: number, { currency, exponent }: ServerProviderUsage
 }
 
 /** "$342.60 / $500.00" (used / limit), as Claude Code's /usage shows; null without amounts. */
-export function formatSpend(window: ServerProviderUsageWindow): string | null {
+export function formatSpend(window: ServerProviderUsageWindow, locale = "en-US"): string | null {
   const { spend } = window;
   if (!spend) return null;
-  return `${formatMinor(spend.usedMinor, spend)} / ${formatMinor(spend.limitMinor, spend)}`;
+  return `${formatMinor(spend.usedMinor, spend, locale)} / ${formatMinor(spend.limitMinor, spend, locale)}`;
 }
 
 export const USAGE_LIMITS_COMMAND = {

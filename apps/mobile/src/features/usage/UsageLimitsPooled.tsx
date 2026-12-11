@@ -21,7 +21,7 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -202,6 +202,7 @@ function PoolWindowCard({
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const [barWidth, setBarWidth] = useState(0);
   // Each segment needs room for its account, percent and reset to label itself.
   const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
@@ -210,7 +211,8 @@ function PoolWindowCard({
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   // With several accounts, each account screen carries its own amounts.
-  const spent = pool.columns.length === 1 ? formatSpend(pool.members[0]!.window) : null;
+  const spent =
+    pool.columns.length === 1 ? formatSpend(pool.members[0]!.window, locale) : null;
   const spentLine = spent ? (
     <Text className="text-xs tabular-nums text-foreground-muted">{gt`${{ spent }} spent`}</Text>
   ) : null;
@@ -681,6 +683,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const locale = useLocale();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -736,7 +739,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               </Text>
               {window.spend ? (
                 <Text selectable className="text-sm tabular-nums text-foreground-muted">
-                  {gt`${{ spent: formatSpend(window) ?? "" }} spent`}
+                  {gt`${{ spent: formatSpend(window, locale) ?? "" }} spent`}
                 </Text>
               ) : null}
               {window.resetsAt ? (

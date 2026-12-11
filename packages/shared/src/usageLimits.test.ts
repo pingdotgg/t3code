@@ -211,6 +211,17 @@ describe("formatSpend", () => {
     );
     expect(formatSpend(window)).toBeNull();
   });
+  it("formats amounts in the viewer's locale", () => {
+    const de = new Intl.NumberFormat("de-DE", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    expect(formatSpend({ ...window, spend }, "de-DE")).toBe(
+      `${de.format(342.6)} / ${de.format(500)}`,
+    );
+  });
 });
 
 describe("pools", () => {
