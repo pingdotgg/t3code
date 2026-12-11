@@ -410,6 +410,8 @@ export type VoiceSetupModel = typeof VoiceSetupModel.Type;
 
 /** apps/web's VoiceInputSetup: download a speech model, then pick a microphone. */
 export const VoiceSetup = Schema.Struct({
+  /** Closed while its model downloads, the setup stays; starting voice shows it again. */
+  open: Schema.Boolean,
   step: Schema.Literals(["model", "microphone"]),
   /** The environment's selected model and benchmark tier, which the offer starts from. */
   modelId: Schema.String,

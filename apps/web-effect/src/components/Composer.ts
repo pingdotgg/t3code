@@ -7045,8 +7045,11 @@ const draftContextOf = (
         replyTo: model.replyTo,
       };
 
-const startVoice = ($: ComposerStep) =>
-  $.evolve({
+const startVoice = ($: ComposerStep) => {
+  // apps/web: a model still downloading reopens its setup instead of starting over.
+  const setup = $.model.voiceSetup;
+  if (setup?.downloading === true) return $.evolve({ voiceSetup: { ...setup, open: true } });
+  return $.evolve({
     voice: "starting",
     voiceError: null,
     uploadError: null,
@@ -7054,6 +7057,7 @@ const startVoice = ($: ComposerStep) =>
     voiceTranscript: null,
     voiceStopQueued: false,
   }).run(StartVoice.make({}));
+};
 
 const finishVoice = ($: ComposerStep) =>
   $.evolve({ voice: "transcribing", voicePress: null, voiceStopQueued: false }).run(
@@ -7165,6 +7169,7 @@ const questionBlocksVoice = ($: ComposerStep) => {
 const HOLD_THRESHOLD_MS = 300;
 
 const NEW_VOICE_SETUP = {
+  open: true,
   step: "model",
   model: null,
   language: null,
@@ -9047,6 +9052,8 @@ export const ComposerNoDeps = ComposerDef.make({
     CompletedVoiceModelDownload: ($, { ready, error }) => {
       const setup = $.model.voiceSetup;
       if (setup === null || !setup.downloading) return $.model;
+      // Closed, the next start finds the model ready, or asks for it again.
+      if (!setup.open) return $.evolve({ voiceSetup: null });
       return ready
         ? $.evolve({
             voiceSetup: { ...setup, downloading: false, error: null, step: "microphone" },
@@ -9059,7 +9066,13 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : $.evolve({ voiceSetup: null }).run(CancelVoiceModelDownload.make({ modelId: model.id }));
     },
-    DismissedVoiceSetup: ($) => $.evolve({ voiceSetup: null }),
+    DismissedVoiceSetup: ($) => {
+      const setup = $.model.voiceSetup;
+      // apps/web: closing it leaves a running download going, to show again on the next start.
+      return $.evolve({
+        voiceSetup: setup?.downloading === true ? { ...setup, open: false } : null,
+      });
+    },
     PressedOpenVoiceSettings: ($) => $.evolve({ voiceSetup: null }).run(openVoiceSettings),
     ReceivedVoiceMicrophones: ($, { microphones }) =>
       $.model.voiceSetup === null
@@ -10349,7 +10362,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 ),
               ),
             AttachmentPreviewDialog(h, model, props, m),
-            model.voiceSetup !== null &&
+            model.voiceSetup?.open === true &&
               VoiceSetupDialog(h, {
                 setup: model.voiceSetup,
                 m,

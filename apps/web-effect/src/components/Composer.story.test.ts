@@ -1767,6 +1767,43 @@ it("a fallback model notice's Use action switches back to the default model", ()
   );
 });
 
+it("reopening voice setup shows the model download still running, as apps/web (#51764)", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.NeededVoiceModel({ modelId: "english", benchmarkTier: "cpu" }));
+  s.send(
+    ComposerMessage.LoadedVoiceSetup({
+      model: {
+        id: "english",
+        name: "English",
+        size: 100,
+        downloaded: null,
+        verifying: false,
+        recommended: true,
+      },
+      language: "en",
+      catalogFailed: false,
+    }),
+  );
+  s.send(ComposerMessage.PressedDownloadVoiceModel());
+  settle();
+  s.send(ComposerMessage.DismissedVoiceSetup());
+  assert.deepInclude(s.current.model.voiceSetup, { open: false, downloading: true });
+  const before = s.current.pending.length;
+  s.send(ComposerMessage.PressedVoice());
+  assert.deepInclude(s.current.model.voiceSetup, { open: true, downloading: true });
+  assert.strictEqual(s.current.model.voice, "idle");
+  assert.strictEqual(s.current.pending.length, before);
+});
+
 it("a dictation that heard nothing offers Record again, and a failure after Cancel shows nothing", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])

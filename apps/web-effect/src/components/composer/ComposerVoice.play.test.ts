@@ -28,6 +28,7 @@ const Host = Html.component({
   view: (h) =>
     VoiceSetupDialog(h, {
       setup: {
+        open: true,
         step: "microphone",
         modelId: "model",
         benchmarkTier: "cpu",
