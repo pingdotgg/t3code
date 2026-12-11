@@ -2960,11 +2960,90 @@ layer("GitHubPullRequestApi.layer", (it) => {
     });
 
   it.effect(
+    "falls back from the app for Cloudflare previews without caching another personal credential's result",
+    () =>
+      Effect.gen(function* () {
+        let personalToken = "personal-first";
+        mockedAppToken.mockReturnValue(Effect.succeedSome("app-token"));
+        mockedCredential.mockImplementation((host) =>
+          Effect.sync(() => ({
+            token: Redacted.make(personalToken),
+            fingerprint: `${host}:${personalToken}`,
+            source: "gh" as const,
+          })),
+        );
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind !== "graphql") return Effect.succeed(output("{}"));
+          if (call.authorization === "Bearer app-token") {
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  data: { repository: null },
+                  errors: [
+                    { type: "NOT_FOUND", path: ["repository"], message: "Repository unavailable" },
+                  ],
+                }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            output(
+              call.operationName === "PullRequestDeploymentComments"
+                ? deploymentCommentsPage(
+                    call.authorization === "Bearer personal-first" ? [deploymentComment] : [],
+                  )
+                : encodeJson(deploymentCore()),
+            ),
+          );
+        });
+        const api = yield* GitHubRest.GitHubRest;
+        const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+        const cli = yield* GitHubPullRequestApi.make.pipe(
+          Effect.provideService(GitHubRest.GitHubRest, {
+            ...api,
+            credential: policy.credential,
+            appCredential: policy.appCredential,
+          }),
+          Effect.provide(Layer.mergeAll(NodeServices.layer, TestSourceControlHost.layer())),
+        );
+        const input = { ...pullRequestInput, includeDeploymentComments: true };
+        expect(
+          (yield* cli.getPullRequestDetail(input)).deployments.map(
+            ({ environment }) => environment,
+          ),
+        ).toEqual(["Preview – werkstack", "Preview"]);
+        personalToken = "personal-second";
+        expect(
+          (yield* cli.getPullRequestDetail(input)).deployments.map(
+            ({ environment }) => environment,
+          ),
+        ).toEqual(["Preview"]);
+        expect(
+          mockedExecute.mock.calls.flatMap(([call]) =>
+            call.kind === "graphql" && call.operationName === "PullRequestDeploymentComments"
+              ? [call.authorization]
+              : [],
+          ),
+        ).toEqual([
+          "Bearer app-token",
+          "Bearer personal-first",
+          "Bearer app-token",
+          "Bearer personal-second",
+        ]);
+      }),
+  );
+
+  it.effect(
     "keeps early Cloudflare previews on busy mixed-hosting PRs and scopes their short cache",
     () =>
       Effect.gen(function* () {
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const input = { ...pullRequestInput, includeDeploymentComments: true };
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((credential) => ({ ...credential, source: "gh" as const })),
+          ),
+        );
         const other = {
           ...deploymentComment,
           author: { __typename: "User", login: "someone" },
@@ -2998,7 +3077,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(2);
 
         mockedCredential.mockReturnValue(
-          Effect.succeed({ token: Redacted.make("other-token"), fingerprint: "other-credential" }),
+          Effect.succeed({
+            token: Redacted.make("other-token"),
+            fingerprint: "other-credential",
+            source: "gh",
+          }),
         );
         mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
         mockedExecute.mockReturnValueOnce(Effect.succeed(output(deploymentCommentsPage([]))));

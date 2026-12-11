@@ -1690,6 +1690,17 @@ export const make = Effect.gen(function* () {
     }) {
       const host = normalizeHost(input.host);
       const credential = yield* api.credential(host);
+      // App reads can fall back to a personal credential, which this cache key cannot identify.
+      const pinned =
+        credential.source === undefined || credential.source === "app"
+          ? null
+          : {
+              host,
+              token: credential.token,
+              credentialFingerprint: credential.fingerprint,
+              source: credential.source,
+              ...(credential.account === undefined ? {} : { account: credential.account }),
+            };
       const { owner, name } = parseRepositorySelector(input.repository);
       const key = [
         host,
@@ -1698,24 +1709,32 @@ export const make = Effect.gen(function* () {
         input.headSha,
         credential.fingerprint,
       ].join("\0");
-      const previous = yield* Cache.get(deploymentCommentsCache, key);
-      if (Option.isSome(previous)) return previous.value;
+      if (pinned !== null) {
+        const previous = yield* Cache.get(deploymentCommentsCache, key);
+        if (Option.isSome(previous)) return previous.value;
+      }
       const comments: Array<Parameters<typeof cloudflareDeploymentComments>[0][number]> = [];
-      const readPage = (after: string | null) =>
-        client.PullRequestDeploymentComments({ owner, name, number: input.number, after }).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(PullRequestDeploymentComments.result)),
-          graphql({ ...input, operation: "getPullRequestDeploymentComments", allowReserve: false }),
-          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
-            host,
-            token: credential.token,
-            credentialFingerprint: credential.fingerprint,
-          }),
-          Effect.result,
-        );
+      const readPage = (after: string | null) => {
+        const read = client
+          .PullRequestDeploymentComments({ owner, name, number: input.number, after })
+          .pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(PullRequestDeploymentComments.result)),
+            graphql({
+              ...input,
+              operation: "getPullRequestDeploymentComments",
+              allowReserve: false,
+            }),
+          );
+        return (
+          pinned === null
+            ? read
+            : read.pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned))
+        ).pipe(Effect.result);
+      };
       let after: string | null = null;
       for (let page = 0; page < 10; page++) {
         const result: Effect.Success<ReturnType<typeof readPage>> = yield* readPage(after);
-        if (Result.isFailure(result)) break;
+        if (Result.isFailure(result)) return cloudflareDeploymentComments(comments, input.headSha);
         const pr:
           | NonNullable<PullRequestDeploymentComments.Result["repository"]>["pullRequest"]
           | undefined = result.success.repository?.pullRequest;
@@ -1726,7 +1745,9 @@ export const make = Effect.gen(function* () {
         after = next;
       }
       const deployments = cloudflareDeploymentComments(comments, input.headSha);
-      yield* Cache.set(deploymentCommentsCache, key, Option.some(deployments));
+      if (pinned !== null) {
+        yield* Cache.set(deploymentCommentsCache, key, Option.some(deployments));
+      }
       return deployments;
     },
   );
