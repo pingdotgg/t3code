@@ -4,8 +4,10 @@ import {
   mediaReferenceFileName,
   mediaUrlReference,
 } from "@t3tools/client-runtime/media-reference";
+import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
 import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -67,20 +69,54 @@ export const MARKDOWN_AUDIO_TAG = "t3-markdown-audio";
 const AUDIO_PATH_ATTR = "data-t3-audio-path";
 const AUDIO_SELECTOR = `${MARKDOWN_AUDIO_TAG}[${AUDIO_PATH_ATTR}]`;
 
-/** apps/web markdownImageCopy: an image as Markdown, its destination escaped when it must be. */
+// A literal character reference would be decoded once the copy is pasted back.
+const CHARACTER_REFERENCE = /&(?=#?[A-Za-z0-9]+;)/g;
+
+/** apps/web markdownImageCopy: an image as Markdown that pastes back as the same image. */
 export function markdownImageCopy(alt: string, src: string, title: string | null): string {
-  const escapedAlt = alt.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
-  const destination = /[\s<>()]/.test(src)
-    ? `<${src
-        .replaceAll("\\", "\\\\")
-        .replaceAll("<", "\\<")
-        .replaceAll(">", "\\>")
-        .replaceAll("\n", "%0A")
-        .replaceAll("\r", "%0D")}>`
-    : src;
+  const escapedAlt = alt
+    .replaceAll("\\", "\\\\")
+    .replaceAll("[", "\\[")
+    .replaceAll("]", "\\]")
+    .replaceAll("<", "\\<")
+    // Alt text is plain, so its emphasis and code marks were literal.
+    .replace(/[*_`~]/g, "\\$&")
+    .replace(CHARACTER_REFERENCE, "\\&")
+    // Escapes after a bare drive colon would paste back literally; `C\:` opts out of that.
+    .replace(DRIVE_COLON, "$1$2\\:");
   const titleSuffix =
-    title === null ? "" : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-  return `![${escapedAlt}](${destination}${titleSuffix})`;
+    title === null
+      ? ""
+      : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(CHARACTER_REFERENCE, "\\&")}"`;
+  // A raw line break in alt or title would end the paragraph or start a new block once pasted back.
+  return markdownImageSource(escapedAlt, src, titleSuffix).replace(
+    /[\r\n]/g,
+    (lineBreak) => `&#${lineBreak.charCodeAt(0)};`,
+  );
+}
+
+/** apps/web markdownImageSource: an image from alt that is already Markdown source. */
+export function markdownImageSource(altSource: string, src: string, titleSuffix = ""): string {
+  // A title needs a destination before it, and an empty one is only written as `<>`.
+  const destination = src === "" && titleSuffix ? "<>" : markdownDestination(src);
+  return `![${altSource}](${destination}${titleSuffix})`;
+}
+
+// Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
+function markdownDestination(src: string): string {
+  // Renderers keep escapes inside a drive path literally, so it keeps its backslashes as written.
+  const windowsPath = isWindowsAbsolutePath(src);
+  // `&amp;` survives both decoding and the drive-path rule that keeps `\&` a literal backslash.
+  const referenced = src.replace(CHARACTER_REFERENCE, "&amp;");
+  const escaped = windowsPath
+    ? // `\>` inside `<...>` keeps the closer open, so angle brackets become character references.
+      referenced.replaceAll("<", "&#60;").replaceAll(">", "&#62;")
+    : referenced.replaceAll("\\", "\\\\").replaceAll("<", "\\<").replaceAll(">", "\\>");
+  const destination = escaped.replaceAll("\n", "%0A").replaceAll("\r", "%0D");
+  // A drive path ending in `\` would escape the closer; `&#92;` restores the same character.
+  const closed =
+    windowsPath && destination.endsWith("\\") ? `${destination.slice(0, -1)}&#92;` : destination;
+  return /[\s<>()]/.test(src) ? `<${closed}>` : closed;
 }
 
 /** A protocol-relative URL takes the page's protocol, as apps/web's mediaContent does. */
@@ -429,7 +465,7 @@ export function prepareImages(
         img.replaceWith(video);
         continue;
       }
-      img.replaceWith(imageFallback(alt, resolve, "video"));
+      img.replaceWith(imageFallback(alt, resolve, "video", undefined, copyOf(img, alt)));
       continue;
     }
     if (source._tag === "Direct") {
@@ -450,7 +486,7 @@ export function prepareImages(
       waitInFrame(img, resolve, img.dataset.t3Standalone !== undefined);
       continue;
     }
-    img.replaceWith(imageFallback(alt, resolve));
+    img.replaceWith(imageFallback(alt, resolve, "image", undefined, copyOf(img, alt)));
   }
 }
 

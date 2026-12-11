@@ -19,6 +19,7 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { markdownImageSource } from "../../lib/markdown/images.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import { environmentRouter } from "../../queries/environment.ts";
 import { ThreadApi } from "../../services/ThreadApi.ts";
@@ -74,15 +75,6 @@ export const pullRequestBodySegments = (body: string): ReadonlyArray<PullRequest
   }
   segmentCache.set(body, segments);
   return segments;
-};
-
-/** apps/web markdownImageCopy: an image as Markdown, its destination escaped when it must be. */
-const imageMarkdown = (alt: string, src: string) => {
-  const escapedAlt = alt.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
-  const destination = /[\s<>()]/u.test(src)
-    ? `<${src.replaceAll("\\", "\\\\").replaceAll("<", "\\<").replaceAll(">", "\\>").replaceAll("\n", "%0A").replaceAll("\r", "%0D")}>`
-    : src;
-  return `![${escapedAlt}](${destination})`;
 };
 
 const MediaKind = Schema.Literals(["image", "video"]);
@@ -291,7 +283,7 @@ export const PullRequestHostMediaNoDeps = Html.component({
       return MarkdownBlock(
         h,
         `media:${props.url}`,
-        imageMarkdown(props.label ?? "", src),
+        markdownImageSource(props.label ?? "", src),
         props.theme,
         props.changeRequest,
       );
@@ -365,7 +357,7 @@ function SegmentView<Msg>(
     return MarkdownBlock(
       h,
       key,
-      imageMarkdown(label ?? "", segment.url),
+      markdownImageSource(label ?? "", segment.url),
       context.theme,
       context.changeRequest,
     );
