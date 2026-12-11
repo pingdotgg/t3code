@@ -23,26 +23,33 @@ const idleHtmlPreviewTheme = Atom.make(null);
 const idleExternalBrowserSnapshot = Atom.make<ExternalBrowserStateSnapshot | null>(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
 
-/** What one thread sees of the user's own browsers: the one it is bound to, and its share of it. */
+/**
+ * What one thread sees of the user's own browsers: the one it is bound to, its tabs there, and
+ * every site it is waiting to open. A thread asks before it is bound, so its requests are read
+ * from every connected browser.
+ */
 export function externalBrowserThreadState(
   snapshot: ExternalBrowserStateSnapshot | null,
   threadId: ThreadId,
 ) {
+  const hosts = snapshot?.hosts ?? [];
   const clientId =
     snapshot?.threadBindings.find((binding) => binding.threadId === threadId)?.clientId ?? null;
   const host =
-    clientId === null
-      ? null
-      : (snapshot?.hosts.find((candidate) => candidate.clientId === clientId) ?? null);
+    clientId === null ? null : (hosts.find((candidate) => candidate.clientId === clientId) ?? null);
   return {
     clientId,
     host,
     offline: clientId !== null && host === null,
     tabs: host?.tabs.filter((tab) => tab.threadId === threadId) ?? [],
-    pendingApprovals:
-      host?.pendingApprovals.filter((approval) => approval.threadId === threadId) ?? [],
+    pendingApprovals: hosts.flatMap((candidate) =>
+      candidate.pendingApprovals
+        .filter((approval) => approval.threadId === threadId)
+        .map((approval) => ({ ...approval, browserLabel: candidate.label })),
+    ),
   };
 }
+export type ExternalBrowserThreadState = ReturnType<typeof externalBrowserThreadState>;
 
 export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,

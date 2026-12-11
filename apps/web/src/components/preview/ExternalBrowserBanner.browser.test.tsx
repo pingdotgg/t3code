@@ -1,45 +1,13 @@
-import {
-  EnvironmentId,
-  type ExternalBrowserHostSummary,
-  type ExternalBrowserStateSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { externalBrowserThreadState } from "@t3tools/client-runtime/state/preview";
+import { type ExternalBrowserHostSummary, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { previewEnvironment } from "~/state/preview";
 import { render } from "../../../test/render";
-import { ExternalBrowserBanner } from "./ExternalBrowserBanner";
+import { ExternalBrowserBannerView } from "./ExternalBrowserBanner";
 
-const environmentId = EnvironmentId.make("env-local");
 const threadId = ThreadId.make("thread-a");
-const threadRef = { environmentId, threadId };
-
-const state = vi.hoisted(() => ({
-  snapshot: null as ExternalBrowserStateSnapshot | null,
-  bindThread: vi.fn(),
-  resolveOriginApproval: vi.fn(),
-}));
-
-vi.mock(import("~/state/preview"), async (original) => ({
-  ...(await original()),
-  useExternalBrowserSnapshot: (() => state.snapshot) as never,
-}));
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: ((command: unknown) =>
-    command === previewEnvironment.externalBrowserBindThread
-      ? state.bindThread
-      : command === previewEnvironment.externalBrowserResolveOriginApproval
-        ? state.resolveOriginApproval
-        : vi.fn()) as never,
-}));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
-  useEnvironmentScope: (() => true) as never,
-}));
 
 const workBrowser: ExternalBrowserHostSummary = {
   clientId: "work",
@@ -73,36 +41,51 @@ const workBrowser: ExternalBrowserHostSummary = {
   ],
 };
 
-function setup(snapshot: ExternalBrowserStateSnapshot) {
-  state.snapshot = snapshot;
-  state.bindThread.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  state.resolveOriginApproval.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-}
+describe("ExternalBrowserBannerView", () => {
+  it("lets the user allow a site the agent wants to open before the thread has a browser", async () => {
+    const onAnswer = vi.fn().mockResolvedValue(undefined);
+    const state = externalBrowserThreadState(
+      { hosts: [workBrowser], threadBindings: [] },
+      threadId,
+    );
+    await using screen = await render(
+      <ExternalBrowserBannerView
+        state={state}
+        canOperate
+        onUseBuiltInPreview={vi.fn()}
+        onAnswer={onAnswer}
+      />,
+    );
 
-describe("ExternalBrowserBanner", () => {
-  it("lets the user allow a site the agent wants to open in their browser", async () => {
-    setup({ hosts: [workBrowser], threadBindings: [{ threadId, clientId: "work" }] });
-    await using screen = await render(<ExternalBrowserBanner threadRef={threadRef} />);
-
-    await expect.element(screen.getByText("Work Chrome")).toBeVisible();
     await expect.element(screen.getByText("https://staging.example.com")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Allow" }));
 
-    expect(state.resolveOriginApproval).toHaveBeenCalledWith({
-      environmentId,
-      input: { clientId: "work", approvalId: "approval-1", decision: "allow-thread" },
-    });
+    expect(onAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: "work", approvalId: "approval-1" }),
+      "allow-thread",
+    );
   });
 
-  it("returns a thread bound to an offline browser to the built-in preview", async () => {
-    setup({ hosts: [], threadBindings: [{ threadId, clientId: "work" }] });
-    await using screen = await render(<ExternalBrowserBanner threadRef={threadRef} />);
+  it.each([
+    { browser: "an online", hosts: [workBrowser] },
+    { browser: "an offline", hosts: [] },
+  ])("returns a thread bound to $browser browser to the built-in preview", async ({ hosts }) => {
+    const onUseBuiltInPreview = vi.fn();
+    const state = externalBrowserThreadState(
+      { hosts, threadBindings: [{ threadId, clientId: "work" }] },
+      threadId,
+    );
+    await using screen = await render(
+      <ExternalBrowserBannerView
+        state={state}
+        canOperate
+        onUseBuiltInPreview={onUseBuiltInPreview}
+        onAnswer={vi.fn()}
+      />,
+    );
 
-    await userEvent.click(screen.getByRole("button", { name: "Unbind" }));
+    await userEvent.click(screen.getByRole("button", { name: "Use built-in preview" }));
 
-    expect(state.bindThread).toHaveBeenCalledWith({
-      environmentId,
-      input: { threadId, clientId: null },
-    });
+    expect(onUseBuiltInPreview).toHaveBeenCalledOnce();
   });
 });
