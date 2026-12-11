@@ -71,7 +71,8 @@ export function usePullRequestListFilters(props: {
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
-  readonly onChange: (value: PullRequestListControls) => void;
+  /** `reset` also clears what the menu cannot show, like a hidden stored author. */
+  readonly onChange: (value: PullRequestListControls, reset?: boolean) => void;
   readonly authors: readonly string[];
   readonly labels: readonly string[];
   readonly projects: readonly { id: string; title: string; environmentId: string }[];
@@ -104,7 +105,7 @@ export function usePullRequestListFilters(props: {
           props.onEnvironmentChange(next);
         break;
       case "reset":
-        props.onChange(DEFAULT_PR_LIST_CONTROLS);
+        props.onChange(DEFAULT_PR_LIST_CONTROLS, true);
         break;
       case "state":
         props.onChange({ ...value, state: next as PullRequestListControls["state"] });

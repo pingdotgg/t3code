@@ -255,8 +255,13 @@ export function PullRequestsScreen(
       ...controls,
       filters: pullRequestMenuFilters(parsePullRequestQuery(typedQuery).filters, controls.filters),
     },
-    onChange: (next) => {
-      const update = applyPullRequestFilterChange(typedQuery, controls.filters, next.filters);
+    onChange: (next, reset) => {
+      const update = applyPullRequestFilterChange(
+        typedQuery,
+        controls.filters,
+        next.filters,
+        reset,
+      );
       listControls.setControls(environmentId, { ...next, filters: update.filters });
       if (update.query !== typedQuery)
         workspace.dispatch({ type: "query", tab: "pullRequests", query: update.query });

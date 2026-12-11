@@ -128,6 +128,18 @@ describe("changing a menu filter after typing its qualifier", () => {
     ).toEqual({ query: "fix", filters: { author: "me" } });
   });
 
+  it("resets a stored author hidden behind conflicting typed authors", () => {
+    const menu = { author: "me", draft: "hide" } as const;
+    expect(applyPullRequestFilterChange("author:alice author:bob fix", menu, {})).toEqual({
+      query: "author:alice author:bob fix",
+      filters: { author: "me" },
+    });
+    expect(applyPullRequestFilterChange("author:alice author:bob fix", menu, {}, true)).toEqual({
+      query: "fix",
+      filters: {},
+    });
+  });
+
   it("shows typed qualifiers in place of the stored menu values", () => {
     expect(
       pullRequestMenuFilters(
