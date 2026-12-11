@@ -1,15 +1,20 @@
 import {
   MessageId,
+  type ModelSelection,
   NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
   PlanId,
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
+  type ProviderInstanceId,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -130,6 +135,38 @@ const runtimeRequest = (
 
 type WorkflowAgent = NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number];
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** A turn item without the ids and times the latest turn supplies. */
+export type StoryTurnItem = DistributiveOmit<
+  OrchestrationV2TurnItem,
+  | "id"
+  | "threadId"
+  | "runId"
+  | "nodeId"
+  | "providerThreadId"
+  | "providerTurnId"
+  | "nativeItemRef"
+  | "parentItemId"
+  | "ordinal"
+  | "title"
+  | "startedAt"
+  | "completedAt"
+  | "updatedAt"
+> & { readonly id: string };
+
+const settledItemStatuses = new Set<OrchestrationV2TurnItem["status"]>([
+  "completed",
+  "failed",
+  "interrupted",
+  "cancelled",
+]);
+
+const retained = (ids: ReadonlyArray<string> | undefined) =>
+  ids === undefined
+    ? {}
+    : { retainedRuntimeRequestIds: ids.map((id) => RuntimeRequestId.make(id)) };
+
 const childProviderThreadId = (child: ThreadId) =>
   ProviderThreadId.make(`provider-thread:native:${child}`);
 const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`);
@@ -203,7 +240,11 @@ export const ProviderEvents = {
       }),
     ),
 
-  turnCompleted: (threadId: ThreadId) =>
+  /** `retainRequests` names runtime requests that outlive the turn, such as a child's question. */
+  turnCompleted: (
+    threadId: ThreadId,
+    options: { readonly retainRequests?: ReadonlyArray<string> } = {},
+  ) =>
     builder(
       threadId,
       "turn completed",
@@ -211,7 +252,7 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         return {
           events: [
-            providerTurn(turn, "completed", now),
+            { ...providerTurn(turn, "completed", now), ...retained(options.retainRequests) },
             {
               type: "turn.terminal",
               driver: turn.driver,
@@ -221,6 +262,7 @@ export const ProviderEvents = {
               status: "completed",
               failure: null,
               threadDisposition: "reusable",
+              ...retained(options.retainRequests),
             },
           ],
           ingested: runIs(turn, "completed"),
@@ -457,7 +499,14 @@ export const ProviderEvents = {
   /** The root turn fails; `childTurnsContinue` leaves its native children running. */
   turnFailed: (
     threadId: ThreadId,
-    input: { readonly message: string; readonly childTurnsContinue?: boolean },
+    input: {
+      readonly message: string;
+      readonly class?: OrchestrationV2ProviderFailure["class"];
+      readonly code?: string;
+      readonly childTurnsContinue?: boolean;
+      /** The provider's last retry before giving up, which started this long ago. */
+      readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
+    },
   ) =>
     builder(
       threadId,
@@ -476,11 +525,23 @@ export const ProviderEvents = {
               failureItemOrdinal: turn.runOrdinal * 100 + 99,
               status: "failed",
               failure: {
-                class: "provider_error",
+                class: input.class ?? "provider_error",
                 message: input.message,
-                code: null,
+                code: input.code ?? null,
                 retryable: false,
               },
+              ...(input.retry === undefined
+                ? {}
+                : {
+                    retry: {
+                      attempt: input.retry.attempt,
+                      maxAttempts: input.retry.maxAttempts,
+                      retryDelayMs: input.retry.retryDelayMs,
+                    },
+                    retryStartedAt: DateTime.subtract(now, {
+                      milliseconds: input.retry.startedMsAgo,
+                    }),
+                  }),
               threadDisposition: "reusable",
               ...(input.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
             },
@@ -528,6 +589,9 @@ export const ProviderEvents = {
       readonly status: "running" | "completed" | "failed" | "interrupted";
       readonly members?: ReadonlyArray<ThreadId>;
       readonly result?: string;
+      /** The model the provider reports the child running on, once it knows. */
+      readonly model?: string;
+      readonly modelSelection?: ModelSelection;
     },
   ) =>
     builder(
@@ -578,7 +642,10 @@ export const ProviderEvents = {
                 nativeTaskRef: null,
                 prompt: `work for ${input.child}`,
                 title: input.child,
-                model: null,
+                model: input.model ?? null,
+                ...(input.modelSelection === undefined
+                  ? {}
+                  : { modelSelection: input.modelSelection }),
                 status: input.status,
                 result: input.result ?? null,
                 startedAt: now,
@@ -608,27 +675,37 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** A thread a native child creates under itself, such as a workflow member. */
+  /**
+   * A thread a native child creates under itself, such as a workflow member. With `title` or
+   * `modelSelection` the provider offers that metadata for the thread each time it reports it.
+   */
   nativeGrandchild: (
     threadId: ThreadId,
-    input: { readonly parent: ThreadId; readonly child: ThreadId },
+    input: {
+      readonly parent: ThreadId;
+      readonly child: ThreadId;
+      readonly title?: string;
+      readonly modelSelection?: ModelSelection;
+    },
   ) =>
     builder(
       threadId,
-      `native thread ${input.child} under ${input.parent}`,
+      `native thread ${input.child} under ${input.parent}${input.title === undefined ? "" : ` (${input.title})`}`,
       Effect.fn("Story.Provider.nativeGrandchild")(function* (turn, ctx) {
         const { thread } = yield* projectionOf(ctx.orchestrator, input.parent);
         const now = yield* DateTime.now;
+        const offersMetadata = input.title !== undefined || input.modelSelection !== undefined;
         return {
           events: [
             {
               type: "app_thread.created",
               driver: turn.driver,
-              createOnly: true,
+              ...(offersMetadata ? {} : { createOnly: true }),
               appThread: {
                 ...thread,
                 id: input.child,
-                title: `native ${input.child}`,
+                title: input.title ?? `native ${input.child}`,
+                modelSelection: input.modelSelection ?? thread.modelSelection,
                 activeProviderThreadId: null,
                 lineage: {
                   parentThreadId: input.parent,
@@ -643,7 +720,9 @@ export const ProviderEvents = {
               },
             },
           ],
-          ingested: (event) => event.type === "thread.created" && event.threadId === input.child,
+          ingested: (event) =>
+            (event.type === "thread.created" || event.type === "thread.metadata-updated") &&
+            event.threadId === input.child,
         };
       }),
     ),
@@ -801,6 +880,166 @@ export const ProviderEvents = {
             event.payload.id === turn.providerThreadId &&
             (event.payload.pendingBackgroundTasks ?? []).length === tasks.length,
         };
+      }),
+    ),
+
+  /** Any turn item on the latest turn, such as a tool call, file change or answer. */
+  turnItem: (threadId: ThreadId, item: StoryTurnItem) =>
+    builder(
+      threadId,
+      `${item.type} ${item.id} (${item.status})`,
+      Effect.fn("Story.Provider.turnItem")(function* (turn, ctx) {
+        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const now = yield* DateTime.now;
+        const itemId = TurnItemId.make(item.id);
+        const turnItem: OrchestrationV2TurnItem = {
+          ...item,
+          id: itemId,
+          threadId: turn.threadId,
+          runId: turn.runId,
+          nodeId: turn.rootNodeId,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.providerTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal:
+            turn.runOrdinal * 100 +
+            turnItems.filter((existing) => existing.runId === turn.runId).length +
+            1,
+          title: null,
+          startedAt: now,
+          completedAt: settledItemStatuses.has(item.status) ? now : null,
+          updatedAt: now,
+        };
+        return {
+          events: [{ type: "turn_item.updated", driver: turn.driver, turnItem }],
+          ingested: (event) =>
+            turnItemIs(turn, itemId)(event) &&
+            event.type === "turn-item.updated" &&
+            event.payload.status === item.status,
+        };
+      }),
+    ),
+
+  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  steerUpdated: (
+    threadId: ThreadId,
+    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+  ) =>
+    builder(
+      threadId,
+      `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
+      Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
+        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const steer = turnItems.findLast(
+          (item) => item.type === "user_message" && item.inputIntent === "steer",
+        );
+        if (steer?.type !== "user_message" || steer.runId === null) {
+          return yield* new StepFailed({
+            message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
+          });
+        }
+        return {
+          events: [
+            {
+              type: "steer.updated",
+              driver: turn.driver,
+              threadId: turn.threadId,
+              runId: steer.runId,
+              messageId: steer.messageId,
+              status: input.status,
+              ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
+            },
+          ],
+          ingested: (event) =>
+            event.type === "turn-item.updated" &&
+            event.payload.id === steer.id &&
+            event.payload.status === input.status,
+        };
+      }),
+    ),
+
+  /**
+   * The provider rewound its native thread: only the turns of the runs at `keepRuns` ordinals
+   * remain in its history, as after a native `/rewind`.
+   */
+  threadRewound: (threadId: ThreadId, input: { readonly keepRuns: ReadonlyArray<number> }) =>
+    builder(
+      threadId,
+      `native thread rewound (keeps runs [${input.keepRuns.join(", ")}])`,
+      Effect.fn("Story.Provider.threadRewound")(function* (turn, ctx) {
+        const projection = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const providerThread = projection.providerThreads.find(
+          (candidate) => candidate.id === turn.providerThreadId,
+        );
+        if (providerThread === undefined) {
+          return yield* new StepFailed({
+            message: `Provider.threadRewound: no provider thread ${turn.providerThreadId}`,
+          });
+        }
+        const retainedNativeTurnIds = projection.runs
+          .filter((run) => input.keepRuns.includes(run.ordinal))
+          .flatMap(
+            (run) =>
+              projection.providerTurns.find((pt) => pt.runAttemptId === run.activeAttemptId)
+                ?.nativeTurnRef?.nativeId ?? [],
+          );
+        const now = yield* DateTime.now;
+        return {
+          events: [
+            {
+              type: "provider_thread.updated",
+              driver: turn.driver,
+              providerThread: { ...providerThread, updatedAt: now },
+              retainedNativeTurnIds,
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-thread.updated" && event.payload.id === turn.providerThreadId,
+        };
+      }),
+    ),
+
+  /** The agent changed a selected option itself, such as leaving plan mode. */
+  optionChanged: (
+    threadId: ThreadId,
+    input: {
+      readonly id: string;
+      readonly from: string;
+      readonly to: string;
+      readonly instanceId?: ProviderInstanceId;
+    },
+  ) =>
+    builder(threadId, `option ${input.id}: ${input.from} → ${input.to}`, (turn) =>
+      Effect.succeed({
+        events: [
+          {
+            type: "thread_model_selection.updated",
+            driver: turn.driver,
+            threadId: turn.threadId,
+            instanceId: input.instanceId ?? turn.instanceId,
+            changes: [{ id: input.id, from: input.from, to: input.to }],
+          },
+        ],
+        ingested: (event) =>
+          event.type === "thread.model-selection-updated" && event.threadId === turn.threadId,
+      }),
+    ),
+
+  /** The adapter sends the turn's stored root node again unchanged, as it does with each delta. */
+  rootNodeRepeated: (threadId: ThreadId) =>
+    builder(
+      threadId,
+      "root node repeated",
+      Effect.fn("Story.Provider.rootNodeRepeated")(function* (turn, ctx) {
+        const { nodes } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const node = nodes.find((candidate) => candidate.id === turn.rootNodeId);
+        if (node === undefined) {
+          return yield* new StepFailed({
+            message: `Provider.rootNodeRepeated: no stored node ${turn.rootNodeId}`,
+          });
+        }
+        return { events: [{ type: "node.updated", driver: turn.driver, node }] };
       }),
     ),
 

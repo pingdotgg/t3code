@@ -258,7 +258,6 @@
   "apps/server/src/orchestration-v2/ProjectionControlReads.test.ts",
   "apps/server/src/orchestration-v2/ProviderAdapterRegistry.test.ts",
   "apps/server/src/orchestration-v2/ProviderContinuationService.test.ts",
-  "apps/server/src/orchestration-v2/ProviderEventIngestor.test.ts",
   "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts",
   "apps/server/src/orchestration-v2/ProviderSwitchService.test.ts",
   "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts",

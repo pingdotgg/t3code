@@ -73,7 +73,6 @@
   "src/orchestration-v2/ProjectionSettlement.test.ts": 0.8,
   "src/orchestration-v2/ProjectionStore.test.ts": 0.9,
   "src/orchestration-v2/ProviderContinuationService.test.ts": 1.2,
-  "src/orchestration-v2/ProviderEventIngestor.test.ts": 0.9,
   "src/orchestration-v2/ProviderSessionManager.test.ts": 1.3,
   "src/orchestration-v2/ProviderSessionTransitionPolicy.test.ts": 0.5,
   "src/orchestration-v2/ProviderSwitchService.test.ts": 0.6,

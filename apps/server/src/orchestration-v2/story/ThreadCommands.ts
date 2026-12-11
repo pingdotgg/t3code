@@ -139,6 +139,7 @@ export const Thread = {
       readonly modelSelection?: ModelSelection;
       readonly runtimeMode?: RuntimeMode;
       readonly interactionMode?: ProviderInteractionMode;
+      readonly branch?: string;
       readonly worktreePath?: string;
     } = {},
   ): CommandBuilder => ({
@@ -155,7 +156,7 @@ export const Thread = {
         modelSelection: options.modelSelection ?? ctx.defaultModel,
         runtimeMode: options.runtimeMode ?? "full-access",
         interactionMode: options.interactionMode ?? "default",
-        branch: null,
+        branch: options.branch ?? null,
         worktreePath: options.worktreePath ?? null,
         createdBy: "user",
         creationSource: "web",
