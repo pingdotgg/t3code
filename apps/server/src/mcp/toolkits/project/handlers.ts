@@ -852,9 +852,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const projects = yield* access;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       // Identities are resolved: linked environments find this side's project by repository.
       const page = yield* projects
-        .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+        .listPage({
+          cursor: input.cursor ?? 0,
+          limit: input.limit ?? 20,
+          includeGitCheckout: scope.client?.linked === true,
+        })
         .pipe(Effect.mapError(unavailable));
       const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const withSettings = yield* withSavedProjectSettings;

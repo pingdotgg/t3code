@@ -341,6 +341,7 @@ const make = Effect.gen(function* () {
           Omit<ThreadHandoffProjectChoice, "isScratch"> & {
             readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
             readonly isScratch?: true | undefined;
+            readonly isGitCheckout?: boolean | undefined;
             readonly archivedAt?: string | null | undefined;
           }
         >;
@@ -350,7 +351,9 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fromRemote));
       for (const listed of page.projects) {
         const { id, title, workspaceRoot, repositoryIdentity, isScratch } = listed;
-        if (listed.archivedAt != null || (!conversationOnly && (isScratch || !repositoryIdentity)))
+        // Older peers report remote identity but not whether a checkout exists on disk.
+        const isGitCheckout = listed.isGitCheckout ?? Boolean(repositoryIdentity);
+        if (listed.archivedAt != null || (!conversationOnly && (isScratch || !isGitCheckout)))
           continue;
         const choice = { id, title, workspaceRoot, ...(isScratch ? { isScratch } : {}) };
         choices.push(choice);

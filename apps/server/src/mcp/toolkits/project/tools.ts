@@ -71,6 +71,8 @@ const ProjectListTool = Tool.make("t3_project_list", {
         ...Project.fields,
         /** The built-in "No project" project, where threads get their own empty folder. */
         isScratch: Schema.optionalKey(Schema.Literal(true)),
+        /** A Git working tree, even when it has no configured remote. Sent to linked machines. */
+        isGitCheckout: Schema.optionalKey(Schema.Boolean),
       }),
     ),
     nextCursor: Schema.NullOr(NonNegativeInt),

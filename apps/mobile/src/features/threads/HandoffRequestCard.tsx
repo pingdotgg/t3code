@@ -291,7 +291,10 @@ function PendingHandoffRequest(props: {
           tone="secondary"
           label={gt`Try again`}
           disabled={busy !== null || !canMove || targets.isPending}
-          onPress={targets.refresh}
+          onPress={() => {
+            setError(null);
+            targets.refresh();
+          }}
         />
       ) : null}
       {project.picker}

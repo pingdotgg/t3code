@@ -256,7 +256,10 @@ function PendingHandoffRequest(props: {
           size="sm"
           variant="ghost-muted"
           disabled={disabled || targets.isPending}
-          onClick={targets.refresh}
+          onClick={() => {
+            setError(null);
+            targets.refresh();
+          }}
         >
           <T>Try again</T>
         </Button>

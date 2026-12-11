@@ -188,8 +188,12 @@ export class ProjectService extends Context.Service<
     readonly listPage: (input: {
       readonly cursor: number;
       readonly limit: number;
+      readonly includeGitCheckout?: boolean;
     }) => Effect.Effect<
-      { readonly projects: ReadonlyArray<Project>; readonly nextCursor: number | null },
+      {
+        readonly projects: ReadonlyArray<Project & { readonly isGitCheckout?: boolean }>;
+        readonly nextCursor: number | null;
+      },
       ProjectOperationError
     >;
     readonly getShell: (
@@ -991,7 +995,7 @@ export const make = Effect.gen(function* () {
   });
 
   const listPage: ProjectService["Service"]["listPage"] = Effect.fn("ProjectService.listPage")(
-    function* ({ cursor, limit }) {
+    function* ({ cursor, limit, includeGitCheckout }) {
       const rows = (yield* listRows).filter((project) => project.deletedAt === null);
       const projects = yield* Effect.forEach(
         rows.slice(cursor, cursor + limit),
@@ -1003,6 +1007,13 @@ export const make = Effect.gen(function* () {
                 projectEnrichment
                   .readRepositoryIdentity(project.workspaceRoot)
                   .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+            ),
+            Effect.filterOrElse(
+              () => includeGitCheckout !== true,
+              (project) =>
+                projectEnrichment
+                  .isGitCheckout(project.workspaceRoot)
+                  .pipe(Effect.map((isGitCheckout) => ({ ...project, isGitCheckout }))),
             ),
           ),
         { concurrency: 8 },

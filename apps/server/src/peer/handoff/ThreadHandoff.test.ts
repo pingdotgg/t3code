@@ -158,11 +158,18 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
         getById: (id: ProjectId) =>
           Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
         snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
-        listPage: () =>
+        listPage: ({ includeGitCheckout }: { readonly includeGitCheckout?: boolean }) =>
           Effect.forEach(projects, (project) =>
-            identities
-              .resolve(project.workspaceRoot)
-              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+            Effect.gen(function* () {
+              const repositoryIdentity = yield* identities.resolve(project.workspaceRoot);
+              return {
+                ...project,
+                repositoryIdentity,
+                ...(includeGitCheckout === true
+                  ? { isGitCheckout: yield* identities.isGitCheckout(project.workspaceRoot) }
+                  : {}),
+              };
+            }),
           ).pipe(Effect.map((listed) => ({ projects: listed, nextCursor: null }))),
       } as unknown as ProjectService.ProjectService["Service"]);
     }),
@@ -872,7 +879,15 @@ it.live('a "No project" thread moves with only its conversation once its user ac
       const boxScratch = path.join(root, "box-scratch");
       const boxOther = path.join(root, "box-notes");
       const boxRepo = path.join(root, "box-repo");
-      for (const folder of [laptopScratch, laptopFolder, boxScratch, boxOther, boxRepo]) {
+      const boxLocalRepo = path.join(root, "box-local-repo");
+      for (const folder of [
+        laptopScratch,
+        laptopFolder,
+        boxScratch,
+        boxOther,
+        boxRepo,
+        boxLocalRepo,
+      ]) {
         yield* fileSystem.makeDirectory(folder);
       }
       yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
@@ -880,6 +895,8 @@ it.live('a "No project" thread moves with only its conversation once its user ac
       yield* git(boxRepo, ["init", "--quiet", "--initial-branch=main"]);
       yield* git(boxRepo, ["commit", "--quiet", "--allow-empty", "-m", "Initial commit"]);
       yield* git(boxRepo, ["remote", "add", "origin", remoteUrl]);
+      yield* git(boxLocalRepo, ["init", "--quiet", "--initial-branch=main"]);
+      yield* git(boxLocalRepo, ["commit", "--quiet", "--allow-empty", "-m", "Initial commit"]);
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(
         boxScratch,
@@ -889,6 +906,7 @@ it.live('a "No project" thread moves with only its conversation once its user ac
           projectAt("project:box-notes", boxOther),
           projectAt("project:box-scratch", boxScratch),
           projectAt("project:box-repo", boxRepo),
+          projectAt("project:box-local-repo", boxLocalRepo),
         ],
         box,
         { projectId: "project:box-scratch", root: boxScratch },
@@ -923,7 +941,10 @@ it.live('a "No project" thread moves with only its conversation once its user ac
       expect(noRemote).toMatchObject({
         projectId: null,
         projectSelectionRequired: true,
-        projectChoices: [expect.objectContaining({ id: ProjectId.make("project:box-repo") })],
+        projectChoices: [
+          expect.objectContaining({ id: ProjectId.make("project:box-repo") }),
+          expect.objectContaining({ id: ProjectId.make("project:box-local-repo") }),
+        ],
       });
       yield* git(laptopFolder, ["remote", "add", "origin", remoteUrl]);
       const [gitMatch] = yield* a.handoff.options(threadId);
