@@ -41,6 +41,7 @@ import { Badge } from "../ui/badge";
 import {
   editPullRequestThreadComment,
   mergePullRequestThreadComments,
+  trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
 import {
@@ -426,7 +427,7 @@ export function ReviewThreadCard({
   };
 
   const send = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = trimCommentBody(text);
     if (trimmed.length === 0 || pending || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));

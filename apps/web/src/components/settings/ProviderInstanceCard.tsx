@@ -1290,7 +1290,9 @@ export function ProviderInstanceCard({
         }}
         className={cn(
           "relative flex items-center gap-2.5 rounded-row px-2.5 py-2 transition-colors",
-          selected ? "surface-selected-soft" : "hover:surface-ghost-hover",
+          selected
+            ? "surface-selected-soft forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            : "hover:surface-ghost-hover",
         )}
       >
         {/* The overlay avoids nesting the switch and advisory controls inside a button. */}

@@ -85,7 +85,7 @@ export function SecretRequestCard(props: {
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
-const VARIABLE_NAME = /^[A-Z][A-Z0-9_]{1,47}$/;
+const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
 
 // A tooltip above the link would cover the reason being read, so it opens to the side instead.
 const TOOLTIP_ROOM_BELOW_PX = 48;
@@ -245,9 +245,12 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
         {multiple ? (
-          <p className="min-w-0 flex-1 text-label text-foreground">{item.label}</p>
+          <p className="min-w-0 flex-1 text-label wrap-anywhere text-foreground">{item.label}</p>
         ) : (
-          <label htmlFor={inputId(0)} className="min-w-0 flex-1 text-label text-foreground">
+          <label
+            htmlFor={inputId(0)}
+            className="min-w-0 flex-1 text-label wrap-anywhere text-foreground"
+          >
             {item.label}
           </label>
         )}
@@ -298,7 +301,7 @@ function PendingSecretRequestForm(props: {
             />
           ) : null}
           {multiple ? null : (
-            <div className="min-w-40 flex-1">
+            <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
               {source === null ? (
                 inputs.map(field)
               ) : (
@@ -326,7 +329,7 @@ function PendingSecretRequestForm(props: {
             </div>
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
-          <div className="ms-auto flex shrink-0 items-center gap-1">
+          <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
             <Button type="submit" variant="secondary" disabled={submitting || !canSave}>
               <T>Save securely</T>
               <Kbd size="sm" aria-hidden>
@@ -437,7 +440,7 @@ function SecretRequestField(props: {
   if (props.label === undefined) return control;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={props.id} className="px-1 text-meta text-muted-foreground">
+      <label htmlFor={props.id} className="px-1 text-meta wrap-anywhere text-muted-foreground">
         {props.label}
       </label>
       {control}

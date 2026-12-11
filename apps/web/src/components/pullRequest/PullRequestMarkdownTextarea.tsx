@@ -317,7 +317,8 @@ export function PullRequestMarkdownTextarea({
                   aria-selected={index === activeIndex}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded-row px-2.5 py-1 text-label text-foreground",
-                    index === activeIndex && "surface-selected-soft text-strong-foreground",
+                    index === activeIndex &&
+                      "surface-selected-soft text-strong-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                   onMouseMove={() => {
                     if (index !== activeIndex) setHighlight({ query: trigger?.query ?? "", index });
