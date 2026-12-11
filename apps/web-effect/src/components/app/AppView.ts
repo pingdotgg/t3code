@@ -1082,7 +1082,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           case "ToggledInAppNotifications":
             return undefined;
           case "RequestedAddProject":
-            return AppMessage.RequestedAddProject();
+            return AppMessage.RequestedAddProject({});
           case "RequestedBack":
             return AppMessage.RequestedCloseAppModal();
           case "SelectedEnvironment":
