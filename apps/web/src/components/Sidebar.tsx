@@ -267,6 +267,7 @@ import {
 } from "./ThreadGroupDialog";
 import {
   outlineGroupId,
+  outlineHidesRow,
   outlineSection,
   SidebarThreadGroup,
   useSidebarOutlines,
@@ -1424,6 +1425,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadKeys: allOrderedThreadKeys,
       projects: logicalProjectKeys,
       settledThreads,
+      groupsWithUnpinned: new Set(
+        threads.flatMap((thread) =>
+          thread.group && thread.archivedAt === null && thread.pinnedAt == null
+            ? [thread.group.id]
+            : [],
+        ),
+      ),
     });
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
@@ -2247,7 +2255,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             section,
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            ...(outlineHidesRow(outline, key, routeRowThreadKey) ? { hidden: true } : {}),
           },
         ];
       });
@@ -2376,6 +2384,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
+  const hiddenThreadKeys = new Set(
+    sidebarListItems.flatMap((item) => (item.kind === "thread" && item.hidden ? [item.key] : [])),
+  );
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
@@ -2463,6 +2474,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return null;
     }
+    // Pinning the unpinned rows above a drop must not reach rows a collapsed group hides. The heir
+    // still takes the key of the member that leaves, as in an open group, and shows once pinned.
+    const pins =
+      plan.kind === "pin"
+        ? plan.extraAssignments
+        : plan.kind === "reorder-pinned"
+          ? plan.assignments
+          : [];
+    if (
+      pins.some(
+        ({ id }) =>
+          id !== target.heir && hiddenThreadKeys.has(id) && threadByKey.get(id)?.pinnedAt == null,
+      )
+    )
+      return null;
     return { target, thread, source, group, plan };
   };
   const dndCollisionDetection =
@@ -3767,7 +3793,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variant={rowVariant}
                           showsModelName={outline?.differences.model}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            outline?.members.findLast(
+                              (member) =>
+                                !outlineHidesRow(
+                                  outline,
+                                  threadShellKey(member),
+                                  routeRowThreadKey,
+                                ),
+                            ) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={

@@ -1311,4 +1311,91 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
+
+  it("keeps a group's pinned threads listed while the group is collapsed", async () => {
+    using stack = new DisposableStack();
+    const previous = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem("t3code:sidebar:collapsed-groups")
+        : window.localStorage.setItem("t3code:sidebar:collapsed-groups", previous),
+    );
+    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+
+    const proj = project("t3code");
+    const group = { id: "pin-group", name: "Pin Group" };
+    const threads = (pinned: readonly string[], snoozed: readonly string[] = []) =>
+      ["kept", "other-1", "other-2"].map((id) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(id),
+          projectId: proj.id,
+          title: `Thread ${id}`,
+          group,
+          pinnedAt: pinned.includes(id) ? "2026-01-01T00:00:00.000Z" : null,
+          ...(snoozed.includes(id)
+            ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
+            : {}),
+        }),
+      );
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads(["kept"]));
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    const ui = () => (
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    const heading = (section: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="group:${section}:pin-group"]`,
+      );
+    const listed = () =>
+      [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")].map((row) =>
+        row.dataset.threadItem!.split(":").at(-1),
+      );
+
+    await userEvent.click(heading("pinned")!);
+    await expect.element(heading("pinned")!).toHaveAttribute("aria-expanded", "false");
+    expect(listed()).toEqual(["kept"]);
+
+    // Its unpinned threads are parked in Snoozed, but the group is still only partly pinned.
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads(["kept"], ["other-1", "other-2"]));
+    await screen.rerender(ui());
+    await expect
+      .poll(() => screen.container.querySelector('[data-testid="sidebar-snoozed-header"]'))
+      .not.toBeNull();
+    expect(listed()).toEqual(["kept"]);
+
+    // Unpinning moves the group to Active, where it stays collapsed and hides the thread.
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads([]));
+    await screen.rerender(ui());
+    await expect.poll(() => heading("active")?.getAttribute("aria-expanded")).toBe("false");
+    expect(listed()).toEqual([]);
+
+    // With every thread pinned, the group itself is pinned, so collapsing it hides them all.
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads(["kept", "other-1", "other-2"]));
+    await screen.rerender(ui());
+    await expect.poll(() => heading("pinned")?.getAttribute("aria-expanded")).toBe("false");
+    expect(listed()).toEqual([]);
+  });
 });

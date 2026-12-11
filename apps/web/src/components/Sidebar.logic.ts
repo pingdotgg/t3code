@@ -323,8 +323,14 @@ export function resolveSidebarDropTarget(
     let member = overIndex + 1;
     while (hiddenIn(items[member], over.group)) member += 1;
     if (!inGroup(items[member], over.group)) at += 1;
-  } else if (down && over.kind === "thread" && over.group !== undefined) {
-    // Below a collapsed group's visible row, the drop lands past the rows it hides.
+  } else if (
+    down &&
+    over.kind === "thread" &&
+    over.group !== undefined &&
+    over.group !== active.group
+  ) {
+    // Below a collapsed group's visible row, the drop lands past the rows it hides. A member moved
+    // within its group stays above them: landing below would pin the hidden unpinned members.
     while (hiddenIn(rest[at], over.group)) at += 1;
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
