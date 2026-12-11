@@ -956,12 +956,12 @@ export const make = Effect.gen(function* () {
               )
             : undefined;
         const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
-        // Older summaries used null when a shell key could override the saved account.
+        // Older null and "unresolved" summaries could include usage from a different account.
         const cursorAccountDiscriminator =
           instance.driver !== "cursor"
             ? null
             : cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
-              ? "unresolved"
+              ? "unresolved-no-fallback"
               : cursorKey.length > 0
                 ? `sha256:${hashCacheDiscriminator(cursorKey)}`
                 : "instance-login";
