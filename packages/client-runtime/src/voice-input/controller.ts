@@ -25,6 +25,12 @@ function isMicrophonePermissionError(error: unknown): boolean {
   );
 }
 
+function isMicrophoneNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && "name" in error && error.name === "NotFoundError"
+  );
+}
+
 export type VoiceInputPhase =
   | "idle"
   | "preparing"
@@ -36,6 +42,7 @@ export type VoiceInputPhase =
 /** Which known failure `error` describes, so clients label it without reading the text. */
 export type VoiceInputErrorCode =
   | "microphone-blocked"
+  | "microphone-missing"
   | "draft-unavailable"
   | "already-recording"
   | "unavailable"
@@ -450,14 +457,22 @@ export class VoiceInputController {
       this.dependencies.recorder.record();
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
-      if (this.isCurrent(operationToken))
+      if (this.isCurrent(operationToken)) {
+        const microphoneMissing = isMicrophoneNotFoundError(error);
         this.setError(
           isMicrophonePermissionError(error)
             ? this.text(MICROPHONE_PERMISSION_ERROR)
-            : this.text(msg("Could not start voice recording.")),
-          "retry",
-          isMicrophonePermissionError(error) ? "microphone-blocked" : "start-failed",
+            : microphoneMissing
+              ? this.text(msg("No microphone found."))
+              : this.text(msg("Could not start voice recording.")),
+          microphoneMissing ? "settings" : "retry",
+          isMicrophonePermissionError(error)
+            ? "microphone-blocked"
+            : microphoneMissing
+              ? "microphone-missing"
+              : "start-failed",
         );
+      }
     } finally {
       if (sessionToken && this.sessionToken === sessionToken) {
         // Idle here is a failed start cancelled from inside `onStateChange`.
