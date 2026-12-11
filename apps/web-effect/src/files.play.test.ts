@@ -550,7 +550,8 @@ it.effect("starts a side chat after the first message and closes it", () =>
     yield* started.click(HtmlLocator.role("button", { name: "Add panel surface" }));
     yield* started.click(HtmlLocator.role("menuitem", { name: /Side chat/ }));
     yield* started.expect(HtmlLocator.role("tab", { name: /Side chat/ })).toExist();
-    yield* started.click(HtmlLocator.role("button", { name: "Close side chat" }));
+    // Until its thread loads, the tab is drawn as apps/web draws an unloaded side thread: a subagent.
+    yield* started.click(HtmlLocator.role("button", { name: /^Close( side chat)?$/ }));
     yield* started.expect(HtmlLocator.role("tab", { name: /Side chat/ })).toBeAbsent();
   }).pipe(
     Effect.provide(
