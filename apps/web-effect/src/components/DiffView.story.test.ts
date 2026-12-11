@@ -88,6 +88,35 @@ it("a new browser tab whose session arrived first is drawn once", () => {
   );
 });
 
+it("the browser shortcut opens the person's newest tab, never an agent's background one (#53257)", () => {
+  const session = (tabId: string, reveal: boolean) =>
+    ({
+      threadId: props.threadId,
+      tabId,
+      navStatus: { _tag: "Success", url: `http://localhost:5173/${tabId}`, title: tabId },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      reveal,
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    }) as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(
+      DiffViewMessage.ListedPreviews({
+        sessions: [session("tab_a", true), session("tab_b", true), session("tab_agent", false)],
+      }),
+    )
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedPreviewToggle({ show: true }));
+  assert.strictEqual(s.current.model.activeId, "browser:tab_b");
+});
+
 it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in front", () => {
   const s = Story.start(DiffViewNoDeps, props)
     .shared(RightPanelStore, emptyStore("rightPanel"))

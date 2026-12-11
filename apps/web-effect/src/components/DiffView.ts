@@ -1783,7 +1783,12 @@ export const DiffViewNoDeps = Html.component({
     ReceivedPreviewToggle: ($, { show }) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
       if (!show && active?.kind === "preview") return $.emit(DiffViewEvents.RequestedClose());
-      const preview = $.model.surfaces.find((surface) => surface.kind === "preview");
+      // apps/web's panelBrowserTabId: the tab in front, else the newest one the panel shows; an
+      // agent's background tab has no panel tab to pick.
+      const preview =
+        active?.kind === "preview"
+          ? active
+          : $.model.surfaces.findLast((surface) => surface.kind === "preview");
       return openSurface($, preview ?? browserNewSurface(""));
     },
     ReceivedDiffToggle: ($, { show }) => {
