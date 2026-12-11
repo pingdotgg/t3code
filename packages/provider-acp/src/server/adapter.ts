@@ -1307,13 +1307,15 @@ export function acpMcpContext(
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
-  // ACP can't hand an agent an OAuth client or sign-in, so a server that needs one only refuses
-  // it, and some agents then fail session/new. Once T3 signs in, the gateway routes it.
+  // ACP can't hand an agent an OAuth client or sign-in, so a server that needs one and has no
+  // headers of its own only refuses it, and some agents then fail session/new. Once T3 signs in,
+  // the gateway routes it.
   const awaitingSignIn = new Set(session.tools?.awaitingSignIn);
   const sourceServers = (session.tools?.servers ?? []).filter(
     (server) =>
       server.transport.type !== "http" ||
       isRouted(server) ||
+      server.transport.headers.length > 0 ||
       (server.transport.oauth === undefined && !awaitingSignIn.has(server.name)),
   );
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP

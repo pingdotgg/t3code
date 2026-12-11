@@ -73,6 +73,15 @@ describe("acpMcpContext", () => {
                 oauth: { clientId: "1234-abc.apps.googleusercontent.com" },
               },
             },
+            {
+              name: McpServerName.make("notes"),
+              transport: {
+                type: "http",
+                url: "https://notes.example/mcp",
+                headers: [{ name: "Authorization", value: "Bearer token", sensitive: true }],
+                oauth: { clientId: "registered-client" },
+              },
+            },
           ],
           disabledSkills: [],
           fingerprint: "",
@@ -84,8 +93,10 @@ describe("acpMcpContext", () => {
       undefined,
     );
     // A strict agent fails session/new when a forwarded server refuses it on first connect.
-    expect(context.httpServers.map((server) => server.name)).toEqual(["t3-code"]);
-    expect(context.servers.map((server) => server.name)).toEqual(["t3-code"]);
+    // One the user's own header authenticates still works without a sign-in.
+    expect(context.httpServers.map((server) => server.name)).toEqual(["t3-code", "notes"]);
+    expect(context.servers.map((server) => server.name)).toEqual(["t3-code", "notes"]);
+    expect(context.acpServers.map((server) => server.name)).toEqual(["t3-code", "notes"]);
   });
 });
 

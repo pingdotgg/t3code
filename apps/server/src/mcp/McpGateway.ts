@@ -123,21 +123,19 @@ const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
 
   /**
-   * Whether an HTTP server T3 holds no grant for needs one: it names an OAuth client, or it has no
-   * headers of its own and offers an OAuth sign-in (a dynamic registration server names none).
+   * Whether an HTTP server T3 holds no grant for needs one: it has no headers of its own, and it
+   * names an OAuth client or offers an OAuth sign-in (a dynamic registration server names none).
    */
   const awaitsSignIn = (server: ResolvedMcpServer) =>
-    server.transport.type !== "http"
+    server.transport.type !== "http" || server.transport.headers.length > 0
       ? Effect.succeed(false)
       : server.transport.oauth !== undefined
         ? Effect.succeed(true)
-        : server.transport.headers.length > 0
-          ? Effect.succeed(false)
-          : oauth.status(server).pipe(
-              // Session start waits on this; too slow to answer leaves the server as it was.
-              Effect.timeoutOption(SIGN_IN_STATUS_WAIT),
-              Effect.map((status) => Option.getOrUndefined(status) === "signedOut"),
-            );
+        : oauth.status(server).pipe(
+            // Session start waits on this; too slow to answer leaves the server as it was.
+            Effect.timeoutOption(SIGN_IN_STATUS_WAIT),
+            Effect.map((status) => Option.getOrUndefined(status) === "signedOut"),
+          );
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
