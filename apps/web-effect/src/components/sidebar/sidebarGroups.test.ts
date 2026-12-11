@@ -62,6 +62,20 @@ it("a pinned member keeps its group in Pinned, and Pinned and Active share a col
     ["a", "bb"],
   );
   assert.strictEqual(collapseKey("pinned", "g1"), collapseKey("active", "g1"));
-  assert.strictEqual(collapseKey("snoozed", "g1"), "group:snoozed:g1");
+  assert.strictEqual(collapseKey("snoozed", "g1"), "snoozed:g1");
   assert.deepStrictEqual(toggledCollapse(toggledCollapse([], "g1"), "g1"), []);
+});
+
+it("snoozed and settled groups start collapsed until toggled open, as apps/web (#51376)", () => {
+  const members = [thread("a", { grouped: true }), thread("bb", { grouped: true })];
+  const collapsedIn = (section: "snoozed" | "settled" | "active", stored: ReadonlyArray<string>) =>
+    sectionEntries(members, section, stored, null).flatMap((entry) =>
+      entry._tag === "heading" ? [entry.collapsed] : [],
+    );
+  assert.deepStrictEqual(collapsedIn("snoozed", []), [true]);
+  assert.deepStrictEqual(collapsedIn("settled", []), [true]);
+  assert.deepStrictEqual(collapsedIn("active", []), [false]);
+  assert.deepStrictEqual(collapsedIn("snoozed", [collapseKey("snoozed", "g1")]), [false]);
+  // A key saved before groups started collapsed there no longer flips one.
+  assert.deepStrictEqual(collapsedIn("snoozed", ["group:snoozed:g1"]), [true]);
 });

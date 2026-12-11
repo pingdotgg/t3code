@@ -10,12 +10,16 @@ import type { SidebarSection, SidebarThread } from "./sidebarLogic.ts";
 
 const MAX_COLLAPSED_GROUPS = 200;
 
+/** Snoozed and Settled hold threads set aside, so their groups start collapsed. */
+const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
+
 /**
- * Pinned and Active never list one group together, so they share the bare id and a pin keeps the
- * group's collapse. Parked shelves keep section-scoped keys, as apps/web.
+ * A saved key is a group toggled away from how its section starts. Pinned and Active never list
+ * one group together, so they share the bare id and a pin keeps the group's state. Parked shelves
+ * keep section-scoped keys, as apps/web.
  */
 export const collapseKey = (section: SidebarSection, groupId: string) =>
-  section === "pinned" || section === "active" ? groupId : `group:${section}:${groupId}`;
+  startsCollapsed(section) ? `${section}:${groupId}` : groupId;
 
 /** The stored keys once `key` is toggled; ids the list does not show stay saved, capped. */
 export const toggledCollapse = (stored: ReadonlyArray<string>, key: string) =>
@@ -75,7 +79,8 @@ export function sectionEntries(
       entries.push({ _tag: "thread", thread, outline: null });
       continue;
     }
-    const isCollapsed = collapsed.includes(collapseKey(section, group.id));
+    const isCollapsed =
+      collapsed.includes(collapseKey(section, group.id)) !== startsCollapsed(section);
     const active = members.some((member) => sameThreadRef(member.ref, selected));
     if (!headed.has(group.id)) {
       headed.add(group.id);
