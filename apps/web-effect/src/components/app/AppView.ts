@@ -441,6 +441,8 @@ export function AppView(
         return AppMessage.SelectedThread({ thread: event.thread });
       case "RequestedNextThread":
         return AppMessage.RequestedNextThread({ thread: ref });
+      case "SnoozedThread":
+        return AppMessage.RequestedNextThread({ thread: ref, wrap: true });
       case "RequestedCheckoutThread":
         return AppMessage.RequestedCheckoutThread({
           project: event.project,
@@ -582,6 +584,8 @@ export function AppView(
                       from: event.from,
                       next: event.next,
                     });
+                  case "ParkedOpenThread":
+                    return AppMessage.ParkedOpenThread({ from: event.from, next: event.next });
                   case "RequestedSettleThread":
                     return AppMessage.RequestedSettleThread({
                       thread: event.thread,
@@ -895,6 +899,8 @@ export function AppView(
                   return AppMessage.RequestedForkThread({ thread: event.thread });
                 case "RequestedSnoozeThread":
                   return AppMessage.RequestedSnoozeThread({ thread: event.thread });
+                case "SnoozedThread":
+                  return AppMessage.RequestedNextThread({ thread: event.thread, wrap: true });
                 case "RequestedSettleThread":
                   return AppMessage.RequestedSettleThread({ thread: event.thread });
                 case "RequestedUnsettleThread":

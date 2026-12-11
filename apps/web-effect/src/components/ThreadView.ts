@@ -569,6 +569,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { threadId: ThreadId },
   /** apps/web's send-and-next: the composer sent, and the sidebar's next thread opens. */
   RequestedNextThread: {},
+  /** The title menu snoozed this thread; the sidebar's next thread opens, as apps/web. */
+  SnoozedThread: {},
   /** A response fork finished; it opens only while this thread is still the one on screen. */
   CreatedFork: { threadId: ThreadId },
   /** The view took App's `request`. */
@@ -2434,7 +2436,9 @@ const ThreadViewBase = Html.component({
         if (value.startsWith("snooze:")) {
           return value === "snooze:custom"
             ? closed.evolve({ customSnoozeOpen: true })
-            : op({ _tag: "SnoozePreset", presetId: value.slice("snooze:".length) });
+            : op({ _tag: "SnoozePreset", presetId: value.slice("snooze:".length) }).emit(
+                ThreadViewEvents.SnoozedThread(),
+              );
         }
         switch (value) {
           case "find":
@@ -2534,12 +2538,14 @@ const ThreadViewBase = Html.component({
       CancelledArchiveThread: ($) => $.evolve({ confirmingArchive: ConfirmDialog.closed }),
       CancelledCustomSnooze: ($) => $.evolve({ customSnoozeOpen: false }),
       PickedCustomSnooze: ($, { snoozedUntil }) =>
-        $.evolve({ customSnoozeOpen: false }).run(
-          RunThreadMenuOp.make({
-            threadId: $.props.threadId,
-            op: { _tag: "SnoozeUntil", snoozedUntil },
-          }),
-        ),
+        $.evolve({ customSnoozeOpen: false })
+          .run(
+            RunThreadMenuOp.make({
+              threadId: $.props.threadId,
+              op: { _tag: "SnoozeUntil", snoozedUntil },
+            }),
+          )
+          .emit(ThreadViewEvents.SnoozedThread()),
       PressedSnoozeOptions: ($) =>
         $.evolve({ customSnoozeOpen: false }).emit(
           ThreadViewEvents.RequestedOpenSettingsSection({

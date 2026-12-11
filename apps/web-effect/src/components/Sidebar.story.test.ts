@@ -273,6 +273,16 @@ describe("Sidebar", () => {
       .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: first!.ref, next: null }));
   });
 
+  it("moves on from the open thread it snoozes, wrapping as a snooze from elsewhere does (#52810)", () => {
+    story()
+      .send(SidebarMessage.PickedSnoozePreset({ thread: first!.ref, presetId: "custom" }))
+      .send(SidebarMessage.PickedCustomSnooze({ snoozedUntil: "2099-01-01T09:00:00.000Z" }))
+      .emitted(SidebarEvents.ParkedOpenThread({ from: first!.ref, next: second!.ref }));
+    story()
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 1, from: second!.ref, wrap: true }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: second!.ref, next: first!.ref }));
+  });
+
   // Story.explore can't give a component its shared reads in effect 4.2.0, and the Sidebar reads
   // SidebarClock, so these are the orders it would search, written out.
   it("grows one notice for repeated settles and undoes them together", () => {

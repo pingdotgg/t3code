@@ -135,7 +135,13 @@ export const AppModel = Schema.Struct({
   /** The last `seq` given to an ask. */
   requestSeq: Schema.Number,
   /** apps/web's send-and-next: the sidebar's next row after `from`, asked once per `seq`. */
-  advanceRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, from: ScopedThreadRef })),
+  advanceRequest: Schema.NullOr(
+    Schema.Struct({
+      seq: Schema.Number,
+      from: ScopedThreadRef,
+      wrap: Schema.optional(Schema.Boolean),
+    }),
+  ),
   error: Schema.NullOr(Schema.String),
   /** What the shown thread's chat publishes of apps/web's shortcut context (its preview). */
   routeShortcuts: Schema.Record(Schema.String, Schema.Boolean),
@@ -206,13 +212,15 @@ export const AppMessage = UiSchema.TaggedEnum({
     nextThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
   },
   /** A send-and-next from `thread`'s composer: open the sidebar's next thread. */
-  RequestedNextThread: { thread: ScopedThreadRef },
+  RequestedNextThread: { thread: ScopedThreadRef, wrap: Schema.optional(Schema.Boolean) },
   /** The sidebar's answer to `advanceRequest`. */
   AdvancedFromThread: {
     seq: Schema.Number,
     from: ScopedThreadRef,
     next: Schema.NullOr(ScopedThreadRef),
   },
+  /** The sidebar snoozed the open thread: open `next`, or a new thread when null. */
+  ParkedOpenThread: { from: ScopedThreadRef, next: Schema.NullOr(ScopedThreadRef) },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
   RequestedArchiveThread: { thread: ScopedThreadRef },
   /** `reopen` when the archive left the thread, so undoing it opens the thread again. */

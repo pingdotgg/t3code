@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -532,6 +532,25 @@ const reopenClosed = (
     locale,
   }).pipe(Command.map(({ view }) => AppMessage.ReopenedClosedView({ view })));
 
+const nextAdvanceRequest = (model: AppModel, from: ScopedThreadRef, wrap: boolean) => ({
+  seq: (model.advanceRequest?.seq ?? 0) + 1,
+  from,
+  ...(wrap ? { wrap } : {}),
+});
+
+/** apps/web: past the list's last thread, a new one starts in its project. */
+const nextThreadRoute = (
+  state: AppState,
+  from: ScopedThreadRef,
+  next: ScopedThreadRef | null,
+): AppRoute => {
+  if (next !== null) return threadRoute(next);
+  const project = threadContextOf(state, from).project;
+  return AppRoute.NewThread({
+    search: project === null ? {} : { env: project.environmentId, project: project.id },
+  });
+};
+
 /** The app without its domain services, for whole-app tests that provide fakes. */
 export const AppNoDeps = Html.component({
   name: "App",
@@ -996,30 +1015,29 @@ export const AppNoDeps = Html.component({
           ? step.run(Router.push(AppRoute, threadRoute(nextActive)).pipe(Command.asNoop))
           : step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
       },
-      RequestedNextThread: ($, { thread }) =>
+      RequestedNextThread: ($, { thread, wrap }) =>
         isActive($.model, thread)
-          ? $.evolve({
-              advanceRequest: { seq: ($.model.advanceRequest?.seq ?? 0) + 1, from: thread },
-            })
+          ? $.evolve({ advanceRequest: nextAdvanceRequest($.model, thread, wrap === true) })
           : $.model,
-      // apps/web: the list's last thread starts a new one in its project instead of wrapping.
       AdvancedFromThread: ($, { seq, from, next }) => {
         if ($.model.advanceRequest?.seq !== seq) return $.model;
         const step = $.evolve({ advanceRequest: null });
-        if (!isActive($.model, from)) return step;
-        if (next !== null) {
-          return step.run(Router.push(AppRoute, threadRoute(next)).pipe(Command.asNoop));
-        }
-        const project = threadContextOf(stateOf($.model, $.queries), from).project;
-        return step.run(
-          Router.push(
-            AppRoute,
-            AppRoute.NewThread({
-              search: project === null ? {} : { env: project.environmentId, project: project.id },
-            }),
-          ).pipe(Command.asNoop),
-        );
+        return isActive($.model, from)
+          ? step.run(
+              Router.push(AppRoute, nextThreadRoute(stateOf($.model, $.queries), from, next)).pipe(
+                Command.asNoop,
+              ),
+            )
+          : step;
       },
+      ParkedOpenThread: ($, { from, next }) =>
+        isActive($.model, from)
+          ? $.run(
+              Router.push(AppRoute, nextThreadRoute(stateOf($.model, $.queries), from, next)).pipe(
+                Command.asNoop,
+              ),
+            )
+          : $.model,
       RequestedUnsettleThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "unsettle" })),
       // Archiving the open thread opens a draft in its project, as apps/web's handleNewThread.
@@ -1051,8 +1069,13 @@ export const AppNoDeps = Html.component({
         routeKeyOf($.model.route) === fromRoute
           ? $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop))
           : $,
+      // apps/web's snooze of the open thread moves on to the next one, from any surface.
       RequestedSnoozeThread: ($, { thread }) =>
-        $.run(RunThreadAction.make({ thread, action: "snooze" })),
+        $.evolve(
+          isActive($.model, thread)
+            ? { advanceRequest: nextAdvanceRequest($.model, thread, true) }
+            : {},
+        ).run(RunThreadAction.make({ thread, action: "snooze" })),
       RequestedUnsnoozeThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "unsnooze" })),
       RequestedMarkThreadUnread: ($, { thread }) =>

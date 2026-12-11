@@ -659,7 +659,9 @@ const snoozeThreadsUntil = (refs: ReadonlyArray<ScopedThreadRef>, snoozedUntil: 
     const ctx = ctxFor($);
     const threads = threadsOf(ctx, refs).filter((thread) => canSnoozeNow(thread, ctx.derived.now));
     if (threads.length === 0) return $.evolve({ menu: null });
-    return $.evolve({
+    const parking = threads.map((thread) => thread.ref);
+    const open = parking.find((ref) => isSelected(ctx, ref));
+    const step = $.evolve({
       undo: undoOf(ctx, "snooze", threads, "Snoozed"),
       selection: [],
       menu: null,
@@ -668,6 +670,15 @@ const snoozeThreadsUntil = (refs: ReadonlyArray<ScopedThreadRef>, snoozedUntil: 
         threads.map((thread) => SidebarOperation.SnoozeUntil({ thread: thread.ref, snoozedUntil })),
       ),
     );
+    // apps/web's snooze of the open thread moves on to the next one.
+    return open === undefined
+      ? step
+      : step.emit(
+          SidebarEvents.ParkedOpenThread({
+            from: open,
+            next: forwardFrom(ctx, open, true, parking),
+          }),
+        );
   });
 
 export const snoozeDefault = (ref: ScopedThreadRef) =>
@@ -1818,24 +1829,35 @@ export const resizeByKey = (key: string) =>
   });
 
 /**
- * apps/web planForwardNavigation without wrapping: the first row after `from` that is neither
- * settled nor snoozed, else none, which starts a new thread.
+ * apps/web planForwardNavigation: the first row after `from`, wrapping when asked, that is neither
+ * settled, snoozed nor parking along with it; none starts a new thread.
  */
-export const advanceFromThread = (seq: number, from: ScopedThreadRef) =>
-  SidebarDef.update(($) => {
-    const ctx = ctxFor($);
-    const refs = ctx.derived.visibleThreads;
-    const index = refs.findIndex((ref) => sameThreadRef(ref, from));
-    const next =
-      index === -1
-        ? undefined
-        : refs.slice(index + 1).find((ref) => {
-            const thread = threadOf(ctx.derived, ref);
-            return (
-              thread !== undefined &&
-              thread.settled !== true &&
-              !isSnoozedNow(thread, ctx.derived.now)
-            );
-          });
-    return $.emit(SidebarEvents.AdvancedFromThread({ seq, from, next: next ?? null }));
-  });
+const forwardFrom = (
+  ctx: Ctx,
+  from: ScopedThreadRef,
+  wrap: boolean,
+  parking: ReadonlyArray<ScopedThreadRef> = [],
+) => {
+  const refs = ctx.derived.visibleThreads;
+  const index = refs.findIndex((ref) => sameThreadRef(ref, from));
+  if (index === -1) return null;
+  const order = wrap ? [...refs.slice(index + 1), ...refs.slice(0, index)] : refs.slice(index + 1);
+  return (
+    order.find((ref) => {
+      const thread = threadOf(ctx.derived, ref);
+      return (
+        thread !== undefined &&
+        thread.settled !== true &&
+        !isSnoozedNow(thread, ctx.derived.now) &&
+        !includesThread(parking, ref)
+      );
+    }) ?? null
+  );
+};
+
+export const advanceFromThread = (seq: number, from: ScopedThreadRef, wrap: boolean) =>
+  SidebarDef.update(($) =>
+    $.emit(
+      SidebarEvents.AdvancedFromThread({ seq, from, next: forwardFrom(ctxFor($), from, wrap) }),
+    ),
+  );

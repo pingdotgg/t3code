@@ -1150,7 +1150,8 @@ export const SidebarNoDeps = SidebarDef.make({
     PickedCustomSnooze: ($, { snoozedUntil }) => $.combine(snoozeCustomUntil(snoozedUntil)),
     PressedSnoozeOptions: ($) =>
       $.evolve({ customSnooze: null }).emit(SidebarEvents.RequestedSnoozeSettings()),
-    ReceivedAdvanceRequest: ($, { seq, from }) => $.combine(advanceFromThread(seq, from)),
+    ReceivedAdvanceRequest: ($, { seq, from, wrap }) =>
+      $.combine(advanceFromThread(seq, from, wrap === true)),
     PressedShortcut: ($, { command }) =>
       command === "chat.newWithoutProject"
         ? $.run(startWithoutProject($.props.selectedThread?.environmentId))

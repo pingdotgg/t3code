@@ -523,6 +523,8 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedSelectPalette: { palette: ThemePaletteId },
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedSnoozeThread: { thread: ScopedThreadRef },
+  /** The thread was snoozed until a preset; App opens the next one when it was open. */
+  SnoozedThread: { thread: ScopedThreadRef },
   RequestedUnsnoozeThread: { thread: ScopedThreadRef },
   RequestedSettleThread: { thread: ScopedThreadRef },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
@@ -1583,7 +1585,11 @@ function buildGroups(
 
 type Resolution =
   | { readonly kind: "events"; readonly events: ReadonlyArray<CommandPaletteEvents> }
-  | { readonly kind: "operations"; readonly operations: ReadonlyArray<SidebarOperation> }
+  | {
+      readonly kind: "operations";
+      readonly operations: ReadonlyArray<SidebarOperation>;
+      readonly events?: ReadonlyArray<CommandPaletteEvents>;
+    }
   | { readonly kind: "submenu"; readonly submenu: string }
   | { readonly kind: "browse"; readonly query: string }
   | {
@@ -1639,7 +1645,13 @@ function resolveThreadAction(
       now,
     });
     return picked
-      ? ops(SidebarOperation.SnoozeUntil({ thread: ref, snoozedUntil: picked.snoozedUntil }))
+      ? {
+          kind: "operations",
+          operations: [
+            SidebarOperation.SnoozeUntil({ thread: ref, snoozedUntil: picked.snoozedUntil }),
+          ],
+          events: [CommandPaletteEvents.SnoozedThread({ thread: ref })],
+        }
       : events(CommandPaletteEvents.RequestedSnoozeThread({ thread: ref }));
   }
   switch (action) {
@@ -2478,7 +2490,7 @@ const choose = (item: PaletteItem | undefined) =>
       case "operations":
         return $.evolve(reset)
           .run(RunPaletteOperations.make({ operations: resolution.operations }))
-          .emit(CommandPaletteEvents.RequestedClose());
+          .emit(...(resolution.events ?? []), CommandPaletteEvents.RequestedClose());
       case "events":
         return $.evolve(reset)
           .emit(...resolution.events)
