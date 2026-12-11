@@ -367,11 +367,14 @@ it("decisions keep their open count and warning tone", () => {
 
 it.each([
   ["under the ceiling", 84, 600, "estimated", "~$84.00 of $600.00", 0.14, null],
-  ["at the ceiling", 600, 600, "exact", "$600.00 of $600.00", 1, null],
-  ["a cent over the ceiling", 600.01, 600, "exact", "$600.01 of $600.00", 1, "warning"],
-  ["far over the ceiling", 750, 600, "estimated", "~$750.00 of $600.00", 1, "warning"],
+  ["just under 80% of the ceiling", 79, 100, "exact", "$79.00 of $100.00", 0.79, null],
+  ["at 80% of the ceiling", 80, 100, "exact", "$80.00 of $100.00", 0.8, "warning"],
+  ["just under the ceiling", 99, 100, "exact", "$99.00 of $100.00", 0.99, "warning"],
+  ["at the ceiling", 600, 600, "exact", "$600.00 of $600.00", 1, "error"],
+  ["a cent over the ceiling", 600.01, 600, "exact", "$600.01 of $600.00", 1, "error"],
+  ["far over the ceiling", 750, 600, "estimated", "~$750.00 of $600.00", 1, "error"],
   ["no spend yet", 0, 600, "exact", "$0.00 of $600.00", 0, null],
-  ["spend with no ceiling to divide by", 5, 0, "exact", "$5.00 of $0.00", null, "warning"],
+  ["spend with no ceiling to divide by", 5, 0, "exact", "$5.00 of $0.00", null, null],
 ] as const)("spend %s reads %s", (_name, usd, ceilingUsd, state, value, fill, tone) => {
   expect(
     labelled(initiativeMetrics(initiative({ spend: { usd, state, ceilingUsd } })), "Spend"),

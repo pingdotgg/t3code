@@ -49,6 +49,7 @@ import {
   previousWave,
   primaryOptionKey,
   type SpendView,
+  spendTone,
   spendView,
 } from "./board.logic";
 
@@ -428,6 +429,23 @@ describe("spendView", () => {
     readonly [string, number | null, PluginInitiativeCost["state"], number | null, SpendView]
   >)("%s", (_name, usd, state, ceilingUsd, expected) => {
     expect(spendView({ usd, state, ceilingUsd })).toStrictEqual(expected);
+  });
+});
+
+describe("spendTone", () => {
+  it.each([
+    [79, null],
+    [80, "warning"],
+    [99, "warning"],
+    [100, "error"],
+    [150, "error"],
+  ] as const)("reads %s of a 100 ceiling as %s", (usd, tone) => {
+    expect(spendTone(usd, 100)).toBe(tone);
+  });
+
+  it("has no tone without a positive ceiling", () => {
+    expect(spendTone(5, 0)).toBeNull();
+    expect(spendTone(5, -20)).toBeNull();
   });
 });
 

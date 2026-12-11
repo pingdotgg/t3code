@@ -111,12 +111,15 @@ export function BoardHeader({
       : spend.ceiling === null
         ? spend.value
         : gt("{value} of {ceiling}", { value: spend.value, ceiling: spend.ceiling });
-  const metadata = [
+  const beforeSpend = [
     waveCount > 0
       ? gt("Wave {current} of {total}", { current: board.currentWave, total: waveCount })
       : null,
     gt("{merged} of {total} merged", { merged, total: board.parts.total }),
-    spendValue,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const afterSpend = [
     started === ""
       ? null
       : started === justNow
@@ -138,7 +141,21 @@ export function BoardHeader({
         <h2 className="text-sm leading-relaxed font-medium text-foreground">
           {headlineText(board, board.headline, decisions, gt)}
         </h2>
-        <p className="text-xs text-muted-foreground tabular-nums">{metadata}</p>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {beforeSpend} ·{" "}
+          <span
+            className={
+              spend.tone === "error"
+                ? "text-error-foreground"
+                : spend.tone === "warning"
+                  ? "text-warning-foreground"
+                  : undefined
+            }
+          >
+            {spendValue}
+          </span>
+          {afterSpend === "" ? null : ` · ${afterSpend}`}
+        </p>
         {paused ? (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <CloudOffIcon aria-hidden className="size-3.5 shrink-0" />

@@ -13,6 +13,7 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
+import { spendTone } from "./board/board.logic";
 import { PART_BUCKET_ORDER, partBucket, partBucketLabel } from "./initiativeProgress.logic";
 
 export interface InitiativeMetric {
@@ -20,7 +21,7 @@ export interface InitiativeMetric {
   readonly value: string;
   /** Share from 0 to 1 for a bar, or null for a plain value. */
   readonly fill: number | null;
-  readonly tone: "warning" | null;
+  readonly tone: "error" | "warning" | null;
   readonly tooltip: string;
   /** Set only when the server sent the list; the section lists these in the row's tooltip. */
   readonly agents?: ReadonlyArray<PluginAgentRun>;
@@ -122,7 +123,7 @@ function spendMetric(
     label: resolve(msg("Spend", { $context: "noun, money spent on runs" })),
     value,
     fill: usd !== null && ceilingUsd !== null ? share(usd, ceilingUsd) : null,
-    tone: usd !== null && ceilingUsd !== null && usd > ceilingUsd ? "warning" : null,
+    tone: usd !== null && ceilingUsd !== null ? spendTone(usd, ceilingUsd) : null,
     tooltip: resolve(SPEND_TOOLTIPS[spend.state]),
   };
 }

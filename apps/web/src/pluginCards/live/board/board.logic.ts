@@ -137,6 +137,13 @@ export interface SpendView {
   readonly tone: "error" | "warning" | null;
 }
 
+/** Warns from 80% of the ceiling and errors from 100%; no ceiling to divide by means no tone. */
+export function spendTone(usd: number, ceilingUsd: number): SpendView["tone"] {
+  if (ceilingUsd <= 0) return null;
+  const ratio = usd / ceilingUsd;
+  return ratio >= 1 ? "error" : ratio >= 0.8 ? "warning" : null;
+}
+
 export function spendView(spend: PluginInitiativeBoard["spend"]): SpendView {
   const { state, ceilingUsd } = spend;
   const usd = state === "unknown" ? null : spend.usd;
@@ -151,7 +158,7 @@ export function spendView(spend: PluginInitiativeBoard["spend"]): SpendView {
     value,
     ceiling,
     fill: Math.min(100, ratio * 100),
-    tone: ratio >= 1 ? "error" : ratio >= 0.8 ? "warning" : null,
+    tone: spendTone(usd, ceilingUsd),
   };
 }
 

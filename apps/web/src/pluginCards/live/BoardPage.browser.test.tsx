@@ -577,6 +577,23 @@ it.each([
   },
 );
 
+it.each([
+  { usd: 79, tone: null },
+  { usd: 80, tone: "text-warning-foreground" },
+  { usd: 99, tone: "text-warning-foreground" },
+  { usd: 100, tone: "text-error-foreground" },
+] as const)("colours the header spend by how close $usd of 100 is", async ({ usd, tone }) => {
+  await using screen = await render(
+    screenFor(board({ spend: { usd, state: "exact", ceilingUsd: 100 } })),
+  );
+  const spend = screen.getByText(`$${usd}.00 of $100.00`, { exact: true });
+  await expect.element(spend).toBeVisible();
+  for (const name of ["text-warning-foreground", "text-error-foreground"]) {
+    if (name === tone) expect(spend.element()).toHaveClass(name);
+    else expect(spend.element()).not.toHaveClass(name);
+  }
+});
+
 function summaryProvider(driver: string, model: ServerProvider["models"][number]): ServerProvider {
   return {
     driver: ProviderDriverKind.make(driver),
