@@ -53,9 +53,9 @@ const FILE_PATH_PATTERN = new RegExp(
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
-// Its first segment keeps ' or ’ between letters or digits, as a bare path does, and the `,&!` a
-// Markdown file link keeps (`'Smith, John.pdf'`, `'Q&A notes.md'`). A name or first
-// folder may end in the `(1)` or `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
+// Its first segment keeps ' or ’ between letters or digits, as a bare path does, and may hold
+// `,&!` as in `'Smith, John.pdf'` or `'Q&A notes.md'`. A name or first folder may end in the
+// `(1)` or `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
 const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ ,&!-]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
 const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])/u.source;
 const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
