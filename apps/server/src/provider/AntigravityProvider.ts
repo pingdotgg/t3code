@@ -581,7 +581,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const email = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     if (accountChanged) yield* resetUsage;
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
+    const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
         state.authRevision !== before.authRevision &&
         state.draft.auth.status === "unauthenticated"
@@ -632,25 +632,35 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState;
       return [draft.supportedRuntimeModes, next] as const;
     });
+    // Only a health check publishes limits. Publish the cleared ones before any read of the new
+    // account, so a failed read cannot leave the previous account's windows under this address.
+    // Reads wait from the moment the address is stored; a sign-out meanwhile cancels the read.
+    // Forked: a health check can take 90 seconds and the session has already started.
+    const previousModes = yield* accountChanged
+      ? Effect.uninterruptible(
+          Effect.gen(function* () {
+            pendingAccountClears += 1;
+            const modes = yield* storeSession;
+            yield* Effect.interruptible(
+              Deferred.await(republish).pipe(
+                Effect.flatten,
+                Effect.provideService(PublishingUsage, true),
+                Effect.ignoreCause({ log: true }),
+              ),
+            ).pipe(
+              Effect.ensuring(Effect.sync(() => void (pendingAccountClears -= 1))),
+              Effect.andThen(SubscriptionRef.get(metadata)),
+              Effect.flatMap((state) =>
+                state.draft.auth.status === "unauthenticated" ? Effect.void : refreshUsage(),
+              ),
+              Effect.forkIn(scope),
+            );
+            return modes;
+          }),
+        )
+      : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (accountChanged) {
-      // Only a health check publishes limits. Publish the cleared ones, as a sign-in does, and
-      // only then read the new account's, so a failed read cannot leave the previous account's
-      // windows under this address. Forked: a health check can take 90 seconds and the session
-      // has already started. Other reads wait for it too, and a sign-out meanwhile cancels the read.
-      pendingAccountClears += 1;
-      yield* Deferred.await(republish).pipe(
-        Effect.flatten,
-        Effect.provideService(PublishingUsage, true),
-        Effect.ignoreCause({ log: true }),
-        Effect.ensuring(Effect.sync(() => void (pendingAccountClears -= 1))),
-        Effect.andThen(SubscriptionRef.get(metadata)),
-        Effect.flatMap((state) =>
-          state.draft.auth.status === "unauthenticated" ? Effect.void : refreshUsage(),
-        ),
-        Effect.forkIn(scope),
-      );
-    } else if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) {
+    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
   });
