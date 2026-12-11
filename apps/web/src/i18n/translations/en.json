@@ -14466,6 +14466,23 @@
   ],
   "becf3e34a74397c7": "Couldn't check stack membership",
   "6b9d2b7e175ebfa0": "Checking stack membership…",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Auto-merge",
   "d37a348d26551bcc": [
     "Collapse ",

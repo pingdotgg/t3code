@@ -14663,6 +14663,23 @@
   ],
   "becf3e34a74397c7": "No se pudo comprobar la pertenencia a la pila",
   "6b9d2b7e175ebfa0": "Comprobando la pertenencia a la pila…",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Fusión automática",
   "d37a348d26551bcc": [
     "Contraer el panel de la ",
